@@ -30,7 +30,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-JAVA_TYPES = {"String": "java.lang.String", "Int": "int", "Long": "long", "LongArray": "long[]", "Boolean": "boolean"}
+JAVA_TYPES = {
+    "String": "java.lang.String",
+    "Int": "int",
+    "Long": "long",
+    "LongArray": "long[]",
+    "Boolean": "boolean",
+    "Float": "float",
+    "FloatArray": "float[]",
+    "ByteArray": "byte[]",
+}
 
 # `original.Name -> obfuscated.Name:`  (any non-blank characters: `$`, `-`, ...)
 CLASS_LINE = re.compile(r"^(?P<orig>\S+) -> (?P<obf>\S+):$")
