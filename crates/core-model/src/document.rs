@@ -5,6 +5,7 @@
 //! (tile grid, theoretical dense size) are real and are what the tile store will use.
 
 use crate::error::{Result, RpxError};
+use core_raster::TileStore;
 
 /// Edge length of a raster tile in pixels.
 pub const TILE_SIZE: u32 = 256;
@@ -159,6 +160,7 @@ pub struct Document {
     next_layer_id: u64,
     pub layer_order: Vec<crate::raster_layer::LayerId>,
     pub layers: std::collections::HashMap<crate::raster_layer::LayerId, crate::raster_layer::LayerMeta>,
+    stores: std::collections::HashMap<crate::raster_layer::LayerId, TileStore>,
 }
 
 impl Document {
@@ -184,6 +186,7 @@ impl Document {
             next_layer_id: 1,
             layer_order: Vec::new(),
             layers: std::collections::HashMap::new(),
+            stores: std::collections::HashMap::new(),
         })
     }
 
@@ -207,6 +210,7 @@ impl Document {
         let id = LayerId(self.next_layer_id);
         self.next_layer_id += 1;
         self.layers.insert(id, LayerMeta::new(id, name)?);
+        self.stores.insert(id, TileStore::new());
         self.layer_order.push(id);
         Ok(id)
     }
@@ -216,6 +220,7 @@ impl Document {
             return Err(crate::error::RpxError::InvalidArgument(format!("layer {:?} not found", id)));
         }
         self.layer_order.retain(|&l| l != id);
+        self.stores.remove(&id);
         Ok(())
     }
 
@@ -227,7 +232,50 @@ impl Document {
         self.layers.get_mut(&id)
     }
 
-        pub fn info(&self) -> DocumentInfo {
+    /// Writes an ARGB8888 pixel into an existing raster layer.
+    /// Returns false for coordinates outside the canvas; invalid layers are errors.
+    pub fn set_pixel(&mut self, layer_id: u64, px: u32, py: u32, argb: u32) -> Result<bool> {
+        let id = crate::raster_layer::LayerId(layer_id);
+        if !self.layers.contains_key(&id) {
+            return Err(RpxError::InvalidArgument(format!("layer {layer_id} not found")));
+        }
+        if px >= self.canvas.width() || py >= self.canvas.height() {
+            return Ok(false);
+        }
+        let straight = [
+            ((argb >> 16) & 0xFF) as u8,
+            ((argb >> 8) & 0xFF) as u8,
+            (argb & 0xFF) as u8,
+            ((argb >> 24) & 0xFF) as u8,
+        ];
+        self.stores.get_mut(&id)
+            .expect("every layer has a tile store")
+            .set_pixel(px, py, core_raster::premultiply(straight));
+        Ok(true)
+    }
+
+    pub fn tiles_allocated(&self) -> u64 {
+        self.stores.values().map(|store| store.len() as u64).sum()
+    }
+
+    pub fn set_layer_visible(&mut self, id: crate::raster_layer::LayerId, visible: bool) -> Result<()> {
+        let layer = self.layer_mut(id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        layer.visible = visible;
+        Ok(())
+    }
+
+    pub fn set_layer_opacity(&mut self, id: crate::raster_layer::LayerId, opacity: f32) -> Result<()> {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(RpxError::InvalidArgument("layer opacity must be finite and between 0 and 1".into()));
+        }
+        let layer = self.layer_mut(id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        layer.opacity = opacity;
+        Ok(())
+    }
+
+    pub fn info(&self) -> DocumentInfo {
         let grid = self.canvas.tile_grid();
         DocumentInfo {
             mode: self.mode,
@@ -237,9 +285,7 @@ impl Document {
             tiles_x: grid.tiles_x,
             tiles_y: grid.tiles_y,
             tiles_total: grid.total(),
-            // Stage 1: a document has no layers, hence no allocated tiles. Stage 2 replaces
-            // this with the real count from the tile store.
-            tiles_allocated: self.layers.len() as u64,
+            tiles_allocated: self.tiles_allocated(),
             dense_rgba_bytes: self.canvas.dense_rgba_bytes(),
         }
     }
@@ -357,5 +403,34 @@ mod tests {
         assert_eq!(info.tiles_allocated, 0);
         assert_eq!(info.tiles_total, 128 * 128);
         assert_eq!(info.dense_rgba_bytes, 4 * (1u64 << 30));
+    }
+
+    #[test]
+    fn writing_a_pixel_allocates_a_tile_and_premultiplies_alpha() {
+        let mut doc = Document::new("d", DocumentMode::Raster, canvas(512, 512)).unwrap();
+        let layer = doc.add_layer("Paint").unwrap();
+
+        assert_eq!(doc.set_pixel(layer.0, 10, 20, 0x80_FF0000), Ok(true));
+        assert_eq!(doc.tiles_allocated(), 1);
+        assert_eq!(
+            doc.stores.get(&layer).unwrap().pixel(10, 20),
+            [128, 0, 0, 128],
+        );
+        assert_eq!(doc.info().tiles_allocated, 1);
+    }
+
+    #[test]
+    fn out_of_bounds_pixel_does_not_allocate_and_removed_layer_frees_tiles() {
+        let mut doc = Document::new("d", DocumentMode::Raster, canvas(32, 32)).unwrap();
+        let layer = doc.add_layer("Paint").unwrap();
+
+        assert_eq!(doc.set_pixel(layer.0, 32, 0, 0xFFFF_FFFF), Ok(false));
+        assert_eq!(doc.tiles_allocated(), 0);
+
+        assert_eq!(doc.set_pixel(layer.0, 0, 0, 0xFFFF_FFFF), Ok(true));
+        assert_eq!(doc.tiles_allocated(), 1);
+        doc.remove_layer(layer).unwrap();
+        assert_eq!(doc.tiles_allocated(), 0);
+        assert!(doc.layer(layer).is_none());
     }
 }

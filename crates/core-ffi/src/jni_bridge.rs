@@ -63,7 +63,10 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeDocu
     run(&mut env, std::ptr::null_mut(), |e| {
         let h = hnd(handle)?;
         let doc = engine()?.document(h)?;
-        let mut wire = doc.info().to_wire();
+        let mut wire = {
+            let guard = doc.lock().unwrap_or_else(|p| p.into_inner());
+            guard.info().to_wire()
+        };
         if let Some(n) = sessions::with(h, |s| s.tiles_allocated() as i64) { wire[8] = n; }
         let arr = e.new_long_array(wire.len() as jint)?;
         e.set_long_array_region(&arr, 0, &wire)?;
@@ -74,7 +77,12 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeDocu
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeDocumentName<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong) -> jstring {
     run(&mut env, std::ptr::null_mut(), |e| {
-        Ok(e.new_string(engine()?.document(hnd(handle)?)?.name())?.into_raw())
+        let name = {
+            let doc = engine()?.document(hnd(handle)?)?;
+            let guard = doc.lock().unwrap_or_else(|p| p.into_inner());
+            guard.name().to_owned()
+        };
+        Ok(e.new_string(name)?.into_raw())
     })
 }
 #[unsafe(no_mangle)]
@@ -104,14 +112,13 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeDebu
 // ── drawing methods ───────────────────────────────────────────────────────────
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeAddLayer<'l>(
-    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, _name: JString<'l>) -> jlong {
-    run(&mut env, -1, |_| {
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, name: JString<'l>) -> jlong {
+    run(&mut env, -1, |e| {
         let h = hnd(handle)?;
-        Ok(sessions::with(h, |s| {
-            let lid = core_model::raster_layer::LayerId(s.layer_order.len() as u64 + 1);
-            s.add_layer(lid);
-            lid.0 as jlong
-        }).unwrap_or(-1))
+        let name = rs(e, &name)?;
+        let layer_id = engine()?.add_layer(h, name)?;
+        sessions::with(h, |s| s.add_layer(core_model::raster_layer::LayerId(layer_id)));
+        Ok(layer_id as jlong)
     })
 }
 #[unsafe(no_mangle)]
@@ -119,6 +126,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRemo
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong) {
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
+        engine()?.remove_layer(h, layer_id as u64)?;
         sessions::with(h, |s| s.remove_layer(core_model::raster_layer::LayerId(layer_id as u64)));
         Ok(())
     })
@@ -127,7 +135,11 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRemo
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetActiveLayer<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong) {
     run(&mut env, (), |_| {
-        sessions::with(hnd(handle)?, |s| {
+        let h = hnd(handle)?;
+        if !engine()?.has_layer(h, layer_id as u64)? {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!("layer {layer_id} not found"))));
+        }
+        sessions::with(h, |s| {
             s.active_layer = Some(core_model::raster_layer::LayerId(layer_id as u64));
         });
         Ok(())
@@ -137,8 +149,11 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetA
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetLayerVisible<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, visible: jboolean) {
     run(&mut env, (), |_| {
-        sessions::with(hnd(handle)?, |s| {
-            s.layer_visible.insert(core_model::raster_layer::LayerId(layer_id as u64), visible == JNI_TRUE);
+        let h = hnd(handle)?;
+        let visible = visible == JNI_TRUE;
+        engine()?.set_layer_visible(h, layer_id as u64, visible)?;
+        sessions::with(h, |s| {
+            s.layer_visible.insert(core_model::raster_layer::LayerId(layer_id as u64), visible);
         });
         Ok(())
     })
@@ -147,7 +162,9 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetL
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetLayerOpacity<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, opacity: jfloat) {
     run(&mut env, (), |_| {
-        sessions::with(hnd(handle)?, |s| {
+        let h = hnd(handle)?;
+        engine()?.set_layer_opacity(h, layer_id as u64, opacity)?;
+        sessions::with(h, |s| {
             s.layer_opacity.insert(core_model::raster_layer::LayerId(layer_id as u64), opacity);
         });
         Ok(())
