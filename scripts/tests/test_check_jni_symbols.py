@@ -16,7 +16,7 @@ class JniSymbolCheckerTests(unittest.TestCase):
         rust = check_jni_symbols.rust_methods()
         self.assertIn("nativeInit", rust)
         self.assertIn("nativeRenderToBuffer", rust)
-        self.assertEqual(rust["nativeInit"][0], [])
+        self.assertEqual(rust["nativeInit"][0], ["JString"])
         self.assertEqual(rust["nativeRenderToBuffer"][0], ["jlong", "jint", "jint"])
         self.assertEqual(rust["nativeRenderToBuffer"][1], "jbyteArray")
 
