@@ -57,18 +57,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-brush"
+version = "0.1.0"
+dependencies = [
+ "core-model",
+ "core-raster",
+]
+
+[[package]]
 name = "core-ffi"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "core-brush",
+ "core-history",
  "core-model",
+ "core-raster",
+ "core-render",
  "jni",
  "log",
 ]
 
 [[package]]
+name = "core-history"
+version = "0.1.0"
+dependencies = [
+ "core-model",
+ "core-raster",
+]
+
+[[package]]
 name = "core-model"
 version = "0.1.0"
+dependencies = [
+ "core-raster",
+]
+
+[[package]]
+name = "core-raster"
+version = "0.1.0"
+
+[[package]]
+name = "core-render"
+version = "0.1.0"
+dependencies = [
+ "core-model",
+ "core-raster",
+]
 
 [[package]]
 name = "env_filter"

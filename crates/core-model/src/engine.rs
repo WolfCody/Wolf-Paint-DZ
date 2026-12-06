@@ -48,7 +48,8 @@ impl Engine {
     pub fn add_layer(&self, handle: Handle, name: String) -> Result<u64> {
         let doc_arc = self.documents.get(handle)?;
         let mut doc = doc_arc.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(doc.add_layer(name))
+        let id = doc.add_layer(&name)?;
+        Ok(id.0)
     }
 
     /// Writes one pixel (Android `0xAARRGGBB` format) into a layer of the document.
@@ -61,6 +62,30 @@ impl Engine {
             return Err(RpxError::InvalidArgument(format!("layer {layer_id} not found")));
         }
         Ok(doc.set_pixel(layer_id, px, py, argb))
+    }
+
+    pub fn remove_layer(&self, handle: Handle, layer_id: u64) -> Result<()> {
+        let doc_arc = self.documents.get(handle)?;
+        let mut doc = doc_arc.lock().unwrap_or_else(|p| p.into_inner());
+        doc.remove_layer(crate::raster_layer::LayerId(layer_id))
+    }
+
+    pub fn has_layer(&self, handle: Handle, layer_id: u64) -> Result<bool> {
+        let doc_arc = self.documents.get(handle)?;
+        let doc = doc_arc.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(doc.layer(crate::raster_layer::LayerId(layer_id)).is_some())
+    }
+
+    pub fn set_layer_visible(&self, handle: Handle, layer_id: u64, visible: bool) -> Result<()> {
+        let doc_arc = self.documents.get(handle)?;
+        let mut doc = doc_arc.lock().unwrap_or_else(|p| p.into_inner());
+        doc.set_layer_visible(crate::raster_layer::LayerId(layer_id), visible)
+    }
+
+    pub fn set_layer_opacity(&self, handle: Handle, layer_id: u64, opacity: f32) -> Result<()> {
+        let doc_arc = self.documents.get(handle)?;
+        let mut doc = doc_arc.lock().unwrap_or_else(|p| p.into_inner());
+        doc.set_layer_opacity(crate::raster_layer::LayerId(layer_id), opacity)
     }
 
     pub fn close_document(&self, handle: Handle) -> Result<()> {
