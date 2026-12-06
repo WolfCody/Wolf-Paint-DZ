@@ -8,6 +8,18 @@ use crate::{catch_panic, engine, exception_class, exception_class_for, init_engi
 use crate::drawing_session::DrawingSession;
 use crate::session_registry as sessions;
 
+fn with_session_document<T>(
+    handle: Handle,
+    f: impl FnOnce(&mut DrawingSession, &mut core_model::Document) -> BR<T>,
+) -> BR<T> {
+    let document = engine()?.document(handle)?;
+    let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    sessions::with(handle, |session| f(session, &mut document))
+        .unwrap_or_else(|| Err(BE::Rpx(RpxError::InvalidArgument(
+            "raster drawing session is unavailable for this document".into(),
+        ))))
+}
+
 // ── plumbing ──────────────────────────────────────────────────────────────────
 enum BE { Rpx(RpxError), Jni(jni::errors::Error) }
 impl From<RpxError> for BE { fn from(e: RpxError) -> Self { BE::Rpx(e) } }
@@ -63,11 +75,10 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeDocu
     run(&mut env, std::ptr::null_mut(), |e| {
         let h = hnd(handle)?;
         let doc = engine()?.document(h)?;
-        let mut wire = {
+        let wire = {
             let guard = doc.lock().unwrap_or_else(|p| p.into_inner());
             guard.info().to_wire()
         };
-        if let Some(n) = sessions::with(h, |s| s.tiles_allocated() as i64) { wire[8] = n; }
         let arr = e.new_long_array(wire.len() as jint)?;
         e.set_long_array_region(&arr, 0, &wire)?;
         Ok(arr.into_raw())
@@ -139,9 +150,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetA
         if !engine()?.has_layer(h, layer_id as u64)? {
             return Err(BE::Rpx(RpxError::InvalidArgument(format!("layer {layer_id} not found"))));
         }
-        sessions::with(h, |s| {
-            s.active_layer = Some(core_model::raster_layer::LayerId(layer_id as u64));
-        });
+        sessions::with(h, |s| s.set_active_layer(core_model::raster_layer::LayerId(layer_id as u64)));
         Ok(())
     })
 }
@@ -152,9 +161,6 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetL
         let h = hnd(handle)?;
         let visible = visible == JNI_TRUE;
         engine()?.set_layer_visible(h, layer_id as u64, visible)?;
-        sessions::with(h, |s| {
-            s.layer_visible.insert(core_model::raster_layer::LayerId(layer_id as u64), visible);
-        });
         Ok(())
     })
 }
@@ -164,9 +170,6 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetL
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
         engine()?.set_layer_opacity(h, layer_id as u64, opacity)?;
-        sessions::with(h, |s| {
-            s.layer_opacity.insert(core_model::raster_layer::LayerId(layer_id as u64), opacity);
-        });
         Ok(())
     })
 }
@@ -188,7 +191,13 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeBrus
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStrokeBegin<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, x: jfloat, y: jfloat, pressure: jfloat) {
-    run(&mut env, (), |_| { sessions::with(hnd(handle)?, |s| s.stroke_begin(x, y, pressure)); Ok(()) })
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        with_session_document(h, |session, document| {
+            session.stroke_begin(document, x, y, pressure);
+            Ok(())
+        })
+    })
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStrokePoints<'l>(
@@ -198,35 +207,54 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
         let len = e.get_array_length(&pts)? as usize;
         let mut buf = vec![0f32; len];
         e.get_float_array_region(&pts, 0, &mut buf)?;
-        sessions::with(h, |s| {
+        with_session_document(h, |session, document| {
             let mut i = 0;
-            while i + 2 < buf.len() { s.stroke_move(buf[i], buf[i+1], buf[i+2]); i += 3; }
-        });
-        Ok(())
+            while i + 2 < buf.len() {
+                session.stroke_move(document, buf[i], buf[i + 1], buf[i + 2]);
+                i += 3;
+            }
+            Ok(())
+        })
     })
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStrokeEnd<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong) {
-    run(&mut env, (), |_| { sessions::with(hnd(handle)?, |s| s.stroke_end()); Ok(()) })
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        with_session_document(h, |session, document| {
+            session.stroke_end(document);
+            Ok(())
+        })
+    })
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStrokeCancel<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong) {
-    run(&mut env, (), |_| { sessions::with(hnd(handle)?, |s| s.stroke_cancel()); Ok(()) })
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        with_session_document(h, |session, document| {
+            session.stroke_cancel(document);
+            Ok(())
+        })
+    })
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeUndo<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong) -> jboolean {
     run(&mut env, JNI_FALSE, |_| {
-        Ok(if sessions::with(hnd(handle)?, |s| s.undo()).unwrap_or(false) { JNI_TRUE } else { JNI_FALSE })
+        let h = hnd(handle)?;
+        let changed = with_session_document(h, |session, document| Ok(session.undo(document)))?;
+        Ok(if changed { JNI_TRUE } else { JNI_FALSE })
     })
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRedo<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong) -> jboolean {
     run(&mut env, JNI_FALSE, |_| {
-        Ok(if sessions::with(hnd(handle)?, |s| s.redo()).unwrap_or(false) { JNI_TRUE } else { JNI_FALSE })
+        let h = hnd(handle)?;
+        let changed = with_session_document(h, |session, document| Ok(session.redo(document)))?;
+        Ok(if changed { JNI_TRUE } else { JNI_FALSE })
     })
 }
 #[unsafe(no_mangle)]
@@ -234,12 +262,22 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, sw: jint, sh: jint) -> jni::sys::jbyteArray {
     run(&mut env, std::ptr::null_mut(), |e| {
         let h = hnd(handle)?;
-        let size = sw as usize * sh as usize * 4;
+        let width = usize::try_from(sw)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("render width must be positive".into())))?;
+        let height = usize::try_from(sh)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("render height must be positive".into())))?;
+        if width == 0 || height == 0 {
+            return Err(BE::Rpx(RpxError::InvalidArgument("render dimensions must be positive".into())));
+        }
+        let size = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4))
+            .filter(|bytes| *bytes <= 64 * 1024 * 1024)
+            .ok_or_else(|| BE::Rpx(RpxError::InvalidArgument("render buffer exceeds 64 MiB".into())))?;
         let mut buf = vec![0u8; size];
-        sessions::with(h, |s| {
-            s.viewport.screen_w = sw as u32; s.viewport.screen_h = sh as u32;
-            s.render_to_buffer(&mut buf);
-        });
+        with_session_document(h, |session, document| {
+            session.prepare_viewport(document, width as u32, height as u32);
+            session.render_to_buffer(document, &mut buf);
+            Ok(())
+        })?;
         let arr = e.new_byte_array(size as jint)?;
         // SAFETY: &[u8] reinterpreted as &[i8] — standard JNI idiom, same size
         let sbuf: &[i8] = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const i8, size) };
@@ -252,10 +290,19 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeView
     mut env: JNIEnv<'l>, _: JClass<'l>,
     handle: jlong, pan_x: jfloat, pan_y: jfloat, zoom: jfloat, rot: jfloat, sw: jint, sh: jint) {
     run(&mut env, (), |_| {
-        sessions::with(hnd(handle)?, |s| {
-            s.viewport.pan_x = pan_x; s.viewport.pan_y = pan_y;
-            s.viewport.zoom = zoom; s.viewport.rotation_deg = rot;
-            s.viewport.screen_w = sw as u32; s.viewport.screen_h = sh as u32;
+        let h = hnd(handle)?;
+        sessions::with(h, |s| {
+            s.viewport.apply_pan(pan_x, pan_y);
+            if zoom.is_finite() && zoom > 0.0 {
+                let pivot_x = s.viewport.screen_w as f32 * 0.5;
+                let pivot_y = s.viewport.screen_h as f32 * 0.5;
+                s.viewport.apply_zoom(zoom, pivot_x, pivot_y);
+            }
+            if rot.is_finite() {
+                s.viewport.apply_rotation(rot);
+            }
+            if sw > 0 { s.viewport.screen_w = sw as u32; }
+            if sh > 0 { s.viewport.screen_h = sh as u32; }
         });
         Ok(())
     })

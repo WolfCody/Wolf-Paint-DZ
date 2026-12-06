@@ -1,6 +1,6 @@
 # Naming
 
-**Product name: Wolf Paint DZ** (Android launcher label `app_name`, Gradle `rootProject.name = "wolf-paint-dz"`, CI artifact `wolf-paint-dz-debug-apk`, APK file `wolf-paint-dz-debug.apk`).
+**Product name: DZP — Dzek Wolf Paint** (Android launcher label `app_name`). The Gradle root project, CI artifact and APK filenames retain their established technical name `wolf-paint-dz` for now; this branding clarification does not rename the application ID or JNI namespace.
 
 | Item | Value |
 |---|---|

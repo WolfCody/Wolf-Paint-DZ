@@ -3,124 +3,264 @@ package com.dzekiwolf.wolfpaintdz.ui.editor
 import android.view.MotionEvent
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
- * Translates Android MotionEvents into batched Rust stroke calls.
- * Separates stylus (draws) from two-finger gestures (pan/zoom/rotate).
+ * Routes stylus input to the Rust brush engine and touch input to the viewport.
+ *
+ * Finger drawing is enabled by default, like common mobile painting apps. Turn it off
+ * to make one-finger touches pan the canvas; two fingers always pan/zoom/rotate.
+ * A stylus takes priority over fingers so an accidental palm contact cannot interrupt
+ * or redirect the active pen stroke.
  */
 class InputDispatcher(
     private val engine: NativeEngine,
     private val handle: DocumentHandle,
     private val onViewportChanged: () -> Unit,
+    touchDrawingEnabled: Boolean = true,
 ) {
-    private var drawing = false
-    // viewport gesture state
-    private var gesturePointers = mutableMapOf<Int, Pair<Float, Float>>()
-    private var lastMidX = 0f; private var lastMidY = 0f
-    private var lastDist = 1f; private var lastAngle = 0f
+    var touchDrawingEnabled: Boolean = touchDrawingEnabled
+
+    private var drawingPointerId: Int? = null
+    private var drawingToolType: Int? = null
+    private var singleFingerPan: Pair<Float, Float>? = null
+    private var gesturePointerIds: Pair<Int, Int>? = null
+    private var lastMidX = 0f
+    private var lastMidY = 0f
+    private var lastDistance = 1f
+    private var lastAngle = 0f
 
     fun dispatch(event: MotionEvent): Boolean {
-        val toolType = event.getToolType(0)
-        val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
-
         return when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> handleDown(event, isStylus)
-            MotionEvent.ACTION_MOVE -> handleMove(event, isStylus)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> handleUp(event, isStylus)
+            MotionEvent.ACTION_DOWN -> handlePointerDown(event, 0)
+            MotionEvent.ACTION_POINTER_DOWN -> handlePointerDown(event, event.actionIndex)
+            MotionEvent.ACTION_MOVE -> handleMove(event)
+            MotionEvent.ACTION_UP -> handlePointerUp(event, event.actionIndex)
+            MotionEvent.ACTION_POINTER_UP -> handlePointerUp(event, event.actionIndex)
             MotionEvent.ACTION_CANCEL -> {
-                handleCancel()
+                cancelAll()
                 true
             }
             else -> false
         }
     }
 
-    private fun handleDown(event: MotionEvent, isStylus: Boolean): Boolean {
-        if (event.pointerCount == 1 && !drawing) {
-            drawing = true
-            val pressure = event.pressure.coerceIn(0.01f, 1.0f)
-            engine.strokeBegin(handle, event.x, event.y, pressure)
+    private fun isStylus(event: MotionEvent, index: Int): Boolean {
+        return when (event.getToolType(index)) {
+            MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> true
+            else -> false
+        }
+    }
+
+    private fun beginDrawing(event: MotionEvent, index: Int, pointerId: Int) {
+        drawingPointerId = pointerId
+        drawingToolType = event.getToolType(index)
+        singleFingerPan = null
+        gesturePointerIds = null
+        engine.strokeBegin(
+            handle,
+            event.getX(index),
+            event.getY(index),
+            event.getPressure(index).coerceIn(0.01f, 1.0f),
+        )
+    }
+
+    private fun handlePointerDown(event: MotionEvent, index: Int): Boolean {
+        val pointerId = event.getPointerId(index)
+        val stylus = isStylus(event, index)
+
+        if (stylus) {
+            // If a finger stroke was underway, the pen takes over immediately.
+            if (drawingPointerId != null) engine.strokeCancel(handle)
+            beginDrawing(event, index, pointerId)
             return true
         }
-        // second finger while drawing → cancel stroke and switch to gesture
-        if (drawing) { engine.strokeCancel(handle); drawing = false }
-        updateGesturePointers(event)
+
+        if (drawingPointerId != null) {
+            if (drawingToolType == MotionEvent.TOOL_TYPE_STYLUS ||
+                drawingToolType == MotionEvent.TOOL_TYPE_ERASER
+            ) {
+                // Ignore palm/finger contacts while a stylus owns the drawing stream.
+                return true
+            }
+
+            // A second finger changes a finger stroke into a navigation gesture.
+            engine.strokeCancel(handle)
+            drawingPointerId = null
+            drawingToolType = null
+        }
+
+        if (event.pointerCount == 1 && touchDrawingEnabled) {
+            beginDrawing(event, index, pointerId)
+        } else {
+            setNavigationBaseline(event, (0 until event.pointerCount).toList())
+        }
         return true
     }
 
-    private fun handleMove(event: MotionEvent, isStylus: Boolean): Boolean {
-        if (drawing && event.pointerCount == 1) {
-            val pts = buildBatch(event)
-            if (pts.isNotEmpty()) engine.strokePoints(handle, pts)
-        } else if (!drawing && event.pointerCount >= 2) {
+    private fun handleMove(event: MotionEvent): Boolean {
+        val activeDrawingId = drawingPointerId
+        if (activeDrawingId != null) {
+            val index = event.findPointerIndex(activeDrawingId)
+            if (index >= 0) {
+                val points = buildBatch(event, index)
+                if (points.isNotEmpty()) engine.strokePoints(handle, points)
+            }
+            return true
+        }
+
+        if (event.pointerCount >= 2) {
             handleGestureMove(event)
+        } else if (event.pointerCount == 1) {
+            handleSingleFingerPan(event, 0)
         }
         return true
     }
 
-    private fun handleUp(event: MotionEvent, isStylus: Boolean): Boolean {
-        if (drawing && event.pointerCount == 1) {
+    private fun handlePointerUp(event: MotionEvent, liftedIndex: Int): Boolean {
+        val liftedId = event.getPointerId(liftedIndex)
+        if (drawingPointerId == liftedId) {
             engine.strokeEnd(handle)
-            drawing = false
+            drawingPointerId = null
+            drawingToolType = null
         }
-        updateGesturePointers(event)
+
+        // If a pen is still down, a lifted finger must not alter its input stream.
+        if (drawingPointerId != null) return true
+
+        val remaining = (0 until event.pointerCount).filter { it != liftedIndex }
+        setNavigationBaseline(event, remaining)
         return true
     }
 
-    private fun handleCancel() {
-        if (drawing) { engine.strokeCancel(handle); drawing = false }
-        gesturePointers.clear()
+    private fun cancelAll() {
+        if (drawingPointerId != null) engine.strokeCancel(handle)
+        drawingPointerId = null
+        drawingToolType = null
+        singleFingerPan = null
+        gesturePointerIds = null
     }
 
-    private fun buildBatch(event: MotionEvent): FloatArray {
-        val count = event.historySize + 1
-        val buf = FloatArray(count * 3)
-        for (h in 0 until event.historySize) {
-            val base = h * 3
-            buf[base]     = event.getHistoricalX(0, h)
-            buf[base + 1] = event.getHistoricalY(0, h)
-            buf[base + 2] = event.getHistoricalPressure(0, h).coerceIn(0.01f, 1.0f)
+    private fun buildBatch(event: MotionEvent, pointerIndex: Int): FloatArray {
+        val sampleCount = event.historySize + 1
+        val points = FloatArray(sampleCount * 3)
+        for (historyIndex in 0 until event.historySize) {
+            val base = historyIndex * 3
+            points[base] = event.getHistoricalX(pointerIndex, historyIndex)
+            points[base + 1] = event.getHistoricalY(pointerIndex, historyIndex)
+            points[base + 2] = event.getHistoricalPressure(pointerIndex, historyIndex)
+                .coerceIn(0.01f, 1.0f)
         }
-        val base = event.historySize * 3
-        buf[base] = event.x; buf[base + 1] = event.y
-        buf[base + 2] = event.pressure.coerceIn(0.01f, 1.0f)
-        return buf
+        val last = event.historySize * 3
+        points[last] = event.getX(pointerIndex)
+        points[last + 1] = event.getY(pointerIndex)
+        points[last + 2] = event.getPressure(pointerIndex).coerceIn(0.01f, 1.0f)
+        return points
     }
 
-    private fun updateGesturePointers(event: MotionEvent) {
-        gesturePointers.clear()
-        for (i in 0 until event.pointerCount) {
-            gesturePointers[event.getPointerId(i)] = Pair(event.getX(i), event.getY(i))
+    private fun setNavigationBaseline(event: MotionEvent, remainingIndices: List<Int>) {
+        val fingers = remainingIndices.filter {
+            event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER
         }
-        if (gesturePointers.size >= 2) {
-            val pts = gesturePointers.values.toList()
-            lastMidX = (pts[0].first + pts[1].first) / 2f
-            lastMidY = (pts[0].second + pts[1].second) / 2f
-            lastDist = dist(pts[0], pts[1])
-            lastAngle = angle(pts[0], pts[1])
+        when {
+            fingers.size >= 2 -> {
+                val first = fingers[0]
+                val second = fingers[1]
+                gesturePointerIds = event.getPointerId(first) to event.getPointerId(second)
+                singleFingerPan = null
+                updateGestureBaseline(event)
+            }
+            fingers.size == 1 -> {
+                gesturePointerIds = null
+                val index = fingers[0]
+                singleFingerPan = event.getX(index) to event.getY(index)
+            }
+            else -> {
+                gesturePointerIds = null
+                singleFingerPan = null
+            }
         }
+    }
+
+    private fun handleSingleFingerPan(event: MotionEvent, pointerIndex: Int) {
+        if (event.getToolType(pointerIndex) != MotionEvent.TOOL_TYPE_FINGER) return
+        val current = event.getX(pointerIndex) to event.getY(pointerIndex)
+        val previous = singleFingerPan
+        if (previous != null) {
+            val dx = current.first - previous.first
+            val dy = current.second - previous.second
+            if (dx != 0f || dy != 0f) {
+                engine.viewportUpdate(handle, dx, dy, 1f, 0f, 0, 0)
+                onViewportChanged()
+            }
+        }
+        singleFingerPan = current
+    }
+
+    private fun updateGestureBaseline(event: MotionEvent) {
+        val ids = gesturePointerIds ?: return
+        val firstIndex = event.findPointerIndex(ids.first)
+        val secondIndex = event.findPointerIndex(ids.second)
+        if (firstIndex < 0 || secondIndex < 0) {
+            gesturePointerIds = null
+            return
+        }
+        val first = event.getX(firstIndex) to event.getY(firstIndex)
+        val second = event.getX(secondIndex) to event.getY(secondIndex)
+        lastMidX = (first.first + second.first) * 0.5f
+        lastMidY = (first.second + second.second) * 0.5f
+        lastDistance = distance(first, second)
+        lastAngle = angle(first, second)
     }
 
     private fun handleGestureMove(event: MotionEvent) {
-        if (event.pointerCount < 2) return
-        val pts = (0 until event.pointerCount).map { Pair(event.getX(it), event.getY(it)) }
-        val midX = (pts[0].first + pts[1].first) / 2f
-        val midY = (pts[0].second + pts[1].second) / 2f
-        val d = dist(pts[0], pts[1])
-        val a = angle(pts[0], pts[1])
-        engine.viewportUpdate(handle,
-            panX = midX - lastMidX, panY = midY - lastMidY,
-            zoom = d / lastDist.coerceAtLeast(1f),
-            rotDeg = a - lastAngle, screenW = 0, screenH = 0)
-        lastMidX = midX; lastMidY = midY; lastDist = d; lastAngle = a
+        val ids = gesturePointerIds
+        if (ids == null) {
+            setNavigationBaseline(event, (0 until event.pointerCount).toList())
+            return
+        }
+        val firstIndex = event.findPointerIndex(ids.first)
+        val secondIndex = event.findPointerIndex(ids.second)
+        if (firstIndex < 0 || secondIndex < 0) {
+            setNavigationBaseline(event, (0 until event.pointerCount).toList())
+            return
+        }
+
+        val first = event.getX(firstIndex) to event.getY(firstIndex)
+        val second = event.getX(secondIndex) to event.getY(secondIndex)
+        val midX = (first.first + second.first) * 0.5f
+        val midY = (first.second + second.second) * 0.5f
+        val currentDistance = distance(first, second)
+        val currentAngle = angle(first, second)
+        val rotationDelta = ((currentAngle - lastAngle + 540f) % 360f) - 180f
+
+        engine.viewportUpdate(
+            handle,
+            panX = midX - lastMidX,
+            panY = midY - lastMidY,
+            zoom = currentDistance / lastDistance.coerceAtLeast(1f),
+            rotDeg = rotationDelta,
+            screenW = 0,
+            screenH = 0,
+        )
+        lastMidX = midX
+        lastMidY = midY
+        lastDistance = currentDistance
+        lastAngle = currentAngle
         onViewportChanged()
     }
 
-    private fun dist(a: Pair<Float,Float>, b: Pair<Float,Float>): Float {
-        val dx = a.first - b.first; val dy = a.second - b.second
-        return Math.sqrt((dx*dx + dy*dy).toDouble()).toFloat().coerceAtLeast(1f)
+    private fun distance(first: Pair<Float, Float>, second: Pair<Float, Float>): Float {
+        return hypot(first.first - second.first, first.second - second.second).coerceAtLeast(1f)
     }
-    private fun angle(a: Pair<Float,Float>, b: Pair<Float,Float>): Float {
-        return Math.toDegrees(Math.atan2((b.second - a.second).toDouble(), (b.first - a.first).toDouble())).toFloat()
+
+    private fun angle(first: Pair<Float, Float>, second: Pair<Float, Float>): Float {
+        return Math.toDegrees(
+            atan2(
+                (second.second - first.second).toDouble(),
+                (second.first - first.first).toDouble(),
+            ),
+        ).toFloat()
     }
 }
