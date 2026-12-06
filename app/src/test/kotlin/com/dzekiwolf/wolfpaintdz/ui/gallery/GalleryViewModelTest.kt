@@ -40,6 +40,67 @@ private class FakeEngine : NativeEngine {
         docs.remove(handle.raw) ?: throw RpxNativeException.InvalidHandle("closed")
     }
     override fun openDocuments() = docs.keys.map { DocumentHandle(it) }
+
+    private fun requireOpen(handle: DocumentHandle) {
+        if (handle.raw !in docs) throw RpxNativeException.InvalidHandle("closed")
+    }
+
+    private var nextLayerId = 1L
+
+    override fun addLayer(handle: DocumentHandle, name: String): Long {
+        requireOpen(handle)
+        if (name.isBlank()) throw RpxNativeException.InvalidArgument("empty layer name")
+        return nextLayerId++
+    }
+
+    override fun removeLayer(handle: DocumentHandle, layerId: Long) = requireOpen(handle)
+    override fun setActiveLayer(handle: DocumentHandle, layerId: Long) = requireOpen(handle)
+    override fun setLayerVisible(handle: DocumentHandle, layerId: Long, visible: Boolean) = requireOpen(handle)
+    override fun setLayerOpacity(handle: DocumentHandle, layerId: Long, opacity: Float) = requireOpen(handle)
+
+    override fun brushSet(
+        handle: DocumentHandle,
+        size: Float,
+        hardness: Float,
+        opacity: Float,
+        flow: Float,
+        r: Int,
+        g: Int,
+        b: Int,
+        eraser: Boolean,
+    ) = requireOpen(handle)
+
+    override fun strokeBegin(handle: DocumentHandle, x: Float, y: Float, pressure: Float) = requireOpen(handle)
+    override fun strokePoints(handle: DocumentHandle, points: FloatArray) = requireOpen(handle)
+    override fun strokeEnd(handle: DocumentHandle) = requireOpen(handle)
+    override fun strokeCancel(handle: DocumentHandle) = requireOpen(handle)
+
+    override fun undo(handle: DocumentHandle): Boolean {
+        requireOpen(handle)
+        return false
+    }
+
+    override fun redo(handle: DocumentHandle): Boolean {
+        requireOpen(handle)
+        return false
+    }
+
+    override fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int): ByteArray {
+        requireOpen(handle)
+        require(screenW > 0 && screenH > 0) { "render dimensions must be positive" }
+        val byteCount = Math.multiplyExact(Math.multiplyExact(screenW, screenH), 4)
+        return ByteArray(byteCount)
+    }
+
+    override fun viewportUpdate(
+        handle: DocumentHandle,
+        panX: Float,
+        panY: Float,
+        zoom: Float,
+        rotDeg: Float,
+        screenW: Int,
+        screenH: Int,
+    ) = requireOpen(handle)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
