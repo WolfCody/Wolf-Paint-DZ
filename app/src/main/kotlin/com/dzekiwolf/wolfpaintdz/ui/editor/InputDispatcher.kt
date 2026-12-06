@@ -27,7 +27,10 @@ class InputDispatcher(
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> handleDown(event, isStylus)
             MotionEvent.ACTION_MOVE -> handleMove(event, isStylus)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> handleUp(event, isStylus)
-            MotionEvent.ACTION_CANCEL -> handleCancel(); true
+            MotionEvent.ACTION_CANCEL -> {
+                handleCancel()
+                true
+            }
             else -> false
         }
     }
