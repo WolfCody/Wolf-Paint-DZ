@@ -41,9 +41,29 @@
         <item>ГБ</item>
         <item>ТБ</item>
     </string-array>
-    <string name="editor_title">Canvas</string>
-    <string name="action_undo">Undo</string>
-    <string name="action_redo">Redo</string>
-    <string name="action_add_layer">Add layer</string>
-    <string name="action_open">Open</string>
+    <string name="editor_title">Холст</string>
+    <string name="action_undo">Отменить</string>
+    <string name="action_redo">Повторить</string>
+    <string name="action_add_layer">Добавить слой</string>
+    <string name="action_open">Открыть</string>
+
+    <string name="action_finger_draw">Рисовать пальцем</string>
+    <string name="action_finger_pan">Палец — перемещение</string>
+    <string name="action_brush_settings">Кисть</string>
+    <string name="action_layers">Слои</string>
+    <string name="brush_settings">Настройки кисти</string>
+    <string name="brush_tool">Инструмент</string>
+    <string name="brush_round">Кисть</string>
+    <string name="brush_eraser">Ластик</string>
+    <string name="brush_size">Размер</string>
+    <string name="brush_hardness">Жёсткость</string>
+    <string name="brush_opacity">Непрозрачность</string>
+    <string name="brush_flow">Поток</string>
+    <string name="brush_color">Цвет</string>
+    <string name="color_red">Красный</string>
+    <string name="color_green">Зелёный</string>
+    <string name="color_blue">Синий</string>
+    <string name="layers_title">Слои</string>
+    <string name="layers_empty">Добавьте слой, чтобы начать рисовать.</string>
+    <string name="layer_opacity">Непрозрачность слоя</string>
 </resources>

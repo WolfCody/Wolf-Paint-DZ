@@ -1,18 +1,30 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
+
+private enum class EditorPanel { NONE, BRUSH, LAYERS }
 
 @Composable
 fun EditorScreen(
@@ -25,6 +37,7 @@ fun EditorScreen(
     var canvasView by remember { mutableStateOf<CanvasSurfaceView?>(null) }
     var inputDispatcher by remember { mutableStateOf<InputDispatcher?>(null) }
     var touchDrawingEnabled by remember { mutableStateOf(true) }
+    var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
 
     LaunchedEffect(state.redrawTick) { canvasView?.requestRedraw() }
     LaunchedEffect(touchDrawingEnabled) {
@@ -35,22 +48,15 @@ fun EditorScreen(
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF14161A))) {
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).background(Color(0xFF1C1F25)).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) { Text("←", color = Color.White) }
-            TextButton(onClick = { touchDrawingEnabled = !touchDrawingEnabled }) {
-                Text(
-                    if (touchDrawingEnabled) "Finger draw" else "Finger pan",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { vm.undo() }) { Text("↩", color = Color.White) }
-            IconButton(onClick = { vm.redo() }) { Text("↪", color = Color.White) }
-        }
+        TopToolbar(
+            touchDrawingEnabled = touchDrawingEnabled,
+            onBack = onBack,
+            onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
+            onOpenBrush = { activePanel = EditorPanel.BRUSH },
+            onOpenLayers = { activePanel = EditorPanel.LAYERS },
+            onUndo = vm::undo,
+            onRedo = vm::redo,
+        )
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
@@ -77,38 +83,394 @@ fun EditorScreen(
             )
         }
 
-        BottomBar(state.brush, onBrushChanged = vm::setBrush)
+        QuickBrushBar(
+            brush = state.brush,
+            onBrushChanged = vm::setBrush,
+            onOpenSettings = { activePanel = EditorPanel.BRUSH },
+            onOpenLayers = { activePanel = EditorPanel.LAYERS },
+        )
+    }
+
+    when (activePanel) {
+        EditorPanel.BRUSH -> BrushSettingsSheet(
+            brush = state.brush,
+            onBrushChanged = vm::setBrush,
+            onDismiss = { activePanel = EditorPanel.NONE },
+        )
+        EditorPanel.LAYERS -> LayerPanelSheet(
+            layers = state.layers,
+            activeLayerId = state.activeLayerId,
+            onSelect = vm::setActiveLayer,
+            onVisibilityChanged = vm::setLayerVisible,
+            onOpacityChanged = vm::setLayerOpacity,
+            onAddLayer = vm::addLayer,
+            onRemoveLayer = vm::removeLayer,
+            onDismiss = { activePanel = EditorPanel.NONE },
+        )
+        EditorPanel.NONE -> Unit
     }
 }
 
 @Composable
-private fun BottomBar(brush: BrushState, onBrushChanged: (BrushState) -> Unit) {
+private fun TopToolbar(
+    touchDrawingEnabled: Boolean,
+    onBack: () -> Unit,
+    onToggleTouchMode: () -> Unit,
+    onOpenBrush: () -> Unit,
+    onOpenLayers: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).background(Color(0xFF1C1F25)).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) { Text("←", color = Color.White) }
+        TextButton(onClick = onToggleTouchMode) {
+            Text(
+                stringResource(if (touchDrawingEnabled) R.string.action_finger_draw else R.string.action_finger_pan),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onOpenBrush) {
+            Text("◉", color = Color.White, style = MaterialTheme.typography.titleMedium)
+        }
+        IconButton(onClick = onOpenLayers) {
+            Text("▤", color = Color.White, style = MaterialTheme.typography.titleMedium)
+        }
+        IconButton(onClick = onUndo) { Text("↩", color = Color.White) }
+        IconButton(onClick = onRedo) { Text("↪", color = Color.White) }
+    }
+}
+
+@Composable
+private fun QuickBrushBar(
+    brush: BrushState,
+    onBrushChanged: (BrushState) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenLayers: () -> Unit,
+) {
     Surface(tonalElevation = 2.dp, color = Color(0xFF1C1F25)) {
         Row(
-            Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Size", color = Color.White, style = MaterialTheme.typography.labelSmall)
-            Slider(
-                value = brush.size,
-                onValueChange = { onBrushChanged(brush.copy(size = it)) },
-                valueRange = 1f..200f,
-                modifier = Modifier.weight(1f),
-            )
-            Text("Opacity", color = Color.White, style = MaterialTheme.typography.labelSmall)
-            Slider(
-                value = brush.opacity,
-                onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
-                valueRange = 0f..1f,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${stringResource(R.string.brush_size)} · ${brush.size.toInt()}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Slider(
+                    value = brush.size,
+                    onValueChange = { onBrushChanged(brush.copy(size = it)) },
+                    valueRange = 1f..200f,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${stringResource(R.string.brush_opacity)} · ${(brush.opacity * 100).toInt()}%",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Slider(
+                    value = brush.opacity,
+                    onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
+                    valueRange = 0f..1f,
+                )
+            }
             Box(
-                Modifier.size(32.dp).background(Color(brush.r / 255f, brush.g / 255f, brush.b / 255f)),
+                Modifier.size(32.dp)
+                    .clip(CircleShape)
+                    .background(brushColor(brush))
+                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    .clickable(onClick = onOpenSettings),
             )
             IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
-                Text(if (brush.eraser) "🖌" else "⬜", color = Color.White)
+                Text(if (brush.eraser) "E" else "B", color = Color.White)
+            }
+            IconButton(onClick = onOpenLayers) { Text("L", color = Color.White) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrushSettingsSheet(
+    brush: BrushState,
+    onBrushChanged: (BrushState) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF20232A),
+        contentColor = Color.White,
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .heightIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.brush_settings), style = MaterialTheme.typography.titleLarge)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.brush_tool), modifier = Modifier.weight(1f))
+                FilterChip(
+                    selected = !brush.eraser,
+                    onClick = { onBrushChanged(brush.copy(eraser = false)) },
+                    label = { Text(stringResource(R.string.brush_round)) },
+                )
+                Spacer(Modifier.width(8.dp))
+                FilterChip(
+                    selected = brush.eraser,
+                    onClick = { onBrushChanged(brush.copy(eraser = true)) },
+                    label = { Text(stringResource(R.string.brush_eraser)) },
+                )
+            }
+
+            BrushSlider(
+                title = stringResource(R.string.brush_size),
+                value = brush.size,
+                range = 1f..200f,
+                valueLabel = "${brush.size.toInt()} px",
+                onValueChange = { onBrushChanged(brush.copy(size = it)) },
+            )
+            BrushSlider(
+                title = stringResource(R.string.brush_hardness),
+                value = brush.hardness,
+                range = 0f..1f,
+                valueLabel = "${(brush.hardness * 100).toInt()}%",
+                onValueChange = { onBrushChanged(brush.copy(hardness = it)) },
+            )
+            BrushSlider(
+                title = stringResource(R.string.brush_opacity),
+                value = brush.opacity,
+                range = 0f..1f,
+                valueLabel = "${(brush.opacity * 100).toInt()}%",
+                onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
+            )
+            BrushSlider(
+                title = stringResource(R.string.brush_flow),
+                value = brush.flow,
+                range = 0f..1f,
+                valueLabel = "${(brush.flow * 100).toInt()}%",
+                onValueChange = { onBrushChanged(brush.copy(flow = it)) },
+            )
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+            Text(stringResource(R.string.brush_color), style = MaterialTheme.typography.titleMedium)
+            ColorPalette(brush, onBrushChanged)
+
+            RgbSlider(
+                title = stringResource(R.string.color_red),
+                value = brush.r,
+                tint = Color.Red,
+                onValueChange = { onBrushChanged(brush.copy(r = it)) },
+            )
+            RgbSlider(
+                title = stringResource(R.string.color_green),
+                value = brush.g,
+                tint = Color.Green,
+                onValueChange = { onBrushChanged(brush.copy(g = it)) },
+            )
+            RgbSlider(
+                title = stringResource(R.string.color_blue),
+                value = brush.b,
+                tint = Color.Blue,
+                onValueChange = { onBrushChanged(brush.copy(b = it)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrushSlider(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueLabel: String,
+    onValueChange: (Float) -> Unit,
+) {
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(valueLabel, color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelMedium)
+        }
+        Slider(value = value, onValueChange = onValueChange, valueRange = range)
+    }
+}
+
+@Composable
+private fun RgbSlider(
+    title: String,
+    value: Int,
+    tint: Color,
+    onValueChange: (Int) -> Unit,
+) {
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Text(value.toString(), color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelSmall)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.toInt()) },
+            valueRange = 0f..255f,
+            colors = SliderDefaults.colors(
+                thumbColor = tint,
+                activeTrackColor = tint,
+            ),
+        )
+    }
+}
+
+private data class PaletteColor(val r: Int, val g: Int, val b: Int)
+
+private val dzpPalette = listOf(
+    PaletteColor(0, 0, 0),
+    PaletteColor(255, 255, 255),
+    PaletteColor(220, 38, 38),
+    PaletteColor(249, 115, 22),
+    PaletteColor(234, 179, 8),
+    PaletteColor(34, 197, 94),
+    PaletteColor(6, 182, 212),
+    PaletteColor(59, 130, 246),
+    PaletteColor(139, 92, 246),
+    PaletteColor(236, 72, 153),
+    PaletteColor(120, 80, 55),
+    PaletteColor(128, 128, 128),
+)
+
+@Composable
+private fun ColorPalette(brush: BrushState, onBrushChanged: (BrushState) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        dzpPalette.forEach { swatch ->
+            val selected = brush.r == swatch.r && brush.g == swatch.g && brush.b == swatch.b
+            Box(
+                Modifier.size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(swatch.r / 255f, swatch.g / 255f, swatch.b / 255f))
+                    .border(
+                        width = if (selected) 3.dp else 1.dp,
+                        color = if (selected) Color.White else Color.Gray,
+                        shape = CircleShape,
+                    )
+                    .clickable {
+                        onBrushChanged(brush.copy(r = swatch.r, g = swatch.g, b = swatch.b, eraser = false))
+                    },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LayerPanelSheet(
+    layers: List<LayerInfo>,
+    activeLayerId: Long,
+    onSelect: (Long) -> Unit,
+    onVisibilityChanged: (Long, Boolean) -> Unit,
+    onOpacityChanged: (Long, Float) -> Unit,
+    onAddLayer: () -> Unit,
+    onRemoveLayer: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF20232A),
+        contentColor = Color.White,
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.layers_title), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Button(onClick = onAddLayer) {
+                    Text("+ ${stringResource(R.string.action_add_layer)}")
+                }
+            }
+
+            if (layers.isEmpty()) {
+                Text(stringResource(R.string.layers_empty), color = Color(0xFFB8C0CC))
+            }
+
+            layers.asReversed().forEach { layer ->
+                LayerRow(
+                    layer = layer,
+                    active = layer.id == activeLayerId,
+                    canRemove = layers.size > 1,
+                    onSelect = { onSelect(layer.id) },
+                    onVisibilityChanged = { onVisibilityChanged(layer.id, it) },
+                    onOpacityChanged = { onOpacityChanged(layer.id, it) },
+                    onRemove = { onRemoveLayer(layer.id) },
+                )
             }
         }
     }
 }
+
+@Composable
+private fun LayerRow(
+    layer: LayerInfo,
+    active: Boolean,
+    canRemove: Boolean,
+    onSelect: () -> Unit,
+    onVisibilityChanged: (Boolean) -> Unit,
+    onOpacityChanged: (Float) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var opacity by remember(layer.id) { mutableFloatStateOf(layer.opacity) }
+    LaunchedEffect(layer.opacity) { opacity = layer.opacity }
+
+    Surface(
+        color = if (active) Color(0xFF303A4A) else Color(0xFF282C34),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onSelect, modifier = Modifier.weight(1f)) {
+                    Text(
+                        layer.name + if (active) "  ✓" else "",
+                        color = Color.White,
+                    )
+                }
+                IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
+                    Text(if (layer.visible) "◉" else "○", color = Color.White)
+                }
+                IconButton(onClick = onRemove, enabled = canRemove) {
+                    Text("×", color = if (canRemove) Color.White else Color.Gray)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.layer_opacity), style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.width(8.dp))
+                Text("${(opacity * 100).toInt()}%", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelSmall)
+            }
+            Slider(
+                value = opacity,
+                onValueChange = { opacity = it },
+                onValueChangeFinished = { onOpacityChanged(opacity) },
+                valueRange = 0f..1f,
+            )
+        }
+    }
+}
+
+private fun brushColor(brush: BrushState): Color =
+    Color(brush.r / 255f, brush.g / 255f, brush.b / 255f)

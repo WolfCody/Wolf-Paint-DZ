@@ -46,4 +46,24 @@
     <string name="action_redo">Redo</string>
     <string name="action_add_layer">Add layer</string>
     <string name="action_open">Open</string>
+
+    <string name="action_finger_draw">Finger draw</string>
+    <string name="action_finger_pan">Finger pan</string>
+    <string name="action_brush_settings">Brush</string>
+    <string name="action_layers">Layers</string>
+    <string name="brush_settings">Brush settings</string>
+    <string name="brush_tool">Tool</string>
+    <string name="brush_round">Brush</string>
+    <string name="brush_eraser">Eraser</string>
+    <string name="brush_size">Size</string>
+    <string name="brush_hardness">Hardness</string>
+    <string name="brush_opacity">Opacity</string>
+    <string name="brush_flow">Flow</string>
+    <string name="brush_color">Color</string>
+    <string name="color_red">Red</string>
+    <string name="color_green">Green</string>
+    <string name="color_blue">Blue</string>
+    <string name="layers_title">Layers</string>
+    <string name="layers_empty">Add a layer to start painting.</string>
+    <string name="layer_opacity">Layer opacity</string>
 </resources>
