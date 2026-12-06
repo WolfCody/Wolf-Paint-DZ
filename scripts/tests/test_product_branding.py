@@ -8,9 +8,13 @@ ROOT = Path(__file__).resolve().parents[2]
 class ProductBrandingTests(unittest.TestCase):
     def test_launcher_labels_match_the_canonical_product_name(self):
         naming = (ROOT / "docs/NAMING.md").read_text(encoding="utf-8")
-        match = re.search(r"\\*\\*Product name:\\s*(.+?)\\*\\*", naming)
-        self.assertIsNotNone(match, "docs/NAMING.md must define the canonical product name")
-        expected = match.group(1).strip()
+        product_line = next(
+            (line for line in naming.splitlines()
+             if line.startswith("**Product name: ") and line.endswith("**")),
+            None,
+        )
+        self.assertIsNotNone(product_line, "docs/NAMING.md must define the canonical product name")
+        expected = product_line[len("**Product name: "):-2].strip()
 
         for locale in ("values", "values-ru"):
             xml = (ROOT / f"app/src/main/res/{locale}/strings.xml").read_text(encoding="utf-8")

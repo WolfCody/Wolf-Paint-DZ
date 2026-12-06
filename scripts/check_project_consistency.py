@@ -244,12 +244,16 @@ def check_naming():
         errors.append("namespace/applicationId not found in app/build.gradle.kts")
         return
     naming_doc = read("docs/NAMING.md")
-    product = re.search(r"\\*\\*Product name:\\s*(.+?)\\*\\*", naming_doc)
-    if not product:
+    product_line = next(
+        (line for line in naming_doc.splitlines()
+         if line.startswith("**Product name: ") and line.endswith("**")),
+        None,
+    )
+    if not product_line:
         errors.append("docs/NAMING.md must declare the canonical product label as '**Product name: ...**'")
         expected_product_name = None
     else:
-        expected_product_name = product.group(1).strip()
+        expected_product_name = product_line[len("**Product name: "):-2].strip()
     for locale in ("values", "values-ru"):
         name = re.search(r'name="app_name">([^<]*)<', read(f"app/src/main/res/{locale}/strings.xml"))
         if not name or name.group(1) != expected_product_name:
