@@ -26,15 +26,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
 
-    var engine: NativeEngine? = null
-    var documentHandle: DocumentHandle? = null
+    @Volatile var engine: NativeEngine? = null
+    @Volatile var documentHandle: DocumentHandle? = null
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val dirty = AtomicBoolean(false)
     private val renderScheduled = AtomicBoolean(false)
     private val destroyed = AtomicBoolean(false)
     private val frameLock = Any()
-    private var surfaceAvailable = false
+    @Volatile private var surfaceAvailable = false
 
     private val checkerPaint = Paint()
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
