@@ -348,9 +348,9 @@ class FilesAndUsageTests(unittest.TestCase):
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "r8_real"
 
 
-def historical_expectations(seeds_path):
-    """Expect only methods actually present in this older, deliberately partial R8 artifact."""
-    lines = seeds_path.read_text(encoding="utf-8").splitlines()
+def historical_expectations():
+    """Expect the native methods in the immutable baseline artifact, even when a test mutates its copy."""
+    lines = (FIXTURES / "seeds.txt").read_text(encoding="utf-8").splitlines()
     present = {
         name for name in EXP["natives"]
         if any(line.startswith(f"{B}:") and f" {name}(" in line for line in lines)
@@ -366,7 +366,7 @@ def real(mapping=None, seeds=None, usage=None):
     for name, fn in (("mapping.txt", mapping), ("seeds.txt", seeds), ("usage.txt", usage)):
         text = (FIXTURES / name).read_text(encoding="utf-8")
         (d / name).write_text(fn(text) if fn else text, encoding="utf-8")
-    return r.check_dir(d, historical_expectations(d / "seeds.txt"))
+    return r.check_dir(d, historical_expectations())
 
 
 class RealArtifactTests(unittest.TestCase):
