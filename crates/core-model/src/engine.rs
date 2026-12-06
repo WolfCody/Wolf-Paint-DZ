@@ -58,9 +58,6 @@ impl Engine {
     pub fn set_pixel(&self, handle: Handle, layer_id: u64, px: u32, py: u32, argb: u32) -> Result<bool> {
         let doc_arc = self.documents.get(handle)?;
         let mut doc = doc_arc.lock().unwrap_or_else(|p| p.into_inner());
-        if doc.layer(layer_id).is_none() {
-            return Err(RpxError::InvalidArgument(format!("layer {layer_id} not found")));
-        }
         doc.set_pixel(layer_id, px, py, argb)
     }
 

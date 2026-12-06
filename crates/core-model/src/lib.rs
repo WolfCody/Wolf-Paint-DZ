@@ -17,6 +17,7 @@ pub use document::{
 pub use engine::{Engine, EngineConfig};
 pub use error::{ErrorKind, Result, RpxError};
 pub use handle::{Handle, Registry};
+pub use core_raster::{Tile, TileCoord, TileStore};
 
 /// Crate version, reported to the UI through `nativeVersion`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

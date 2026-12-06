@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use core_model::raster_layer::LayerId;
-use core_raster::{Tile, TileCoord, TileStore};
+use core_model::{Tile, TileCoord, TileStore};
 use core_brush::{Brush, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;

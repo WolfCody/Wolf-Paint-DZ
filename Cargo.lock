@@ -72,7 +72,6 @@ dependencies = [
  "core-brush",
  "core-history",
  "core-model",
- "core-raster",
  "core-render",
  "jni",
  "log",
