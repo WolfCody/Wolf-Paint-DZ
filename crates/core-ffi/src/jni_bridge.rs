@@ -288,18 +288,17 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeViewportUpdate<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>,
-    handle: jlong, pan_x: jfloat, pan_y: jfloat, zoom: jfloat, rot: jfloat, sw: jint, sh: jint) {
+    handle: jlong, pan_x: jfloat, pan_y: jfloat, zoom: jfloat, rot: jfloat,
+    pivot_x: jfloat, pivot_y: jfloat, sw: jint, sh: jint) {
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
         sessions::with(h, |s| {
             s.viewport.apply_pan(pan_x, pan_y);
             if zoom.is_finite() && zoom > 0.0 {
-                let pivot_x = s.viewport.screen_w as f32 * 0.5;
-                let pivot_y = s.viewport.screen_h as f32 * 0.5;
                 s.viewport.apply_zoom(zoom, pivot_x, pivot_y);
             }
             if rot.is_finite() {
-                s.viewport.apply_rotation(rot);
+                s.viewport.apply_rotation_at(rot, pivot_x, pivot_y);
             }
             if sw > 0 { s.viewport.screen_w = sw as u32; }
             if sh > 0 { s.viewport.screen_h = sh as u32; }

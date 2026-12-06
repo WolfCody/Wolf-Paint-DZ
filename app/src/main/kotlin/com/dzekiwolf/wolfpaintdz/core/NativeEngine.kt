@@ -26,5 +26,6 @@ interface NativeEngine {
 
     @Throws(RpxNativeException::class) fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int): ByteArray
     @Throws(RpxNativeException::class) fun viewportUpdate(handle: DocumentHandle,
-        panX: Float, panY: Float, zoom: Float, rotDeg: Float, screenW: Int, screenH: Int)
+        panX: Float, panY: Float, zoom: Float, rotDeg: Float,
+        pivotX: Float, pivotY: Float, screenW: Int, screenH: Int)
 }

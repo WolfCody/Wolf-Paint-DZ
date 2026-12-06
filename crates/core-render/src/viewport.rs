@@ -53,7 +53,7 @@ impl Viewport {
         self.zoom = (self.screen_w as f32 / canvas_w as f32)
             .min(self.screen_h as f32 / canvas_h as f32)
             .mul_add(0.9, 0.0)
-            .clamp(1.0 / 32.0, 64.0);
+            .clamp(1.0 / 1024.0, 64.0);
         self.pan_x = -(canvas_w as f32 * self.zoom) * 0.5;
         self.pan_y = -(canvas_h as f32 * self.zoom) * 0.5;
         self.rotation_deg = 0.0;
@@ -70,7 +70,7 @@ impl Viewport {
             return;
         }
         let (canvas_x, canvas_y) = self.screen_to_canvas(pivot_sx, pivot_sy);
-        self.zoom = (self.zoom * factor).clamp(1.0 / 32.0, 64.0);
+        self.zoom = (self.zoom * factor).clamp(1.0 / 1024.0, 64.0);
         let (new_sx, new_sy) = self.canvas_to_screen(canvas_x, canvas_y);
         self.pan_x += pivot_sx - new_sx;
         self.pan_y += pivot_sy - new_sy;
@@ -79,6 +79,18 @@ impl Viewport {
     pub fn apply_rotation(&mut self, delta_deg: f32) {
         if !delta_deg.is_finite() { return; }
         self.rotation_deg = (self.rotation_deg + delta_deg).rem_euclid(360.0);
+    }
+
+    /// Rotates around a screen-space pivot without moving the canvas point under it.
+    pub fn apply_rotation_at(&mut self, delta_deg: f32, pivot_sx: f32, pivot_sy: f32) {
+        if !delta_deg.is_finite() || !pivot_sx.is_finite() || !pivot_sy.is_finite() {
+            return;
+        }
+        let (canvas_x, canvas_y) = self.screen_to_canvas(pivot_sx, pivot_sy);
+        self.apply_rotation(delta_deg);
+        let (new_sx, new_sy) = self.canvas_to_screen(canvas_x, canvas_y);
+        self.pan_x += pivot_sx - new_sx;
+        self.pan_y += pivot_sy - new_sy;
     }
 }
 
@@ -127,6 +139,27 @@ mod tests {
         let pivot = (135.0, 88.0);
         let before = viewport.screen_to_canvas(pivot.0, pivot.1);
         viewport.apply_zoom(2.5, pivot.0, pivot.1);
+        let after = viewport.screen_to_canvas(pivot.0, pivot.1);
+        approx_eq(before.0, after.0);
+        approx_eq(before.1, after.1);
+    }
+
+    #[test]
+    fn maximum_size_canvas_can_fit_a_phone_sized_viewport() {
+        let mut viewport = Viewport::new(360, 640);
+        viewport.fit_canvas(32_768, 32_768);
+        assert!(viewport.zoom < 1.0 / 32.0);
+        let (centre_x, centre_y) = viewport.screen_to_canvas(180.0, 320.0);
+        approx_eq(centre_x, 16_384.0);
+        approx_eq(centre_y, 16_384.0);
+    }
+
+    #[test]
+    fn rotation_keeps_the_canvas_point_under_the_pivot_stationary() {
+        let mut viewport = Viewport::new(400, 300);
+        let pivot = (82.0, 219.0);
+        let before = viewport.screen_to_canvas(pivot.0, pivot.1);
+        viewport.apply_rotation_at(37.0, pivot.0, pivot.1);
         let after = viewport.screen_to_canvas(pivot.0, pivot.1);
         approx_eq(before.0, after.0);
         approx_eq(before.1, after.1);

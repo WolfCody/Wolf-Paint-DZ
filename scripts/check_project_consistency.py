@@ -243,10 +243,27 @@ def check_naming():
     if not namespace or not app_id:
         errors.append("namespace/applicationId not found in app/build.gradle.kts")
         return
+    naming_doc = read("docs/NAMING.md")
+    product_line = next(
+        (line for line in naming_doc.splitlines() if line.startswith("**Product name: ")),
+        None,
+    )
+    if product_line:
+        remainder = product_line[len("**Product name: "):]
+        expected_product_name, marker, _ = remainder.partition("**")
+    else:
+        expected_product_name, marker = "", ""
+    expected_product_name = expected_product_name.strip()
+    if not product_line or not marker or not expected_product_name:
+        errors.append("docs/NAMING.md must declare the canonical product label as '**Product name: ...**'")
+        expected_product_name = None
     for locale in ("values", "values-ru"):
         name = re.search(r'name="app_name">([^<]*)<', read(f"app/src/main/res/{locale}/strings.xml"))
-        if not name or name.group(1) != "Wolf Paint DZ":
-            errors.append(f"app_name in {locale}/strings.xml must be 'Wolf Paint DZ'")
+        if not name or name.group(1) != expected_product_name:
+            errors.append(
+                f"app_name in {locale}/strings.xml must match docs/NAMING.md "
+                f"canonical label ({expected_product_name!r})"
+            )
     if 'android:label="@string/app_name"' not in read("app/src/main/AndroidManifest.xml"):
         errors.append("manifest application label must be @string/app_name")
     if not re.search(r'rootProject\.name = "wolf-paint-dz"', read("settings.gradle.kts")):
