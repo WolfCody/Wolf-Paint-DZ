@@ -61,7 +61,7 @@ impl Engine {
         if doc.layer(layer_id).is_none() {
             return Err(RpxError::InvalidArgument(format!("layer {layer_id} not found")));
         }
-        Ok(doc.set_pixel(layer_id, px, py, argb))
+        doc.set_pixel(layer_id, px, py, argb)
     }
 
     pub fn remove_layer(&self, handle: Handle, layer_id: u64) -> Result<()> {

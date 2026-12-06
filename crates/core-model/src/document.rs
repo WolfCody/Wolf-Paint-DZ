@@ -404,4 +404,33 @@ mod tests {
         assert_eq!(info.tiles_total, 128 * 128);
         assert_eq!(info.dense_rgba_bytes, 4 * (1u64 << 30));
     }
+
+    #[test]
+    fn writing_a_pixel_allocates_a_tile_and_premultiplies_alpha() {
+        let mut doc = Document::new("d", DocumentMode::Raster, canvas(512, 512)).unwrap();
+        let layer = doc.add_layer("Paint").unwrap();
+
+        assert_eq!(doc.set_pixel(layer.0, 10, 20, 0x80_FF0000), Ok(true));
+        assert_eq!(doc.tiles_allocated(), 1);
+        assert_eq!(
+            doc.stores.get(&layer).unwrap().pixel(10, 20),
+            [128, 0, 0, 128],
+        );
+        assert_eq!(doc.info().tiles_allocated, 1);
+    }
+
+    #[test]
+    fn out_of_bounds_pixel_does_not_allocate_and_removed_layer_frees_tiles() {
+        let mut doc = Document::new("d", DocumentMode::Raster, canvas(32, 32)).unwrap();
+        let layer = doc.add_layer("Paint").unwrap();
+
+        assert_eq!(doc.set_pixel(layer.0, 32, 0, 0xFFFF_FFFF), Ok(false));
+        assert_eq!(doc.tiles_allocated(), 0);
+
+        assert_eq!(doc.set_pixel(layer.0, 0, 0, 0xFFFF_FFFF), Ok(true));
+        assert_eq!(doc.tiles_allocated(), 1);
+        doc.remove_layer(layer).unwrap();
+        assert_eq!(doc.tiles_allocated(), 0);
+        assert!(doc.layer(layer).is_none());
+    }
 }
