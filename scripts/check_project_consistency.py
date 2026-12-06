@@ -245,15 +245,18 @@ def check_naming():
         return
     naming_doc = read("docs/NAMING.md")
     product_line = next(
-        (line for line in naming_doc.splitlines()
-         if line.startswith("**Product name: ") and line.endswith("**")),
+        (line for line in naming_doc.splitlines() if line.startswith("**Product name: ")),
         None,
     )
-    if not product_line:
+    if product_line:
+        remainder = product_line[len("**Product name: "):]
+        expected_product_name, marker, _ = remainder.partition("**")
+    else:
+        expected_product_name, marker = "", ""
+    expected_product_name = expected_product_name.strip()
+    if not product_line or not marker or not expected_product_name:
         errors.append("docs/NAMING.md must declare the canonical product label as '**Product name: ...**'")
         expected_product_name = None
-    else:
-        expected_product_name = product_line[len("**Product name: "):-2].strip()
     for locale in ("values", "values-ru"):
         name = re.search(r'name="app_name">([^<]*)<', read(f"app/src/main/res/{locale}/strings.xml"))
         if not name or name.group(1) != expected_product_name:
