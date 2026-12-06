@@ -17,8 +17,22 @@ PACKAGE = re.search(r'namespace\s*=\s*"([^"]+)"', GRADLE.read_text(encoding="utf
 KOTLIN = ROOT / "app/src/main/kotlin" / PACKAGE.replace(".", "/") / "RustBridge.kt"
 CLASS = "RustBridge"
 
-PARAM_TYPES = {"String": "JString", "Int": "jint", "Long": "jlong"}
-RETURN_TYPES = {"String": "jstring", "Int": "jint", "Long": "jlong", "LongArray": "jlongArray", "Boolean": "jboolean"}
+PARAM_TYPES = {
+    "String": "JString",
+    "Int": "jint",
+    "Long": "jlong",
+    "Float": "jfloat",
+    "Boolean": "jboolean",
+    "FloatArray": "JFloatArray",
+}
+RETURN_TYPES = {
+    "String": "jstring",
+    "Int": "jint",
+    "Long": "jlong",
+    "LongArray": "jlongArray",
+    "Boolean": "jboolean",
+    "ByteArray": "jbyteArray",
+}
 
 
 def mangle(text: str) -> str:
@@ -39,12 +53,15 @@ def rust_methods():
     out = {}
     prefix = f"Java_{mangle(PACKAGE)}_{CLASS}_"
     pattern = re.compile(
-        r"extern\s+\"system\"\s+fn\s+" + re.escape(prefix) + r"(\w+)(?:<'local>)?\((.*?)\)\s*(?:->\s*(\w+))?\s*\{",
+        r"extern\s+\"system\"\s+fn\s+" + re.escape(prefix) + r"(\w+)(?:<'[A-Za-z_]\w*>)?\((.*?)\)\s*(?:->\s*(\w+))?\s*\{",
         re.S,
     )
     for name, params, ret in pattern.findall(RUST.read_text()):
         parts = [p.strip() for p in re.split(r",\s*(?=\w+\s*:)", params.strip()) if p.strip()]
-        types = [p.split(":", 1)[1].strip().rstrip(",").replace("<'local>", "") for p in parts]
+        types = [
+            re.sub(r"<['][A-Za-z_]\w*>", "", p.split(":", 1)[1].strip().rstrip(","))
+            for p in parts
+        ]
         # first two are env + class
         out[name] = (types[2:], ret or None)
     return out
