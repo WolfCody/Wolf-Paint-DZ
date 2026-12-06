@@ -191,7 +191,10 @@ class InputDispatcher(
             val dx = current.first - previous.first
             val dy = current.second - previous.second
             if (dx != 0f || dy != 0f) {
-                engine.viewportUpdate(handle, dx, dy, 1f, 0f, 0, 0)
+                engine.viewportUpdate(
+                    handle, dx, dy, 1f, 0f,
+                    current.first, current.second, 0, 0,
+                )
                 onViewportChanged()
             }
         }
@@ -241,6 +244,8 @@ class InputDispatcher(
             panY = midY - lastMidY,
             zoom = currentDistance / lastDistance.coerceAtLeast(1f),
             rotDeg = rotationDelta,
+            pivotX = midX,
+            pivotY = midY,
             screenW = 0,
             screenH = 0,
         )

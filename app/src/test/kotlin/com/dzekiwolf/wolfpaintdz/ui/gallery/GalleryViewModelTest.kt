@@ -98,6 +98,8 @@ private class FakeEngine : NativeEngine {
         panY: Float,
         zoom: Float,
         rotDeg: Float,
+        pivotX: Float,
+        pivotY: Float,
         screenW: Int,
         screenH: Int,
     ) = requireOpen(handle)
