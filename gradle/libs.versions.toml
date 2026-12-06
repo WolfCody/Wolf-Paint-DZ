@@ -1,8 +1,8 @@
-# Every version below was checked against the official release notes on 2026-10-29.
+# Versions were checked against official release notes / compatibility tables on 2026-12-06.
 # See docs/VERSIONS.md for sources and compatibility reasoning.
 [versions]
 agp = "9.3.2"                 # Gradle >= 9.5.0, JDK 17, max API 37, default NDK 28.2.13676358
-kotlin = "2.4.0"              # compatible with Gradle 9.5.0; Compose compiler plugin has the same version
+kotlin = "2.5.0"              # Compose plugin/KGP 2.5.0 supports Gradle 9.5.0 + AGP 9.3.2
 composeBom = "2026.09.00"
 activityCompose = "1.13.0"
 lifecycle = "2.10.0"

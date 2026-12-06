@@ -1,10 +1,10 @@
-# Toolchain versions (checked 2026-10-29)
+# Toolchain versions (compatibility reviewed 2026-12-06; unchanged entries carried forward from 2026-10-29)
 
 | Component | Version | Why / source |
 |---|---|---|
 | Android Gradle Plugin | 9.3.2 | Stable 9.3 line (AGP release notes). Requires Gradle >= 9.5.0, JDK 17, supports up to API 37. |
-| Gradle | 9.5.0 | Minimum and default for AGP 9.3. Kotlin 2.4.0 is documented as compatible with 9.5.0. Newer Gradle (9.8.x exists) is not needed. |
-| Kotlin / Compose compiler plugin | 2.4.0 | Released June 2026, compatible with Gradle 9.5.0. The Compose compiler plugin version equals the Kotlin version. |
+| Gradle | 9.5.0 | Minimum and default for AGP 9.3. Kotlin 2.5.0 supports Gradle 8.14–9.8.1 and AGP 8.8.2–9.4.1, so the pinned Gradle 9.5.0 / AGP 9.3.2 pair is inside the published compatibility range. |
+| Kotlin / Compose compiler plugin | 2.5.0 | Released 2026-12-02. The Compose compiler plugin and Kotlin Gradle plugin use the same version; Kotlin 2.5.0 fully supports Gradle 8.14–9.8.1 and AGP 8.8.2–9.4.1, including this project's Gradle 9.5.0 / AGP 9.3.2 pair. The root Compose plugin declaration also aligns AGP's built-in KGP to 2.5.0. |
 | Kotlin plugin for Android | not applied | AGP 9 has built-in Kotlin; applying `org.jetbrains.kotlin.android` is an error. |
 | compileSdk / targetSdk / minSdk | 37.0 / 36 / 26 | Compose 1.12+ (BOM 2026.09.00) requires compileSdk 37; official Compose docs: "starting with Compose 1.12.0 projects must use compileSdk 37 and AGP 9". AGP 9.3 supports up to API 37, the minimum AGP for API 37.0 is 9.1.1, so AGP 9.3.2 / Gradle 9.5.0 / JDK 17 need no change. targetSdk and minSdk are unchanged (compileSdk is independent of targetSdk). |
 | Android SDK platform package | `platforms;android-37.0` (directory `platforms/android-37.0`) | Since API 37 `sdkmanager` publishes platforms only with the minor version; `platforms;android-37` does not exist and `sdkmanager` then prints "Warning: Failed to find package" but still exits with 0 (that is why CI now checks the log and `--list_installed`). In Gradle: `compileSdk { version = release(37) { minorApiLevel = 0 } }`. If a future dependency demands 37.1, change `minorApiLevel` and `PLATFORM` to `android-37.1` together; `check_project_consistency.py` derives the expected package from `build.gradle.kts`. |
