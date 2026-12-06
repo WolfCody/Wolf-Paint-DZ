@@ -32,8 +32,5 @@ Authoring sandbox: Python 3.12, bash, OpenJDK 21 (runtime only), xmllint, PyYAML
 * `crates/core-raster`: `Tile`, `TileStore`, geometry helpers — host-only, not wired into the app yet.
 * Consistency script: TILE_SIZE parity, crate hygiene, lock-step and SDK-retry guards.
 
-## Stage 2.1 integrated state (this PR)
-* `Document` owns the per-layer sparse `TileStore` instances. The JNI drawing session holds only editor state (active layer, brush, viewport and history), not a duplicate raster image.
-* Stroke start records a copy-on-write tile snapshot. Stroke completion records changed tiles, cancellation restores the pre-stroke snapshot, and undo/redo operate on the document-owned stores.
-* Brush and CPU compositor tests cover premultiplied RGBA blending and layer opacity.
-* Android APK/device validation remains dependent on the CI run for this PR; host tests alone are not evidence of device success.
+## Stage 2.1a status
+Written and tested on the host. Not wired into the Android app or the JNI bridge yet (stage 2.1b).
