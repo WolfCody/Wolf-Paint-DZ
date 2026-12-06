@@ -1,86 +1,54 @@
-//! Document model: canvas geometry, tile grid and the document itself.
-//!
-//! Stage 1 scope: a document knows its name, mode and canvas. It owns no layers and therefore
-//! no pixel storage yet; the raster layer/tile store arrives in stage 2. Geometry helpers
-//! (tile grid, theoretical dense size) are real and are what the tile store will use.
+//! Document model: canvas geometry, sparse raster layers and document metadata.
 
 use crate::error::{Result, RpxError};
 use core_raster::TileStore;
 
-/// Edge length of a raster tile in pixels.
 pub const TILE_SIZE: u32 = 256;
-/// Hard limit per canvas side.
 pub const MAX_CANVAS_DIMENSION: u32 = 32_768;
-/// Hard limit for width * height (2^30 px, about 1.07 gigapixel).
 pub const MAX_CANVAS_PIXELS: u64 = 1 << 30;
-/// Pixel format of raster tiles: RGBA, 8 bits per channel.
 pub const BYTES_PER_PIXEL: u64 = 4;
-/// Maximum document name length in Unicode scalar values.
 pub const MAX_NAME_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DocumentMode {
-    Raster,
-    Vector,
-}
+pub enum DocumentMode { Raster, Vector }
 
 impl DocumentMode {
-    /// Value used on the Kotlin side (`DocumentMode.wireValue`).
     pub fn to_wire(self) -> i32 {
-        match self {
-            DocumentMode::Raster => 0,
-            DocumentMode::Vector => 1,
-        }
+        match self { DocumentMode::Raster => 0, DocumentMode::Vector => 1 }
     }
-
     pub fn from_wire(value: i32) -> Result<Self> {
         match value {
-            0 => Ok(DocumentMode::Raster),
-            1 => Ok(DocumentMode::Vector),
+            0 => Ok(Self::Raster),
+            1 => Ok(Self::Vector),
             other => Err(RpxError::InvalidArgument(format!("unknown document mode {other}"))),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TileGrid {
-    pub tiles_x: u32,
-    pub tiles_y: u32,
-}
+pub struct TileGrid { pub tiles_x: u32, pub tiles_y: u32 }
 
 impl TileGrid {
-    pub fn total(&self) -> u64 {
-        u64::from(self.tiles_x) * u64::from(self.tiles_y)
-    }
+    pub fn total(&self) -> u64 { u64::from(self.tiles_x) * u64::from(self.tiles_y) }
 }
 
-/// A validated canvas size. Cannot be constructed out of limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CanvasSize {
-    width: u32,
-    height: u32,
-}
+pub struct CanvasSize { width: u32, height: u32 }
 
 impl CanvasSize {
     pub fn new(width: u32, height: u32) -> Result<Self> {
         if width == 0 || height == 0 {
-            return Err(RpxError::InvalidArgument(
-                "canvas width and height must be positive".into(),
-            ));
+            return Err(RpxError::InvalidArgument("canvas width and height must be positive".into()));
         }
         let pixels = u64::from(width) * u64::from(height);
         if width > MAX_CANVAS_DIMENSION || height > MAX_CANVAS_DIMENSION || pixels > MAX_CANVAS_PIXELS {
             return Err(RpxError::CanvasTooLarge {
-                width,
-                height,
-                max_dimension: MAX_CANVAS_DIMENSION,
-                max_pixels: MAX_CANVAS_PIXELS,
+                width, height, max_dimension: MAX_CANVAS_DIMENSION, max_pixels: MAX_CANVAS_PIXELS,
             });
         }
-        Ok(CanvasSize { width, height })
+        Ok(Self { width, height })
     }
 
-    /// Entry point for JNI `jint` values: negative numbers are rejected, not wrapped.
     pub fn from_signed(width: i32, height: i32) -> Result<Self> {
         let width = u32::try_from(width)
             .map_err(|_| RpxError::InvalidArgument(format!("negative canvas width {width}")))?;
@@ -89,24 +57,10 @@ impl CanvasSize {
         Self::new(width, height)
     }
 
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-
-    pub fn pixel_count(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height)
-    }
-
-    /// Size of a dense RGBA8 buffer for this canvas. It is only a *reference number*: the
-    /// engine never allocates it (that is the point of the tile store).
-    pub fn dense_rgba_bytes(&self) -> u64 {
-        self.pixel_count() * BYTES_PER_PIXEL
-    }
-
+    pub fn width(&self) -> u32 { self.width }
+    pub fn height(&self) -> u32 { self.height }
+    pub fn pixel_count(&self) -> u64 { u64::from(self.width) * u64::from(self.height) }
+    pub fn dense_rgba_bytes(&self) -> u64 { self.pixel_count() * BYTES_PER_PIXEL }
     pub fn tile_grid(&self) -> TileGrid {
         TileGrid {
             tiles_x: self.width.div_ceil(TILE_SIZE),
@@ -115,7 +69,6 @@ impl CanvasSize {
     }
 }
 
-/// Snapshot of document facts sent to the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DocumentInfo {
     pub mode: DocumentMode,
@@ -130,12 +83,9 @@ pub struct DocumentInfo {
 }
 
 impl DocumentInfo {
-    /// Version of the array layout below. Bump together with `DocumentInfo.kt`.
     pub const WIRE_VERSION: i64 = 1;
     pub const WIRE_LEN: usize = 10;
 
-    /// Layout: [version, mode, width, height, tileSize, tilesX, tilesY, tilesTotal,
-    /// tilesAllocated, denseRgbaBytes]. Every value fits in a Java `long`.
     pub fn to_wire(&self) -> [i64; Self::WIRE_LEN] {
         [
             Self::WIRE_VERSION,
@@ -152,6 +102,7 @@ impl DocumentInfo {
     }
 }
 
+/// The document is the single source of truth for layer metadata and raster pixels.
 #[derive(Debug)]
 pub struct Document {
     name: String,
@@ -179,7 +130,7 @@ impl Document {
                 "document name must not contain control characters".into(),
             ));
         }
-        Ok(Document {
+        Ok(Self {
             name: name.to_owned(),
             mode,
             canvas,
@@ -190,36 +141,29 @@ impl Document {
         })
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
-    }
+    pub fn name(&self) -> &str { &self.name }
+    pub fn mode(&self) -> DocumentMode { self.mode }
+    pub fn canvas(&self) -> CanvasSize { self.canvas }
 
-    pub fn mode(&self) -> DocumentMode {
-        self.mode
-    }
-
-    pub fn canvas(&self) -> CanvasSize {
-        self.canvas
-    }
-
-    pub fn add_layer(&mut self, name: &str) -> crate::error::Result<crate::raster_layer::LayerId> {
+    pub fn add_layer(&mut self, name: &str) -> Result<crate::raster_layer::LayerId> {
         use crate::raster_layer::{LayerId, LayerMeta, MAX_LAYERS};
         if self.layer_order.len() >= MAX_LAYERS {
-            return Err(crate::error::RpxError::Internal(format!("already at {MAX_LAYERS} layers")));
+            return Err(RpxError::Internal(format!("already at {MAX_LAYERS} layers")));
         }
         let id = LayerId(self.next_layer_id);
+        let meta = LayerMeta::new(id, name)?;
         self.next_layer_id += 1;
-        self.layers.insert(id, LayerMeta::new(id, name)?);
+        self.layers.insert(id, meta);
         self.stores.insert(id, TileStore::new());
         self.layer_order.push(id);
         Ok(id)
     }
 
-    pub fn remove_layer(&mut self, id: crate::raster_layer::LayerId) -> crate::error::Result<()> {
+    pub fn remove_layer(&mut self, id: crate::raster_layer::LayerId) -> Result<()> {
         if self.layers.remove(&id).is_none() {
-            return Err(crate::error::RpxError::InvalidArgument(format!("layer {:?} not found", id)));
+            return Err(RpxError::InvalidArgument(format!("layer {:?} not found", id)));
         }
-        self.layer_order.retain(|&l| l != id);
+        self.layer_order.retain(|&layer| layer != id);
         self.stores.remove(&id);
         Ok(())
     }
@@ -230,6 +174,16 @@ impl Document {
 
     pub fn layer_mut(&mut self, id: crate::raster_layer::LayerId) -> Option<&mut crate::raster_layer::LayerMeta> {
         self.layers.get_mut(&id)
+    }
+
+    pub fn layer_ids(&self) -> &[crate::raster_layer::LayerId] { &self.layer_order }
+
+    pub fn layer_store(&self, id: crate::raster_layer::LayerId) -> Option<&TileStore> {
+        self.stores.get(&id)
+    }
+
+    pub fn layer_store_mut(&mut self, id: crate::raster_layer::LayerId) -> Option<&mut TileStore> {
+        self.stores.get_mut(&id)
     }
 
     /// Writes an ARGB8888 pixel into an existing raster layer.
@@ -295,16 +249,14 @@ impl Document {
 mod tests {
     use super::*;
 
-    fn canvas(w: u32, h: u32) -> CanvasSize {
-        CanvasSize::new(w, h).unwrap()
-    }
+    fn canvas(w: u32, h: u32) -> CanvasSize { CanvasSize::new(w, h).unwrap() }
 
     #[test]
     fn canvas_8000_square_matches_the_spec_numbers() {
         let c = canvas(8000, 8000);
         assert_eq!(c.dense_rgba_bytes(), 256_000_000);
         let grid = c.tile_grid();
-        assert_eq!((grid.tiles_x, grid.tiles_y), (32, 32)); // 8000 / 256 = 31.25 -> 32
+        assert_eq!((grid.tiles_x, grid.tiles_y), (32, 32));
         assert_eq!(grid.total(), 1024);
     }
 
@@ -328,27 +280,16 @@ mod tests {
     fn rejects_zero_and_oversized_canvas() {
         assert!(matches!(CanvasSize::new(0, 10), Err(RpxError::InvalidArgument(_))));
         assert!(matches!(CanvasSize::new(10, 0), Err(RpxError::InvalidArgument(_))));
-        assert!(matches!(
-            CanvasSize::new(MAX_CANVAS_DIMENSION + 1, 1),
-            Err(RpxError::CanvasTooLarge { .. })
-        ));
-        assert!(matches!(
-            CanvasSize::new(u32::MAX, u32::MAX),
-            Err(RpxError::CanvasTooLarge { .. })
-        ));
+        assert!(matches!(CanvasSize::new(MAX_CANVAS_DIMENSION + 1, 1), Err(RpxError::CanvasTooLarge { .. })));
+        assert!(matches!(CanvasSize::new(u32::MAX, u32::MAX), Err(RpxError::CanvasTooLarge { .. })));
     }
 
     #[test]
     fn product_of_two_legal_sides_never_overflows_u64() {
-        // 32768 * 32767 is the largest product just below the 2^30 pixel budget.
         let c = CanvasSize::new(MAX_CANVAS_DIMENSION, MAX_CANVAS_DIMENSION - 1).unwrap();
         assert_eq!(c.pixel_count(), 32_768 * 32_767);
         assert!(c.pixel_count() < MAX_CANVAS_PIXELS);
-        // One pixel row more is rejected by the per-side limit.
-        assert!(matches!(
-            CanvasSize::new(MAX_CANVAS_DIMENSION, MAX_CANVAS_DIMENSION + 1),
-            Err(RpxError::CanvasTooLarge { .. })
-        ));
+        assert!(matches!(CanvasSize::new(MAX_CANVAS_DIMENSION, MAX_CANVAS_DIMENSION + 1), Err(RpxError::CanvasTooLarge { .. })));
     }
 
     #[test]
@@ -381,7 +322,7 @@ mod tests {
 
     #[test]
     fn name_length_counts_characters_not_bytes() {
-        let cyrillic = "ж".repeat(MAX_NAME_CHARS); // 2 bytes each in UTF-8
+        let cyrillic = "ж".repeat(MAX_NAME_CHARS);
         assert!(Document::new(&cyrillic, DocumentMode::Vector, canvas(10, 10)).is_ok());
     }
 
@@ -390,10 +331,7 @@ mod tests {
         let doc = Document::new("d", DocumentMode::Vector, canvas(8000, 8000)).unwrap();
         let wire = doc.info().to_wire();
         assert_eq!(wire.len(), DocumentInfo::WIRE_LEN);
-        assert_eq!(
-            wire,
-            [1, 1, 8000, 8000, 256, 32, 32, 1024, 0, 256_000_000]
-        );
+        assert_eq!(wire, [1, 1, 8000, 8000, 256, 32, 32, 1024, 0, 256_000_000]);
     }
 
     #[test]
@@ -409,13 +347,9 @@ mod tests {
     fn writing_a_pixel_allocates_a_tile_and_premultiplies_alpha() {
         let mut doc = Document::new("d", DocumentMode::Raster, canvas(512, 512)).unwrap();
         let layer = doc.add_layer("Paint").unwrap();
-
         assert_eq!(doc.set_pixel(layer.0, 10, 20, 0x80_FF0000), Ok(true));
         assert_eq!(doc.tiles_allocated(), 1);
-        assert_eq!(
-            doc.stores.get(&layer).unwrap().pixel(10, 20),
-            [128, 0, 0, 128],
-        );
+        assert_eq!(doc.layer_store(layer).unwrap().pixel(10, 20), [128, 0, 0, 128]);
         assert_eq!(doc.info().tiles_allocated, 1);
     }
 
@@ -423,10 +357,8 @@ mod tests {
     fn out_of_bounds_pixel_does_not_allocate_and_removed_layer_frees_tiles() {
         let mut doc = Document::new("d", DocumentMode::Raster, canvas(32, 32)).unwrap();
         let layer = doc.add_layer("Paint").unwrap();
-
         assert_eq!(doc.set_pixel(layer.0, 32, 0, 0xFFFF_FFFF), Ok(false));
         assert_eq!(doc.tiles_allocated(), 0);
-
         assert_eq!(doc.set_pixel(layer.0, 0, 0, 0xFFFF_FFFF), Ok(true));
         assert_eq!(doc.tiles_allocated(), 1);
         doc.remove_layer(layer).unwrap();
