@@ -37,5 +37,6 @@ internal object RustBridge {
     // ── rendering / viewport ─────────────────────────────────────────────────
     @JvmStatic external fun nativeRenderToBuffer(handle: Long, screenW: Int, screenH: Int): ByteArray
     @JvmStatic external fun nativeViewportUpdate(
-        handle: Long, panX: Float, panY: Float, zoom: Float, rotDeg: Float, screenW: Int, screenH: Int)
+        handle: Long, panX: Float, panY: Float, zoom: Float, rotDeg: Float,
+        pivotX: Float, pivotY: Float, screenW: Int, screenH: Int)
 }

@@ -27,8 +27,17 @@ class RustEngine private constructor(override val version: String) : NativeEngin
     override fun undo(h: DocumentHandle) = RustBridge.nativeUndo(h.raw)
     override fun redo(h: DocumentHandle) = RustBridge.nativeRedo(h.raw)
     override fun renderToBuffer(h: DocumentHandle, screenW: Int, screenH: Int) = RustBridge.nativeRenderToBuffer(h.raw, screenW, screenH)
-    override fun viewportUpdate(h: DocumentHandle, panX: Float, panY: Float, zoom: Float, rotDeg: Float, sw: Int, sh: Int) =
-        RustBridge.nativeViewportUpdate(h.raw, panX, panY, zoom, rotDeg, sw, sh)
+    override fun viewportUpdate(
+        h: DocumentHandle,
+        panX: Float,
+        panY: Float,
+        zoom: Float,
+        rotDeg: Float,
+        pivotX: Float,
+        pivotY: Float,
+        sw: Int,
+        sh: Int,
+    ) = RustBridge.nativeViewportUpdate(h.raw, panX, panY, zoom, rotDeg, pivotX, pivotY, sw, sh)
 
     fun triggerDebugPanic() = RustBridge.nativeDebugPanic()
 
