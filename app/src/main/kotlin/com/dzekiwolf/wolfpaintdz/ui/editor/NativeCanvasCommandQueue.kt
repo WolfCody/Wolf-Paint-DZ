@@ -33,7 +33,6 @@ internal class NativeCanvasCommandQueue(
             val command = if (next is CanvasInputCommand.StrokePoints) {
                 val parts = ArrayList<FloatArray>()
                 var totalFloats = next.points.size
-                var merged: CanvasInputCommand = next
 
                 while (totalFloats < MAX_COALESCED_STROKE_FLOATS) {
                     val queued = channel.tryReceive().getOrNull() ?: break
