@@ -71,6 +71,15 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     @Volatile private var surfaceWidth = 0
     @Volatile private var surfaceHeight = 0
 
+    /**
+     * Monotonic timestamp of the last complete Rust frame posted to SurfaceFlinger.
+     * Kept visible to instrumentation tests so they can wait for a real frame rather
+     * than sampling the SurfaceView's initial opaque-black buffer.
+     */
+    @Volatile
+    internal var lastFramePresentedAtNanos: Long = 0L
+        private set
+
     private val density = resources.displayMetrics.density
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var frameBitmap: Bitmap? = null
@@ -126,6 +135,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceWidth = width
         surfaceHeight = height
         surfaceAvailable = true
+        lastFramePresentedAtNanos = 0L
         renderRetryCount.set(0)
         mainHandler.removeCallbacks(renderRetry)
         // Rendering and any placeholder draw happen on the render dispatcher.
@@ -136,6 +146,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceAvailable = false
         surfaceWidth = 0
         surfaceHeight = 0
+        lastFramePresentedAtNanos = 0L
         mainHandler.removeCallbacks(renderRetry)
         renderRetryCount.set(0)
     }
@@ -291,7 +302,10 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             } finally {
                 targetHolder.unlockCanvasAndPost(targetCanvas)
             }
-            // Reaching this point means unlockCanvasAndPost completed successfully.
+            // Record a frame only after Android accepted the completed buffer. This is
+            // intentionally after unlockCanvasAndPost: a rendered Bitmap alone is not
+            // proof that the opaque SurfaceView actually presented anything.
+            lastFramePresentedAtNanos = System.nanoTime()
             renderRetryCount.set(0)
             mainHandler.removeCallbacks(renderRetry)
         } catch (error: Exception) {

@@ -56,3 +56,13 @@ Authoring sandbox: Python 3.12, bash, OpenJDK 21 (runtime only), xmllint, PyYAML
 The instrumented suite contains 12 `RustBridgeInstrumentedTest` tests (0 failures, 0 skipped; 0.223 s) and one `GalleryScreenTest` (0 failures, 0 skipped; 9.225 s). Confirmed JNI cases include `editorFrameRendersWhitePageOnGrayWorkspaceThroughJni`, `renderWritesIntoCallerOwnedDirectBufferAndReusesIt`, `renderRejectsHeapAndUndersizedBuffers`, `rustPanicBecomesAnExceptionAndTheProcessSurvives`, and the thumbnail renderer tests. The editor-frame test checks gray workspace, white page and opaque alpha for every output pixel.
 
 **Scope of evidence:** run #190 proves that the merged JNI/render path passed the API 34 x86_64 CI emulator. It does not prove performance or lifecycle behavior on the owner's Xiaomi Android 15 / API 35 device. Physical-device first-open, rotation/resize, background/resume and sustained-stroke acceptance remain open.
+
+
+## Pending PR — PixelCopy verification of the presented editor frame (2026-12-07)
+
+The existing PR #83 emulator run verified the Rust/JNI output buffer and all of its alpha bytes, but did not inspect Android's actual `SurfaceView` or the final Compose/Activity window. A new instrumentation regression test is being added on branch `test/surfaceview-pixelcopy-render-path-2026-12-07`.
+
+- `CanvasSurfaceView.lastFramePresentedAtNanos` becomes non-zero only after `unlockCanvasAndPost` returns, so the test waits for an accepted Surface buffer rather than sampling the initial opaque SurfaceView buffer.
+- PixelCopy captures the SurfaceView surface and checks its top-left workspace pixel (`#808080`) and center page pixel (`#FFFFFF`).
+- PixelCopy also captures the Activity window and checks the same positions relative to the actual SurfaceView bounds. This distinguishes a good native frame from a parent-window/layering/composition problem.
+- CI result is pending. The emulator test does not replace physical validation on the owner's Android 15 phone.

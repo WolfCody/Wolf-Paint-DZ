@@ -68,6 +68,12 @@ The editor has two distinct native output paths: the interactive editor receives
 
 The Android 15 physical-device check is still outstanding: verify first-open rendering, background/resume, rotation/resize, repeated document open/close and long drawing sessions on the real device. Capture Logcat if the diagnostic error frame appears.
 
+
+
+### Surface presentation regression test in progress
+
+PR work on branch `test/surfaceview-pixelcopy-render-path-2026-12-07` adds a PixelCopy test beyond the JNI buffer assertions. It waits until `CanvasSurfaceView` has successfully posted a frame, captures the actual SurfaceView buffer, then captures the final Activity window and verifies `#808080` around the white `#FFFFFF` document. This is intended to isolate any failure between native frame generation and the Android window compositor. CI and physical-device results are pending; do not treat this test as passed until the Actions run reports it.
+
 ## Explicitly unfinished
 
 - Global/document memory budget, in-progress stroke memory cap and tile spill/recovery.
