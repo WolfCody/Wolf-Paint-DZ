@@ -664,8 +664,7 @@ impl EditorRuntime {
         };
 
         let previous_session = std::mem::replace(&mut self.session, session);
-        self.sessions
-            .insert(self.document_handle, previous_session);
+        self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
         self.document = document;
         self.reset_presentation();
