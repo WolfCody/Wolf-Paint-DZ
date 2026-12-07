@@ -184,7 +184,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
-        stroke.end(&mut store, 64, 64);
+        stroke.end(&mut store, 64, 64).unwrap();
 
         assert_eq!(store.pixel(32, 20)[3], 255);
     }
