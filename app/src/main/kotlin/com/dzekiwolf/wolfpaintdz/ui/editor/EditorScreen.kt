@@ -583,8 +583,8 @@ private fun LayerPanelSheet(
                     onVisibilityChanged = { onVisibilityChanged(layer.id, it) },
                     onOpacityChanged = { onOpacityChanged(layer.id, it) },
                     onRename = { onRename(layer.id, it) },
-                    onMoveUp = { onMove(layer.id, stackIndex + 1) },
-                    onMoveDown = { onMove(layer.id, stackIndex - 1) },
+                    onMoveUp = { onMove(layer.id, 1) },
+                    onMoveDown = { onMove(layer.id, -1) },
                     onRemove = { onRemoveLayer(layer.id) },
                 )
             }
