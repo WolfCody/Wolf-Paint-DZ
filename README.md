@@ -4,13 +4,14 @@ DZP is an offline Android painting app. Android UI and platform integration use 
 
 
 
+
 ## Pure Rust migration status
 
-DZP is in a staged transition to an Android UI based on Rust, egui/eframe, winit, GameActivity and Glow. PR #182 connected the new canvas to the existing Rust raster engine; PR #188 implemented dirty-rectangle GPU transfers covering full pointer segments; PR #190 added a 64 MiB RGBA8 presentation-buffer cap and skips clean idle-frame recomposites.
+The Pure Rust egui/eframe + GameActivity path now connects the canvas to the Rust raster session, exposes basic drawing/Undo/Redo, an adaptive layer panel, five brush parameter profiles/settings and dirty-rectangle Glow texture uploads. Shared process-wide tile, active-stroke and Undo/Redo memory budgets are enforced, and CPU presentation frames have a separate 64 MiB cap.
 
-This is **not yet a feature-complete replacement** for the legacy editor. The CPU compositor still renders the full viewport for dirty frames. Android ToolType stylus classification and palm rejection, complete gallery/layers UI, full brush controls, SAF import/Apply, and project save/reopen remain pending. Physical Android 15 acceptance is also outstanding.
+This is **not yet a feature-complete replacement**. Gallery/multiple-document management, exact Android stylus ToolType/palm handling, advanced brush library/pressure curves, SAF image import and transactional Apply, native `.rpx` save/reopen and physical Android 15 acceptance remain outstanding. The CPU compositor still recomposites the full viewport when a frame is dirty.
 
-The legacy Kotlin/Compose/Gradle/JNI path remains deliberately available as a fallback. The project owner has approved its eventual removal only after the documented parity, CI, offline, 16 KiB alignment and physical-device acceptance gates pass. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) before retiring either path.
+The legacy Kotlin/Compose/Gradle/JNI app remains deliberately available as a fallback. The owner has approved its eventual removal only after the documented feature-parity, CI, offline/supply-chain, 16 KiB alignment and physical-device gates pass. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md).
 
 ## Current raster engine
 
