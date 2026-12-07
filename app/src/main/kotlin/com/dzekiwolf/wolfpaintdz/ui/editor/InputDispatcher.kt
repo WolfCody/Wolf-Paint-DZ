@@ -1,5 +1,6 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
+import android.util.Log
 import android.view.MotionEvent
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
@@ -17,10 +18,62 @@ import kotlin.math.hypot
 class InputDispatcher(
     private val engine: NativeEngine,
     private val handle: DocumentHandle,
-    private val onViewportChanged: () -> Unit,
+    private val onCanvasChanged: () -> Unit,
     touchDrawingEnabled: Boolean = true,
 ) {
     var touchDrawingEnabled: Boolean = touchDrawingEnabled
+
+    private var disposed = false
+
+    private val commandQueue = NativeCanvasCommandQueue(
+        apply = ::applyNativeCommand,
+        onApplied = onCanvasChanged,
+        onFailure = { error -> Log.e(TAG, "Native canvas input command failed", error) },
+    )
+
+    private fun submit(command: CanvasInputCommand) {
+        if (!commandQueue.submit(command)) {
+            Log.w(TAG, "Ignoring canvas input after the native command queue was closed")
+        }
+    }
+
+    private fun applyNativeCommand(command: CanvasInputCommand) {
+        when (command) {
+            is CanvasInputCommand.StrokeBegin ->
+                engine.strokeBegin(handle, command.x, command.y, command.pressure)
+            is CanvasInputCommand.StrokePoints ->
+                engine.strokePoints(handle, command.points)
+            CanvasInputCommand.StrokeEnd -> engine.strokeEnd(handle)
+            CanvasInputCommand.StrokeCancel -> engine.strokeCancel(handle)
+            is CanvasInputCommand.ViewportUpdate -> engine.viewportUpdate(
+                handle = handle,
+                panX = command.panX,
+                panY = command.panY,
+                zoom = command.zoom,
+                rotDeg = command.rotationDegrees,
+                pivotX = command.pivotX,
+                pivotY = command.pivotY,
+                screenW = 0,
+                screenH = 0,
+            )
+        }
+    }
+
+    /** Stops accepting new input and drains already queued commands in order. */
+    fun close() {
+        if (disposed) return
+        if (drawingPointerId != null) submit(CanvasInputCommand.StrokeCancel)
+        drawingPointerId = null
+        drawingToolType = null
+        singleFingerPan = null
+        gesturePointerIds = null
+        disposed = true
+        commandQueue.close()
+    }
+
+    private companion object {
+        const val TAG = "DZP.InputDispatcher"
+    }
 
     private var drawingPointerId: Int? = null
     private var drawingToolType: Int? = null
@@ -32,6 +85,7 @@ class InputDispatcher(
     private var lastAngle = 0f
 
     fun dispatch(event: MotionEvent): Boolean {
+        if (disposed) return false
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> handlePointerDown(event, 0)
             MotionEvent.ACTION_POINTER_DOWN -> handlePointerDown(event, event.actionIndex)
@@ -58,11 +112,12 @@ class InputDispatcher(
         drawingToolType = event.getToolType(index)
         singleFingerPan = null
         gesturePointerIds = null
-        engine.strokeBegin(
-            handle,
-            event.getX(index),
-            event.getY(index),
-            event.getPressure(index).coerceIn(0.01f, 1.0f),
+        submit(
+            CanvasInputCommand.StrokeBegin(
+                x = event.getX(index),
+                y = event.getY(index),
+                pressure = event.getPressure(index).coerceIn(0.01f, 1.0f),
+            ),
         )
     }
 
@@ -72,7 +127,7 @@ class InputDispatcher(
 
         if (stylus) {
             // If a finger stroke was underway, the pen takes over immediately.
-            if (drawingPointerId != null) engine.strokeCancel(handle)
+            if (drawingPointerId != null) submit(CanvasInputCommand.StrokeCancel)
             beginDrawing(event, index, pointerId)
             return true
         }
@@ -86,7 +141,7 @@ class InputDispatcher(
             }
 
             // A second finger changes a finger stroke into a navigation gesture.
-            engine.strokeCancel(handle)
+            submit(CanvasInputCommand.StrokeCancel)
             drawingPointerId = null
             drawingToolType = null
         }
@@ -105,7 +160,7 @@ class InputDispatcher(
             val index = event.findPointerIndex(activeDrawingId)
             if (index >= 0) {
                 val points = buildBatch(event, index)
-                if (points.isNotEmpty()) engine.strokePoints(handle, points)
+                if (points.isNotEmpty()) submit(CanvasInputCommand.StrokePoints(points))
             }
             return true
         }
@@ -121,7 +176,7 @@ class InputDispatcher(
     private fun handlePointerUp(event: MotionEvent, liftedIndex: Int): Boolean {
         val liftedId = event.getPointerId(liftedIndex)
         if (drawingPointerId == liftedId) {
-            engine.strokeEnd(handle)
+            submit(CanvasInputCommand.StrokeEnd)
             drawingPointerId = null
             drawingToolType = null
         }
@@ -135,7 +190,7 @@ class InputDispatcher(
     }
 
     private fun cancelAll() {
-        if (drawingPointerId != null) engine.strokeCancel(handle)
+        if (drawingPointerId != null) submit(CanvasInputCommand.StrokeCancel)
         drawingPointerId = null
         drawingToolType = null
         singleFingerPan = null
@@ -191,11 +246,16 @@ class InputDispatcher(
             val dx = current.first - previous.first
             val dy = current.second - previous.second
             if (dx != 0f || dy != 0f) {
-                engine.viewportUpdate(
-                    handle, dx, dy, 1f, 0f,
-                    current.first, current.second, 0, 0,
+                submit(
+                    CanvasInputCommand.ViewportUpdate(
+                        panX = dx,
+                        panY = dy,
+                        zoom = 1f,
+                        rotationDegrees = 0f,
+                        pivotX = current.first,
+                        pivotY = current.second,
+                    ),
                 )
-                onViewportChanged()
             }
         }
         singleFingerPan = current
@@ -238,22 +298,20 @@ class InputDispatcher(
         val currentAngle = angle(first, second)
         val rotationDelta = ((currentAngle - lastAngle + 540f) % 360f) - 180f
 
-        engine.viewportUpdate(
-            handle,
-            panX = midX - lastMidX,
-            panY = midY - lastMidY,
-            zoom = currentDistance / lastDistance.coerceAtLeast(1f),
-            rotDeg = rotationDelta,
-            pivotX = midX,
-            pivotY = midY,
-            screenW = 0,
-            screenH = 0,
+        submit(
+            CanvasInputCommand.ViewportUpdate(
+                panX = midX - lastMidX,
+                panY = midY - lastMidY,
+                zoom = currentDistance / lastDistance.coerceAtLeast(1f),
+                rotationDegrees = rotationDelta,
+                pivotX = midX,
+                pivotY = midY,
+            ),
         )
         lastMidX = midX
         lastMidY = midY
         lastDistance = currentDistance
         lastAngle = currentAngle
-        onViewportChanged()
     }
 
     private fun distance(first: Pair<Float, Float>, second: Pair<Float, Float>): Float {

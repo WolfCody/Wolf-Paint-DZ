@@ -46,6 +46,9 @@ fun EditorScreen(
     DisposableEffect(canvasView) {
         onDispose { canvasView?.destroy() }
     }
+    DisposableEffect(inputDispatcher) {
+        onDispose { inputDispatcher?.close() }
+    }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF14161A))) {
         TopToolbar(
@@ -68,14 +71,12 @@ fun EditorScreen(
                         val dispatcher = InputDispatcher(
                             engine = engine,
                             handle = handle,
-                            onViewportChanged = vm::onViewportChanged,
+                            onCanvasChanged = vm::redraw,
                             touchDrawingEnabled = touchDrawingEnabled,
                         )
                         inputDispatcher = dispatcher
                         view.setOnTouchListener { _, event ->
-                            val consumed = dispatcher.dispatch(event)
-                            if (consumed) vm.redraw()
-                            consumed
+                            dispatcher.dispatch(event)
                         }
                     }
                 },
