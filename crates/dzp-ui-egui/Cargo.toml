@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 core-brush.workspace = true
+core-brush.workspace = true
 core-model.workspace = true
 core-session.workspace = true
 
