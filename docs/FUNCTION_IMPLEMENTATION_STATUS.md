@@ -1,8 +1,8 @@
 # Wolf Paint DZ — function implementation status
 
 **Audit date:** 2026-12-07  
-**Audited base:** `main` at `870089a8354b8f7a459dee1d74cd7591811430f9` (before this documentation-only branch)  
-**Latest CI at audit time:** [Actions run #210](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825585895), in progress when this snapshot was written.  
+**Audited base:** `main` at `4668411c706c48eef042ebee83e6c95cb2456819` (PR #95 merge)  
+**Latest CI at audit time:** [Actions run #217](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47827397687), associated with the audited commit; Android emulator result pending at the time of this update.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
 This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
@@ -97,3 +97,8 @@ The audited Rust engine has a shared **512 MiB Engine-wide budget for unique liv
 6. Implement the shared command system, configurable HUD/keyboard/gestures, then animation and layer-filtered timelapse.
 
 Do not mark a row **Implemented** until the feature is connected to real engine behaviour and has a meaningful test. Update this audit whenever code and acceptance evidence change.
+
+
+## Verification note — main commit 4668411
+
+Actions run #210 passed bootstrap, supply-chain checks, Rust host tests/Android target checks, debug/release APK construction, merged-manifest/APK offline checks, 16 KB native alignment, JNI export validation and R8 rules. Its production PixelCopy instrumentation failed at the SurfaceView buffer workspace corner because API 34 read back `#848284` instead of the nominal `#808080`. PR #95 added a tightly scoped colour-management tolerance to the PixelCopy readback assertion; it did not relax Rust/JNI renderer pixel tests. Actions run #217 on commit `4668411c706c48eef042ebee83e6c95cb2456819` is the follow-up run and was still active when this audit snapshot was refreshed. The CI emulator result and physical Android 15 acceptance must remain separate claims.

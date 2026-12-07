@@ -79,12 +79,22 @@ PR #87 was merged into `main` by the repository owner.
 - Separate existing limits remain: **64 MiB** active-stroke reservation and **256 MiB** undo/redo history.
 - The 512 MiB cap is not total RSS: it excludes HashMap capacity, Arc/allocator metadata, u16 coverage, render workspace, JNI buffers and Android Bitmaps. Pressure-driven spill/eviction and crash-safe recovery remain incomplete.
 
-## PRs #88–#92 — production first-frame PixelCopy investigation (2026-12-07)
+## PRs #88–#95 — production first-frame PixelCopy investigation (2026-12-07)
 
 - **PR #88** adds renderer lifecycle diagnostics to `CanvasSurfaceView`: surface timestamps, draw attempts, render phase, last failure, retry count and last posted-frame timestamp.
-- **PR #89** adds stable Editor Compose/AndroidView test tags, separate waits for navigation, View lookup, Surface readiness and frame posting, plus an Activity View-tree diagnostic.
+- **PR #89** adds production navigation and separate waits for Editor Compose visibility, View lookup, Surface readiness and first-frame publication, with Activity View-tree diagnostics.
 - **PR #90** fixes a duplicate local `instrumentation` declaration in the Android test.
-- **PR #91** fixes a lifecycle race in `EditorScreen`: the prior `DisposableEffect(canvasView)` / `DisposableEffect(inputDispatcher)` cleanup keys changed from null when `AndroidView.factory` assigned the objects. Their `onDispose` lambdas then destroyed the newly created view and closed the queue before the first frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState`.
-- **PR #92** synchronizes `getLocationOnScreen()` with `Instrumentation.runOnMainSync` to avoid a PixelCopy screen-coordinate race.
+- **PR #91** fixes premature `CanvasSurfaceView` disposal. Effects keyed by `canvasView` / `inputDispatcher` were disposed when `AndroidView.factory` assigned the initial null values, destroying the newly created SurfaceView before its first posted frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState`.
+- **PR #92** reads `getLocationOnScreen()` via `Instrumentation.runOnMainSync`, avoiding an asynchronous UI-thread callback race in the display capture.
+- **PR #93** reconciles the Stage 2.8 memory-budget documentation with the Engine-wide unique tile-payload budget.
+- **PR #94** adds both project-owner UI reference images and the source-backed implementation status audit.
+- **PR #95** adds a tightly scoped PixelCopy colour-management tolerance: neutral workspace readback may differ from `#808080` by at most 6 per RGB channel and must remain neutral (channel spread ≤4). Exact Rust/JNI buffer tests are unchanged.
 
-**CI scope:** at the time of this documentation refresh, Actions runs #207 and #208 were still executing. Bootstrap, supply-chain, Rust host tests and Android-target checks had passed on both branches; Android APK and production emulator PixelCopy results were not yet final. The PixelCopy acceptance requires both the Surface buffer capture and the UiAutomation actual-display check to show a gray workspace and white document.
+### CI evidence
+
+| Run | Commit / scope | Result |
+|---|---|---|
+| #210 | Main commit `870089a`; bootstrap, Rust, debug/release APK, offline manifest, JNI exports, R8 and native alignment | All these checks passed; emulator PixelCopy failed because API 34 read back `#848284` for a nominal `#808080` workspace pixel. |
+| #217 | Main commit `4668411c706c48eef042ebee83e6c95cb2456819` after PR #95 | Bootstrap, supply-chain, Rust host tests and Android-target checks passed at the time of this update. Android build/instrumentation job was still running; final emulator result is pending. |
+
+The PixelCopy tolerance applies only to colour-managed Android readback. It is not a workaround for the Rust renderer, and must not be copied into exact native/JNI tests. A successful emulator run still does not replace physical acceptance on the owner's Android 15 phone.

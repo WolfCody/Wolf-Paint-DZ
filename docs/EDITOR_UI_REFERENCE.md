@@ -5,7 +5,7 @@
 
 ## Owner-supplied visual references
 
-The following files are kept in this repository so the layout target is available to contributors and remains versioned with the editor documentation. The first attachment was supplied as WebP (not PNG); the second was supplied as JPEG. Both are preserved in their original formats.
+The following files are kept in this repository so the layout target is available to contributors and remains versioned with the editor documentation. The first upload was supplied as WebP (the user referred to it as PNG). The second upload carried a `.jpg` filename but its bytes are WebP-encoded. Both are preserved as optimized WebP reference assets.
 
 ### Main drawing workspace
 
@@ -15,7 +15,7 @@ Use this image as the primary functional reference for the editor's mobile works
 
 ### Brush library and import reference
 
-![Owner-supplied brush library reference](assets/brush-library-reference.jpg)
+![Owner-supplied brush library reference](assets/brush-library-reference.webp)
 
 Use this supplementary image when designing a local brush catalogue, brush previews, parameter controls and future import flows. It does not imply that ibis Paint QR or Photoshop ABR import is already implemented.
 
