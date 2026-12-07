@@ -430,6 +430,42 @@ fn tile_screen_bounds(
     (left < right && top < bottom).then_some((left, top, right, bottom))
 }
 
+/// Initialize the editor's opaque page/workspace without allocating a canvas-sized layer.
+#[inline]
+fn initialize_editor_backdrop(
+    cw: u32,
+    ch: u32,
+    sw: usize,
+    sh: usize,
+    sin: f32,
+    cos: f32,
+    screen_x_offsets: &[(f32, f32)],
+    screen_y_offsets: &[f32],
+    out: &mut [u8],
+) {
+    for sy in 0..sh {
+        let dy = screen_y_offsets[sy];
+        for sx in 0..sw {
+            let (x_cos, x_sin) = screen_x_offsets[sx];
+            let canvas_x = x_cos - dy * sin;
+            let canvas_y = x_sin + dy * cos;
+            let index = (sy * sw + sx) * 4;
+            let value = if cw > 0 && ch > 0
+                && canvas_x >= 0.0 && canvas_y >= 0.0
+                && canvas_x < cw as f32 && canvas_y < ch as f32
+            {
+                255
+            } else {
+                128
+            };
+            out[index] = value;
+            out[index + 1] = value;
+            out[index + 2] = value;
+            out[index + 3] = 255;
+        }
+    }
+}
+
 /// Composites premultiplied sRGB layer pixels into a premultiplied RGBA8 screen buffer.
 ///
 /// The caller owns a RenderWorkspace across frames to avoid reallocating layer and tile
@@ -505,34 +541,15 @@ where
         workspace.screen_y_offsets.push(dy);
     }
 
-    if opaque_backdrop {
-        // Initialize the opaque editor backing once. The same inverse-transform lookup
-        // arrays are reused by the layer compositor below, so there is no second
-        // full-screen coordinate pass after compositing.
-        for sy in 0..sh {
-            let dy = workspace.screen_y_offsets[sy];
-            for sx in 0..sw {
-                let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
-                let canvas_x = x_cos - dy * sin;
-                let canvas_y = x_sin + dy * cos;
-                let index = (sy * sw + sx) * 4;
-                let value = if cw > 0 && ch > 0
-                    && canvas_x >= 0.0 && canvas_y >= 0.0
-                    && canvas_x < cw as f32 && canvas_y < ch as f32
-                {
-                    255
-                } else {
-                    128
-                };
-                out[index] = value;
-                out[index + 1] = value;
-                out[index + 2] = value;
-                out[index + 3] = 255;
-            }
-        }
-    }
-
     let Some(window) = TileWindow::for_viewport(cw, ch, vp, zoom, sin, cos) else {
+        if opaque_backdrop {
+            initialize_editor_backdrop(
+                cw, ch, sw, sh, sin, cos,
+                &workspace.screen_x_offsets,
+                &workspace.screen_y_offsets,
+                out,
+            );
+        }
         return;
     };
 
@@ -567,6 +584,14 @@ where
     workspace.last_frame_used_sparse_scan = false;
 
     if active_layers == 0 {
+        if opaque_backdrop {
+            initialize_editor_backdrop(
+                cw, ch, sw, sh, sin, cos,
+                &workspace.screen_x_offsets,
+                &workspace.screen_y_offsets,
+                out,
+            );
+        }
         workspace.release_tiles();
         return;
     }
@@ -586,6 +611,14 @@ where
     }
 
     if workspace.visible_tiles.is_empty() {
+        if opaque_backdrop {
+            initialize_editor_backdrop(
+                cw, ch, sw, sh, sin, cos,
+                &workspace.screen_x_offsets,
+                &workspace.screen_y_offsets,
+                out,
+            );
+        }
         workspace.release_tiles();
         return;
     }
@@ -597,6 +630,16 @@ where
     let visible_layers = &workspace.layers[..active_layers];
 
     if use_sparse_scan {
+        if opaque_backdrop {
+            // Sparse rendering touches only the screen rectangles of occupied tiles,
+            // so initialize the untouched page/workspace pixels in one shared pass.
+            initialize_editor_backdrop(
+                cw, ch, sw, sh, sin, cos,
+                &workspace.screen_x_offsets,
+                &workspace.screen_y_offsets,
+                out,
+            );
+        }
         let (forward_sin, forward_cos) = vp.rotation_deg.to_radians().sin_cos();
         for coord in workspace.visible_tiles.iter().copied() {
             let Some((left, top, right, bottom)) = tile_screen_bounds(
@@ -640,12 +683,28 @@ where
                 let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
                 let cx = x_cos - dy * sin;
                 let cy = x_sin + dy * cos;
+                let output_index = (sy * sw + sx) * 4;
+                if opaque_backdrop {
+                    // Dense rendering already visits every screen pixel. Set its
+                    // page/workspace backing here and composite the layer stack over
+                    // it in this same loop, eliminating a separate frame traversal.
+                    let value = if cx >= 0.0 && cy >= 0.0
+                        && cx < cw as f32 && cy < ch as f32
+                    {
+                        255
+                    } else {
+                        128
+                    };
+                    out[output_index] = value;
+                    out[output_index + 1] = value;
+                    out[output_index + 2] = value;
+                    out[output_index + 3] = 255;
+                }
                 let px = cx.floor() as i64;
                 let py = cy.floor() as i64;
                 if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
                     continue;
                 }
-                let output_index = (sy * sw + sx) * 4;
                 if interpolate {
                     composite_pixel_interpolated(
                         visible_layers, window, cw, ch, cx, cy, output_index, out,
