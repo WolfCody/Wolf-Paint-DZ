@@ -4,8 +4,8 @@ use core_model::{CanvasSize, Document, DocumentMode};
 use core_session::DrawingSession;
 use eframe::egui::{self, Color32, RichText, Sense, Slider, TextureHandle, TextureOptions};
 use winit::event_loop::ControlFlow;
-use winit::platform::android::activity::AndroidApp;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
+use winit::platform::android::activity::AndroidApp;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const DOCUMENT_WIDTH: u32 = 1024;
@@ -44,7 +44,8 @@ impl DzpApp {
             .expect("fixed DZP starter canvas must be valid");
         let mut document = Document::new("Untitled", DocumentMode::Raster, canvas)
             .expect("unable to create starter document");
-        let layer = document.add_layer("Layer 1")
+        let layer = document
+            .add_layer("Layer 1")
             .expect("unable to create starter layer");
         let mut session = DrawingSession::new(DOCUMENT_WIDTH, DOCUMENT_HEIGHT);
         session.add_layer(layer);
@@ -72,8 +73,10 @@ impl DzpApp {
         }
         self.render_size = [width, height];
         self.render_buffer.resize(required, 0);
-        self.session.prepare_viewport(&self.document, width as u32, height as u32);
-        self.session.render_editor_frame_to_buffer(&self.document, &mut self.render_buffer);
+        self.session
+            .prepare_viewport(&self.document, width as u32, height as u32);
+        self.session
+            .render_editor_frame_to_buffer(&self.document, &mut self.render_buffer);
         self.dirty = false;
     }
 
@@ -85,7 +88,8 @@ impl DzpApp {
         if let Some(texture) = &mut self.texture {
             texture.set(image, TextureOptions::LINEAR);
         } else {
-            self.texture = Some(context.load_texture("dzp-document", image, TextureOptions::LINEAR));
+            self.texture =
+                Some(context.load_texture("dzp-document", image, TextureOptions::LINEAR));
         }
         self.dirty = false;
     }
@@ -108,17 +112,31 @@ impl eframe::App for DzpApp {
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new("DZP").strong().color(Color32::from_rgb(205, 216, 225)));
-                    ui.label(RichText::new(self.document.name()).color(Color32::from_rgb(151, 168, 183)));
+                    ui.heading(
+                        RichText::new("DZP")
+                            .strong()
+                            .color(Color32::from_rgb(205, 216, 225)),
+                    );
+                    ui.label(
+                        RichText::new(self.document.name()).color(Color32::from_rgb(151, 168, 183)),
+                    );
                     ui.separator();
                     if ui.button("Undo").clicked() {
-                        if self.session.undo(&mut self.document) { self.dirty = true; }
+                        if self.session.undo(&mut self.document) {
+                            self.dirty = true;
+                        }
                     }
                     if ui.button("Redo").clicked() {
-                        if self.session.redo(&mut self.document) { self.dirty = true; }
+                        if self.session.redo(&mut self.document) {
+                            self.dirty = true;
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("OFFLINE · RUST").small().color(Color32::from_rgb(132, 157, 176)));
+                        ui.label(
+                            RichText::new("OFFLINE · RUST")
+                                .small()
+                                .color(Color32::from_rgb(132, 157, 176)),
+                        );
                     });
                 });
             });
@@ -128,7 +146,10 @@ impl eframe::App for DzpApp {
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Brush");
-                    if ui.add(Slider::new(&mut self.session.brush.size, 1.0..=160.0).text("Size")).changed() {
+                    if ui
+                        .add(Slider::new(&mut self.session.brush.size, 1.0..=160.0).text("Size"))
+                        .changed()
+                    {
                         self.dirty = true;
                     }
                     ui.checkbox(&mut self.finger_drawing, "Finger drawing");
@@ -175,7 +196,8 @@ impl eframe::App for DzpApp {
                     self.upload_texture(&context);
                 }
 
-                ui.painter().rect_filled(rect, 8.0, Color32::from_rgb(42, 49, 58));
+                ui.painter()
+                    .rect_filled(rect, 8.0, Color32::from_rgb(42, 49, 58));
                 if let Some(texture) = &self.texture {
                     ui.painter().image(
                         texture.id(),
@@ -197,10 +219,12 @@ impl eframe::App for DzpApp {
                 ui.painter().text(
                     rect.left_bottom() + egui::vec2(12.0, -12.0),
                     egui::Align2::LEFT_BOTTOM,
-                    format!("Layers {} · History {} · Workspace {} KiB",
+                    format!(
+                        "Layers {} · History {} · Workspace {} KiB",
                         self.document.layer_ids().len(),
                         memory.history_snapshot_bytes / 1024,
-                        memory.render_workspace_bytes / 1024),
+                        memory.render_workspace_bytes / 1024
+                    ),
                     egui::FontId::proportional(11.0),
                     Color32::from_rgb(151, 168, 183),
                 );
@@ -214,7 +238,11 @@ impl eframe::App for DzpApp {
 pub fn android_main(app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(if cfg!(debug_assertions) { log::LevelFilter::Debug } else { log::LevelFilter::Info })
+            .with_max_level(if cfg!(debug_assertions) {
+                log::LevelFilter::Debug
+            } else {
+                log::LevelFilter::Info
+            })
             .with_tag("DZP"),
     );
 
@@ -235,5 +263,7 @@ pub fn android_main(app: AndroidApp) {
         Box::new(|context| Ok(Box::new(DzpApp::new(context)))),
         &event_loop,
     );
-    event_loop.run_app(&mut runner).expect("DZP egui event loop failed");
+    event_loop
+        .run_app(&mut runner)
+        .expect("DZP egui event loop failed");
 }
