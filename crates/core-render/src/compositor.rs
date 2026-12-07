@@ -1233,4 +1233,59 @@ mod tests {
         assert!(workspace.scratch_bytes() > 0);
     }
 
+
+    #[test]
+    fn editor_sparse_path_preserves_opaque_page_and_workspace_backdrops() {
+        let mut store = TileStore::new();
+        store.set_pixel(130, 130, [128, 0, 0, 128]);
+        let layers = [(LayerId(1), &store, true, 1.0)];
+        let mut viewport = Viewport::new(64, 64);
+        viewport.zoom = 0.2;
+        viewport.pan_x = -25.6;
+        viewport.pan_y = -25.6;
+
+        let mut workspace = RenderWorkspace::default();
+        let mut out = vec![0u8; 64 * 64 * 4];
+        composite_editor_iter(
+            layers,
+            768,
+            768,
+            &viewport,
+            &mut workspace,
+            &mut out,
+        );
+
+        assert!(
+            workspace.last_frame_used_sparse_scan(),
+            "one visible tile in a four-tile viewport should use sparse rendering",
+        );
+        let outside = (0 * 64 + 0) * 4;
+        assert_eq!(&out[outside..outside + 4], &[128, 128, 128, 255]);
+        let blank_page = (16 * 64 + 16) * 4;
+        assert_eq!(&out[blank_page..blank_page + 4], &[255, 255, 255, 255]);
+        let painted = (32 * 64 + 32) * 4;
+        assert_eq!(&out[painted..painted + 4], &[255, 127, 127, 255]);
+    }
+
+    #[test]
+    fn editor_interpolated_dense_path_blends_layers_over_white_backdrop() {
+        let mut store = TileStore::new();
+        store.set_pixel(0, 0, [128, 0, 0, 128]);
+        let viewport = Viewport::new(1, 1);
+        let mut out = [0u8; 4];
+
+        composite_editor_iter_with_sampling(
+            [(LayerId(1), &store, true, 1.0)],
+            1,
+            1,
+            &viewport,
+            None,
+            &mut RenderWorkspace::default(),
+            &mut out,
+            true,
+        );
+
+        assert_eq!(out, [255, 127, 127, 255]);
+    }
+
 }
