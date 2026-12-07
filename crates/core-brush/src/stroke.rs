@@ -224,7 +224,7 @@ mod tests {
         brush.color = [0, 0, 255, 255];
         assert_eq!(brush.color, [0, 0, 255, 255]);
         stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64).unwrap();
-        stroke.end(&mut store, 64, 64);
+        stroke.end(&mut store, 64, 64).unwrap();
 
         let pixel = store.pixel(14, 10);
         assert!(pixel[0] > 0, "the stroke retains its initial red colour");
