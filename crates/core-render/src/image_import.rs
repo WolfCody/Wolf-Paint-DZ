@@ -196,9 +196,9 @@ impl From<TransformError> for ImageImportError {
 /// transactional: an invalid quad leaves the previous transform usable. Sampling
 /// returns premultiplied RGBA8 suitable for the existing document tile format.
 ///
-/// This is not yet an applied raster layer or an on-canvas preview. It intentionally
-/// has no Document or Android dependency; preview presentation and commit/history are
-/// subsequent integration stages.
+/// This is not an applied raster layer. DrawingSession may composite it transiently
+/// into the opaque editor frame, but the session owns no Document or Android state and
+/// does not mutate raster tiles or document history.
 #[derive(Debug)]
 pub struct ImageImportSession {
     source: SourceImage,
@@ -220,6 +220,11 @@ impl ImageImportSession {
 
     pub fn source_dimensions(&self) -> (u32, u32) {
         (self.source.width, self.source.height)
+    }
+
+    /// Bytes reserved by the Rust-owned source allocation (excludes caller memory).
+    pub fn source_bytes(&self) -> usize {
+        self.source.pixels.capacity()
     }
 
     pub fn destination(&self) -> Quad {

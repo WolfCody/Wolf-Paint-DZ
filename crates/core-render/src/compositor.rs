@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
 use core_raster::{TileAllocation, TileCoord, TileStore, TILE_SIZE};
+use crate::image_import::ImageImportSession;
 use crate::viewport::Viewport;
 
 /// The small tile window that can contribute pixels to the current viewport.
@@ -684,6 +685,21 @@ where
                 out[index + 1] = (out[index + 1] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
                 out[index + 2] = (out[index + 2] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
                 out[index + 3] = 255;
+
+                if let Some(source) = image_import.and_then(|preview| {
+                    preview.sample_document_point(f64::from(canvas_x), f64::from(canvas_y))
+                }) {
+                    // The image source is premultiplied RGBA8; blend it over the
+                    // opaque document page without writing to any raster tile.
+                    let inverse = 1.0 - source[3] as f32 / 255.0;
+                    out[index] = (source[0] as f32 + out[index] as f32 * inverse)
+                        .round().clamp(0.0, 255.0) as u8;
+                    out[index + 1] = (source[1] as f32 + out[index + 1] as f32 * inverse)
+                        .round().clamp(0.0, 255.0) as u8;
+                    out[index + 2] = (source[2] as f32 + out[index + 2] as f32 * inverse)
+                        .round().clamp(0.0, 255.0) as u8;
+                    out[index + 3] = 255;
+                }
             } else {
                 // Neutral #808080 editor workspace, outside the document bounds.
                 out[index] = 128;

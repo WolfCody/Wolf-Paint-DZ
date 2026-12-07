@@ -32,6 +32,9 @@ class RustEngine private constructor(override val version: String) : NativeEngin
 
     override fun undo(h: DocumentHandle) = RustBridge.nativeUndo(h.raw)
     override fun redo(h: DocumentHandle) = RustBridge.nativeRedo(h.raw)
+    override fun beginImageImport(h: DocumentHandle, width: Int, height: Int, rgba: ByteBuffer) =
+        RustBridge.nativeBeginImageImport(h.raw, width, height, rgba)
+    override fun cancelImageImport(h: DocumentHandle) = RustBridge.nativeCancelImageImport(h.raw)
     override fun renderToBuffer(h: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) =
         RustBridge.nativeRenderToBuffer(h.raw, screenW, screenH, buffer)
     override fun renderEditorFrameToBuffer(

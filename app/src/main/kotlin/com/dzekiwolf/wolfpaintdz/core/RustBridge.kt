@@ -38,6 +38,10 @@ internal object RustBridge {
     // ── history ───────────────────────────────────────────────────────────────
     @JvmStatic external fun nativeUndo(handle: Long): Boolean
     @JvmStatic external fun nativeRedo(handle: Long): Boolean
+    @JvmStatic external fun nativeBeginImageImport(
+        handle: Long, width: Int, height: Int, rgba: ByteBuffer,
+    )
+    @JvmStatic external fun nativeCancelImageImport(handle: Long)
 
     // ── rendering / viewport ─────────────────────────────────────────────────
     @JvmStatic external fun nativeRenderToBuffer(

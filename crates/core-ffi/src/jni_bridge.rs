@@ -300,6 +300,88 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
     })
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeBeginImageImport<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+    width: jint,
+    height: jint,
+    rgba: JByteBuffer<'l>,
+) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let width = u32::try_from(width).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("image width must be greater than zero".into()))
+        })?;
+        let height = u32::try_from(height).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("image height must be greater than zero".into()))
+        })?;
+        let requested_bytes = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| BE::Rpx(RpxError::ResourceLimit {
+                requested_bytes: usize::MAX,
+                budget_bytes: core_render::MAX_IMPORT_SOURCE_BYTES,
+            }))?;
+        if requested_bytes > core_render::MAX_IMPORT_SOURCE_BYTES as u64 {
+            return Err(BE::Rpx(RpxError::ResourceLimit {
+                requested_bytes: usize::try_from(requested_bytes).unwrap_or(usize::MAX),
+                budget_bytes: core_render::MAX_IMPORT_SOURCE_BYTES,
+            }));
+        }
+        let size = usize::try_from(requested_bytes).map_err(|_| {
+            BE::Rpx(RpxError::ResourceLimit {
+                requested_bytes: usize::MAX,
+                budget_bytes: core_render::MAX_IMPORT_SOURCE_BYTES,
+            })
+        })?;
+        let capacity = e.get_direct_buffer_capacity(&rgba).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("image source must be a direct ByteBuffer".into()))
+        })?;
+        if capacity < size {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!(
+                "image source buffer is too small: {capacity} bytes, need {size}",
+            ))));
+        }
+        let address = e.get_direct_buffer_address(&rgba).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument(
+                "image source buffer has no accessible direct memory".into(),
+            ))
+        })?;
+        if address.is_null() {
+            return Err(BE::Rpx(RpxError::InvalidArgument(
+                "image source buffer has no accessible direct memory".into(),
+            )));
+        }
+
+        // SAFETY: this direct ByteBuffer is a live JNI local reference for the
+        // synchronous call. The checked length fits its capacity; DrawingSession
+        // copies the source into bounded Rust-owned storage before returning.
+        let source = unsafe { std::slice::from_raw_parts(address, size) };
+        with_session_document(h, |session, document| {
+            session.begin_image_import(document, width, height, source)?;
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeCancelImageImport<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+) {
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        with_session_document(h, |session, _document| {
+            session.cancel_image_import();
+            Ok(())
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeUndo<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong) -> jboolean {
     run(&mut env, JNI_FALSE, |_| {

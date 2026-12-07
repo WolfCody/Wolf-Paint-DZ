@@ -27,8 +27,16 @@ interface NativeEngine {
     @Throws(RpxNativeException::class) fun strokeEnd(handle: DocumentHandle)
     @Throws(RpxNativeException::class) fun strokeCancel(handle: DocumentHandle)
 
+    /** Copies a direct, straight-alpha RGBA8 source into a temporary Rust image preview. */
+    @Throws(RpxNativeException::class)
+    fun beginImageImport(handle: DocumentHandle, width: Int, height: Int, rgba: ByteBuffer)
+
+    /** Drops the temporary image preview without modifying document tiles or history. */
+    @Throws(RpxNativeException::class)
+    fun cancelImageImport(handle: DocumentHandle)
+
     @Throws(RpxNativeException::class) fun undo(handle: DocumentHandle): Boolean
-    @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle): Boolean
+    @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle)
 
     /**
      * Renders premultiplied RGBA8 pixels into caller-owned direct memory.
