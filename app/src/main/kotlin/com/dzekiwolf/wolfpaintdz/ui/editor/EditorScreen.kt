@@ -118,7 +118,7 @@ fun EditorScreen(
                 activeEraser = state.brush.eraser,
                 onSelectBrush = { vm.setBrush(state.brush.copy(eraser = false)) },
                 onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, vertical = 8.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             )
         }
 
