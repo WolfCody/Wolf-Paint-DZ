@@ -348,7 +348,7 @@ class FilesAndUsageTests(unittest.TestCase):
             EXP["natives"]["nativeRenderThumbnail"],
             ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
         )
-        self.assertEqual(len(EXP["subclasses"]), 8)
+        self.assertEqual(len(EXP["subclasses"]), 9)
         self.assertTrue(EXP["bridge"].endswith(".core.RustBridge"))
 
 
@@ -364,6 +364,13 @@ def historical_expectations():
     }
     result = dict(EXP)
     result["natives"] = {name: sig for name, sig in EXP["natives"].items() if name in present}
+    # This fixture is an immutable excerpt from an older release. Keep only the
+    # exception subclasses that its own seeds.txt actually records; new current
+    # subclasses are verified by the synthetic/current-source tests instead.
+    result["subclasses"] = [
+        cls for cls in EXP["subclasses"]
+        if any(line.startswith(f"{cls}:") for line in lines)
+    ]
     return result
 
 
@@ -378,6 +385,16 @@ def real(mapping=None, seeds=None, usage=None):
 
 class RealArtifactTests(unittest.TestCase):
     """Excerpts of the real R8 9.3.16 output of CI run #7 (see fixtures/r8_real/README.md)."""
+
+    def test_historical_expectations_match_only_subclasses_in_the_fixture(self):
+        historical = historical_expectations()
+        fixture_lines = (FIXTURES / "seeds.txt").read_text(encoding="utf-8").splitlines()
+        expected = {
+            cls for cls in EXP["subclasses"]
+            if any(line.startswith(f"{cls}:") for line in fixture_lines)
+        }
+        self.assertEqual(set(historical["subclasses"]), expected)
+        self.assertLess(len(historical["subclasses"]), len(EXP["subclasses"]))
 
     def assertError(self, errors, *needles):
         self.assertTrue(errors, "expected an error, check returned success")
