@@ -15,9 +15,109 @@ const COVERAGE_MAX: u32 = u16::MAX as u32;
 const COVERAGE_ROUNDING: u64 = (COVERAGE_MAX as u64) / 2;
 const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 
+// A tile stays sparse while only a small portion of its pixels receive coverage.
+// Once the number of touched pixels crosses this threshold, random updates are cheaper
+// in a dense u16 array. The dirty-index list is retained in both modes so commit never
+// scans all 65,536 entries for a tiny mark.
+const DENSE_COVERAGE_THRESHOLD: usize = 2048;
+
+enum CoverageValues {
+    Sparse(HashMap<u16, u16>),
+    Dense(Box<[u16]>),
+}
+
+impl Default for CoverageValues {
+    fn default() -> Self {
+        Self::Sparse(HashMap::new())
+    }
+}
+
+#[derive(Default)]
+struct CoverageTile {
+    values: CoverageValues,
+    dirty_indices: Vec<u16>,
+}
+
+impl CoverageTile {
+    #[inline]
+    fn accumulate(&mut self, index: u16, sample: u16) {
+        let promote_to_dense = match &mut self.values {
+            CoverageValues::Sparse(values) => {
+                match values.get_mut(&index) {
+                    Some(previous) => {
+                        *previous = accumulate_coverage(*previous, sample);
+                        false
+                    }
+                    None => {
+                        values.insert(index, sample);
+                        self.dirty_indices.push(index);
+                        values.len() >= DENSE_COVERAGE_THRESHOLD
+                    }
+                }
+            }
+            CoverageValues::Dense(values) => {
+                let previous = &mut values[index as usize];
+                if *previous == 0 {
+                    self.dirty_indices.push(index);
+                }
+                *previous = accumulate_coverage(*previous, sample);
+                false
+            }
+        };
+
+        if promote_to_dense {
+            let sparse = std::mem::replace(
+                &mut self.values,
+                CoverageValues::Sparse(HashMap::new()),
+            );
+            let CoverageValues::Sparse(sparse) = sparse else {
+                unreachable!("only sparse coverage can be promoted");
+            };
+            let mut dense = vec![0u16; TILE_PIXELS].into_boxed_slice();
+            for (pixel_index, coverage) in sparse {
+                dense[pixel_index as usize] = coverage;
+            }
+            self.values = CoverageValues::Dense(dense);
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: u16) -> u16 {
+        match &self.values {
+            CoverageValues::Sparse(values) => values.get(&index).copied().unwrap_or(0),
+            CoverageValues::Dense(values) => values[index as usize],
+        }
+    }
+
+    fn is_dense(&self) -> bool {
+        matches!(&self.values, CoverageValues::Dense(_))
+    }
+
+    fn dirty_count(&self) -> usize {
+        self.dirty_indices.len()
+    }
+
+    /// Logical payload size only; HashMap bucket/control overhead is intentionally excluded.
+    fn payload_bytes(&self) -> usize {
+        let value_bytes = match &self.values {
+            CoverageValues::Sparse(values) => values.len() * std::mem::size_of::<(u16, u16)>(),
+            CoverageValues::Dense(values) => values.len() * std::mem::size_of::<u16>(),
+        };
+        value_bytes + self.dirty_indices.len() * std::mem::size_of::<u16>()
+    }
+}
+
+#[inline]
+fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
+    let previous = previous as u64;
+    let remaining = COVERAGE_MAX as u64 - previous;
+    let addition = (remaining * sample as u64 + COVERAGE_ROUNDING) / COVERAGE_MAX as u64;
+    (previous + addition).min(COVERAGE_MAX as u64) as u16
+}
+
 #[derive(Default)]
 pub(crate) struct StrokeBuffer {
-    tiles: HashMap<TileCoord, Box<[u16]>>,
+    tiles: HashMap<TileCoord, CoverageTile>,
 }
 
 impl StrokeBuffer {
@@ -97,7 +197,7 @@ impl StrokeBuffer {
                 let x1 = clip_end_x.min(origin_x + TILE_SIZE);
                 let y1 = clip_end_y.min(origin_y + TILE_SIZE);
 
-                let mut coverage_pixels: Option<&mut [u16]> = None;
+                let mut coverage_tile: Option<&mut CoverageTile> = None;
                 let mut preview_pixels: Option<&mut [u8]> = None;
 
                 for py in y0..y1 {
@@ -130,22 +230,13 @@ impl StrokeBuffer {
                         let sample = (edge_alpha * alpha_base * source_alpha).clamp(0.0, 1.0);
                         let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
                         if sample_u16 > 0 {
-                            if coverage_pixels.is_none() {
-                                let pixels = self
-                                    .tiles
-                                    .entry(coord)
-                                    .or_insert_with(|| vec![0u16; TILE_PIXELS].into_boxed_slice());
-                                coverage_pixels = Some(pixels.as_mut());
+                            if coverage_tile.is_none() {
+                                coverage_tile = Some(self.tiles.entry(coord).or_default());
                             }
-                            let pixels = coverage_pixels
+                            coverage_tile
                                 .as_deref_mut()
-                                .expect("coverage tile is acquired for non-zero samples");
-                            let previous = pixels[index] as u64;
-                            let remaining = COVERAGE_MAX as u64 - previous;
-                            let addition =
-                                (remaining * sample_u16 as u64 + COVERAGE_ROUNDING)
-                                    / COVERAGE_MAX as u64;
-                            pixels[index] = (previous + addition).min(COVERAGE_MAX as u64) as u16;
+                                .expect("coverage tile is acquired for non-zero samples")
+                                .accumulate(index as u16, sample_u16);
                         }
 
                         // Keep the live preview responsive using the existing
@@ -228,19 +319,20 @@ impl StrokeBuffer {
             let tile = store.tile_mut(coord);
             let pixels = tile.as_bytes_mut();
 
-            for (index, coverage) in coverage.into_iter().enumerate() {
-                if coverage == 0 {
+            for index in coverage.dirty_indices.iter().copied() {
+                let coverage_value = coverage.get(index);
+                if coverage_value == 0 {
                     continue;
                 }
 
-                let offset = index * 4;
+                let offset = index as usize * 4;
                 let destination = [
                     pixels[offset],
                     pixels[offset + 1],
                     pixels[offset + 2],
                     pixels[offset + 3],
                 ];
-                let factor = coverage as f32 / COVERAGE_MAX as f32;
+                let factor = coverage_value as f32 / COVERAGE_MAX as f32;
                 let inverse = 1.0 - factor;
 
                 let output = if erase {
@@ -352,5 +444,104 @@ mod tests {
 
         assert!(buffer.tiles.is_empty());
         assert!(store.is_empty());
+    }
+
+    #[test]
+    fn sparse_coverage_tiles_store_only_touched_pixels() {
+        let mut tile = CoverageTile::default();
+        for index in [0u16, 255, 256, 4095, 65_535] {
+            tile.accumulate(index, 12_345);
+        }
+
+        assert!(!tile.is_dense());
+        assert_eq!(tile.dirty_count(), 5);
+        assert!(tile.payload_bytes() < TILE_PIXELS * std::mem::size_of::<u16>());
+        assert_eq!(tile.get(255), 12_345);
+        assert_eq!(tile.get(254), 0);
+
+        // Updating an existing pixel must not duplicate its dirty index.
+        tile.accumulate(255, 12_345);
+        assert_eq!(tile.dirty_count(), 5);
+        assert!(tile.get(255) > 12_345);
+    }
+
+    #[test]
+    fn dense_coverage_promotion_preserves_values_and_dirty_indices() {
+        let mut tile = CoverageTile::default();
+        for index in 0..DENSE_COVERAGE_THRESHOLD {
+            tile.accumulate(index as u16, 20_000);
+        }
+        assert!(tile.is_dense());
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert_eq!(tile.get(0), 20_000);
+        assert_eq!(tile.get((DENSE_COVERAGE_THRESHOLD - 1) as u16), 20_000);
+        assert_eq!(tile.get(DENSE_COVERAGE_THRESHOLD as u16), 0);
+
+        // Dense commits still visit only the pixels recorded in the dirty list.
+        tile.accumulate(0, 20_000);
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert!(tile.get(0) > 20_000);
+    }
+
+    #[test]
+    fn small_stroke_coverage_stays_sparse_until_a_tile_is_actually_dense() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            size: 12.0,
+            hardness: 0.8,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer.accumulate_dab_and_preview(
+            &mut store, 8000, 8000, &brush, 128.0, 128.0, 1.0,
+        );
+
+        assert_eq!(buffer.tiles.len(), 1);
+        let coverage = buffer.tiles.values().next().unwrap();
+        assert!(!coverage.is_dense());
+        assert!(coverage.dirty_count() < DENSE_COVERAGE_THRESHOLD);
+        assert!(
+            coverage.payload_bytes() < TILE_PIXELS * std::mem::size_of::<u16>(),
+            "small brush marks should not allocate a dense 128 KiB coverage tile",
+        );
+    }
+
+    #[test]
+    fn dense_stroke_commit_matches_sparse_stroke_commit_for_same_coverage() {
+        let brush = Brush {
+            size: 100.0,
+            hardness: 0.5,
+            opacity: 0.73,
+            flow: 0.82,
+            color: [130, 70, 220, 190],
+            ..Brush::default()
+        };
+        let mut sparse_buffer = StrokeBuffer::default();
+        let mut dense_buffer = StrokeBuffer::default();
+        let mut sparse_store = TileStore::new();
+        let mut dense_store = TileStore::new();
+
+        for (x, y) in [(100.0, 100.0), (101.0, 100.5), (102.0, 101.0)] {
+            sparse_buffer.accumulate_dab_and_preview(
+                &mut sparse_store, 256, 256, &brush, x, y, 0.8,
+            );
+            dense_buffer.accumulate_dab_and_preview(
+                &mut dense_store, 256, 256, &brush, x, y, 0.8,
+            );
+        }
+
+        assert!(dense_buffer.tiles.values().all(CoverageTile::is_dense));
+        sparse_buffer.commit(&mut sparse_store, &brush);
+        dense_buffer.commit(&mut dense_store, &brush);
+
+        for y in 0..256 {
+            for x in 0..256 {
+                assert_eq!(
+                    sparse_store.pixel(x, y),
+                    dense_store.pixel(x, y),
+                    "sparse and dense coverage representations differ at ({x},{y})",
+                );
+            }
+        }
     }
 }
