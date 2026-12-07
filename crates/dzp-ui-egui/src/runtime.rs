@@ -85,7 +85,7 @@ impl EditorRuntime {
 
     /// Renders the current document into a reusable opaque RGBA8 editor buffer.
     /// The CPU compositor remains the pixel-correct reference path.
-    pub fn render_frame(&mut self, width: u32, height: u32) -> Result<&[u8]> {
+    pub fn render_frame(&mut self, width: u32, height: u32) -> Result<()> {
         if width == 0 || height == 0 {
             return Err(RpxError::InvalidArgument(
                 "render target dimensions must be positive".into(),
@@ -112,7 +112,11 @@ impl EditorRuntime {
         self.session
             .render_editor_frame_to_buffer(&document, &mut self.frame_rgba);
         self.frame_size = [width, height];
-        Ok(&self.frame_rgba)
+        Ok(())
+    }
+
+    pub fn frame_rgba(&self) -> &[u8] {
+        &self.frame_rgba
     }
 
     pub fn frame_size(&self) -> [u32; 2] {
@@ -221,7 +225,8 @@ mod tests {
     fn runtime_creates_a_sparse_document_and_renders_the_white_page() {
         let work_dir = temp_work_dir("render");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
-        let frame = runtime.render_frame(80, 60).unwrap();
+        runtime.render_frame(80, 60).unwrap();
+        let frame = runtime.frame_rgba();
         assert_eq!(frame.len(), 80 * 60 * 4);
         assert_eq!(&frame[0..4], &[128, 128, 128, 255]);
         let center = (30 * 80 + 40) * 4;
