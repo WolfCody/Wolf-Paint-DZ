@@ -207,3 +207,17 @@ Gallery and multi-document lifecycle/lazy thumbnails; full Android stylus ToolTy
 **Legacy path:** the owner has approved eventual Kotlin/Compose/Gradle/application-JNI retirement only after the gates in `docs/PURE_RUST_MIGRATION.md`. PR #204 removed only the redundant earlier Rust scaffold; it did not remove the legacy app fallback.
 
 **CI:** the post-PR #208 main push was queued at this refresh. Do not claim the newest main is green until that exact run completes; physical-device acceptance remains distinct.
+
+
+## Current-main refresh — PR #213 Welcome/Gallery UI (2026-12-07)
+
+**Audited main:** `beb088db05c70002573721e17842c6f4c00cbcdd`.
+
+- PR #210/#212 provides multi-document lifecycle and per-document in-memory DrawingSessions, with a bounded thumbnail-render API.
+- **PR #213** adds the visible Welcome → Gallery → Editor flow and return-to-gallery navigation.
+- Gallery uses `ScrollArea::show_rows` virtualization to request thumbnails only for visible rows. It displays names, dimensions, layer counts and active-document state, and supports Open/Close.
+- The GPU thumbnail cache is limited to 32 entries. New documents are currently fixed at 2048×2048.
+- Documents remain in memory only. Native `.rpx` save/open, autosave, recovery and custom canvas dimension/name dialog remain future work.
+- The existing legacy Kotlin/Compose app, Gradle build and JNI bridge remain present as a fallback.
+
+**CI qualification:** the post-merge workflow runs for PR #213 were queued at this refresh. Do not label the latest main CI-green until its exact push run completes. Physical Android 15 gallery/touch acceptance is separate.

@@ -141,3 +141,24 @@ The owner has approved eventual removal of the legacy Kotlin/Compose/Gradle/appl
 ### Current CI qualification
 
 The post-PR #208 main Actions runs were queued when this addendum was prepared. Do not mark main CI-green from a successful local/host test or an earlier PR run. Recheck the exact current-main push run and report physical-device acceptance separately.
+
+
+## Current-main addendum — Welcome and in-memory gallery UI (PR #213, 2026-12-07)
+
+**Reviewed main:** `beb088db05c70002573721e17842c6f4c00cbcdd`.
+
+- **PR #210/#212** added the multi-document runtime: create, list, select and close documents, preserve a separate DrawingSession/Undo history per open document, and render bounded thumbnails on demand.
+- **PR #213** added the visible egui Welcome and Gallery screens. The Welcome screen offers “Start drawing” and “Open gallery”; the editor can return to Gallery.
+- Gallery rows are virtualized; only visible rows request thumbnails. GPU thumbnail textures are cached with a 32-entry cap and evicted while browsing. Each document card shows its name, dimensions, layer count and active state, with Open and Close actions.
+- “New document” creates an in-memory 2048×2048 canvas. Custom canvas dimensions/name editing are not exposed yet in this first gallery UI.
+- Multiple documents and thumbnails exist only for the current app process. There is still no durable document store, `.rpx` save/open, autosave or crash recovery. Do not imply that documents survive process termination.
+- The current gallery UI uses the same EditorRuntime/Engine, not a parallel UI-owned document model. PR #213 does not change the legacy app or retire its fallback.
+
+### Next gallery/storage gates
+
+1. Add validated custom canvas name/width/height controls without bypassing `CanvasSize` validation or the Engine memory budget.
+2. Keep thumbnail generation lazy and bounded; preserve the 32-texture cache limit or another documented upper bound.
+3. Add SAF `.rpx` save/open and crash-safe persistence separately. Do not present the in-memory gallery as a project library until that stage lands.
+4. Add tests for switching between several documents, active document close, last-document replacement, per-document undo history and thumbnail cache invalidation after edits.
+
+The owner-approved legacy retirement gates remain unchanged: keep the old app/Gradle/JNI path until the Pure Rust replacement achieves feature parity, passing CI/packaging checks and physical-device acceptance.

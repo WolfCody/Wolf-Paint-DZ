@@ -13,6 +13,9 @@ This is **not yet a feature-complete replacement**. Gallery/multiple-document ma
 
 The legacy Kotlin/Compose/Gradle/JNI app remains deliberately available as a fallback. The owner has approved its eventual removal only after the documented feature-parity, CI, offline/supply-chain, 16 KiB alignment and physical-device gates pass. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md).
 
+
+The Rust UI now includes a Welcome screen and an in-memory multi-document Gallery with virtualized cards, lazy thumbnails and Open/Close actions. New canvases are currently 2048×2048; durable `.rpx` save/reopen, autosave and recovery are still unimplemented. The legacy Kotlin/Compose/Gradle/JNI path remains as fallback until the acceptance gates in [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) pass.
+
 ## Current raster engine
 
 - Sparse 256 × 256 RGBA8 premultiplied-alpha tiles are owned by the Rust document model. Empty canvas areas do not allocate pixel buffers.
