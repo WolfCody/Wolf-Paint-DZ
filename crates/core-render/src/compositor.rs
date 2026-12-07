@@ -102,14 +102,12 @@ impl TileWindow {
 #[derive(Default)]
 struct LayerTileCache {
     opacity: f32,
-    window: Option<TileWindow>,
     tiles: Vec<Option<Arc<Tile>>>,
 }
 
 impl LayerTileCache {
     fn prepare(&mut self, store: &TileStore, opacity: f32, window: TileWindow) {
         self.opacity = opacity;
-        self.window = Some(window);
         self.tiles.clear();
 
         let tile_count = window.width as usize * window.height as usize;
@@ -125,21 +123,15 @@ impl LayerTileCache {
     }
 
     #[inline]
-    fn pixel(&self, px: u32, py: u32) -> Option<&[u8]> {
-        let window = self.window?;
-        let index = window.tile_index(px, py)?;
-        let tile = self.tiles.get(index)?.as_ref()?;
-        let local_x = (px % TILE_SIZE) as usize;
-        let local_y = (py % TILE_SIZE) as usize;
-        let offset = (local_y * TILE_SIZE as usize + local_x) * 4;
-        Some(&tile.as_bytes()[offset..offset + 4])
+    fn pixel_at(&self, tile_index: usize, pixel_offset: usize) -> Option<&[u8]> {
+        let tile = self.tiles.get(tile_index)?.as_ref()?;
+        Some(&tile.as_bytes()[pixel_offset..pixel_offset + 4])
     }
 
     fn release_tiles(&mut self) {
         // Drop Arc references after compositing so the renderer does not force the next
         // brush write to copy a tile through copy-on-write. Vec capacity is preserved.
         self.tiles.clear();
-        self.window = None;
     }
 }
 
@@ -222,12 +214,16 @@ where
     for sy in 0..sh {
         let screen_y = sy as f32 + 0.5;
         let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
+        // The vertical transform is constant for every pixel in this row. Precompute
+        // its rotated components once instead of multiplying them for every layer pixel.
+        let dy_sin = dy * sin;
+        let dy_cos = dy * cos;
 
         for sx in 0..sw {
             let screen_x = sx as f32 + 0.5;
             let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
-            let cx = dx * cos - dy * sin;
-            let cy = dx * sin + dy * cos;
+            let cx = dx * cos - dy_sin;
+            let cy = dx * sin + dy_cos;
             let px = cx.floor() as i64;
             let py = cy.floor() as i64;
             if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
@@ -235,10 +231,17 @@ where
             }
 
             let (px, py) = (px as u32, py as u32);
+            // Every layer uses the same tile window and the same pixel offset. Resolve
+            // both once per screen pixel instead of repeating integer divisions per layer.
+            let Some(tile_index) = window.tile_index(px, py) else {
+                continue;
+            };
+            let pixel_offset =
+                (((py % TILE_SIZE) as usize) * TILE_SIZE as usize + (px % TILE_SIZE) as usize) * 4;
             let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
 
             for layer in &workspace.layers[..active_layers] {
-                let Some(pixel) = layer.pixel(px, py) else {
+                let Some(pixel) = layer.pixel_at(tile_index, pixel_offset) else {
                     continue;
                 };
                 let source_alpha = pixel[3] as f32 / 255.0 * layer.opacity;
