@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
 use core_model::Document;
-use core_brush::{Brush, StrokeState};
+use core_brush::{Brush, StrokeError, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;
 use core_render::compositor::RenderWorkspace;
@@ -54,6 +54,22 @@ pub struct DrawingSession {
     render_workspace: RenderWorkspace,
 }
 
+fn map_stroke_error(error: StrokeError) -> core_model::RpxError {
+    match error {
+        StrokeError::MemoryBudgetExceeded { budget_bytes, reserved_bytes, requested_bytes } => {
+            core_model::RpxError::ResourceLimit(format!(
+                "active stroke cancelled and restored: temporary memory budget is {} MiB (reserved {} bytes, requested {} bytes)",
+                budget_bytes / (1024 * 1024),
+                reserved_bytes,
+                requested_bytes,
+            ))
+        }
+        StrokeError::AllocationFailed => core_model::RpxError::ResourceLimit(
+            "active stroke cancelled and restored: unable to reserve temporary memory".into(),
+        ),
+    }
+}
+
 impl DrawingSession {
     pub fn new(canvas_w: u32, canvas_h: u32) -> Self {
         Self {
@@ -97,14 +113,23 @@ impl DrawingSession {
         }
     }
 
-    pub fn stroke_begin(&mut self, document: &mut Document, screen_x: f32, screen_y: f32, pressure: f32) {
+    pub fn stroke_begin(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+    ) -> Result<(), core_model::RpxError> {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
-            return;
+            return Ok(());
         }
-        let Some(layer) = self.active_layer else { return; };
+        let Some(layer) = self.active_layer else { return Ok(()); };
+        let Some(before) = document.layer_store(layer).map(TileStore::snapshot) else {
+            return Ok(());
+        };
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(layer) else { return; };
+        let Some(store) = document.layer_store_mut(layer) else { return Ok(()); };
         let state = StrokeState::begin(
             canvas_x,
             canvas_y,
@@ -113,44 +138,66 @@ impl DrawingSession {
             canvas.width(),
             canvas.height(),
             &self.brush,
-        );
-        self.stroke = Some(ActiveStroke { layer, state });
+        ).map_err(map_stroke_error)?;
+        self.stroke = Some(ActiveStroke { layer, state, before });
+        Ok(())
     }
 
-    pub fn stroke_move(&mut self, document: &mut Document, screen_x: f32, screen_y: f32, pressure: f32) {
+    pub fn stroke_move(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+    ) -> Result<(), core_model::RpxError> {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
-            return;
+            return Ok(());
         }
+        let Some(layer) = self.stroke.as_ref().map(|stroke| stroke.layer) else {
+            return Ok(());
+        };
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
-        let Some(stroke) = self.stroke.as_mut() else { return; };
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        stroke.state.move_to(
-            canvas_x,
-            canvas_y,
-            pressure,
-            store,
-            canvas.width(),
-            canvas.height(),
-        );
+
+        let result = {
+            let Some(stroke) = self.stroke.as_mut() else { return Ok(()); };
+            let Some(store) = document.layer_store_mut(layer) else { return Ok(()); };
+            stroke.state.move_to(
+                canvas_x,
+                canvas_y,
+                pressure,
+                store,
+                canvas.width(),
+                canvas.height(),
+            )
+        };
+
+        if let Err(error) = result {
+            if let Some(stroke) = self.stroke.take() {
+                if let Some(store) = document.layer_store_mut(layer) {
+                    stroke.state.cancel(store);
+                }
+            }
+            return Err(map_stroke_error(error));
+        }
+        Ok(())
     }
 
-    pub fn stroke_end(&mut self, document: &mut Document) {
-        let Some(stroke) = self.stroke.take() else { return; };
+    pub fn stroke_end(&mut self, document: &mut Document) -> Result<(), core_model::RpxError> {
+        let Some(stroke) = self.stroke.take() else { return Ok(()); };
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        let snapshots =
-            stroke.state.end(store, canvas.width(), canvas.height());
+        let Some(store) = document.layer_store_mut(stroke.layer) else { return Ok(()); };
 
-        // Finalize only tiles carrying non-zero u16 coverage. Each snapshot was
-        // captured before the first live-preview write to that tile.
-        let mut changed = Vec::with_capacity(snapshots.len());
+        let snapshots = stroke.state.end(store, canvas.width(), canvas.height())
+            .map_err(map_stroke_error)?;
+        store.prune_all_transparent();
+
+        let mut changed = Vec::new();
         for snapshot in snapshots {
-            store.prune_transparent(snapshot.coord);
             let after = store.shared_tile(snapshot.coord);
             let unchanged = match (snapshot.before.as_ref(), after) {
                 (None, None) => true,
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (Some(before), Some(after)) => Arc::ptr_eq(before, after),
                 _ => false,
             };
             if !unchanged {
@@ -162,6 +209,7 @@ impl DrawingSession {
             }
         }
         self.history.push(StrokeEntry { tiles: changed });
+        Ok(())
     }
 
     pub fn stroke_cancel(&mut self, document: &mut Document) {
@@ -256,8 +304,8 @@ mod tests {
     #[test]
     fn a_stroke_writes_into_the_documents_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
-        session.stroke_end(&mut document);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
     }
@@ -280,7 +328,7 @@ mod tests {
         document.set_pixel(layer.0, 100, 100, 0xFFFF_0000).unwrap();
         let before = document.layer_store(layer).unwrap().snapshot();
         session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
-        session.stroke_move(&mut document, 130.0, 100.0, 1.0);
+        session.stroke_move(&mut document, 130.0, 100.0, 1.0).unwrap();
         session.stroke_cancel(&mut document);
         let store = document.layer_store(layer).unwrap();
         assert_eq!(store.pixel(100, 100), before.pixel(100, 100));
@@ -296,7 +344,7 @@ mod tests {
         assert!((center_x - 128.0).abs() < 0.001);
         assert!((center_y - 128.0).abs() < 0.001);
 
-        session.stroke_begin(&mut document, 256.0, 256.0, 1.0);
+        session.stroke_begin(&mut document, 256.0, 256.0, 1.0).unwrap();
         session.stroke_end(&mut document);
         assert_eq!(document.layer_store(layer).unwrap().pixel(128, 128)[3], 255);
     }
@@ -309,7 +357,7 @@ mod tests {
         session.viewport.apply_zoom(1.75, 300.0, 180.0);
 
         let screen = session.viewport.canvas_to_screen(90.0, 140.0);
-        session.stroke_begin(&mut document, screen.0, screen.1, 1.0);
+        session.stroke_begin(&mut document, screen.0, screen.1, 1.0).unwrap();
         session.stroke_end(&mut document);
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(90, 140)[3], 255);
