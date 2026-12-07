@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.min
 
 /**
  * SurfaceView that asks the Rust engine to composite the layers and blits the result.
@@ -35,7 +37,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
 
     @Volatile var engine: NativeEngine? = null
+        set(value) {
+            field = value
+            requestRedraw()
+        }
     @Volatile var documentHandle: DocumentHandle? = null
+        set(value) {
+            field = value
+            requestRedraw()
+        }
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val dirty = AtomicBoolean(false)
@@ -44,6 +54,13 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private val frameLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val frameCallbackPending = AtomicBoolean(false)
+    private val renderRetryCount = AtomicInteger(0)
+    private val renderRetry = Runnable {
+        if (!destroyed.get() && surfaceAvailable) {
+            dirty.set(true)
+            postFrameCallback()
+        }
+    }
     private val frameCallback = Choreographer.FrameCallback {
         frameCallbackPending.set(false)
         if (!destroyed.get() && surfaceAvailable && dirty.get()) {
@@ -75,6 +92,22 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private var fpsWindowFrames = 0
     private var fpsWindowRenderNanos = 0L
     private var fpsLabel = "FPS --  ·  -- ms"
+    private val statusPagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+    }
+    private val statusCardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(238, 22, 24, 31)
+    }
+    private val statusTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 14f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    private val statusBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(205, 210, 220)
+        textSize = 11f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    }
 
     init {
         holder.addCallback(this)
@@ -93,6 +126,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceWidth = width
         surfaceHeight = height
         surfaceAvailable = true
+        renderRetryCount.set(0)
+        mainHandler.removeCallbacks(renderRetry)
+        // Rendering and any placeholder draw happen on the render dispatcher.
         requestRedraw()
     }
 
@@ -100,11 +136,14 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceAvailable = false
         surfaceWidth = 0
         surfaceHeight = 0
+        mainHandler.removeCallbacks(renderRetry)
+        renderRetryCount.set(0)
     }
 
     fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
         scope.cancel()
+        mainHandler.removeCallbacks(renderRetry)
         mainHandler.post {
             Choreographer.getInstance().removeFrameCallback(frameCallback)
             frameCallbackPending.set(false)
@@ -189,11 +228,15 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private fun drawFrame() = synchronized(frameLock) {
         if (destroyed.get() || !surfaceAvailable) return@synchronized
         val frameStartedNanos = if (debugHudEnabled) System.nanoTime() else 0L
-        val engine = engine ?: return@synchronized
-        val document = documentHandle ?: return@synchronized
+        val engine = this.engine
+        val document = this.documentHandle
         val width = surfaceWidth
         val height = surfaceHeight
         if (width <= 0 || height <= 0) return@synchronized
+        if (engine == null || document == null) {
+            drawStatusFrame("Preparing canvas", "Waiting for the native engine and document")
+            return@synchronized
+        }
 
         try {
             // Complete the expensive Rust composition and pixel-buffer copy before
@@ -203,12 +246,10 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             val expectedBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4)
             val directBuffer = checkNotNull(frameDirectBuffer)
             if (directBuffer.capacity() < expectedBytes) {
-                Log.e(
-                    TAG,
-                    "Render buffer capacity mismatch; expected $expectedBytes bytes, " +
+                throw IllegalStateException(
+                    "Render buffer capacity mismatch: expected $expectedBytes bytes, " +
                         "got ${directBuffer.capacity()}",
                 )
-                return@synchronized
             }
 
             directBuffer.clear()
@@ -224,9 +265,13 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             val targetCanvas = try {
                 targetHolder.lockCanvas()
             } catch (error: Exception) {
-                Log.w(TAG, "Unable to lock the drawing surface", error)
+                Log.e(TAG, "Unable to lock the drawing surface", error)
+                scheduleRenderRetry()
                 null
-            } ?: return@synchronized
+            } ?: run {
+                scheduleRenderRetry()
+                return@synchronized
+            }
 
             try {
                 // A resize can race with a frame already being rendered. Drop that
@@ -246,9 +291,97 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             } finally {
                 targetHolder.unlockCanvasAndPost(targetCanvas)
             }
+            // Reaching this point means unlockCanvasAndPost completed successfully.
+            renderRetryCount.set(0)
+            mainHandler.removeCallbacks(renderRetry)
         } catch (error: Exception) {
-            Log.w(TAG, "Unable to render a canvas frame", error)
+            Log.e(TAG, "Unable to render a canvas frame", error)
+            drawStatusFrame(
+                "Canvas render failed",
+                error.message ?: error.javaClass.simpleName,
+            )
+            scheduleRenderRetry()
         }
+    }
+
+    /**
+     * Never leave an opaque SurfaceView showing its default black buffer while the native
+     * renderer is unavailable. The placeholder remains explicit about failures and is
+     * replaced by the first complete Rust frame.
+     */
+    private fun drawStatusFrame(title: String, detail: String) {
+        if (destroyed.get() || !surfaceAvailable) return
+        val targetCanvas = try {
+            holder.lockCanvas()
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to draw canvas status frame", error)
+            null
+        } ?: return
+
+        try {
+            targetCanvas.drawColor(Color.rgb(128, 128, 128))
+            val pageSide = min(targetCanvas.width * 0.82f, targetCanvas.height * 0.82f)
+            if (pageSide > 0f) {
+                val pageLeft = (targetCanvas.width - pageSide) * 0.5f
+                val pageTop = (targetCanvas.height - pageSide) * 0.5f
+                targetCanvas.drawRect(
+                    pageLeft,
+                    pageTop,
+                    pageLeft + pageSide,
+                    pageTop + pageSide,
+                    statusPagePaint,
+                )
+            }
+
+            val panelWidth = min(
+                (targetCanvas.width - 24f * density).coerceAtLeast(0f),
+                360f * density,
+            )
+            val panelHeight = 76f * density
+            val left = (targetCanvas.width - panelWidth) * 0.5f
+            val top = (targetCanvas.height - panelHeight) * 0.5f
+            targetCanvas.drawRoundRect(
+                left,
+                top,
+                left + panelWidth,
+                top + panelHeight,
+                12f * density,
+                12f * density,
+                statusCardPaint,
+            )
+
+            val textLeft = left + 16f * density
+            val maxTextWidth = (panelWidth - 32f * density).coerceAtLeast(0f)
+            targetCanvas.drawText(
+                fitStatusText(title, maxTextWidth, statusTitlePaint),
+                textLeft,
+                top + 29f * density,
+                statusTitlePaint,
+            )
+            targetCanvas.drawText(
+                fitStatusText(detail.replace('\n', ' '), maxTextWidth, statusBodyPaint),
+                textLeft,
+                top + 52f * density,
+                statusBodyPaint,
+            )
+        } finally {
+            holder.unlockCanvasAndPost(targetCanvas)
+        }
+    }
+
+    private fun fitStatusText(value: String, maxWidth: Float, paint: Paint): String {
+        if (paint.measureText(value) <= maxWidth) return value
+        var visible = value
+        while (visible.isNotEmpty() && paint.measureText("$visible…") > maxWidth) {
+            visible = visible.dropLast(1)
+        }
+        return if (visible.isEmpty()) "" else "$visible…"
+    }
+
+    private fun scheduleRenderRetry() {
+        if (renderRetryCount.incrementAndGet() > MAX_AUTOMATIC_RENDER_RETRIES) return
+        mainHandler.removeCallbacks(renderRetry)
+        mainHandler.postDelayed(renderRetry, RENDER_RETRY_DELAY_MS)
     }
 
     private fun recordRenderedFrame(frameStartedNanos: Long) {
@@ -284,6 +417,8 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private companion object {
         const val TAG = "DZP.CanvasSurface"
         const val FPS_WINDOW_NANOS = 1_000_000_000L
+        const val MAX_AUTOMATIC_RENDER_RETRIES = 2
+        const val RENDER_RETRY_DELAY_MS = 350L
     }
 }
 

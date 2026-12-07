@@ -7,7 +7,7 @@ CI is a development tool. The shipped app has no network code and no INTERNET pe
 |---|---|---|
 | `bootstrap` | reuse (or, if absent, generate) `Cargo.lock` and the Gradle wrapper; verify third-party action pins online; check that `./gradlew --version` prints exactly the pinned Gradle; upload them as `bootstrap-files` | yes |
 | `rust` | strict static checks, Python tests of the check scripts, `cargo test --locked`, clippy (report only), `cargo check` for 3 Android targets | yes (clippy output is informational) |
-| `android` | SDK install **and verification**, unit tests, debug APK, then an unsigned R8 release build; APK checks (below); opt-in emulator tests | yes |
+| `android` | SDK install **and verification**, unit tests, debug APK, unsigned R8 release build and APK checks (below); Android instrumented tests on push/PR, with a manual opt-out/opt-in switch | yes |
 | `supply-chain` | `cargo deny check bans licenses sources`, offline lock-file policy; advisories informational | yes (advisories step: no) |
 
 All jobs except `bootstrap` use the committed or bootstrapped `Cargo.lock` and wrapper (download of the same artifact), never their own resolution.
@@ -52,8 +52,8 @@ The offline promise rests on several independent checks. None of them is a proof
 
 Rules that follow from the limits: every **new** dependency (Kotlin or Rust) is reviewed before it is added: its manifest and enabled features (`cargo tree -e features -i <crate>`), and whether it contains socket or TLS code; the result goes into the pull request. No existing restriction is relaxed to make a build pass.
 
-## Opt-in emulator tests
-Run workflow -> tick `run_instrumented`. API 34, x86_64, `google_apis`, on a GitHub-hosted runner with KVM; adds roughly 10 to 20 minutes. Kept manual on purpose (time, flakiness); a nightly schedule can be added once the tests have passed a few times. Status of the first run: see `docs/VERIFICATION.md`.
+## Android emulator tests
+The Android instrumentation suite runs on every `push` to `main` and every pull request. It uses API 34, x86_64, `google_apis`, on a GitHub-hosted runner with KVM. This intentionally verifies the real `librpx_core.so` JNI bridge in CI instead of treating a successful compile as evidence that native rendering works. A manually dispatched workflow keeps the `run_instrumented` checkbox as an explicit opt-in so a developer can request a fast build-only run. The editor-frame test checks the opaque gray workspace, white page and alpha initialization of every output pixel.
 
 ## Running the checks locally (Termux or desktop)
 ```bash
