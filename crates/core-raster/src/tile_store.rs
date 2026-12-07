@@ -31,6 +31,12 @@ impl TileStore {
         self.tiles.len()
     }
 
+    /// HashMap capacity used to estimate the cost of iterating its occupied entries.
+    /// This can remain larger than `len()` after many tiles have been removed.
+    pub fn tile_index_capacity(&self) -> usize {
+        self.tiles.capacity()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty()
     }
@@ -51,6 +57,13 @@ impl TileStore {
     /// The shared handle of a tile, for example to put it into a history entry.
     pub fn shared_tile(&self, coord: TileCoord) -> Option<&Arc<Tile>> {
         self.tiles.get(&coord)
+    }
+
+    /// Iterates allocated tiles without sorting or materializing a coordinate list.
+    /// The iteration order is the underlying HashMap order and is intentionally not
+    /// suitable for deterministic serialization.
+    pub fn iter_occupied_tiles(&self) -> impl Iterator<Item = (TileCoord, &Arc<Tile>)> {
+        self.tiles.iter().map(|(coord, tile)| (*coord, tile))
     }
 
     /// Mutable access to a tile. A missing tile is allocated (transparent); a tile that is shared with a snapshot
