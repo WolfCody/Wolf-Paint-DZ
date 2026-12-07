@@ -121,7 +121,7 @@ private fun LayersDockPanel(
         modifier = Modifier.fillMaxWidth().testTag("editor_layers_dock"),
         color = EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.9f)),
+        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.9f * LocalEditorChromeOpacity.current)),
         shadowElevation = 5.dp,
     ) {
         Column(
@@ -172,13 +172,13 @@ private fun LayersDockPanel(
                         color = if (selected) {
                             EditorChromePalette.accentSurface.copy(alpha = LocalEditorChromeOpacity.current)
                         } else {
-                            EditorChromePalette.actionSurface.copy(alpha = 0.72f)
+                            EditorChromePalette.actionSurface.copy(alpha = 0.72f * LocalEditorChromeOpacity.current)
                         },
                         shape = RoundedCornerShape(11.dp),
                         border = if (selected) {
-                            BorderStroke(1.dp, EditorChromePalette.accent.copy(alpha = 0.72f))
+                            BorderStroke(1.dp, EditorChromePalette.accent.copy(alpha = 0.72f * LocalEditorChromeOpacity.current))
                         } else {
-                            BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.52f))
+                            BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.52f * LocalEditorChromeOpacity.current))
                         },
                     ) {
                         Row(
@@ -290,7 +290,7 @@ private fun ColorDockPanel(
         modifier = Modifier.fillMaxWidth().testTag("editor_color_dock"),
         color = EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.9f)),
+        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.9f * LocalEditorChromeOpacity.current)),
         shadowElevation = 5.dp,
     ) {
         Column(
@@ -320,7 +320,7 @@ private fun ColorDockPanel(
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(9.dp))
-                    .background(EditorChromePalette.actionSurface)
+                    .background(EditorChromePalette.actionSurface.copy(alpha = LocalEditorChromeOpacity.current))
                     .padding(horizontal = 9.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -557,8 +557,8 @@ private fun DockActionButton(
             .semantics { contentDescription = description }
             .testTag(testTag),
         shape = RoundedCornerShape(10.dp),
-        color = EditorChromePalette.actionSurface,
-        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.68f)),
+        color = EditorChromePalette.actionSurface.copy(alpha = LocalEditorChromeOpacity.current),
+        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.68f * LocalEditorChromeOpacity.current)),
     ) {
         androidx.compose.foundation.layout.Box(
             contentAlignment = Alignment.Center,
