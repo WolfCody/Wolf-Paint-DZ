@@ -76,8 +76,14 @@ fun EditorScreen(
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
             onOpenBrush = { activePanel = EditorPanel.BRUSH },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
-            onUndo = vm::undo,
-            onRedo = vm::redo,
+            onUndo = {
+                val dispatcher = inputDispatcher
+                if (dispatcher != null) dispatcher.undo() else vm.undo()
+            },
+            onRedo = {
+                val dispatcher = inputDispatcher
+                if (dispatcher != null) dispatcher.redo() else vm.redo()
+            },
         )
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
