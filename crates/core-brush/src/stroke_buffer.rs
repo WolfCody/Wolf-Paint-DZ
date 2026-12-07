@@ -87,9 +87,7 @@ impl CoverageTile {
         self.dirty_indices.len()
     }
 
-    /// Logical payload size only; HashMap bucket/control overhead is intentionally excluded.
     /// Allocated payload/capacity estimate for this tile.
-    ///
     /// Sparse-map bucket/control metadata and allocator headers are excluded.
     fn allocated_bytes(&self) -> usize {
         let value_bytes = match &self.values {
@@ -412,8 +410,12 @@ mod tests {
         }
 
         assert_eq!(store.pixel(20, 20)[3], 0);
-        assert_eq!(buffer.tiles.len(), 1);
-        assert_eq!(buffer.tiles.len() * TILE_PIXELS * std::mem::size_of::<u16>(), 128 * 1024);
+        assert_eq!(buffer.tile_count(), 1);
+        assert!(buffer.resident_bytes() > 0);
+        assert!(
+            buffer.resident_bytes() < TILE_PIXELS * std::mem::size_of::<u16>(),
+            "a one-pixel mark should remain below a dense 128 KiB u16 tile",
+        );
 
         store = TileStore::new();
         buffer.commit(&mut store, &brush);
@@ -482,7 +484,7 @@ mod tests {
 
         assert!(!tile.is_dense());
         assert_eq!(tile.dirty_count(), 5);
-        assert!(tile.payload_bytes() < TILE_PIXELS * std::mem::size_of::<u16>());
+        assert!(tile.allocated_bytes() < TILE_PIXELS * std::mem::size_of::<u16>());
         assert_eq!(tile.get(255), 12_345);
         assert_eq!(tile.get(254), 0);
 
