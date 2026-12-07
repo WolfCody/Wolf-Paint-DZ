@@ -16,6 +16,7 @@ import com.dzekiwolf.wolfpaintdz.WolfPaintApplication
 import com.dzekiwolf.wolfpaintdz.core.DocumentMode
 import com.dzekiwolf.wolfpaintdz.core.EngineState
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,14 +47,14 @@ class CanvasSurfaceViewInstrumentedTest {
             2048,
             2048,
         )
-        var canvasView: CanvasSurfaceView? = null
+        val canvasView = AtomicReference<CanvasSurfaceView?>(null)
 
         try {
             rule.setContent {
                 AndroidView(
                     factory = { context ->
                         CanvasSurfaceView(context).also { view ->
-                            canvasView = view
+                            canvasView.set(view)
                             view.engine = engine
                             view.documentHandle = handle
                         }
@@ -63,14 +64,14 @@ class CanvasSurfaceViewInstrumentedTest {
             }
 
             rule.waitUntil(timeoutMillis = 10_000) {
-                val view = canvasView
+                val view = canvasView.get()
                 view != null &&
                     view.width > 0 &&
                     view.height > 0 &&
                     view.holder.surface.isValid &&
                     view.lastFramePresentedAtNanos > 0L
             }
-            val view = requireNotNull(canvasView)
+            val view = requireNotNull(canvasView.get())
 
             val surfaceBitmap = Bitmap.createBitmap(
                 view.width,
@@ -126,7 +127,7 @@ class CanvasSurfaceViewInstrumentedTest {
                 windowBitmap.recycle()
             }
         } finally {
-            canvasView?.let { view -> rule.runOnUiThread { view.destroy() } }
+            canvasView.get()?.let { view -> rule.activity.runOnUiThread { view.destroy() } }
             engine.closeDocument(handle)
         }
     }
