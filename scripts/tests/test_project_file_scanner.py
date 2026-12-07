@@ -1,8 +1,11 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_project_consistency import iter_project_files
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from check_project_consistency import iter_project_files  # noqa: E402
 
 
 class ProjectFileScannerTests(unittest.TestCase):
