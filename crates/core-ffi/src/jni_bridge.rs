@@ -12,7 +12,10 @@ use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, jstring, JNI_FALSE, JN
 use jni::JNIEnv;
 use core_model::{CanvasSize, DocumentMode, Handle, RpxError};
 use core_brush::BrushKind;
-use crate::{catch_panic, engine, exception_class, exception_class_for, init_engine, version_string};
+use crate::{
+    active_stroke_memory_budget, catch_panic, engine, exception_class, exception_class_for,
+    init_engine, version_string,
+};
 use crate::drawing_session::DrawingSession;
 use crate::session_registry as sessions;
 
@@ -72,7 +75,14 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeCrea
         let c = CanvasSize::from_signed(w, h)?;
         let handle = engine()?.create_document(&n, m, c)?;
         if matches!(m, DocumentMode::Raster) {
-            sessions::insert(handle, DrawingSession::new(c.width(), c.height()));
+            sessions::insert(
+                handle,
+                DrawingSession::new_with_shared_stroke_budget(
+                    c.width(),
+                    c.height(),
+                    active_stroke_memory_budget(),
+                ),
+            );
         }
         Ok(handle.raw() as jlong)
     })
@@ -151,6 +161,27 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRemo
     })
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenameLayer<'l>(
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, name: JString<'l>) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let name = rs(e, &name)?;
+        engine()?.rename_layer(h, layer_id as u64, &name)?;
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeMoveLayer<'l>(
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, target_index: jint) {
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        let target_index = usize::try_from(target_index)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("target layer index must not be negative".into())))?;
+        engine()?.move_layer(h, layer_id as u64, target_index)?;
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetActiveLayer<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong) {
     run(&mut env, (), |_| {
@@ -181,6 +212,22 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetL
         let h = hnd(handle)?;
         engine()?.set_layer_opacity(h, layer_id as u64, opacity)?;
         Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetLayerLocked<'l>(
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, locked: jboolean) {
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        let locked = locked == JNI_TRUE;
+        with_session_document(h, |session, document| {
+            session.set_layer_locked(
+                document,
+                core_model::raster_layer::LayerId(layer_id as u64),
+                locked,
+            )?;
+            Ok(())
+        })
     })
 }
 #[unsafe(no_mangle)]

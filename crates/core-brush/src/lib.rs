@@ -5,6 +5,7 @@ pub(crate) mod stroke_buffer;
 
 pub use brush::{Brush, BrushKind};
 pub use stroke::StrokeState;
+pub use stroke_buffer::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 
 /// Failure raised when a single active stroke would exceed its reserved-memory budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +15,10 @@ pub enum StrokeError {
         budget_bytes: usize,
     },
     TileMemoryBudgetExceeded {
+        requested_bytes: usize,
+        budget_bytes: usize,
+    },
+    EngineMemoryBudgetExceeded {
         requested_bytes: usize,
         budget_bytes: usize,
     },
@@ -29,6 +34,10 @@ impl std::fmt::Display for StrokeError {
             Self::TileMemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
                 formatter,
                 "raster tile allocation requires {requested_bytes} bytes, exceeding the shared {budget_bytes}-byte tile budget"
+            ),
+            Self::EngineMemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
+                formatter,
+                "active stroke reservations require {requested_bytes} bytes, exceeding the engine-wide {budget_bytes}-byte active-stroke budget"
             ),
         }
     }

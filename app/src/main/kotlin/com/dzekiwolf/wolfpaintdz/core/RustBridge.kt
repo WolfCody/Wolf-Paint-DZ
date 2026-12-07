@@ -19,9 +19,12 @@ internal object RustBridge {
     // ── layers ───────────────────────────────────────────────────────────────
     @JvmStatic external fun nativeAddLayer(handle: Long, name: String): Long
     @JvmStatic external fun nativeRemoveLayer(handle: Long, layerId: Long)
+    @JvmStatic external fun nativeRenameLayer(handle: Long, layerId: Long, name: String)
+    @JvmStatic external fun nativeMoveLayer(handle: Long, layerId: Long, targetIndex: Int)
     @JvmStatic external fun nativeSetActiveLayer(handle: Long, layerId: Long)
     @JvmStatic external fun nativeSetLayerVisible(handle: Long, layerId: Long, visible: Boolean)
     @JvmStatic external fun nativeSetLayerOpacity(handle: Long, layerId: Long, opacity: Float)
+    @JvmStatic external fun nativeSetLayerLocked(handle: Long, layerId: Long, locked: Boolean)
 
     // ── brush / stroke ────────────────────────────────────────────────────────
     @JvmStatic external fun nativeBrushSet(

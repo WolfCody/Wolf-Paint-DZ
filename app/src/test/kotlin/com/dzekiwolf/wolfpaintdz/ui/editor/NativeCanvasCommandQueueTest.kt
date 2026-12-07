@@ -28,6 +28,7 @@ class NativeCanvasCommandQueueTest {
                     CanvasInputCommand.StrokeCancel -> "cancel"
                     CanvasInputCommand.Undo -> "undo"
                     CanvasInputCommand.Redo -> "redo"
+                    is CanvasInputCommand.SetLayerLocked -> "layer-lock"
                     is CanvasInputCommand.ViewportUpdate -> "viewport"
                 }
             },
@@ -71,6 +72,7 @@ class NativeCanvasCommandQueueTest {
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
                     CanvasInputCommand.Undo -> received += "undo"
                     CanvasInputCommand.Redo -> received += "redo"
+                    is CanvasInputCommand.SetLayerLocked -> received += "layer-lock"
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
                     else -> error("unexpected command: $command")
                 }
@@ -102,6 +104,52 @@ class NativeCanvasCommandQueueTest {
     }
 
     @Test
+    fun layerLockIsAnOrderingBarrierBetweenAcceptedStrokeSamples() = runBlocking {
+        val beginEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseBegin = java.util.concurrent.CountDownLatch(1)
+        val received = mutableListOf<String>()
+        var lockCallbackRan = false
+
+        val queue = NativeCanvasCommandQueue(
+            apply = { command ->
+                when (command) {
+                    is CanvasInputCommand.StrokeBegin -> {
+                        beginEntered.countDown()
+                        check(releaseBegin.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        received += "begin"
+                    }
+                    is CanvasInputCommand.StrokePoints -> received += "points:" + command.points.first()
+                    CanvasInputCommand.StrokeEnd -> received += "end"
+                    CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    CanvasInputCommand.Undo -> received += "undo"
+                    CanvasInputCommand.Redo -> received += "redo"
+                    is CanvasInputCommand.SetLayerLocked -> {
+                        received += "lock:${command.layerId}:${command.locked}"
+                        command.onApplied()
+                    }
+                    is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                }
+            },
+            onApplied = {},
+            onFailure = { throw AssertionError("queue command failed", it) },
+        )
+
+        assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
+        assertTrue(beginEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(1f, 2f, 1f))))
+        assertTrue(queue.submit(CanvasInputCommand.SetLayerLocked(7L, true) { lockCallbackRan = true }))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(3f, 4f, 1f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
+
+        releaseBegin.countDown()
+        queue.close()
+        queue.awaitCompletion()
+
+        assertEquals(listOf("begin", "points:1.0", "lock:7:true", "points:3.0", "end"), received)
+        assertTrue("the view model callback runs only after native lock succeeds", lockCallbackRan)
+    }
+
+    @Test
     fun pointPacketCoalescingNeverCrossesControlCommands() = runBlocking {
         val beginEntered = java.util.concurrent.CountDownLatch(1)
         val releaseBegin = java.util.concurrent.CountDownLatch(1)
@@ -120,6 +168,10 @@ class NativeCanvasCommandQueueTest {
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
                     CanvasInputCommand.Undo -> received += "undo"
                     CanvasInputCommand.Redo -> received += "redo"
+                    is CanvasInputCommand.SetLayerLocked -> {
+                        received += "layer-lock"
+                        command.onApplied()
+                    }
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
                 }
             },
@@ -130,7 +182,7 @@ class NativeCanvasCommandQueueTest {
         assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
         assertTrue(beginEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
         assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(1f, 2f, 1f))))
-        assertTrue(queue.submit(CanvasInputCommand.StrokeCancel))
+        assertTrue(queue.submit(CanvasInputCommand.Undo))
         assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(3f, 4f, 1f))))
         assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
 
@@ -138,7 +190,7 @@ class NativeCanvasCommandQueueTest {
         queue.close()
         queue.awaitCompletion()
 
-        assertEquals(listOf("begin", "points", "cancel", "points", "end"), received)
+        assertEquals(listOf("begin", "points", "undo", "points", "end"), received)
     }
 
 }

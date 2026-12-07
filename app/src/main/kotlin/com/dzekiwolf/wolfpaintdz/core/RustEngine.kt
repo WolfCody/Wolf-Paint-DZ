@@ -13,9 +13,14 @@ class RustEngine private constructor(override val version: String) : NativeEngin
 
     override fun addLayer(h: DocumentHandle, name: String) = RustBridge.nativeAddLayer(h.raw, name)
     override fun removeLayer(h: DocumentHandle, layerId: Long) = RustBridge.nativeRemoveLayer(h.raw, layerId)
+    override fun renameLayer(h: DocumentHandle, layerId: Long, name: String) =
+        RustBridge.nativeRenameLayer(h.raw, layerId, name)
+    override fun moveLayer(h: DocumentHandle, layerId: Long, targetIndex: Int) =
+        RustBridge.nativeMoveLayer(h.raw, layerId, targetIndex)
     override fun setActiveLayer(h: DocumentHandle, layerId: Long) = RustBridge.nativeSetActiveLayer(h.raw, layerId)
     override fun setLayerVisible(h: DocumentHandle, layerId: Long, visible: Boolean) = RustBridge.nativeSetLayerVisible(h.raw, layerId, visible)
     override fun setLayerOpacity(h: DocumentHandle, layerId: Long, opacity: Float) = RustBridge.nativeSetLayerOpacity(h.raw, layerId, opacity)
+    override fun setLayerLocked(h: DocumentHandle, layerId: Long, locked: Boolean) = RustBridge.nativeSetLayerLocked(h.raw, layerId, locked)
 
     override fun brushSet(h: DocumentHandle, size: Float, hardness: Float, opacity: Float, flow: Float,
                           r: Int, g: Int, b: Int, eraser: Boolean) =

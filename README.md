@@ -5,7 +5,7 @@ DZP is an offline Android painting app. Android UI and platform integration use 
 ## Current raster engine
 
 - Sparse 256 × 256 RGBA8 premultiplied-alpha tiles are owned by the Rust document model. Empty canvas areas do not allocate pixel buffers.
-- Documents have raster layers with independent visibility and opacity. The Rust CPU compositor renders the visible layers through a reusable tile lookup workspace.
+- Documents have raster layers with independent visibility and opacity. Layer rename and stack reordering are implemented through Rust, JNI and the editor ViewModel. The Rust CPU compositor renders the visible layers through a reusable tile lookup workspace.
 - The round brush and eraser use Rust-side dab sampling and stroke resampling, including interpolation of pressure between input samples.
 - Each active stroke keeps a live RGBA8 preview and accumulates its final coverage in sparse u16 tiles. At stroke end, the preview is discarded and the high-precision coverage is composited onto the original layer once.
 - Copy-on-write tile snapshots back stroke cancellation, undo and redo. History currently has a 256 MiB budget and evicts its oldest entries when required.
@@ -21,14 +21,16 @@ The gallery currently lists documents held by the running Rust engine. Documents
 
 ## Current editor scope
 
-The editor includes a brush panel with size, hardness, opacity, flow and colour controls; a layer panel with add/remove, visibility and opacity; undo/redo; stylus/finger input; canvas panning; and two-finger pan, zoom and rotation.
+The editor includes a compact canvas tool rail with two working tools (brush and eraser), a brush-settings panel with size, hardness, opacity, flow and colour controls, and a layer panel with add/remove, rename, stack reordering, visibility and opacity. Undo/redo, stylus/finger input, canvas panning, and two-finger pan/zoom/rotation are also connected to the Rust engine.
 
 This is an early raster foundation, not yet a full Ibis Paint replacement. The current limits are important:
 
 - Native document save/reopen and the `.rpx` project format are not implemented yet.
 - Vector mode is currently a document-mode flag; there is no editable vector scene graph.
-- Selection, masks, pressure curves, additional brush tips, filters and layer reordering remain future work.
-- The engine enforces a shared 512 MiB budget for unique live RGBA8 tile payload allocations across open documents. This is not a process-RSS cap: it excludes stroke coverage/workspaces, render caches, allocator overhead, Kotlin bitmaps/direct frame buffers and other native allocations. Active-stroke reservation (64 MiB) and undo history (256 MiB) are separate per-session limits; there is no global auxiliary-memory budget or pressure-driven tile spill/recovery yet.
+- The tool rail intentionally exposes only the implemented brush and eraser; fill, smudge, eyedropper, selection, shapes, text and vector tools are not yet working tools.
+- Layer rename and reordering are implemented. Layer duplication, locking, merge, clipping, masks, selection operations and advanced blend modes remain future work.
+- Pressure curves, additional brush tips, filters, local materials, QR/ABR brush import, keyboard shortcuts, custom HUD layouts, animation and timelapse remain unimplemented.
+- The Rust engine enforces a shared 512 MiB budget for unique live RGBA8 tile payloads and a separate shared 128 MiB reservation budget for active strokes across JNI-created raster documents. Each stroke also has a 64 MiB local cap; undo history remains limited to 256 MiB per session. These budgets are not a process-RSS cap: they exclude map/allocator overhead, history metadata, render workspaces, Kotlin bitmaps/direct frame buffers and other native allocations. A complete auxiliary-memory pressure policy and disk tile spill/recovery are still unfinished.
 - The GPU/`wgpu` presenter is not implemented. The CPU path remains the reference and the required parity gate must be passed before a GPU path becomes the default.
 - Stylus pressure is forwarded when Android reports it. Tilt, orientation, buttons and the exact capabilities of the developer's physical stylus have not yet been measured on the target device.
 

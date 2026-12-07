@@ -66,6 +66,8 @@
     <string name="layers_title">Слои</string>
     <string name="layers_empty">Добавьте слой, чтобы начать рисовать.</string>
     <string name="layer_opacity">Непрозрачность слоя</string>
+    <string name="layer_rename_title">Переименовать слой</string>
+    <string name="layer_order">Порядок</string>
 
     <string name="welcome_title">DZP wolf Paint</string>
     <string name="welcome_gallery">Моя галерея</string>
@@ -82,4 +84,8 @@
     <string name="thumbnail_vector">Векторный режим</string>
     <string name="document_local_note">Сейчас документы существуют только в текущем сеансе приложения. Локальное сохранение и открытие проектов появятся позже.</string>
     <string name="stroke_memory_limit_notice">Операция отменена: для временных данных штриха недостаточно памяти. Предыдущий рисунок сохранён.</string>
+    <string name="layer_lock">Заблокировать слой</string>
+    <string name="layer_unlock">Разблокировать слой</string>
+    <string name="layer_locked_badge">Заблокирован</string>
+    <string name="layer_locked_input_notice">Слой заблокирован. Разблокируйте его, чтобы рисовать.</string>
 </resources>

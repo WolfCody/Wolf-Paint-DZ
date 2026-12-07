@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -56,6 +58,10 @@ fun EditorScreen(
     // first frame can be posted.
     val latestCanvasView by rememberUpdatedState(canvasView)
     val latestInputDispatcher by rememberUpdatedState(inputDispatcher)
+    // EditorViewModel creates the initial raster layer asynchronously. Do not accept
+    // pointer input until it has published a valid active layer, otherwise an immediate
+    // first stroke can reach Rust while DrawingSession.active_layer is still None.
+    val latestInputReady = rememberUpdatedState(state.activeLayerId > 0L)
     DisposableEffect(Unit) {
         onDispose {
             latestInputDispatcher?.close()
@@ -65,13 +71,15 @@ fun EditorScreen(
 
     Column(
         Modifier.fillMaxSize()
-            .background(Color(0xFF14161A))
+            .background(EditorChromePalette.workspace)
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("editor_screen_root"),
     ) {
-        TopToolbar(
+        EditorTopBar(
             touchDrawingEnabled = touchDrawingEnabled,
+            brushPanelOpen = activePanel == EditorPanel.BRUSH,
+            layersPanelOpen = activePanel == EditorPanel.LAYERS,
             onBack = onBack,
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
             onOpenBrush = { activePanel = EditorPanel.BRUSH },
@@ -102,15 +110,21 @@ fun EditorScreen(
                         )
                         inputDispatcher = dispatcher
                         view.setOnTouchListener { _, event ->
-                            dispatcher.dispatch(event)
+                            if (latestInputReady.value) dispatcher.dispatch(event) else true
                         }
                     }
                 },
                 modifier = Modifier.fillMaxSize().testTag("editor_canvas_host"),
             )
+            EditorToolRail(
+                activeEraser = state.brush.eraser,
+                onSelectBrush = { vm.setBrush(state.brush.copy(eraser = false)) },
+                onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+            )
         }
 
-        if (state.inputNotice == EditorNotice.StrokeMemoryLimitExceeded) {
+        if (state.inputNotice != null) {
             androidx.compose.material3.Snackbar(
                 action = {
                     androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
@@ -118,7 +132,13 @@ fun EditorScreen(
                     }
                 },
             ) {
-                Text(stringResource(R.string.stroke_memory_limit_notice))
+                Text(
+                    when (state.inputNotice) {
+                        EditorNotice.StrokeMemoryLimitExceeded -> stringResource(R.string.stroke_memory_limit_notice)
+                        EditorNotice.LayerLocked -> stringResource(R.string.layer_locked_input_notice)
+                        null -> ""
+                    },
+                )
             }
         }
 
@@ -150,41 +170,23 @@ fun EditorScreen(
             onSelect = vm::setActiveLayer,
             onVisibilityChanged = vm::setLayerVisible,
             onOpacityChanged = vm::setLayerOpacity,
+            onLockChanged = { layerId, locked ->
+                val dispatcher = inputDispatcher
+                if (dispatcher != null) {
+                    dispatcher.setLayerLocked(layerId, locked) {
+                        vm.confirmLayerLocked(layerId, locked)
+                    }
+                } else {
+                    vm.setLayerLocked(layerId, locked)
+                }
+            },
+            onRename = vm::renameLayer,
+            onMove = vm::moveLayer,
             onAddLayer = vm::addLayer,
             onRemoveLayer = vm::removeLayer,
             onDismiss = { activePanel = EditorPanel.NONE },
         )
         EditorPanel.NONE -> Unit
-    }
-}
-
-@Composable
-private fun TopToolbar(
-    touchDrawingEnabled: Boolean,
-    onBack: () -> Unit,
-    onToggleTouchMode: () -> Unit,
-    onOpenBrush: () -> Unit,
-    onOpenLayers: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .height(48.dp)
-            .background(Color(0xFF1C1F25))
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // History stays on the left, while editor-wide actions stay on the right.
-        IconButton(onClick = onUndo) { Text("↶", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-        IconButton(onClick = onRedo) { Text("↷", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenBrush) { Text("☷", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        IconButton(onClick = onToggleTouchMode) {
-            Text(if (touchDrawingEnabled) "✎" else "✋", color = Color.White, style = MaterialTheme.typography.titleMedium)
-        }
-        IconButton(onClick = onOpenLayers) { Text("▤", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        IconButton(onClick = onBack) { Text("←", color = Color.White, style = MaterialTheme.typography.titleLarge) }
     }
 }
 
@@ -198,7 +200,7 @@ private fun QuickBrushBar(
 ) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Color(0xFF1C1F25)),
+            .background(EditorChromePalette.toolbar),
     ) {
         // Match the supplied reference: two full-width horizontal slider rows,
         // with their numeric values at the left and +/- controls at the right.
@@ -539,6 +541,9 @@ private fun LayerPanelSheet(
     onSelect: (Long) -> Unit,
     onVisibilityChanged: (Long, Boolean) -> Unit,
     onOpacityChanged: (Long, Float) -> Unit,
+    onLockChanged: (Long, Boolean) -> Unit,
+    onRename: (Long, String) -> Unit,
+    onMove: (Long, Int) -> Unit,
     onAddLayer: () -> Unit,
     onRemoveLayer: (Long) -> Unit,
     onDismiss: () -> Unit,
@@ -568,13 +573,20 @@ private fun LayerPanelSheet(
             }
 
             layers.asReversed().forEach { layer ->
+                val stackIndex = layers.indexOfFirst { it.id == layer.id }
                 LayerRow(
                     layer = layer,
                     active = layer.id == activeLayerId,
                     canRemove = layers.size > 1,
+                    canMoveUp = stackIndex < layers.lastIndex,
+                    canMoveDown = stackIndex > 0,
                     onSelect = { onSelect(layer.id) },
                     onVisibilityChanged = { onVisibilityChanged(layer.id, it) },
                     onOpacityChanged = { onOpacityChanged(layer.id, it) },
+                    onLockChanged = { onLockChanged(layer.id, it) },
+                    onRename = { onRename(layer.id, it) },
+                    onMoveUp = { onMove(layer.id, 1) },
+                    onMoveDown = { onMove(layer.id, -1) },
                     onRemove = { onRemoveLayer(layer.id) },
                 )
             }
@@ -587,13 +599,23 @@ private fun LayerRow(
     layer: LayerInfo,
     active: Boolean,
     canRemove: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onSelect: () -> Unit,
     onVisibilityChanged: (Boolean) -> Unit,
     onOpacityChanged: (Float) -> Unit,
+    onLockChanged: (Boolean) -> Unit,
+    onRename: (String) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var opacity by remember(layer.id) { mutableFloatStateOf(layer.opacity) }
+    var showRename by remember(layer.id) { mutableStateOf(false) }
+    var editedName by remember(layer.id) { mutableStateOf(layer.name) }
+    val lockDescription = stringResource(if (layer.locked) R.string.layer_unlock else R.string.layer_lock)
     LaunchedEffect(layer.opacity) { opacity = layer.opacity }
+    LaunchedEffect(layer.name) { editedName = layer.name }
 
     Surface(
         color = if (active) Color(0xFF303A4A) else Color(0xFF282C34),
@@ -603,18 +625,43 @@ private fun LayerRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onSelect, modifier = Modifier.weight(1f)) {
                     Text(
-                        layer.name + if (active) "  ✓" else "",
+                        layer.name +
+                            (if (active) "  ✓" else "") +
+                            (if (layer.locked) "  · ${stringResource(R.string.layer_locked_badge)}" else ""),
                         color = Color.White,
                     )
                 }
+                IconButton(
+                    onClick = { editedName = layer.name; showRename = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Text("✎", color = Color.White)
+                }
                 IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
                     Text(if (layer.visible) "◉" else "○", color = Color.White)
+                }
+                IconButton(
+                    onClick = { onLockChanged(!layer.locked) },
+                    modifier = Modifier.size(40.dp).semantics {
+                        contentDescription = lockDescription
+                    }.testTag("layer_lock_" + layer.id),
+                ) {
+                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) Color(0xFFE7B7C5) else Color.White)
                 }
                 IconButton(onClick = onRemove, enabled = canRemove) {
                     Text("×", color = if (canRemove) Color.White else Color.Gray)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.layer_order), style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.width(8.dp))
+                IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(36.dp)) {
+                    Text("↑", color = if (canMoveUp) Color.White else Color.Gray)
+                }
+                IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(36.dp)) {
+                    Text("↓", color = if (canMoveDown) Color.White else Color.Gray)
+                }
+                Spacer(Modifier.weight(1f))
                 Text(stringResource(R.string.layer_opacity), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
                 Text("${(opacity * 100).toInt()}%", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelSmall)
@@ -626,6 +673,41 @@ private fun LayerRow(
                 valueRange = 0f..1f,
             )
         }
+    }
+
+    if (showRename) {
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text(stringResource(R.string.layer_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.field_name)) },
+                    isError = editedName.trim().isEmpty() ||
+                        editedName.trim().length > 128 ||
+                        editedName.any { it.isISOControl() },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedName.isNotBlank() &&
+                        editedName.trim().length <= 128 &&
+                        editedName.none { it.isISOControl() } &&
+                        editedName.trim() != layer.name,
+                    onClick = {
+                        onRename(editedName)
+                        showRename = false
+                    },
+                ) { Text(stringResource(R.string.action_done)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 

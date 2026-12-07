@@ -1,8 +1,9 @@
 use crate::brush::Brush;
 use crate::stroke_buffer::{
-    StrokeBuffer, DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
+    StrokeBuffer, StrokeMemoryBudget, DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
 };
 use core_raster::tile_store::TileStore;
+use std::sync::Arc;
 use crate::{StrokeError, StrokeTileSnapshot};
 
 pub struct StrokeState {
@@ -49,15 +50,27 @@ impl StrokeState {
         canvas_h: u32,
         brush: &Brush,
     ) -> Result<Self, StrokeError> {
-        Self::begin_with_budget(
-            x,
-            y,
-            pressure,
-            store,
-            canvas_w,
-            canvas_h,
-            brush,
-            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
+        Self::begin_internal(
+            x, y, pressure, store, canvas_w, canvas_h, brush,
+            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES, None,
+        )
+    }
+
+    /// Starts a stroke subject to an engine-wide reservation budget as well as
+    /// the default per-stroke cap. All strokes created with the same budget share it.
+    pub fn begin_with_shared_budget(
+        x: f32,
+        y: f32,
+        pressure: f32,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        shared_budget: Arc<StrokeMemoryBudget>,
+    ) -> Result<Self, StrokeError> {
+        Self::begin_internal(
+            x, y, pressure, store, canvas_w, canvas_h, brush,
+            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES, Some(shared_budget),
         )
     }
 
@@ -72,9 +85,28 @@ impl StrokeState {
         brush: &Brush,
         budget_bytes: usize,
     ) -> Result<Self, StrokeError> {
+        Self::begin_internal(
+            x, y, pressure, store, canvas_w, canvas_h, brush, budget_bytes, None,
+        )
+    }
+
+    fn begin_internal(
+        x: f32,
+        y: f32,
+        pressure: f32,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        budget_bytes: usize,
+        shared_budget: Option<Arc<StrokeMemoryBudget>>,
+    ) -> Result<Self, StrokeError> {
         let brush = brush.clone();
         let pressure = pressure.clamp(0.01, 1.0);
-        let mut buffer = StrokeBuffer::with_budget(budget_bytes);
+        let mut buffer = match shared_budget {
+            Some(shared_budget) => StrokeBuffer::with_shared_budget(budget_bytes, shared_budget),
+            None => StrokeBuffer::with_budget(budget_bytes),
+        };
         if let Err(error) =
             buffer.accumulate_dab_and_preview(store, canvas_w, canvas_h, &brush, x, y, pressure)
         {
@@ -394,6 +426,104 @@ mod tests {
         assert_eq!(stroke.coverage_tile_count(), 1);
         assert!(stroke.coverage_buffer_bytes() > 0);
         assert!(stroke.coverage_buffer_bytes() < 256 * 256 * 2);
+    }
+
+
+    #[test]
+    fn engine_wide_active_stroke_budget_is_shared_and_released_after_cancel_and_commit() {
+        use crate::stroke_buffer::{
+            COVERAGE_TILE_RESERVATION_BYTES, PREVIEW_TILE_RESERVATION_BYTES,
+        };
+        use std::sync::Arc;
+
+        let one_tile = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let budget = Arc::new(StrokeMemoryBudget::new(one_tile));
+        let brush = Brush {
+            size: 4.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let mut first_store = TileStore::new();
+        let mut second_store = TileStore::new();
+
+        let first = StrokeState::begin_with_shared_budget(
+            20.0, 20.0, 1.0, &mut first_store, 64, 64, &brush, Arc::clone(&budget),
+        ).unwrap();
+        assert_eq!(budget.used_bytes(), one_tile);
+        assert!(first_store.pixel(20, 20)[3] > 0, "first live preview should be visible");
+
+        let second = StrokeState::begin_with_shared_budget(
+            20.0, 20.0, 1.0, &mut second_store, 64, 64, &brush, Arc::clone(&budget),
+        );
+        assert!(matches!(
+            second,
+            Err(StrokeError::EngineMemoryBudgetExceeded {
+                requested_bytes,
+                budget_bytes,
+            }) if requested_bytes == one_tile * 2 && budget_bytes == one_tile
+        ));
+        assert_eq!(second_store.len(), 0, "rejected stroke must not mutate its document");
+
+        // Cancel releases the shared lease and restores the preview.
+        first.cancel(&mut first_store);
+        assert_eq!(budget.used_bytes(), 0);
+        assert!(first_store.is_empty());
+
+        // The released reservation can be reused by a different document; commit
+        // also releases it after the temporary coverage has been applied.
+        let second = StrokeState::begin_with_shared_budget(
+            20.0, 20.0, 1.0, &mut second_store, 64, 64, &brush, Arc::clone(&budget),
+        ).unwrap();
+        assert_eq!(budget.used_bytes(), one_tile);
+        second.end(&mut second_store, 64, 64).unwrap();
+        assert_eq!(budget.used_bytes(), 0);
+        assert!(second_store.pixel(20, 20)[3] > 0);
+    }
+
+    #[test]
+    fn concurrent_strokes_cannot_overbook_the_engine_wide_budget() {
+        use crate::stroke_buffer::{
+            COVERAGE_TILE_RESERVATION_BYTES, PREVIEW_TILE_RESERVATION_BYTES,
+        };
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let one_tile = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let budget = Arc::new(StrokeMemoryBudget::new(one_tile));
+        let barrier = Arc::new(Barrier::new(2));
+        let brush = Brush {
+            size: 4.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+
+        let workers = (0..2).map(|_| {
+            let budget = Arc::clone(&budget);
+            let barrier = Arc::clone(&barrier);
+            let brush = brush.clone();
+            thread::spawn(move || {
+                let mut store = TileStore::new();
+                barrier.wait();
+                let stroke = StrokeState::begin_with_shared_budget(
+                    20.0, 20.0, 1.0, &mut store, 64, 64, &brush, budget,
+                );
+                let accepted = stroke.is_ok();
+                // Keep any successful reservation alive until both workers have
+                // attempted their allocation; this makes the contention assertion
+                // deterministic rather than scheduler-order dependent.
+                barrier.wait();
+                drop(stroke);
+                accepted
+            })
+        }).collect::<Vec<_>>();
+
+        let accepted = workers.into_iter()
+            .map(|worker| worker.join().expect("stroke worker must not panic"))
+            .filter(|accepted| *accepted)
+            .count();
+
+        assert_eq!(accepted, 1, "atomic engine budget should admit only one tile reservation");
+        assert_eq!(budget.used_bytes(), 0, "dropped stroke state must release its lease");
     }
 
 }

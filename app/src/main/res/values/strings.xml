@@ -66,6 +66,8 @@
     <string name="layers_title">Layers</string>
     <string name="layers_empty">Add a layer to start painting.</string>
     <string name="layer_opacity">Layer opacity</string>
+    <string name="layer_rename_title">Rename layer</string>
+    <string name="layer_order">Order</string>
 
     <string name="welcome_title">DZP wolf Paint</string>
     <string name="welcome_gallery">My gallery</string>
@@ -82,4 +84,8 @@
     <string name="thumbnail_vector">Vector mode</string>
     <string name="document_local_note">These documents currently live only in this app session. Local project saving and reopening are planned, but are not implemented yet.</string>
     <string name="stroke_memory_limit_notice">Stroke cancelled: not enough temporary memory. Existing artwork was preserved.</string>
+    <string name="layer_lock">Lock layer</string>
+    <string name="layer_unlock">Unlock layer</string>
+    <string name="layer_locked_badge">Locked</string>
+    <string name="layer_locked_input_notice">This layer is locked. Unlock it before painting.</string>
 </resources>

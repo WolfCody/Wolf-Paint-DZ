@@ -12,9 +12,13 @@ interface NativeEngine {
 
     @Throws(RpxNativeException::class) fun addLayer(handle: DocumentHandle, name: String): Long
     @Throws(RpxNativeException::class) fun removeLayer(handle: DocumentHandle, layerId: Long)
+    @Throws(RpxNativeException::class) fun renameLayer(handle: DocumentHandle, layerId: Long, name: String)
+    /** Moves the layer to a zero-based bottom-to-top position. */
+    @Throws(RpxNativeException::class) fun moveLayer(handle: DocumentHandle, layerId: Long, targetIndex: Int)
     @Throws(RpxNativeException::class) fun setActiveLayer(handle: DocumentHandle, layerId: Long)
     @Throws(RpxNativeException::class) fun setLayerVisible(handle: DocumentHandle, layerId: Long, visible: Boolean)
     @Throws(RpxNativeException::class) fun setLayerOpacity(handle: DocumentHandle, layerId: Long, opacity: Float)
+    @Throws(RpxNativeException::class) fun setLayerLocked(handle: DocumentHandle, layerId: Long, locked: Boolean)
 
     @Throws(RpxNativeException::class) fun brushSet(handle: DocumentHandle, size: Float, hardness: Float,
         opacity: Float, flow: Float, r: Int, g: Int, b: Int, eraser: Boolean)
