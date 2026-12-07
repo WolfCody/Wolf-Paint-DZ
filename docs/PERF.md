@@ -10,7 +10,7 @@ The debug-only SurfaceView HUD reports posted-frame throughput and average phase
 - **Frame ms** is the elapsed time from the beginning of `drawFrame()` to the timestamp after `unlockCanvasAndPost`.
 - **R** is the elapsed synchronous call to `NativeEngine.renderEditorFrameToBuffer`, including JNI and Rust editor-frame composition.
 - **C** is `Bitmap.copyPixelsFromBuffer`, copying the direct RGBA8 output into the reusable Android Bitmap.
-- **S** begins immediately before `SurfaceHolder.lockCanvas()` and ends after `unlockCanvasAndPost()`; it therefore includes surface lock wait, bitmap draw, and post.
+- **S** begins immediately before `lockSurfaceCanvas()` and ends after `unlockCanvasAndPost()`; the presenter first tries `SurfaceHolder.lockHardwareCanvas()` and uses `lockCanvas()` as a stable fallback for that Surface lifetime. S therefore includes hardware/software surface lock wait, bitmap draw, and post. The debug HUD also labels the selected backend as HW or SW.
 
 The values are averaged over a one-second window. They are debug-build diagnostics only. They do not include the time that a command spends waiting in the native input queue before Rust starts executing it, Android display scan-out, or hardware stylus latency.
 
@@ -22,6 +22,7 @@ The values are averaged over a one-second window. They are debug-build diagnosti
 | #155 | Editor compositor initializes an opaque backing and composites into it rather than requiring the normal transparent-output composition path plus a separate complete backing blend. | Removes redundant full-frame work from the editor path while preserving the transparent document renderer. The exact benefit depends on sparse/dense tile coverage and layer count. |
 | #157 | Removed a full `drawColor` clear immediately before drawing a full-size opaque Bitmap to the same Surface. | Eliminates a redundant Surface fill; no document pixels or render semantics change. |
 | #159 | InputDispatcher requests the SurfaceView redraw directly instead of updating the editor ViewModel for every native input batch. | Avoids high-frequency whole-screen Compose recomposition. SurfaceView frame scheduling still coalesces redraws; input commands remain FIFO. |
+| #161 | Adds hardware-Canvas Surface presentation with a stable software fallback, and draws the editor chrome as adjustable translucent overlays above the full-size canvas. | May reduce presentation overhead on devices where the hardware Canvas path is available; no numeric FPS gain is claimed without physical-device measurements. The opacity control is a usability improvement, not a render-speed optimization. |
 
 These are code-path improvements, not measured frame-rate gains. No numeric FPS increase is claimed without the physical-device test below.
 
