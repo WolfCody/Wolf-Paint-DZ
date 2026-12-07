@@ -1,7 +1,7 @@
 use crate::brush::Brush;
 use crate::stroke_buffer::StrokeBuffer;
 use core_raster::tile_store::TileStore;
-use core_raster::TileCoord;
+use crate::StrokeTileSnapshot;
 
 pub struct StrokeState {
     last_x: f32,
@@ -13,7 +13,7 @@ pub struct StrokeState {
 }
 
 impl StrokeState {
-    /// Capacity-based byte estimate for the active stroke's sparse/dense u16 coverage storage.
+    /// Capacity-based estimate for sparse/dense coverage and touched-tile snapshot metadata.
     pub fn coverage_buffer_bytes(&self) -> usize {
         self.buffer.resident_bytes()
     }
@@ -21,6 +21,21 @@ impl StrokeState {
     /// Number of tiles with allocated high-precision coverage.
     pub fn coverage_tile_count(&self) -> usize {
         self.buffer.tile_count()
+    }
+
+    /// Number of original tile handles retained for live-preview rollback.
+    pub fn snapshot_tile_count(&self) -> usize {
+        self.buffer.snapshot_tile_count()
+    }
+
+    /// Detached tile payloads retained for rollback of the live preview.
+    pub fn snapshot_bytes_against(&self, current: &TileStore) -> usize {
+        self.buffer.snapshot_bytes_against(current)
+    }
+
+    /// Cancels the stroke by restoring only tiles changed by the live preview.
+    pub fn cancel(self, store: &mut TileStore) {
+        self.buffer.cancel(store);
     }
 
     pub fn begin(
@@ -107,10 +122,9 @@ impl StrokeState {
     pub fn end(
         mut self,
         store: &mut TileStore,
-        before: &TileStore,
         canvas_w: u32,
         canvas_h: u32,
-    ) -> Vec<TileCoord> {
+    ) -> Vec<StrokeTileSnapshot> {
         if self.distance_acc > 0.001 {
             self.buffer.accumulate_dab_and_preview(
                 store,
@@ -123,7 +137,6 @@ impl StrokeState {
             );
         }
 
-        *store = before.clone();
         self.buffer.commit(store, &self.brush)
     }
 }
@@ -132,11 +145,11 @@ impl StrokeState {
 mod tests {
     use super::*;
     use crate::brush::Brush;
+    use core_raster::TileCoord;
 
     #[test]
     fn interpolates_pressure_between_resampled_dabs() {
         let mut store = TileStore::new();
-        let before = store.snapshot();
         let mut brush = Brush::default();
         brush.size = 20.0;
         brush.spacing = 0.25;
@@ -144,7 +157,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush);
         stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64);
-        let _committed_tiles = stroke.end(&mut store, &before, 64, 64);
+        let _committed_tiles = stroke.end(&mut store, 64, 64);
 
         // The interpolated dabs at x=15 and x=20 reach y=23; pressure also
         // changes opacity and neighbouring dabs overlap, so the exact alpha is not 255.
@@ -155,7 +168,6 @@ mod tests {
     #[test]
     fn paints_the_last_input_point_even_when_it_is_between_spacing_steps() {
         let mut store = TileStore::new();
-        let before = store.snapshot();
         let mut brush = Brush::default();
         brush.size = 20.0;
         brush.spacing = 0.25;
@@ -163,7 +175,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush);
         stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        stroke.end(&mut store, 64, 64);
 
         assert_eq!(store.pixel(32, 20)[3], 255);
     }
@@ -171,7 +183,6 @@ mod tests {
     #[test]
     fn stroke_preview_is_visible_before_end_and_final_pixels_use_u16_coverage() {
         let mut store = TileStore::new();
-        let before = store.snapshot();
         let brush = Brush {
             size: 2.0,
             hardness: 1.0,
@@ -186,7 +197,7 @@ mod tests {
         // A subsequent pressure sample contributes to the same high-precision buffer.
         let mut stroke = stroke;
         stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        stroke.end(&mut store, 64, 64);
 
         assert!(store.pixel(20, 20)[3] > 0);
         assert!(store.pixel(21, 20)[3] > 0);
@@ -195,7 +206,6 @@ mod tests {
     #[test]
     fn brush_settings_are_snapshotted_when_a_stroke_begins() {
         let mut store = TileStore::new();
-        let before = store.snapshot();
         let mut brush = Brush::default();
         brush.size = 4.0;
         brush.hardness = 1.0;
@@ -204,7 +214,7 @@ mod tests {
         let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush);
         brush.color = [0, 0, 255, 255];
         stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        stroke.end(&mut store, 64, 64);
 
         let pixel = store.pixel(14, 10);
         assert!(pixel[0] > 0, "the stroke retains its initial red colour");
@@ -212,9 +222,8 @@ mod tests {
     }
 
     #[test]
-    fn stroke_end_returns_sorted_touched_tiles_only() {
+    fn stroke_end_returns_sorted_tile_snapshots_only() {
         let mut store = TileStore::new();
-        let before = store.snapshot();
         let brush = Brush {
             size: 20.0,
             hardness: 1.0,
@@ -223,12 +232,28 @@ mod tests {
 
         // This dab straddles the x=256 tile boundary.
         let stroke = StrokeState::begin(255.0, 128.0, 1.0, &mut store, 512, 256, &brush);
-        let changed_tiles = stroke.end(&mut store, &before, 512, 256);
+        let changed_tiles = stroke.end(&mut store, 512, 256);
 
         assert_eq!(
-            changed_tiles,
+            changed_tiles.iter().map(|snapshot| snapshot.coord).collect::<Vec<_>>(),
             vec![TileCoord::new(0, 0), TileCoord::new(1, 0)],
         );
+        assert!(changed_tiles.iter().all(|snapshot| snapshot.before.is_none()));
+    }
+
+    #[test]
+    fn cancellation_removes_preview_tiles_that_did_not_exist_before_the_stroke() {
+        let mut store = TileStore::new();
+        store.set_pixel(10, 10, [255, 0, 0, 255]);
+        let brush = Brush::default();
+
+        let stroke = StrokeState::begin(300.0, 100.0, 1.0, &mut store, 512, 256, &brush);
+        assert!(store.contains(TileCoord::new(1, 0)));
+        stroke.cancel(&mut store);
+
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.pixel(10, 10), [255, 0, 0, 255]);
+        assert!(!store.contains(TileCoord::new(1, 0)));
     }
 
     #[test]
