@@ -3,13 +3,12 @@
 DZP is an offline Android painting app. Android UI and platform integration use Kotlin and Jetpack Compose; the raster document and drawing engine are implemented in Rust.
 
 
+
 ## Pure Rust migration status
 
-DZP is undergoing a staged transition from Kotlin/Jetpack Compose/JNI to a Rust UI based on egui/eframe, winit, Android GameActivity and Glow. The migration is **not yet a feature-complete replacement**. The legacy `app/`, Gradle project and JNI adapter remain in the repository deliberately while the Rust UI is connected to the existing raster engine and validated.
+The Pure Rust egui/eframe + GameActivity Android path is being introduced in stages. The current main now connects an egui canvas to the Rust raster session (PR #180), but it is not yet a feature-complete replacement for the legacy editor. Stylus/palm/multitouch handling, gallery and full layers UI, image import/Apply, persistence and dirty-rectangle GL uploads remain pending.
 
-The owner has approved the eventual removal of the legacy app path after the Pure Rust APK passes the documented function-parity, offline, supply-chain, 16 KiB alignment, emulator and physical-device acceptance gates. No legacy UI, JNI code or validation workflow is to be removed ahead of those gates.
-
-See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the current migration boundary, preserved-function rules and the exact retirement checklist.
+The legacy Kotlin/Compose/Gradle/JNI path is intentionally retained as a fallback. The project owner has approved its eventual removal only after the Pure Rust APK passes the documented feature-parity, offline/supply-chain, 16 KiB alignment, emulator and physical-device acceptance gates. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) before changing or deleting either architecture.
 
 ## Current raster engine
 
