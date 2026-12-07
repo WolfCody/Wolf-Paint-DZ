@@ -19,6 +19,12 @@ class JniSymbolCheckerTests(unittest.TestCase):
         self.assertEqual(rust["nativeInit"][0], ["JString"])
         self.assertEqual(rust["nativeRenderToBuffer"][0], ["jlong", "jint", "jint", "JByteBuffer"])
         self.assertIsNone(rust["nativeRenderToBuffer"][1])
+        self.assertIn("nativeRenderEditorFrame", rust)
+        self.assertEqual(
+            rust["nativeRenderEditorFrame"][0],
+            ["jlong", "jint", "jint", "JByteBuffer"],
+        )
+        self.assertIsNone(rust["nativeRenderEditorFrame"][1])
 
     def test_primitive_and_array_types_are_mapped(self):
         self.assertEqual(check_jni_symbols.PARAM_TYPES["Float"], "jfloat")
