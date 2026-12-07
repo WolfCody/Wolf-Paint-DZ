@@ -103,6 +103,13 @@ class CanvasSurfaceViewInstrumentedTest {
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             rule.waitForIdle()
 
+            // The new chrome opacity setting must be reachable from the real editor,
+            // without detaching the full-size SurfaceView behind the controls.
+            rule.onNodeWithTag("editor_action_settings").performClick()
+            rule.onNodeWithTag("settings_chrome_opacity").assertExists()
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            rule.waitForIdle()
+
             val viewTreeSnapshot = AtomicReference("")
             val surfaceFound = runCatching {
                 rule.waitUntil(timeoutMillis = 10_000) {
@@ -148,6 +155,12 @@ class CanvasSurfaceViewInstrumentedTest {
             assertTrue(
                 "Surface was ready but no complete Rust frame was posted: ${view.debugRenderState()}",
                 framePosted,
+            )
+            val renderState = view.debugRenderState()
+            assertTrue(
+                "Surface presentation backend was not selected: $renderState",
+                renderState.contains("hardwareCanvasSupported=true") ||
+                    renderState.contains("hardwareCanvasSupported=false"),
             )
 
             // First inspect the actual SurfaceView buffer independently of the window.
@@ -198,6 +211,22 @@ class CanvasSurfaceViewInstrumentedTest {
         } finally {
             instrumentation.runOnMainSync { canvasReference.get()?.destroy() }
             newHandle.get()?.let { handle -> runCatching { engine.closeDocument(handle) } }
+        }
+    }
+
+    @Test
+    fun canvasChromeOpacityIsClampedAndPersistsAcrossEditorSettingsLoads() {
+        val store = EditorSettingsStore(rule.activity)
+        val original = store.load()
+        try {
+            store.save(original.copy(chromeOpacity = 0.63f))
+            assertEquals(0.63f, store.load().chromeOpacity, 0.001f)
+
+            // Corrupt or stale preferences must never make the controls unreadable.
+            store.save(original.copy(chromeOpacity = 0.1f))
+            assertEquals(0.55f, store.load().chromeOpacity, 0.001f)
+        } finally {
+            store.save(original)
         }
     }
 
