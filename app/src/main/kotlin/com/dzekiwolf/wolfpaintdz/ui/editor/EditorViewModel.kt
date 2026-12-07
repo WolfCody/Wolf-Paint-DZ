@@ -35,6 +35,15 @@ data class BrushState(
 
 enum class EditorNotice { StrokeMemoryLimitExceeded }
 
+/**
+ * Compose's default ViewModel key is the class name. Because AppNav swaps editor screens
+ * inside one Activity ViewModelStore (without a Navigation back stack), every document
+ * needs its own key. The Rust handle includes a generation, so a reused registry slot
+ * cannot accidentally inherit the state of a previously closed document.
+ */
+internal fun editorViewModelKey(handle: DocumentHandle): String =
+    "EditorViewModel:${handle.raw}"
+
 data class EditorUiState(
     val layers: List<LayerInfo> = emptyList(),
     val activeLayerId: Long = -1L,
