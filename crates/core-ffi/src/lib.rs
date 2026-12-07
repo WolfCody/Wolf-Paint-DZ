@@ -2,7 +2,7 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Arc, Once, OnceLock};
-use core_brush::{StrokeMemoryBudget, DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES};
+use core_brush::StrokeMemoryBudget;
 use core_model::{Engine, EngineConfig, ErrorKind, Result, RpxError};
 
 pub use core_session as drawing_session;
@@ -35,7 +35,6 @@ pub fn exception_class_for(kind: ErrorKind) -> &'static str {
 }
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
-static ACTIVE_STROKE_MEMORY_BUDGET: OnceLock<Arc<StrokeMemoryBudget>> = OnceLock::new();
 static LOGGING: Once = Once::new();
 static PANIC_HOOK: Once = Once::new();
 
@@ -52,9 +51,7 @@ pub fn engine() -> Result<&'static Engine> { ENGINE.get().ok_or(RpxError::NotIni
 
 /// Shared temporary-stroke reservation budget for all raster documents in this process.
 pub fn active_stroke_memory_budget() -> Arc<StrokeMemoryBudget> {
-    Arc::clone(ACTIVE_STROKE_MEMORY_BUDGET.get_or_init(|| {
-        Arc::new(StrokeMemoryBudget::new(DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES))
-    }))
+    core_session::active_stroke_memory_budget()
 }
 
 /// Creates every JNI raster session with the one process-wide active-stroke budget.
@@ -65,11 +62,7 @@ pub(crate) fn new_native_raster_drawing_session(
     canvas_w: u32,
     canvas_h: u32,
 ) -> drawing_session::DrawingSession {
-    drawing_session::DrawingSession::new_with_shared_stroke_budget(
-        canvas_w,
-        canvas_h,
-        active_stroke_memory_budget(),
-    )
+    drawing_session::new_shared_raster_drawing_session(canvas_w, canvas_h)
 }
 
 pub fn version_string() -> String {
