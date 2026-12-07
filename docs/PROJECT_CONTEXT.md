@@ -61,6 +61,12 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PR #90:** fixes a duplicate local `instrumentation` declaration in the PixelCopy Android test.
 - **PR #91:** fixes premature disposal in `EditorScreen`: the previous keyed `DisposableEffect(canvasView)` / `DisposableEffect(inputDispatcher)` effects ran their `onDispose` when `AndroidView.factory` changed the initial values from null, destroying the newly created SurfaceView before its first frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState` to act on the latest instances when the editor actually leaves composition.
 - **PR #92:** fixes a PixelCopy test race by reading `getLocationOnScreen()` via `Instrumentation.runOnMainSync`.
+- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage, and routine Android emulator instrumentation. PR #83 was merged into `main` by the repository owner at merge commit `31866f10f9d0209343e4ef03f462460e2c982188`.
+- **PR #87:** adds a shared Engine-wide 512 MiB budget for unique live RGBA8 tile payload allocations across documents and shared COW snapshots. It does not bound process RSS or all auxiliary allocations; tile spill/recovery remains future work.
+- **PR #89:** adds a production-route SurfaceView first-frame/PixelCopy instrumentation test.
+- **PR #90:** fixes a duplicate instrumentation variable that prevented the test source from compiling.
+- **PR #91:** fixes premature `CanvasSurfaceView` disposal caused by effects keyed to objects assigned inside `AndroidView.factory`; cleanup is now tied to a stable screen lifetime.
+- **PR #92:** reads SurfaceView screen coordinates synchronously on the instrumentation main thread and reconciles the Stage 2.8 memory-budget documentation.
 
 **Memory accounting boundary:** the 512 MiB cap counts only unique live RGBA tile payloads in one Engine. It is not a process-RSS cap: HashMap/allocator/Arc metadata, u16 coverage, render workspaces, JNI direct buffers and Android Bitmaps are separate. Pressure-driven tile eviction/spill and crash-safe recovery remain incomplete. See `docs/STAGE2_PLAN.md`.
 
@@ -75,10 +81,13 @@ The editor has two native output paths: an opaque white-page/gray-workspace fram
 `CanvasSurfaceView` requests redraw when the engine or document is attached, draws an explicit preparation/error state instead of leaving an uninitialized opaque buffer black, and retries transient failures a bounded number of times. Its debug state records surface creation/change, render phase, failure, retry count and the last frame-posted timestamp. Release builds omit the FPS/frame-time HUD.
 
 **Physical-device acceptance still required on the owner's Xiaomi Android 15 / API 35:** first-open rendering, background/resume, rotation/resize, repeated document open/close, sustained drawing, PixelCopy/visible display capture and memory behaviour near the 512 MiB tile cap.
+### Surface presentation regression test
+
+PRs #89–#92 are merged. The first post-merge run #206 exposed a real Compose lifecycle failure: the editor's `CanvasSurfaceView` was destroyed before posting its first frame. PR #91 corrected the cleanup effect, and PR #92 corrected a separate screen-coordinate race in the screenshot assertion. The current base commit `870089a` is being checked by [Actions run #210](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825585895); it was still in progress when this context was refreshed. Do not report the PixelCopy route as passing until that run finishes successfully. Even a passing emulator run does not replace first-open, rotation/resize and background/resume checks on the developer's Android 15 phone.
 
 ## Explicitly unfinished
 
-- Global/document memory budget, in-progress stroke memory cap and tile spill/recovery.
+- Auxiliary-memory pressure policy and tile spill/recovery. The shared 512 MiB Engine-wide unique raster-tile payload budget is implemented; stroke coverage/history have separate per-operation/session limits.
 - Local document save/reopen and native `.rpx` format.
 - Maintained benchmark report and verified physical-device performance measurements.
 - Physical stylus model, supported pressure/tilt axes, ranges and input latency measurements.
@@ -88,7 +97,7 @@ The editor has two native output paths: an opaque white-page/gray-workspace fram
 
 ## Roadmap
 
-1. Stage 2.8: memory accounting and safe behavior under stroke/document memory pressure.
+1. Stage 2.8: complete auxiliary-memory accounting, deterministic pressure handling and tile spill/recovery beyond the implemented Engine-wide tile-payload budget.
 2. Stage 2.9: local save/reopen with atomic writes and the `.rpx` format.
 3. Stage 2.10: reproducible performance benchmarks and device measurements.
 4. Editor UX completeness; then editable vector model and SVG interoperability.
