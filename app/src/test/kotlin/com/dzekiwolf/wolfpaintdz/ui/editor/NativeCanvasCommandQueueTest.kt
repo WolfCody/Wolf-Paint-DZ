@@ -84,6 +84,11 @@ class NativeCanvasCommandQueueTest {
                     CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.SetLayerLocked -> received += "layer-lock"
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                    is CanvasInputCommand.LoadImageImportQuad -> {
+                        received += "load-quad"
+                        command.onComplete(null, null)
+                    }
+                    is CanvasInputCommand.UpdateImageImportQuadFromScreen -> received += "update-quad"
                 }
             },
             onApplied = {},
@@ -203,6 +208,11 @@ class NativeCanvasCommandQueueTest {
                         command.onApplied()
                     }
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                    is CanvasInputCommand.LoadImageImportQuad -> {
+                        received += "load-quad"
+                        command.onComplete(null, null)
+                    }
+                    is CanvasInputCommand.UpdateImageImportQuadFromScreen -> received += "update-quad"
                 }
             },
             onApplied = {},
@@ -298,6 +308,11 @@ class NativeCanvasCommandQueueTest {
                         command.onApplied()
                     }
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                    is CanvasInputCommand.LoadImageImportQuad -> {
+                        received += "load-quad"
+                        command.onComplete(null, null)
+                    }
+                    is CanvasInputCommand.UpdateImageImportQuadFromScreen -> received += "update-quad"
                 }
             },
             onApplied = {},
