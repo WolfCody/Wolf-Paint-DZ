@@ -187,7 +187,7 @@ mod tests {
         // A subsequent pressure sample contributes to the same high-precision buffer.
         let mut stroke = stroke;
         stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        let _changed_tiles = stroke.end(&mut store, &before, 64, 64);
 
         assert!(store.pixel(20, 20)[3] > 0);
         assert!(store.pixel(21, 20)[3] > 0);
