@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `870089a8354b8f7a459dee1d74cd7591811430f9`  
+**Default branch HEAD checked:** `4668411c706c48eef042ebee83e6c95cb2456819`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
@@ -54,23 +54,22 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PRs #78–#80:** renderer/UI/R8 follow-ups. The original PDF retains their early CI failures as a historical snapshot.
 - **PR #81:** fixes the Rust render build by using the `core_model::TileStore` re-export.
 - **PR #82:** completes the white-page/editor tool-selector/FPS follow-up.
-- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage and routine Android emulator instrumentation.
-- **PR #87:** Engine-wide default **512 MiB budget for unique live RGBA8 tile payload allocations**, shared by all open documents and COW/history snapshots through Arc/RAII allocation leases. Tile writes and active-stroke commit are fallible; failed reservations restore the preview. Existing 64 MiB active-stroke reservation and 256 MiB history limits remain separate.
-- **PR #88:** adds render-phase diagnostics to `CanvasSurfaceView` (surface lifecycle timestamps, draw attempts, phase and last failure).
-- **PR #89:** separates production Compose navigation, SurfaceView lookup, Surface readiness and first-frame publication, with Activity view-tree diagnostics.
-- **PR #90:** fixes a duplicate local `instrumentation` declaration in the PixelCopy Android test.
-- **PR #91:** fixes premature disposal in `EditorScreen`: the previous keyed `DisposableEffect(canvasView)` / `DisposableEffect(inputDispatcher)` effects ran their `onDispose` when `AndroidView.factory` changed the initial values from null, destroying the newly created SurfaceView before its first frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState` to act on the latest instances when the editor actually leaves composition.
+- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame and opaque-frame alpha regression coverage.
+- **PR #87:** Engine-wide default **512 MiB budget for unique live RGBA8 tile payload allocations**, shared across open documents and COW/history snapshots through Arc/RAII allocation leases. It is not a process-RSS cap; auxiliary memory and spill/recovery remain unfinished.
+- **PR #88:** adds render-phase diagnostics to `CanvasSurfaceView`.
+- **PR #89:** adds production Compose navigation and `SurfaceView` first-frame/PixelCopy diagnostics.
+- **PR #90:** fixes a duplicate local variable in the PixelCopy instrumentation test.
+- **PR #91:** fixes premature disposal in `EditorScreen`: cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState` so the AndroidView-created SurfaceView survives until the editor leaves composition.
 - **PR #92:** fixes a PixelCopy test race by reading `getLocationOnScreen()` via `Instrumentation.runOnMainSync`.
-- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage, and routine Android emulator instrumentation. PR #83 was merged into `main` by the repository owner at merge commit `31866f10f9d0209343e4ef03f462460e2c982188`.
-- **PR #87:** adds a shared Engine-wide 512 MiB budget for unique live RGBA8 tile payload allocations across documents and shared COW snapshots. It does not bound process RSS or all auxiliary allocations; tile spill/recovery remains future work.
-- **PR #89:** adds a production-route SurfaceView first-frame/PixelCopy instrumentation test.
-- **PR #90:** fixes a duplicate instrumentation variable that prevented the test source from compiling.
-- **PR #91:** fixes premature `CanvasSurfaceView` disposal caused by effects keyed to objects assigned inside `AndroidView.factory`; cleanup is now tied to a stable screen lifetime.
-- **PR #92:** reads SurfaceView screen coordinates synchronously on the instrumentation main thread and reconciles the Stage 2.8 memory-budget documentation.
+- **PR #93:** reconciles Stage 2.8 memory-accounting and verification documentation.
+- **PR #94:** adds the owner-supplied editor/brush reference assets and the source-backed function implementation audit.
+- **PR #95:** permits small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
 
 **Memory accounting boundary:** the 512 MiB cap counts only unique live RGBA tile payloads in one Engine. It is not a process-RSS cap: HashMap/allocator/Arc metadata, u16 coverage, render workspaces, JNI direct buffers and Android Bitmaps are separate. Pressure-driven tile eviction/spill and crash-safe recovery remain incomplete. See `docs/STAGE2_PLAN.md`.
 
-**Current main at this refresh:** `870089a8` (PR #92 merge). Actions runs #207 and #208 for PRs #91/#92 were still executing at the time this context was updated. Both had passed bootstrap and supply-chain checks; Rust host tests and Android-target checks had passed on each branch. The Android emulator PixelCopy tests had not yet reported a final result. Do not claim end-to-end acceptance until the Surface buffer and actual-display assertions pass. See [PR #91](https://github.com/WolfCody/Wolf-Paint-DZ/pull/91), [PR #92](https://github.com/WolfCody/Wolf-Paint-DZ/pull/92), [run #207](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825335722) and [run #208](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825376909).
+**Current main at this refresh:** `4668411c706c48eef042ebee83e6c95cb2456819` (PR #95 merge). [Actions run #217](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47827397687) is running on this commit. At the last status check, bootstrap, supply-chain validation, Rust host tests and Android-target checks passed; the Android build/instrumentation job was still running. Do not claim the production SurfaceView/PixelCopy acceptance has passed until this run completes successfully.
+
+**Earlier failure kept for traceability:** run #210 reached the real PixelCopy readback but failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95 narrows the correction to a ±6/channel PixelCopy readback tolerance plus a neutrality check. JNI/Rust renderer tests continue to assert exact buffer values.
 
 **Last fully verified Android JNI baseline:** Actions run #190 on commit `31866f10` passed. The API 34 x86_64 emulator report contained **13 tests, 0 failures, 0 skipped** (9.448 s), including 12 `RustBridgeInstrumentedTest` cases and one `GalleryScreenTest`. That baseline verifies the JNI editor-frame buffer, opaque alpha and gallery path; it predates the later production SurfaceView/PixelCopy end-to-end test.
 
@@ -83,7 +82,7 @@ The editor has two native output paths: an opaque white-page/gray-workspace fram
 **Physical-device acceptance still required on the owner's Xiaomi Android 15 / API 35:** first-open rendering, background/resume, rotation/resize, repeated document open/close, sustained drawing, PixelCopy/visible display capture and memory behaviour near the 512 MiB tile cap.
 ### Surface presentation regression test
 
-PRs #89–#92 are merged. The first post-merge run #206 exposed a real Compose lifecycle failure: the editor's `CanvasSurfaceView` was destroyed before posting its first frame. PR #91 corrected the cleanup effect, and PR #92 corrected a separate screen-coordinate race in the screenshot assertion. The current base commit `870089a` is being checked by [Actions run #210](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825585895); it was still in progress when this context was refreshed. Do not report the PixelCopy route as passing until that run finishes successfully. Even a passing emulator run does not replace first-open, rotation/resize and background/resume checks on the developer's Android 15 phone.
+PRs #89–#95 are merged. The first production PixelCopy run exposed a real lifecycle issue (fixed in PR #91), then a coordinate-read race (PR #92), then API 34 colour-space rounding in PixelCopy readback (PR #95). Run #217 is the current verification on main. The exact renderer/JNI checks remain strict; only the final PixelCopy colour-managed readback uses a small tolerance. Physical Android 15 first-open, rotation/resize, background/resume and sustained drawing checks remain required.
 
 ## Explicitly unfinished
 
