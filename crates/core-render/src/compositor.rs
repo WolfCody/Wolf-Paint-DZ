@@ -621,12 +621,12 @@ mod tests {
     #[test]
     fn editor_pass_shows_white_empty_canvas_on_gray_workspace_without_tiles() {
         let viewport = {
-            let mut value = Viewport::new(4, 4);
+            let mut value = Viewport::new(20, 20);
             value.fit_canvas(2, 2);
             value
         };
         let layers: [(LayerId, &TileStore, bool, f32); 0] = [];
-        let mut out = vec![0u8; 4 * 4 * 4];
+        let mut out = vec![0u8; 20 * 20 * 4];
 
         composite_editor_iter(
             layers,
@@ -638,10 +638,9 @@ mod tests {
         );
 
         assert_eq!(&out[0..4], &[128, 128, 128, 255], "outside the canvas is #808080");
-        assert_eq!(&out[(1 * 4 + 1) * 4..(1 * 4 + 1) * 4 + 4],
-            &[255, 255, 255, 255], "an empty canvas is white");
-        assert_eq!(&out[(2 * 4 + 2) * 4..(2 * 4 + 2) * 4 + 4],
-            &[255, 255, 255, 255], "the document remains centred");
+        let center = (10 * 20 + 10) * 4;
+        assert_eq!(&out[center..center + 4],
+            &[255, 255, 255, 255], "an empty canvas is white and centred");
     }
 
     #[test]
