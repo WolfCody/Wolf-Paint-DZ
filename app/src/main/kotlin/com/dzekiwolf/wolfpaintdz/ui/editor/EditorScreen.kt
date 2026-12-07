@@ -706,6 +706,7 @@ private fun ToolSelectionContent(
     importEnabled: Boolean,
     onDismiss: () -> Unit,
 ) {
+    val importImageDescription = stringResource(R.string.action_import_image)
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 18.dp),
@@ -746,7 +747,7 @@ private fun ToolSelectionContent(
                 .fillMaxWidth()
                 .testTag("editor_action_import_image")
                 .semantics {
-                    contentDescription = stringResource(R.string.action_import_image)
+                    contentDescription = importImageDescription
                 },
             color = LocalEditorWindowColors.current.actionSurface,
             contentColor = LocalEditorWindowColors.current.foreground,

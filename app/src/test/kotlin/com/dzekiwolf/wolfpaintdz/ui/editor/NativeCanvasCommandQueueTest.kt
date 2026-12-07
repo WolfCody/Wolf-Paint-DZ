@@ -186,6 +186,14 @@ class NativeCanvasCommandQueueTest {
                     is CanvasInputCommand.StrokePoints -> received += "points:" + command.points.first()
                     CanvasInputCommand.StrokeEnd -> received += "end"
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    is CanvasInputCommand.BeginImageImport -> {
+                        received += "begin-import"
+                        command.onComplete(null)
+                    }
+                    is CanvasInputCommand.CancelImageImport -> {
+                        received += "cancel-import"
+                        command.onComplete(null)
+                    }
                     CanvasInputCommand.Undo -> received += "undo"
                     CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.SetLayerLocked -> {
@@ -231,6 +239,14 @@ class NativeCanvasCommandQueueTest {
                     is CanvasInputCommand.StrokePoints -> received += "points"
                     CanvasInputCommand.StrokeEnd -> received += "end"
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    is CanvasInputCommand.BeginImageImport -> {
+                        received += "begin-import"
+                        command.onComplete(null)
+                    }
+                    is CanvasInputCommand.CancelImageImport -> {
+                        received += "cancel-import"
+                        command.onComplete(null)
+                    }
                     CanvasInputCommand.Undo -> received += "undo"
                     CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.SetLayerLocked -> {
