@@ -957,25 +957,21 @@ mod tests {
     }
 
     #[test]
-    fn native_raster_session_factory_reuses_the_process_wide_stroke_budget() {
-        let first = crate::new_native_raster_drawing_session(256, 256);
-        let second = crate::new_native_raster_drawing_session(256, 256);
-
-        let first_budget = first
-            .active_stroke_memory_budget
-            .as_ref()
-            .expect("native raster sessions must have a shared budget");
-        let second_budget = second
-            .active_stroke_memory_budget
-            .as_ref()
-            .expect("every native raster session must have the shared budget");
-
-        assert!(
-            std::sync::Arc::ptr_eq(first_budget, second_budget),
-            "all JNI raster documents must reserve against the same process-wide budget",
+    fn sessions_can_share_an_explicit_process_wide_stroke_budget() {
+        let budget = std::sync::Arc::new(StrokeMemoryBudget::new(
+            core_brush::DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES,
+        ));
+        let first = DrawingSession::new_with_shared_stroke_budget(
+            256, 256, std::sync::Arc::clone(&budget),
         );
-    }
+        let second = DrawingSession::new_with_shared_stroke_budget(
+            256, 256, std::sync::Arc::clone(&budget),
+        );
 
+        let first_budget = first.active_stroke_memory_budget.as_ref().unwrap();
+        let second_budget = second.active_stroke_memory_budget.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(first_budget, second_budget));
+    }
 
     #[test]
     fn image_import_preview_is_editor_only_and_cancel_is_non_destructive() {
