@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version = "1.95"
 publish.workspace = true
 
+[dependencies]
+core-brush.workspace = true
+core-model.workspace = true
+core-session.workspace = true
+
 [lib]
 # Winit's Android loader expects the native library named "main" by default.
 name = "main"

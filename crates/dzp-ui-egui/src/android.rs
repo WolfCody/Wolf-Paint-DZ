@@ -1,30 +1,32 @@
 #![cfg(target_os = "android")]
 
-use core_model::{CanvasSize, Document, DocumentMode};
-use core_session::DrawingSession;
-use eframe::egui::{self, Color32, RichText, Sense, Slider, TextureHandle, TextureOptions};
+use std::path::PathBuf;
+
+use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
+
+use crate::runtime::EditorRuntime;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const DOCUMENT_WIDTH: u32 = 1024;
 const DOCUMENT_HEIGHT: u32 = 1024;
 
 struct DzpApp {
-    document: Document,
-    session: DrawingSession,
+    runtime: EditorRuntime,
     texture: Option<TextureHandle>,
-    render_size: [usize; 2],
-    render_buffer: Vec<u8>,
-    dirty: bool,
     panel_opacity: f32,
     finger_drawing: bool,
+    fps: f32,
     last_error: Option<String>,
 }
 
 impl DzpApp {
-    fn new(context: &eframe::CreationContext<'_>) -> Self {
+    fn new(
+        context: &eframe::CreationContext<'_>,
+        work_dir: PathBuf,
+    ) -> Result<Self, core_model::RpxError> {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(25, 30, 37);
         visuals.window_fill = Color32::from_rgb(36, 43, 52);
@@ -40,73 +42,81 @@ impl DzpApp {
         style.spacing.item_spacing = egui::vec2(12.0, 10.0);
         context.egui_ctx.set_style(style);
 
-        let canvas = CanvasSize::new(DOCUMENT_WIDTH, DOCUMENT_HEIGHT)
-            .expect("fixed DZP starter canvas must be valid");
-        let mut document = Document::new("Untitled", DocumentMode::Raster, canvas)
-            .expect("unable to create starter document");
-        let layer = document
-            .add_layer("Layer 1")
-            .expect("unable to create starter layer");
-        let mut session = DrawingSession::new(DOCUMENT_WIDTH, DOCUMENT_HEIGHT);
-        session.add_layer(layer);
-
-        Self {
-            document,
-            session,
+        Ok(Self {
+            runtime: EditorRuntime::new(work_dir)?,
             texture: None,
-            render_size: [0, 0],
-            render_buffer: Vec::new(),
-            dirty: true,
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
+            fps: 0.0,
             last_error: None,
+        })
+    }
+
+    fn update_canvas_texture(&mut self, ctx: &egui::Context, width: u32, height: u32) {
+        match self.runtime.render_frame(width, height) {
+            Ok(pixels) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [width as usize, height as usize],
+                    pixels,
+                );
+                if let Some(texture) = self.texture.as_mut() {
+                    texture.set(image, TextureOptions::LINEAR);
+                } else {
+                    self.texture = Some(ctx.load_texture(
+                        "dzp-canvas",
+                        image,
+                        TextureOptions::LINEAR,
+                    ));
+                }
+                self.last_error = None;
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
         }
     }
 
-    fn render_canvas(&mut self, width: usize, height: usize) {
-        let width = width.clamp(1, 2048);
-        let height = height.clamp(1, 2048);
-        let required = width.saturating_mul(height).saturating_mul(4);
-        if required > 64 * 1024 * 1024 {
-            self.last_error = Some("Canvas presentation buffer exceeds 64 MiB".into());
+    fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        if !self.finger_drawing || !(response.hovered() || response.dragged()) {
             return;
         }
-        self.render_size = [width, height];
-        self.render_buffer.resize(required, 0);
-        self.session
-            .prepare_viewport(&self.document, width as u32, height as u32);
-        self.session
-            .render_editor_frame_to_buffer(&self.document, &mut self.render_buffer);
-        self.dirty = false;
-    }
 
-    fn upload_texture(&mut self, context: &egui::Context) {
-        if !self.dirty || self.render_size[0] == 0 || self.render_size[1] == 0 {
+        let (position, pressed, down, released) = ui.input(|input| {
+            (
+                input.pointer.interact_pos(),
+                input.pointer.button_pressed(egui::PointerButton::Primary),
+                input.pointer.button_down(egui::PointerButton::Primary),
+                input.pointer.button_released(egui::PointerButton::Primary),
+            )
+        });
+
+        let Some(position) = position else {
             return;
-        }
-        let image = egui::ColorImage::from_rgba_unmultiplied(self.render_size, &self.render_buffer);
-        if let Some(texture) = &mut self.texture {
-            texture.set(image, TextureOptions::LINEAR);
+        };
+        let x = position.x - response.rect.min.x;
+        let y = position.y - response.rect.min.y;
+        let result = if pressed {
+            self.runtime.stroke_begin(x, y, 1.0)
+        } else if down {
+            self.runtime.stroke_move(x, y, 1.0)
+        } else if released {
+            self.runtime.stroke_end()
         } else {
-            self.texture =
-                Some(context.load_texture("dzp-document", image, TextureOptions::LINEAR));
-        }
-        self.dirty = false;
-    }
+            return;
+        };
 
-    fn report_error(&mut self, result: core_model::Result<()>) {
         if let Err(error) = result {
             self.last_error = Some(error.to_string());
         } else {
-            self.last_error = None;
-            self.dirty = true;
+            ui.ctx().request_repaint();
         }
     }
 }
 
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let context = ui.ctx().clone();
+        let dt = ui.input(|input| input.stable_dt);
+        if dt.is_finite() && dt > 0.0 {
+            self.fps = 1.0 / dt;
+        }
 
         egui::TopBottomPanel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
@@ -118,26 +128,22 @@ impl eframe::App for DzpApp {
                             .color(Color32::from_rgb(205, 216, 225)),
                     );
                     ui.label(
-                        RichText::new(self.document.name()).color(Color32::from_rgb(151, 168, 183)),
+                        RichText::new(self.runtime.document_name())
+                            .color(Color32::from_rgb(151, 168, 183)),
                     );
-                    ui.separator();
                     if ui.button("Undo").clicked() {
-                        if self.session.undo(&mut self.document) {
-                            self.dirty = true;
-                        }
+                        self.runtime.undo();
+                        ui.ctx().request_repaint();
                     }
                     if ui.button("Redo").clicked() {
-                        if self.session.redo(&mut self.document) {
-                            self.dirty = true;
-                        }
+                        self.runtime.redo();
+                        ui.ctx().request_repaint();
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("OFFLINE · RUST")
-                                .small()
-                                .color(Color32::from_rgb(132, 157, 176)),
-                        );
-                    });
+                    ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    ui.add(
+                        egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
+                            .text("Panel"),
+                    );
                 });
             });
 
@@ -160,80 +166,75 @@ impl eframe::App for DzpApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show_inside(ui, |ui| {
-                let available = ui.available_size();
-                let (rect, response) = ui.allocate_exact_size(available, Sense::drag());
-                let pixels_per_point = context.pixels_per_point().max(1.0);
-                let width = (rect.width() * pixels_per_point).round().max(1.0) as usize;
-                let height = (rect.height() * pixels_per_point).round().max(1.0) as usize;
+                let available = ui.available_size().max(egui::Vec2::splat(1.0));
+                let response = ui.allocate_response(available, Sense::drag());
+                let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+                let width = (response.rect.width() * pixels_per_point)
+                    .round()
+                    .clamp(1.0, 8192.0) as u32;
+                let height = (response.rect.height() * pixels_per_point)
+                    .round()
+                    .clamp(1.0, 8192.0) as u32;
 
-                if self.render_size != [width.min(2048), height.min(2048)] {
-                    self.dirty = true;
-                }
-
-                if self.finger_drawing && response.drag_started() {
-                    if let Some(position) = response.interact_pointer_pos() {
-                        let x = (position.x - rect.left()) * pixels_per_point;
-                        let y = (position.y - rect.top()) * pixels_per_point;
-                        let result = self.session.stroke_begin(&mut self.document, x, y, 1.0);
-                        self.report_error(result);
-                    }
-                }
-                if self.finger_drawing && response.dragged() {
-                    if let Some(position) = response.interact_pointer_pos() {
-                        let x = (position.x - rect.left()) * pixels_per_point;
-                        let y = (position.y - rect.top()) * pixels_per_point;
-                        let result = self.session.stroke_move(&mut self.document, x, y, 1.0);
-                        self.report_error(result);
-                    }
-                }
-                if response.drag_stopped() {
-                    let result = self.session.stroke_end(&mut self.document);
-                    self.report_error(result);
-                }
-
-                if self.dirty {
-                    self.render_canvas(width, height);
-                    self.upload_texture(&context);
-                }
-
-                ui.painter()
-                    .rect_filled(rect, 8.0, Color32::from_rgb(42, 49, 58));
+                self.update_canvas_texture(ui.ctx(), width, height);
                 if let Some(texture) = &self.texture {
                     ui.painter().image(
                         texture.id(),
-                        rect,
-                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                        response.rect,
+                        egui::Rect::from_min_max(
+                            egui::Pos2::ZERO,
+                            egui::pos2(1.0, 1.0),
+                        ),
                         Color32::WHITE,
                     );
                 }
+                self.route_canvas_pointer(ui, &response);
+
+                let memory = self.runtime.memory_usage();
+                let hud = format!(
+                    "FPS {:.0}  |  Tiles {} / 512 MiB  |  Stroke {} / 128 MiB  |  History {} / 256 MiB",
+                    self.fps,
+                    memory.engine_tile_payload_bytes / (1024 * 1024),
+                    memory.engine_active_stroke_bytes / (1024 * 1024),
+                    memory.history_snapshot_bytes / (1024 * 1024),
+                );
+                let hud_rect = egui::Rect::from_min_size(
+                    response.rect.left_bottom() - egui::vec2(0.0, 30.0),
+                    egui::vec2(response.rect.width(), 30.0),
+                );
+                ui.painter().rect_filled(
+                    hud_rect,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(
+                        20,
+                        25,
+                        32,
+                        (self.panel_opacity * 255.0).round() as u8,
+                    ),
+                );
+                ui.painter().text(
+                    hud_rect.left_center() + egui::vec2(10.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    hud,
+                    egui::FontId::monospace(11.0),
+                    Color32::from_rgb(175, 190, 204),
+                );
+
                 if let Some(error) = &self.last_error {
                     ui.painter().text(
-                        rect.left_top() + egui::vec2(12.0, 12.0),
-                        egui::Align2::LEFT_TOP,
+                        response.rect.center(),
+                        egui::Align2::CENTER_CENTER,
                         error,
-                        egui::FontId::proportional(13.0),
-                        Color32::LIGHT_RED,
+                        egui::FontId::proportional(14.0),
+                        Color32::from_rgb(255, 130, 130),
                     );
                 }
-                let memory = self.session.memory_usage(&self.document);
-                ui.painter().text(
-                    rect.left_bottom() + egui::vec2(12.0, -12.0),
-                    egui::Align2::LEFT_BOTTOM,
-                    format!(
-                        "Layers {} · History {} · Workspace {} KiB",
-                        self.document.layer_ids().len(),
-                        memory.history_snapshot_bytes / 1024,
-                        memory.render_workspace_bytes / 1024
-                    ),
-                    egui::FontId::proportional(11.0),
-                    Color32::from_rgb(151, 168, 183),
-                );
             });
     }
 }
 
 /// GameActivity enters Rust through android-activity. Winit is explicitly put
-/// into Wait mode: no frame polling or unconditional repaint loop is used.
+/// into Wait mode so the UI thread sleeps while the canvas is idle.
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
     android_logger::init_once(
@@ -245,6 +246,10 @@ pub fn android_main(app: AndroidApp) {
             })
             .with_tag("DZP"),
     );
+
+    let work_dir = app
+        .internal_data_path()
+        .unwrap_or_else(|| std::env::temp_dir().join("dzp-data"));
 
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
@@ -260,7 +265,12 @@ pub fn android_main(app: AndroidApp) {
     let mut runner = eframe::create_native(
         "DZP — Dzek Wolf Paint",
         options,
-        Box::new(|context| Ok(Box::new(DzpApp::new(context)))),
+        Box::new(move |context| {
+            Ok(Box::new(
+                DzpApp::new(context, work_dir.clone())
+                    .expect("failed to initialize DZP raster runtime"),
+            ))
+        }),
         &event_loop,
     );
     event_loop
