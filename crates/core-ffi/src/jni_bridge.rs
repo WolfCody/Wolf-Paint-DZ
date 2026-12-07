@@ -202,7 +202,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
         with_session_document(h, |session, document| {
-            session.stroke_begin(document, x, y, pressure);
+            session.stroke_begin(document, x, y, pressure)?;
             Ok(())
         })
     })
@@ -220,7 +220,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
 
             let result = with_session_document(h, |session, document| {
                 for point in scratch.chunks_exact(3) {
-                    session.stroke_move(document, point[0], point[1], point[2]);
+                    session.stroke_move(document, point[0], point[1], point[2])?;
                 }
                 Ok(())
             });
@@ -239,8 +239,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
         with_session_document(h, |session, document| {
-            session.stroke_end(document);
-            Ok(())
+            session.stroke_end(document)
         })
     })
 }
