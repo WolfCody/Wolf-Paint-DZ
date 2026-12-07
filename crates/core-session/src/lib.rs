@@ -503,6 +503,56 @@ impl DrawingSession {
         );
     }
 
+    /// Renders only a screen-space rectangle while preserving the full viewport transform.
+    ///
+    /// The output buffer contains exactly width * height RGBA8 pixels. Its origin
+    /// is the requested rectangle's top-left in the original screen coordinate space.
+    /// This keeps CPU rendering bounded to the dirty region before egui uploads it
+    /// with a partial texture update.
+    pub fn render_editor_region_to_buffer(
+        &mut self,
+        document: &Document,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        out: &mut [u8],
+    ) {
+        let screen_w = self.viewport.screen_w;
+        let screen_h = self.viewport.screen_h;
+        let left = x.min(screen_w);
+        let top = y.min(screen_h);
+        let region_w = width.min(screen_w.saturating_sub(left));
+        let region_h = height.min(screen_h.saturating_sub(top));
+        if region_w == 0 || region_h == 0 {
+            return;
+        }
+
+        let expected = (region_w as usize)
+            .saturating_mul(region_h as usize)
+            .saturating_mul(4);
+        if out.len() != expected {
+            return;
+        }
+
+        let mut region_viewport = self.viewport.clone();
+        region_viewport.pan_x +=
+            screen_w as f32 * 0.5 - left as f32 - region_w as f32 * 0.5;
+        region_viewport.pan_y +=
+            screen_h as f32 * 0.5 - top as f32 - region_h as f32 * 0.5;
+        region_viewport.screen_w = region_w;
+        region_viewport.screen_h = region_h;
+
+        render_document_editor_frame(
+            document,
+            &region_viewport,
+            self.image_import_preview.as_ref(),
+            &mut self.render_workspace,
+            out,
+            false,
+        );
+    }
+
     /// Renders a fit-to-canvas editor preview without changing the interactive viewport.
     pub fn render_thumbnail_to_buffer(
         &mut self,
@@ -609,6 +659,46 @@ mod tests {
         assert_eq!(&editor[0..4], &[128, 128, 128, 255]);
         let center = (24 * 64 + 32) * 4;
         assert_eq!(&editor[center..center + 4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn dirty_region_render_matches_the_same_crop_of_a_full_frame() {
+        let canvas = CanvasSize::new(192, 144).unwrap();
+        let mut document = Document::new("dirty-region-parity", DocumentMode::Raster, canvas).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        let mut session = DrawingSession::new(192, 144);
+        session.add_layer(layer);
+        session.prepare_viewport(&document, 96, 80);
+
+        {
+            let store = document.layer_store_mut(layer).unwrap();
+            store.try_set_pixel(32, 27, core_raster::premultiply([220, 70, 90, 255])).unwrap();
+            store.try_set_pixel(33, 27, core_raster::premultiply([60, 180, 210, 170])).unwrap();
+        }
+
+        session.viewport.apply_pan(7.25, -3.5);
+        session.viewport.apply_zoom(1.7, 47.0, 38.0);
+        session.viewport.apply_rotation_at(13.0, 47.0, 38.0);
+
+        let (x, y, width, height) = (21_u32, 17_u32, 43_u32, 31_u32);
+        let mut full = vec![0_u8; 96 * 80 * 4];
+        session.render_editor_frame_to_buffer(&document, &mut full);
+
+        let mut region = vec![0_u8; width as usize * height as usize * 4];
+        session.render_editor_region_to_buffer(
+            &document, x, y, width, height, &mut region,
+        );
+
+        for row in 0..height as usize {
+            let full_start = ((y as usize + row) * 96 + x as usize) * 4;
+            let region_start = row * width as usize * 4;
+            let bytes = width as usize * 4;
+            assert_eq!(
+                &region[region_start..region_start + bytes],
+                &full[full_start..full_start + bytes],
+                "dirty-region row {row} differs from the full-frame crop",
+            );
+        }
     }
 
     #[test]
