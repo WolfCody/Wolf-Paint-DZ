@@ -70,9 +70,11 @@ jobs:
 
       - name: Rust formatting, tests and lints
         run: |
-          cargo fmt --all -- --check
+          # Keep the legacy engine source untouched in this scaffold; it has older rustfmt layout.
+          cargo fmt --package dzp-ui-egui -- --check
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked
+          python3 -m unittest discover -s scripts/tests
 
       - name: Android target compile check
         run: cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
