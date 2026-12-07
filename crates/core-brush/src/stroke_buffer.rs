@@ -789,8 +789,10 @@ mod tests {
         buffer.accumulate_dab_and_preview(
             &mut store, 64, 64, &transparent, 20.0, 20.0, 1.0,
         ).unwrap();
-        let mut eraser = Brush::default();
-        eraser.kind = BrushKind::Eraser;
+        let eraser = Brush {
+            kind: BrushKind::Eraser,
+            ..Brush::default()
+        };
         buffer.accumulate_dab_and_preview(
             &mut store, 64, 64, &eraser, 20.0, 20.0, 1.0,
         ).unwrap();
@@ -969,9 +971,11 @@ mod tests {
 
         let budget = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
         let mut buffer = StrokeBuffer::with_budget(budget);
-        let mut brush = Brush::default();
-        brush.size = 400.0;
-        brush.hardness = 1.0;
+        let brush = Brush {
+            size: 400.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
 
         let result = buffer.accumulate_dab_and_preview(
             &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
