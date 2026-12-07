@@ -10,7 +10,7 @@ use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
 };
-use core_session::{new_shared_raster_drawing_session, DrawingSession, MemoryUsage};
+use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
 
 const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
@@ -792,12 +792,20 @@ mod tests {
         runtime.move_layer(ink_id, 0).unwrap();
         assert_eq!(runtime.layers()[1].id, ink_id);
         runtime.set_active_layer(base_id).unwrap();
-        assert!(runtime.layers().iter().any(|layer| layer.id == base_id && layer.active));
+        assert!(
+            runtime
+                .layers()
+                .iter()
+                .any(|layer| layer.id == base_id && layer.active)
+        );
 
         runtime.remove_layer(ink_id).unwrap();
         assert_eq!(runtime.layers().len(), 1);
         assert!(runtime.layers()[0].active);
-        assert!(runtime.remove_layer(base_id).is_err(), "the last layer must be preserved");
+        assert!(
+            runtime.remove_layer(base_id).is_err(),
+            "the last layer must be preserved"
+        );
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
