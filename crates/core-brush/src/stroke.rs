@@ -508,6 +508,10 @@ mod tests {
                     20.0, 20.0, 1.0, &mut store, 64, 64, &brush, budget,
                 );
                 let accepted = stroke.is_ok();
+                // Keep any successful reservation alive until both workers have
+                // attempted their allocation; this makes the contention assertion
+                // deterministic rather than scheduler-order dependent.
+                barrier.wait();
                 drop(stroke);
                 accepted
             })
