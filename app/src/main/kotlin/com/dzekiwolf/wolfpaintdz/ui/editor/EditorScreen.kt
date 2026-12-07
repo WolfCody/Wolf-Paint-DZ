@@ -94,7 +94,7 @@ fun EditorScreen(
             },
         )
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
                     CanvasSurfaceView(ctx).also { view ->
@@ -122,6 +122,33 @@ fun EditorScreen(
                 onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             )
+            // The reference layout keeps layer and colour controls visible beside the
+            // canvas on wide screens. Phones retain the existing modal-sheet workflow.
+            if (maxWidth >= 560.dp) {
+                EditorRightDock(
+                    layers = state.layers,
+                    activeLayerId = state.activeLayerId,
+                    brush = state.brush,
+                    onSelectLayer = vm::setActiveLayer,
+                    onVisibilityChanged = vm::setLayerVisible,
+                    onLockChanged = { layerId, locked ->
+                        val dispatcher = inputDispatcher
+                        if (dispatcher != null) {
+                            dispatcher.setLayerLocked(layerId, locked) {
+                                vm.confirmLayerLocked(layerId, locked)
+                            }
+                        } else {
+                            vm.setLayerLocked(layerId, locked)
+                        }
+                    },
+                    onOpacityChanged = vm::setLayerOpacity,
+                    onAddLayer = vm::addLayer,
+                    onOpenLayerManager = { activePanel = EditorPanel.LAYERS },
+                    onBrushChanged = vm::setBrush,
+                    onOpenColorSettings = { activePanel = EditorPanel.BRUSH },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
+            }
         }
 
         if (state.inputNotice != null) {
