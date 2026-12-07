@@ -64,7 +64,7 @@ This source cap is separate from the Engine tile-payload budget. Android decode 
 - Copies one row at a time using Android's non-premultiplied sRGB `getPixels` values into a single direct RGBA8 buffer. The returned buffer is direct, top-to-bottom, straight-alpha and positioned at byte zero.
 - Recycles the temporary bitmap on success and failure. It does not retain the bitmap or allocate a full-canvas secondary pixel array.
 
-This is a decode primitive, not yet a complete SAF feature: there is no picker action, persistable-grant UI flow, JNI method, Rust preview render or editor integration in this milestone. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
+This section defines the decoder primitive only; the picker integration is described in the Current SAF picker integration milestone below. The selected URI is consumed immediately and is not retained, so the UI does not request a persistable URI grant. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
 
 ## Current SAF picker integration milestone
 
