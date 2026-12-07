@@ -1,6 +1,6 @@
 use crate::brush::{Brush, BrushKind};
-use core_raster::geometry::{PixelRect, clip_to_canvas};
-use core_raster::tile_store::TileStore;
+use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
+use core_raster::{TileCoord, TileStore, TILE_SIZE};
 
 #[inline]
 pub fn paint_dab(
@@ -30,19 +30,16 @@ pub fn paint_dab(
         return;
     }
 
-    let radius_squared = radius * radius;
-    let hardness = brush.hardness.clamp(0.0, 1.0);
-    let soft_start = radius * hardness;
-    let soft_start_squared = soft_start * soft_start;
-    let soft_edge_width = radius - soft_start;
     let erase = matches!(brush.kind, BrushKind::Eraser);
-
-    // Brush color is constant for the entire dab. Premultiply it once, not once per pixel.
-    // Erasing is destination-out and does not use a source color at all.
     let source = if erase {
         None
     } else {
         let color = core_raster::premultiply(brush.color);
+        // A transparent source cannot change the destination. Avoid allocating
+        // tiles for a brush color that has no visible contribution.
+        if color[3] == 0 {
+            return;
+        }
         Some([
             color[0] as f32 / 255.0,
             color[1] as f32 / 255.0,
@@ -51,81 +48,123 @@ pub fn paint_dab(
         ])
     };
 
-    for py in clip.y..clip.y + clip.height {
-        for px in clip.x..clip.x + clip.width {
-            let dx = px as f32 - cx;
-            let dy = py as f32 - cy;
-            let distance_squared = dx * dx + dy * dy;
-            if distance_squared > radius_squared {
+    let radius_squared = radius * radius;
+    let hardness = brush.hardness.clamp(0.0, 1.0);
+    let soft_start = radius * hardness;
+    let soft_start_squared = soft_start * soft_start;
+    let soft_edge_width = radius - soft_start;
+
+    let Some(tile_range) = TileRange::covering(clip) else {
+        return;
+    };
+    let clip_end_x = clip.x + clip.width;
+    let clip_end_y = clip.y + clip.height;
+
+    // Traverse the clipped dab a tile at a time. This removes per-pixel
+    // HashMap lookups and repeated Arc::make_mut calls from the hot path.
+    for tile_y in tile_range.y0..tile_range.y1 {
+        for tile_x in tile_range.x0..tile_range.x1 {
+            let coord = TileCoord::new(tile_x, tile_y);
+
+            // Erasing an unallocated tile is a no-op; keep the store sparse.
+            if erase && !store.contains(coord) {
                 continue;
             }
 
-            // The hard interior always has full geometric coverage. Avoid sqrt there;
-            // with hardness=1 this removes every per-pixel square root in the dab.
-            let edge_alpha = if distance_squared <= soft_start_squared {
-                1.0
-            } else {
-                let distance = distance_squared.sqrt();
-                1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
-            };
-            let coverage = (edge_alpha * alpha_base * 255.0)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            if coverage == 0 {
-                continue;
-            }
+            let tile_origin_x = tile_x * TILE_SIZE;
+            let tile_origin_y = tile_y * TILE_SIZE;
+            let x0 = clip.x.max(tile_origin_x);
+            let y0 = clip.y.max(tile_origin_y);
+            let x1 = clip_end_x.min(tile_origin_x + TILE_SIZE);
+            let y1 = clip_end_y.min(tile_origin_y + TILE_SIZE);
 
-            let coverage_f = coverage as f32 / 255.0;
-            let destination = store.pixel(px, py);
+            // Acquire the mutable tile only once and only after finding a
+            // covered pixel, so bounding-box-only tiles remain unallocated.
+            let mut tile = None;
 
-            if erase {
-                let remaining = 1.0 - coverage_f;
-                let new_alpha = (destination[3] as f32 * remaining)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
-                let scale = if destination[3] > 0 {
-                    new_alpha as f32 / destination[3] as f32
-                } else {
-                    0.0
-                };
-                store.set_pixel(
-                    px,
-                    py,
-                    [
-                        (destination[0] as f32 * scale).round() as u8,
-                        (destination[1] as f32 * scale).round() as u8,
-                        (destination[2] as f32 * scale).round() as u8,
-                        new_alpha,
-                    ],
-                );
-            } else {
-                let source = source.expect("non-eraser dabs have a premultiplied source");
-                let source_alpha = source[3] * coverage_f;
-                let destination_alpha = destination[3] as f32 / 255.0;
-                let inverse_source_alpha = 1.0 - source_alpha;
-                let out_alpha = source_alpha + destination_alpha * inverse_source_alpha;
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let dx = px as f32 - cx;
+                    let dy = py as f32 - cy;
+                    let distance_squared = dx * dx + dy * dy;
+                    if distance_squared > radius_squared {
+                        continue;
+                    }
 
-                let blend_channel = |src: f32, dst: u8| -> u8 {
-                    let premultiplied =
-                        src * coverage_f + (dst as f32 / 255.0) * inverse_source_alpha;
-                    (premultiplied * 255.0).round().clamp(0.0, 255.0) as u8
-                };
+                    // The hard interior always has full geometric coverage.
+                    // Avoid sqrt there; hardness=1 performs no per-pixel sqrt.
+                    let edge_alpha = if distance_squared <= soft_start_squared {
+                        1.0
+                    } else {
+                        let distance = distance_squared.sqrt();
+                        1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                    };
+                    let coverage = (edge_alpha * alpha_base * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    if coverage == 0 {
+                        continue;
+                    }
 
-                store.set_pixel(
-                    px,
-                    py,
-                    [
-                        blend_channel(source[0], destination[0]),
-                        blend_channel(source[1], destination[1]),
-                        blend_channel(source[2], destination[2]),
-                        (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
-                    ],
-                );
+                    if tile.is_none() {
+                        tile = Some(store.tile_mut(coord));
+                    }
+                    let tile = tile
+                        .as_deref_mut()
+                        .expect("tile is acquired after non-zero coverage");
+
+                    let local_x = (px - tile_origin_x) as usize;
+                    let local_y = (py - tile_origin_y) as usize;
+                    let offset = (local_y * TILE_SIZE as usize + local_x) * 4;
+                    let data = tile.as_bytes();
+                    let destination = [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]];
+
+                    let output = if erase {
+                        // Destination-out: scale premultiplied RGB and alpha by
+                        // the same remaining coverage factor.
+                        let remaining = 1.0 - coverage as f32 / 255.0;
+                        let new_alpha = (destination[3] as f32 * remaining)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        let scale = if destination[3] > 0 {
+                            new_alpha as f32 / destination[3] as f32
+                        } else {
+                            0.0
+                        };
+                        [
+                            (destination[0] as f32 * scale).round() as u8,
+                            (destination[1] as f32 * scale).round() as u8,
+                            (destination[2] as f32 * scale).round() as u8,
+                            new_alpha,
+                        ]
+                    } else {
+                        let source = source.expect("non-eraser dabs have a premultiplied source");
+                        let coverage_f = coverage as f32 / 255.0;
+                        let source_alpha = source[3] * coverage_f;
+                        let destination_alpha = destination[3] as f32 / 255.0;
+                        let inverse_source_alpha = 1.0 - source_alpha;
+                        let out_alpha = source_alpha + destination_alpha * inverse_source_alpha;
+
+                        let blend_channel = |src: f32, dst: u8| -> u8 {
+                            let premultiplied =
+                                src * coverage_f + (dst as f32 / 255.0) * inverse_source_alpha;
+                            (premultiplied * 255.0).round().clamp(0.0, 255.0) as u8
+                        };
+
+                        [
+                            blend_channel(source[0], destination[0]),
+                            blend_channel(source[1], destination[1]),
+                            blend_channel(source[2], destination[2]),
+                            (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+                        ]
+                    };
+
+                    tile.as_bytes_mut()[offset..offset + 4].copy_from_slice(&output);
+                }
             }
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
