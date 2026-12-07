@@ -226,6 +226,14 @@ def check_workflow_and_versions():
             errors.append(f"android job must verify SDK installation (missing: {needed})")
     if "./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace" not in android:
         errors.append("android job must build with ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace")
+    instrumented_gate = (
+        r"if:\s*\$\{\{\s*github\.event_name\s*!=\s*'workflow_dispatch'"
+        r"\s*\|\|\s*inputs\.run_instrumented\s*\}\}"
+    )
+    if not re.search(instrumented_gate, android):
+        errors.append("android job must run native instrumented tests on push/pull_request")
+    if "./gradlew :app:connectedDebugAndroidTest --stacktrace" not in android:
+        errors.append("android job must execute connectedDebugAndroidTest")
     if re.search(r"^\s*(?:run:\s*|script:\s*)?gradle\s+:", wf, re.M):
         errors.append("workflow runs the system 'gradle' for a build; use ./gradlew")
     if re.search(r"^\s+gradle-version:", android, re.M):

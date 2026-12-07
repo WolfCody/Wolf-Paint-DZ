@@ -262,9 +262,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             directBuffer.limit(expectedBytes)
             bitmap.copyPixelsFromBuffer(directBuffer)
 
-            renderRetryCount.set(0)
-            mainHandler.removeCallbacks(renderRetry)
-
             if (destroyed.get() || !surfaceAvailable) return@synchronized
             val targetHolder = holder
             val targetCanvas = try {
@@ -293,6 +290,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                     recordRenderedFrame(frameStartedNanos)
                     drawFpsHud(targetCanvas)
                 }
+                // Reset retries only after a complete frame was actually posted.
+                renderRetryCount.set(0)
+                mainHandler.removeCallbacks(renderRetry)
             } finally {
                 targetHolder.unlockCanvasAndPost(targetCanvas)
             }
