@@ -1,6 +1,8 @@
 # Wolf Paint DZ — function implementation status
 
 **Audit date:** 2026-12-07  
+**Audited base:** `main` at `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114 merge; includes PRs #108–#114)  
+**Latest main CI at audit time:** [Actions run #258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223) on this base is **red**: `cargo test` caught an E0308 in the new layer Engine test (`u64` passed where `LayerId` is required), and the Android build caught an invalid Compose `padding(start, vertical)` overload from the new tool rail. Focused fixes are in [PR #117](https://github.com/WolfCody/Wolf-Paint-DZ/pull/117) and [PR #116](https://github.com/WolfCody/Wolf-Paint-DZ/pull/116); their reruns were still in progress. Do not treat this source snapshot as CI-green.  
 **Audited base:** `main` at `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114 merge)  
 **Latest CI at audit time:** [Actions run #258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223), associated with this base. Bootstrap and supply-chain passed, but `cargo test` failed to compile one layer rename/reorder regression test (E0308: raw `u64` passed where `LayerId` is required). PR #115 contains the focused test-only correction; its full CI is still in progress.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
@@ -22,6 +24,7 @@ This is an implementation audit, not a claim that the full product specification
 | Native graphics engine | Implemented | Rust workspace behind JNI; opaque document handles and typed native errors. |
 | Offline policy | Implemented in CI | Debug/release merged manifests and APK permission checks reject `android.permission.INTERNET`; dependency and supply-chain checks run in CI. This is a build-time verification, not proof that every future dependency remains harmless without re-running CI. |
 | GPU rendering | Not implemented | CPU renderer is the reference. No production `wgpu` presenter is enabled. |
+| Render surface | Implemented; emulator regression passed, physical-device validation pending | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. The production route test passed on PR #108 Actions run #242 (14 instrumentation tests, 0 failures/0 skipped), including first frame, PixelCopy and the composed display. The later main run #258 is red for separate Rust-test and Compose compile issues; that is not a renderer assertion failure. First-open, rotation/resize, resume and sustained drawing on the owner's Android 15 device remain unverified. |
 | Render surface | Implemented; pending device validation | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. PR #108 repairs the production instrumentation source; Actions #242 passed the full SurfaceView/PixelCopy navigation test on the emulator. PR #91 fixes premature Compose disposal; PR #92 fixes UI-thread coordinate sampling; PR #95/#96 scope colour tolerance to PixelCopy readback. Physical Android 15 validation remains open. The latest main run #258 is red for an unrelated Rust test compile mismatch fixed in PR #115. |
 
 ## Raster drawing
@@ -34,6 +37,10 @@ This is an implementation audit, not a claim that the full product specification
 | Eraser | Implemented | Uses the same raster stroke pipeline with erase behaviour. |
 | Stroke precision | Implemented | Sparse/dense high-precision u16 coverage with live RGBA8 preview and commit-on-release; stroke cancellation restores the COW snapshot. |
 | Undo/redo | Implemented | Tile-level snapshots and bounded history (256 MiB per session). PR #104 cancels an unfinished live stroke before Undo/Redo; PR #106 routes history actions through the same FIFO queue as pointer samples so undo/redo cannot overtake accepted stroke input. Rust and Kotlin regression tests cover ordering/cancellation. |
+| Raster layers | Partial | Add/remove, active selection, visibility, opacity, rename and reorder are implemented across Rust → JNI → Kotlin → Compose. Layer names are trimmed/validated (non-empty, at most 128 characters, no control characters). Order changes preserve stable IDs and tile stores; order indices are zero-based bottom-to-top. The previous fixed 256-layer cap was removed; metadata containers use fallible reservation and layer IDs are checked for overflow. Rust tests cover 300 layers. A `locked` metadata field exists but has no public setter, no UI toggle and does not yet prevent stroke editing. Duplicate, merge, clipping, masks and advanced blend modes remain unimplemented. |
+| Colour selection | Partial | RGB sliders and a small fixed swatch palette exist. A colour wheel, HSB controls, user palettes and history of recent colours are not implemented. |
+| Input | Partial | Stylus/eraser priority, finger draw toggle, batched MotionEvent samples and two-finger pan/zoom/rotation exist. Physical stylus pressure/tilt/button ranges and latency have not been measured; configurable pressure curves and palm rejection are not complete. |
+| Editor UI | Partial | Current real controls include a compact top bar (Back, Undo, Redo, brush settings, touch mode, Layers), a brush/eraser tool rail, brush size/hardness/opacity/flow, RGB colour/fixed swatches, layer add/remove/visibility/opacity/rename/reorder, and undo/redo. The tool rail currently exposes only Brush and Eraser; the screenshots in [EDITOR_UI_REFERENCE.md](EDITOR_UI_REFERENCE.md) are targets, not evidence that all displayed tools exist. |
 | Raster layers | Partial | Add/remove, active layer, visibility and opacity work. Rename and stack reordering now work end-to-end through Rust → Engine → JNI → Kotlin → Compose (PR #111). The arbitrary 256-layer cap was removed; allocation failures are reported rather than promising unlimited layers. Duplicate, lock, merge, clipping, masks and advanced blend modes remain unimplemented. |
 | Colour selection | Partial | RGB sliders and a small fixed swatch palette exist. A colour wheel, HSB controls, user palettes and history of recent colours are not implemented. |
 | Input | Partial | Stylus/eraser priority, finger-draw toggle, batched MotionEvent samples and two-finger pan/zoom/rotation exist. Rust cancels a previous live stroke before accepting a replacement begin (PR #109); editor input is gated until the initial layer is ready (PR #110). Physical stylus pressure/tilt/button ranges and latency have not been measured; configurable pressure curves and palm rejection are not complete. |
@@ -80,7 +87,7 @@ The audited Rust engine has a shared **512 MiB Engine-wide budget for unique liv
 
 | Area | Status | Verified scope / limitation |
 |---|---|---|
-| Fixed quick controls | Partial | Existing editor exposes basic controls, but a configurable quick-action dock is not implemented. |
+| Fixed quick controls | Partial | The brush/eraser rail and editor top-bar actions are real and wired to existing commands; its contents, position and profiles are not user-configurable. |
 | Customizable HUD | Not implemented | No panel drag/drop, docking, profiles, per-mode layouts or persisted layout editor. |
 | Physical keyboard shortcuts | Not implemented | No centralized command registry or configurable shortcut screen. |
 | User-configurable gestures | Not implemented | Basic canvas gestures exist; configurable action mapping and conflict handling do not. |
@@ -91,6 +98,7 @@ The audited Rust engine has a shared **512 MiB Engine-wide budget for unique liv
 
 1. Complete memory-pressure policy and safe handling for auxiliary memory; add measured large-canvas benchmarks.
 2. Implement durable local save/reopen and the versioned `.rpx` format, then autosave/recovery and persistent gallery metadata.
+3. Complete the raster editor incrementally: implement actual layer locking (the metadata flag is not functional yet), then duplication/merge/clipping, selection masks, pressure curves, additional tools, blend modes and the local brush library.
 3. Complete the raster editor incrementally: layer locking/duplication/merge, selection masks, brush library and pressure curves, additional tools and blend modes. Layer rename/reorder are already implemented.
 4. Build the editable vector scene graph and SVG import/export separately from the raster model.
 5. Add brush import only after obtaining and testing genuine ibis Paint QR samples and real ABR fixtures.
@@ -137,6 +145,25 @@ The active-stroke aggregate budget described in this change is not considered ac
 
 ## Audit update — PRs #108–#114 (2026-12-07)
 
+The audited source includes the following changes after PR #107:
+
+- **PR #108:** repairs the malformed PixelCopy instrumentation test. Its Actions run #242 passed the production Welcome → Gallery → Editor → SurfaceView route; the emulator suite reported 14 tests with 0 failures and 0 skipped, including PixelCopy and a full-display screenshot. This is emulator evidence only; owner-device acceptance remains open.
+- **PR #109:** cancels an unfinished live Rust stroke before a replacement stroke begins, preventing the previous preview from contaminating the next one.
+- **PR #110:** gates pointer dispatch until the initial active layer is created and selected, avoiding first-touch loss on a newly opened document.
+- **PR #111:** adds layer rename and stack reordering end-to-end. The previous fixed 256-layer ceiling is removed; allocation of layer metadata/order collections uses fallible reservation. Stable IDs and tile data are preserved. The Engine regression test initially contained a Rust type mismatch; PR #117 fixes that test-only error.
+- **PR #112:** adds an Engine-wide 128 MiB active-stroke reservation budget across JNI drawing sessions, in addition to the existing 64 MiB per-stroke cap, 512 MiB unique tile-payload cap and 256 MiB per-session history budget. These are separate accounting categories, not a total RSS limit.
+- **PRs #113/#114:** add a compact canvas tool rail for the implemented Brush and Eraser tools and improve touch-target sizing/visual presentation. This is not a configurable HUD or a complete tool palette.
+- **PR #116:** in progress at this audit snapshot; softens the editor top bar/chrome and fixes a Compose padding overload that caused `:app:compileDebugKotlin` to fail on the earlier main snapshot.
+- **PR #117:** in progress at this audit snapshot; fixes the `LayerId` argument in the Engine rename/reorder regression test.
+
+### Current red CI is not one single product failure
+
+- [Actions #242](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47832473914) passed the PixelCopy emulator suite on the PR #108 repair branch.
+- [Actions #254](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834288909) failed Kotlin compilation because `Modifier.padding(start = 8.dp, vertical = 8.dp)` is not a valid named-argument combination. PR #116 changes this to explicit start/top/bottom padding.
+- [Actions #257/#258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223) failed Rust tests because `Document::layer` takes the `LayerId` newtype, while the new Engine test passed a raw `u64`. PR #117 wraps the value correctly.
+- The reruns for PRs #116/#117 were still in progress when this audit was written. The current `main` snapshot must not be labelled green until a run for the post-fix merge commit passes.
+
+The remaining owner-spec requirements are not silently dropped: `.rpx` persistence/autosave, editable vector objects/SVG, selection/masks, functional lock/duplicate/merge/blend modes, advanced brush library/QR/ABR import, filters, materials/comic tools, customizable HUD/shortcuts/gesture mappings, animation and layer-filtered timelapse remain explicitly **Not implemented**.
 - **PR #108:** repairs the production SurfaceView instrumentation sequence. Actions #242 passed the navigation-to-editor path, first Rust frame, PixelCopy buffer assertion and composed-display capture on the emulator.
 - **PR #109:** Rust cancels/rolls back a prior live stroke if a replacement StrokeBegin arrives, even when input does not come through the normal Kotlin dispatcher.
 - **PR #110:** prevents editor input from reaching Rust until the asynchronous initial layer is ready.
