@@ -1,75 +1,86 @@
 # DZP — Dzek Wolf Paint
 
-DZP is an offline Android painting app. Android UI and platform integration use Kotlin and Jetpack Compose; the raster document and drawing engine are implemented in Rust.
+DZP is an offline Android raster-painting application. The long-term target is a Pure Rust UI built with egui/eframe, winit, Android GameActivity and the glow OpenGL ES renderer.
 
+The repository is in a **staged migration**. The Pure Rust editor is connected to the shared Rust raster engine and includes a Welcome screen, an in-memory multi-document gallery, basic painting, brush settings, layer controls and partial GL texture uploads. The existing Kotlin/Jetpack Compose/Gradle/JNI application remains in the repository as a compatibility fallback until the Pure Rust replacement passes feature, CI, packaging and physical-device acceptance.
 
+See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the owner-approved retirement policy and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
 
-## Pure Rust migration status
+## Pure Rust status on main
 
-DZP is in a staged transition to an Android UI based on Rust, egui/eframe, winit, GameActivity and Glow. PR #182 connected the new canvas to the existing Rust raster engine; PR #188 implemented dirty-rectangle GPU transfers covering full pointer segments; PR #190 added a 64 MiB RGBA8 presentation-buffer cap and skips clean idle-frame recomposites.
+Reviewed source: `3f024a3ab76030995527a37903bdb707369b1ee5` (PR #222 merge).
 
-This is **not yet a feature-complete replacement** for the legacy editor. The CPU compositor still renders the full viewport for dirty frames. Android ToolType stylus classification and palm rejection, complete gallery/layers UI, full brush controls, SAF import/Apply, and project save/reopen remain pending. Physical Android 15 acceptance is also outstanding.
+| Area | Pure Rust status |
+|---|---|
+| Android entry | `dzp-ui-egui` with egui/eframe, winit, GameActivity and glow; idle `ControlFlow::Wait` |
+| Raster engine | Reuses `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session` |
+| Canvas | Starter sparse document/layer; brush/eraser; Undo/Redo; basic viewport navigation |
+| GPU presentation | Retained GL texture with dirty-rectangle `glTexSubImage2D`; CPU compositor still renders a full viewport for each dirty frame |
+| Gallery | Welcome → in-memory multi-document Gallery → Editor; visible-row thumbnails; bounded 32-entry texture cache; Open/Close |
+| Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
+| Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
+| Input | Finger-drawing toggle, egui touch force when supplied, two-touch pan/zoom/rotation, cancellation on recognised second contact |
+| Memory | 512 MiB tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history, 64 MiB CPU presentation-frame cap; these are logical budgets, not a total RSS limit |
 
-The legacy Kotlin/Compose/Gradle/JNI path remains deliberately available as a fallback. The project owner has approved its eventual removal only after the documented parity, CI, offline, 16 KiB alignment and physical-device acceptance gates pass. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) before retiring either path.
+### Still missing from the Pure Rust UI
 
-## Current raster engine
+- Android `ToolType::Stylus` classification, verified hardware pressure/tilt/buttons and robust palm rejection.
+- Panel-priority routing for every Android pointer/tool event and broader multitouch conflict coverage.
+- R/C/S phase timing HUD and complete reporting of render/presentation memory.
+- System image picker in the egui app, bounded decode/preview wiring, transform editing and transactional Apply to one layer/one Undo entry. The Rust image-import/session API does not by itself complete this UI flow.
+- Native `.rpx` save/reopen, autosave, crash recovery and durable gallery storage. Current documents are lost when the app process terminates.
+- Custom document dimensions/name; current new-canvas action creates a 2048×2048 starter document.
+- Incremental CPU tile compositing. Dirty rectangles currently reduce GPU transfer size, not CPU compositor work.
+- Physical Android 15 acceptance and measured stylus/performance results.
 
-- Sparse 256 × 256 RGBA8 premultiplied-alpha tiles are owned by the Rust document model. Empty canvas areas do not allocate pixel buffers.
-- Documents have raster layers with independent visibility, opacity and edit locking. Add/remove, active selection, rename, stack reordering and layer locking are wired through Rust, JNI and the editor ViewModel. The Rust CPU compositor renders visible layers through a reusable tile lookup workspace.
-- The round brush and eraser use Rust-side dab sampling and stroke resampling, including interpolation of pressure between input samples.
-- Each active stroke keeps a live RGBA8 preview and accumulates its final coverage in sparse u16 tiles. At stroke end, the preview is discarded and the high-precision coverage is composited onto the original layer once.
-- Copy-on-write tile snapshots back stroke cancellation, undo and redo. History currently has a 256 MiB budget and evicts its oldest entries when required.
-- Kotlin batches stylus samples and sends them through an ordered background command queue. Rust remains responsible for stroke geometry, coverage, raster writes, history and compositing.
-- The CPU renderer outputs premultiplied RGBA8 into caller-owned direct memory. Android copies it into a reusable Bitmap and presents it through a full-size `SurfaceView`, preferring `lockHardwareCanvas()` with a stable software `lockCanvas()` fallback. The debug HUD reports posted-frame FPS, R/C/S phase timings and the active HW/SW presentation backend.
-- JNI functions contain native panics and translate Rust errors to typed Kotlin exceptions.
+## Legacy Android fallback (preserved, not yet retired)
 
-## Home and gallery
+The old `app/` project still contains Kotlin/Jetpack Compose UI, Android lifecycle and SAF integration, the JNI bridge and the original `SurfaceView`/Bitmap presenter. It retains legacy editor functions such as the old stylus-input path, five parameter presets, image picker and transform preview, editor chrome/settings and R/C/S diagnostics. Some of these capabilities have not yet been ported to the egui UI.
 
-The app opens on a DZP welcome screen and then shows a responsive gallery grid. Raster thumbnails are generated by the Rust CPU compositor into caller-owned direct buffers and requested only for visible grid cells. The gallery supports selection, document details, opening one raster document and closing selected in-memory documents. It is intentionally offline and does not display a cloud-sync indicator.
+A feature that still exists in Kotlin/Compose is **preserved in the fallback**, not automatically considered ported to Pure Rust. The legacy fallback, its tests and legacy CI remain until the corresponding Pure Rust path is connected to the real engine and has meaningful regression coverage.
 
-The gallery currently lists documents held by the running Rust engine. Documents are not yet saved to disk and will not survive process termination. Local .rpx save/reopen is a separate unfinished stage; the grid is not a substitute for persistence.
+## Raster engine invariants
 
-## Current editor scope
-
-The editor includes a compact canvas tool rail with two working tools (brush and eraser), five built-in parameter-only brush profiles, a brush-settings panel with size, hardness, opacity, flow and colour controls, and layer management with add/remove, rename, stack reordering, visibility, opacity and locking. On wide workspaces (at least 560 dp), an adaptive right dock shows layers and a colour wheel with fixed swatches; narrow phones retain the layer/brush panel workflow. The top bar shows the native document name and current brush-colour swatch and provides back, undo/redo, brush settings, finger draw/pan and layers. The top bar, tool rail, bottom controls and wide-screen dock float above the canvas; their opacity can be adjusted from 55% to 100% in Editor Settings (default 82%). The UI uses a muted blue-grey graphite identity; the launcher artwork is an original charcoal wolf with a restrained steel-blue rim. Undo/redo, stylus/finger input, canvas panning, two-finger pan/zoom/rotation and image-preview move/scale/rotate/perspective gestures are connected to the Rust engine.
-
-This is an early raster foundation, not yet a full Ibis Paint replacement. The current limits are important:
-
-- Native document save/reopen and the `.rpx` project format are not implemented yet.
-- The editor opens Android's system image picker from its tool selector, decodes local content URIs into a bounded 64 MiB straight-alpha RGBA8 buffer and sends the source to the Rust-owned temporary preview rendered through SurfaceView. The preview supports drag-to-move, corner-drag perspective editing and two-finger scale/rotate; its transform handles are rendered by Rust and Cancel drops the preview without touching document tiles/history. Apply into a new raster layer with exactly one Undo/Redo history operation, `.rpx` persistence and flattened export are still unimplemented. The URI is decoded immediately and no persistent grant is retained.
-- Vector mode is currently a document-mode flag; there is no editable vector scene graph.
-- The tool rail intentionally exposes only the implemented brush and eraser; fill, smudge, eyedropper, selection, shapes, text and vector tools are not yet working tools.
-- Layer rename, reordering and functional edit locking are implemented. Layer duplication, merge, clipping, masks, selection operations and advanced blend modes remain future work.
-- Pressure curves, additional brush tips, filters, local materials, QR/ABR brush import, keyboard shortcuts, custom HUD layouts, animation and timelapse remain unimplemented.
-- The Rust engine enforces a shared 512 MiB budget for unique live RGBA8 tile payloads and a separate shared 128 MiB reservation budget for active strokes across JNI-created raster documents. Each stroke also has a 64 MiB local cap; undo history remains limited to 256 MiB per session. These budgets are not a process-RSS cap: they exclude map/allocator overhead, history metadata, render workspaces, Kotlin bitmaps/direct frame buffers and other native allocations. A complete auxiliary-memory pressure policy and disk tile spill/recovery are still unfinished.
-- The GPU/`wgpu` presenter is not implemented. The CPU path remains the reference and the required parity gate must be passed before a GPU path becomes the default.
-- Stylus pressure is forwarded when Android reports it. Tilt, orientation, buttons and the exact capabilities of the developer's physical stylus have not yet been measured on the target device.
-
-## Roadmap
-
-1. **Memory safety:** account for document, history, render and in-progress stroke memory; define predictable behavior under pressure; add disk spill where appropriate.
-2. **Persistence:** implement local save/reopen and the native `.rpx` document format with crash-safe writes.
-3. **Acceptance and measurement:** add reproducible benchmarks for large canvases, sparse/dense strokes, undo/redo and rendering; record physical-device measurements.
-4. **Editor completeness:** refine brush controls, pressure response, layers, selection, masks and filters.
-5. **Vector:** build a separate editable scene graph for paths, fills and strokes; do not treat vector mode as raster drawing.
+- Sparse 256 × 256 RGBA8 premultiplied-alpha tiles; empty canvas regions allocate no tile payload.
+- Rust brush sampling/resampling, pressure interpolation, high-precision sparse u16 stroke coverage and commit-on-release compositing.
+- Copy-on-write tile snapshots for cancellation, Undo and Redo.
+- Raster layer metadata and pixel stores remain owned by the Rust document model.
+- Shared logical memory budgets: 512 MiB unique tile payloads; 128 MiB aggregate active-stroke reservations; 64 MiB per stroke; 256 MiB default Undo/Redo history; 64 MiB RGBA8 CPU presentation frame.
+- These limits are not a process-RSS cap: allocator/map overhead, all temporary objects, render workspace and platform allocations are not all included.
 
 ## Offline and reproducible builds
 
-The merged Android manifest must not request the INTERNET permission. CI checks debug and release APKs, JNI exports, R8 keep rules, 16 KB native alignment and the Rust supply chain. Application code and documents remain local.
+The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. Build-time retrieval of pinned Cargo/Maven dependencies is not runtime network access.
 
-The repository commits the Gradle wrapper files and `Cargo.lock`. Builds use the pinned versions documented in `docs/VERSIONS.md`, and Cargo runs with `--locked`.
+The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. PR #222 enabled it on pushes to `main` and relevant Rust/build-policy changes. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a GameActivity APK with 16 KiB page-size configuration, checks the merged manifest/ELF segments and verifies APK zip alignment. A successful host test alone is not an installable APK or physical-device acceptance.
 
-Useful local checks:
+The legacy Android fallback is still checked separately by `.github/workflows/android.yml`. Its Gradle, JNI export, R8 and instrumentation checks remain relevant until the legacy path is removed in a separate acceptance-gated cleanup PR.
 
-~~~bash
+### Pure Rust local checks
+
+With Rust 1.99.1, Android SDK platform `android-37.0`, Build Tools 36.0.0 and NDK 28.2.13676358 installed:
+
+```bash
+cargo metadata --locked --format-version 1
+cargo fetch --locked --target aarch64-linux-android
+cargo fmt --package dzp-ui-egui -- --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+python3 -m unittest discover -s scripts/tests -v
+cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
+python3 scripts/check_lock_policy.py --target aarch64-linux-android
+cargo deny check bans licenses sources
+cargo install cargo-rapk --version 0.24.0 --locked
+CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --locked
+```
+
+The legacy build can still be checked independently:
+
+```bash
 python3 scripts/check_project_consistency.py --strict
 python3 scripts/check_jni_symbols.py
-python3 scripts/check_lock_policy.py
-python3 -m unittest discover -s scripts/tests
-cargo fmt --all -- --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked
+python3 scripts/check_lock_policy.py --target aarch64-linux-android
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
-~~~
+```
 
-See `docs/ARCHITECTURE.md`, `docs/STAGE2_PLAN.md`, `docs/VERIFICATION.md`, `docs/DEVICES.md` and `docs/NAMING.md` for implementation details and stage boundaries.
+The legacy commands are fallback checks; they do not validate the Pure Rust APK. See [docs/CI.md](docs/CI.md), [docs/VERSIONS.md](docs/VERSIONS.md), [docs/STATUS_REFRESH_2026-12-07.md](docs/STATUS_REFRESH_2026-12-07.md) and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md).

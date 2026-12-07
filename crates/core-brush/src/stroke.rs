@@ -74,22 +74,6 @@ impl StrokeState {
         )
     }
 
-    /// Internal constructor used by budget-focused tests and by the public constructor.
-    pub(crate) fn begin_with_budget(
-        x: f32,
-        y: f32,
-        pressure: f32,
-        store: &mut TileStore,
-        canvas_w: u32,
-        canvas_h: u32,
-        brush: &Brush,
-        budget_bytes: usize,
-    ) -> Result<Self, StrokeError> {
-        Self::begin_internal(
-            x, y, pressure, store, canvas_w, canvas_h, brush, budget_bytes, None,
-        )
-    }
-
     fn begin_internal(
         x: f32,
         y: f32,

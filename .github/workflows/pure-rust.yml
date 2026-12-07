@@ -1,9 +1,10 @@
-name: DZP Pure Rust migration
+name: DZP Rust workspace checks
 
 on:
   push:
-    branches: [main, feat/pure-rust-egui-ci]
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,7 @@ env:
 
 jobs:
   rust:
-    name: Rust shell, tests and lock bootstrap
+    name: Host tests, formatting and lints
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -26,13 +27,13 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c rustfmt -c clippy
           rustup default "$RUST_TOOLCHAIN"
 
-      - name: Resolve Cargo.lock only for intentional workspace changes
+      - name: Resolve Cargo.lock for intentional dependency changes
         run: |
           set -euo pipefail
-          if cargo metadata --locked --format-version 1 > /dev/null 2> "$RUNNER_TEMP/cargo-metadata.err"; then
+          if cargo metadata --locked --format-version 1 > /dev/null 2> "$RUNNER_TEMP/metadata.err"; then
             echo "Cargo.lock is synchronized"
           else
-            cat "$RUNNER_TEMP/cargo-metadata.err"
+            cat "$RUNNER_TEMP/metadata.err"
             cp Cargo.lock "$RUNNER_TEMP/Cargo.lock.before"
             cargo update --workspace
             python3 scripts/check_lock_change.py "$RUNNER_TEMP/Cargo.lock.before" Cargo.lock
@@ -56,7 +57,7 @@ jobs:
       - name: Python repository tests
         run: python3 -m unittest discover -s scripts/tests -v
 
-      - name: Upload the generated Cargo.lock
+      - name: Upload synchronized Cargo.lock
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -65,42 +66,19 @@ jobs:
           if-no-files-found: error
 
   supply-chain:
-    name: Supply chain policy
+    name: cargo-deny
     needs: rust
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: dzp-cargo-lock
-          path: .
+      - name: Install pinned Rust and cargo-deny
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
 
-      - name: Install pinned Rust
-        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
-
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
-
-      - name: Verify lockfile and deny policy
+      - name: Verify Android dependency graphs
         run: |
           cargo metadata --locked --format-version 1 > /dev/null
           cargo deny check bans licenses sources
-
-  game-activity-bootstrap:
-    name: Pin AndroidX GameActivity artifact
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Download and hash the pinned AndroidX AAR
-        run: python3 scripts/prepare_game_activity.py --output "$RUNNER_TEMP/game-activity" --bootstrap
-
-      - name: Upload the one-time SHA-256 pin
-        uses: actions/upload-artifact@v7
-        with:
-          name: dzp-game-activity-sha256
-          path: crates/dzp-ui-egui/android/game-activity.sha256
-          if-no-files-found: error

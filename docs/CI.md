@@ -1,8 +1,14 @@
-# CI guide (`.github/workflows/android.yml`)
+# CI guide — legacy fallback and Pure Rust Android
 
-CI is a development tool. The shipped app has no network code and no INTERNET permission; CI only builds and checks it.
+CI is a development tool. Both installed-app targets must remain offline and must not request the INTERNET permission.
 
-## Jobs
+This guide documents two separate build paths:
+- `.github/workflows/android.yml` validates the legacy Kotlin/Compose/JNI fallback.
+- `.github/workflows/pure-rust-android.yml` validates the Pure Rust egui/GameActivity APK.
+
+A pass on one workflow does not imply the other build path passed. The legacy workflow section below describes `android.yml`; the Pure Rust workflow is described separately at the end.
+
+## Legacy workflow jobs
 | Job | Purpose | Blocks the workflow |
 |---|---|---|
 | `bootstrap` | reuse (or, if absent, generate) `Cargo.lock` and the Gradle wrapper; verify third-party action pins online; check that `./gradlew --version` prints exactly the pinned Gradle; upload them as `bootstrap-files` | yes |
@@ -64,3 +70,19 @@ python3 -m unittest discover -s scripts/tests
 scripts/test_verify_apk_permissions.sh
 python3 scripts/verify_action_pins.py --online      # needs git and network
 ```
+
+
+## Pure Rust Android APK workflow
+
+The Pure Rust build is validated separately by `.github/workflows/pure-rust-android.yml`. PR #222 enabled this workflow on pushes to `main` and relevant pull-request paths (Cargo manifests/lockfile, toolchain, dependency policy, crates, APK checker and tests). The workflow is read-only: it does not commit or push a regenerated Cargo.lock.
+
+The workflow:
+1. Installs Rust 1.99.1, Android SDK platform 37.0, Build Tools 36.0.0 and NDK 28.2.13676358.
+2. Requires the committed lockfile with `cargo metadata --locked` and fetches dependencies for Android targets.
+3. Runs the egui crate rustfmt check, workspace Rust tests, Clippy with warnings denied and Python policy tests.
+4. Checks arm64 and x86_64 Android targets and the Android-target cargo-deny policy.
+5. Builds the GameActivity APK with cargo-rapk 0.24.0 and 16 KiB page-size configuration.
+6. Checks that the APK does not request INTERNET, every packaged native ELF PT_LOAD segment meets the 16 KiB alignment requirement, and the APK passes zipalign `-P 16`.
+7. Uploads the APK as `dzp-pure-rust-debug-apk`.
+
+A green result from `android.yml` alone means only that the legacy fallback passed. A green host Rust job is not an Android APK. Require the Pure Rust APK workflow on the exact main SHA before calling the new Android package build-verified. Physical Android 15 testing remains separate.
