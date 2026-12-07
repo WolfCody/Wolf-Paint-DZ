@@ -103,6 +103,11 @@ internal sealed interface CanvasInputCommand {
     data object StrokeCancel : CanvasInputCommand
     data object Undo : CanvasInputCommand
     data object Redo : CanvasInputCommand
+    data class SetLayerLocked(
+        val layerId: Long,
+        val locked: Boolean,
+        val onApplied: () -> Unit,
+    ) : CanvasInputCommand
     data class ViewportUpdate(
         val panX: Float,
         val panY: Float,
