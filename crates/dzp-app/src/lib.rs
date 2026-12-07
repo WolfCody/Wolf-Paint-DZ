@@ -17,12 +17,6 @@ const DEFAULT_CANVAS_SIZE: u32 = 2048;
 const MAX_SURFACE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Screen {
-    Welcome,
-    Editor,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DockTab {
     Brush,
     Layers,
@@ -118,7 +112,6 @@ struct TouchTracker {
     ignored: Vec<egui::TouchId>,
     stroke_touch: Option<egui::TouchId>,
     pan_touch: Option<egui::TouchId>,
-    camera_gesture: bool,
 }
 
 impl TouchTracker {
@@ -159,9 +152,6 @@ impl TouchTracker {
         if self.pan_touch == Some(id) {
             self.pan_touch = None;
         }
-        if self.active.len() < 2 {
-            self.camera_gesture = false;
-        }
     }
 
     fn has_pressure_contact(&self) -> bool {
@@ -173,14 +163,12 @@ impl TouchTracker {
         self.ignored.clear();
         self.stroke_touch = None;
         self.pan_touch = None;
-        self.camera_gesture = false;
     }
 }
 
 pub struct DzpApp {
     engine: Option<Engine>,
     engine_error: Option<String>,
-    screen: Screen,
     active_document: Option<ActiveDocument>,
     panel_opacity: f32,
     finger_drawing: bool,
@@ -206,7 +194,6 @@ impl DzpApp {
         Self {
             engine,
             engine_error,
-            screen: Screen::Welcome,
             active_document: None,
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: false,
@@ -256,7 +243,6 @@ impl DzpApp {
 
         self.active_document = Some(active);
         self.touch_tracker.reset();
-        self.screen = Screen::Editor;
         self.status = Some("New 2048 × 2048 raster document".to_owned());
     }
 
@@ -265,12 +251,25 @@ impl DzpApp {
             let _ = engine.close_document(active.handle);
         }
         self.touch_tracker.reset();
-        self.screen = Screen::Welcome;
     }
 
     fn ensure_surface(&mut self, ctx: &egui::Context, size: [usize; 2]) {
-        let Some(engine) = self.engine.as_ref() else { return; };
-        let Some(active) = self.active_document.as_mut() else { return; };
+        let unchanged = self.active_document.as_ref()
+            .is_some_and(|active| active.surface_size == size && active.texture.is_some());
+        if unchanged {
+            if let (Some(engine), Some(active)) = (self.engine.as_ref(), self.active_document.as_mut()) {
+                if let Ok(document) = engine.document(active.handle) {
+                    let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    active.session.prepare_viewport(&document, size[0] as u32, size[1] as u32);
+                }
+            }
+            return;
+        }
+
+        self.render_full_surface_to_size(ctx, size);
+    }
+
+    fn render_full_surface_to_size(&mut self, ctx: &egui::Context, size: [usize; 2]) {
         let [width, height] = size;
         if width == 0 || height == 0 {
             return;
@@ -282,27 +281,17 @@ impl DzpApp {
                 return;
             }
         };
-
-        if active.surface_size == size && active.texture.is_some() {
-            if let Ok(document) = engine.document(active.handle) {
-                let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                active.session.prepare_viewport(&document, width as u32, height as u32);
-            }
-            return;
-        }
-
+        let Some(engine) = self.engine.as_ref() else { return; };
+        let Some(active) = self.active_document.as_mut() else { return; };
         let Ok(document) = engine.document(active.handle) else { return; };
         let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         active.session.prepare_viewport(&document, width as u32, height as u32);
         let mut pixels = vec![0_u8; byte_len];
         active.session.render_editor_frame_to_buffer(&document, &mut pixels);
         let image = egui::ColorImage::from_rgba_premultiplied(size, &pixels);
-        let options = egui::TextureOptions::LINEAR;
         match active.texture.as_mut() {
-            Some(texture) => texture.set(image, options),
-            None => {
-                active.texture = Some(ctx.load_texture("dzp-editor-canvas", image, options));
-            }
+            Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+            None => active.texture = Some(ctx.load_texture("dzp-editor-canvas", image, egui::TextureOptions::LINEAR)),
         }
         active.surface_size = size;
     }
@@ -336,94 +325,114 @@ impl DzpApp {
     fn refresh_full_surface(&mut self, ctx: &egui::Context) {
         let size = self.active_document.as_ref().map(|active| active.surface_size);
         if let Some(size) = size {
-            self.ensure_surface(ctx, size);
+            self.render_full_surface_to_size(ctx, size);
         }
     }
 
-    fn dirty_for_segment(&self, start: Pos2, end: Pos2) -> Option<DirtyRect> {
-        let active = self.active_document.as_ref()?;
-        let radius = active.session.brush.size * active.session.viewport.zoom * 0.5 + 4.0;
-        DirtyRect::around_line(
-            start,
-            end,
-            radius,
-            active.surface_size[0] as u32,
-            active.surface_size[1] as u32,
-        )
+    fn begin_stroke(&mut self, _ctx: &egui::Context, point: Pos2, pressure: f32) {
+        let mut dirty = None;
+        let mut failure = None;
+        {
+            let Some(engine) = self.engine.as_ref() else { return; };
+            let Some(active) = self.active_document.as_mut() else { return; };
+            let Ok(document) = engine.document(active.handle) else { return; };
+            let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match active.session.stroke_begin(&mut document, point.x, point.y, pressure) {
+                Ok(()) => {
+                    active.stroke_active = true;
+                    active.last_pointer = Some(point);
+                    let radius = active.session.brush.size * active.session.viewport.zoom * 0.5 + 4.0;
+                    dirty = DirtyRect::around_line(
+                        point, point, radius,
+                        active.surface_size[0] as u32,
+                        active.surface_size[1] as u32,
+                    );
+                    active.stroke_bounds = dirty;
+                }
+                Err(error) => failure = Some(error.to_string()),
+            }
+        }
+        if let Some(error) = failure {
+            self.status = Some(error);
+        }
+        if let Some(dirty) = dirty {
+            self.render_dirty_region(dirty);
+        }
     }
 
-    fn begin_stroke(&mut self, ctx: &egui::Context, position: Pos2, pressure: f32) {
-        let Some(engine) = self.engine.as_ref() else { return; };
-        let Some(active) = self.active_document.as_mut() else { return; };
-        let point = local_pixel(position, ctx.pixels_per_point());
-        let Ok(document) = engine.document(active.handle) else { return; };
-        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match active.session.stroke_begin(&mut document, point.x, point.y, pressure) {
-            Ok(()) => {
-                active.stroke_active = true;
-                active.last_pointer = Some(point);
-                active.stroke_bounds = None;
-                self.touch_tracker.stroke_touch = None;
-                if let Some(dirty) = self.dirty_for_segment(point, point) {
-                    active.stroke_bounds = Some(dirty);
-                    self.render_dirty_region(dirty);
+    fn move_stroke(&mut self, ctx: &egui::Context, point: Pos2, pressure: f32) {
+        let mut dirty = None;
+        let mut failure = None;
+        {
+            let Some(engine) = self.engine.as_ref() else { return; };
+            let Some(active) = self.active_document.as_mut() else { return; };
+            if !active.stroke_active {
+                return;
+            }
+            let previous = active.last_pointer.unwrap_or(point);
+            let Ok(document) = engine.document(active.handle) else { return; };
+            let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match active.session.stroke_move(&mut document, point.x, point.y, pressure) {
+                Ok(()) => {
+                    active.last_pointer = Some(point);
+                    let radius = active.session.brush.size * active.session.viewport.zoom * 0.5 + 4.0;
+                    dirty = DirtyRect::around_line(
+                        previous, point, radius,
+                        active.surface_size[0] as u32,
+                        active.surface_size[1] as u32,
+                    );
+                    if let Some(rect) = dirty {
+                        active.stroke_bounds = Some(active.stroke_bounds.map_or(rect, |bounds| bounds.union(rect)));
+                    }
+                }
+                Err(error) => {
+                    active.stroke_active = false;
+                    active.last_pointer = None;
+                    active.stroke_bounds = None;
+                    failure = Some(error.to_string());
                 }
             }
-            Err(error) => self.status = Some(error.to_string()),
         }
-    }
-
-    fn move_stroke(&mut self, ctx: &egui::Context, position: Pos2, pressure: f32) {
-        let Some(engine) = self.engine.as_ref() else { return; };
-        let Some(active) = self.active_document.as_mut() else { return; };
-        if !active.stroke_active {
-            return;
-        }
-        let point = local_pixel(position, ctx.pixels_per_point());
-        let previous = active.last_pointer.unwrap_or(point);
-        let Ok(document) = engine.document(active.handle) else { return; };
-        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match active.session.stroke_move(&mut document, point.x, point.y, pressure) {
-            Ok(()) => {
-                active.last_pointer = Some(point);
-                if let Some(dirty) = self.dirty_for_segment(previous, point) {
-                    active.stroke_bounds = Some(active.stroke_bounds.map_or(dirty, |bounds| bounds.union(dirty)));
-                    self.render_dirty_region(dirty);
-                }
-            }
-            Err(error) => {
-                active.stroke_active = false;
-                active.last_pointer = None;
-                active.stroke_bounds = None;
-                self.status = Some(error.to_string());
-                self.refresh_full_surface(ctx);
-            }
+        if let Some(error) = failure {
+            self.status = Some(error);
+            self.refresh_full_surface(ctx);
+        } else if let Some(dirty) = dirty {
+            self.render_dirty_region(dirty);
         }
     }
 
     fn finish_stroke(&mut self, ctx: &egui::Context, cancel: bool) {
-        let Some(engine) = self.engine.as_ref() else { return; };
-        let Some(active) = self.active_document.as_mut() else { return; };
-        if !active.stroke_active {
-            return;
+        let mut bounds = None;
+        let mut failure = None;
+        let mut changed = false;
+        {
+            let Some(engine) = self.engine.as_ref() else { return; };
+            let Some(active) = self.active_document.as_mut() else { return; };
+            if !active.stroke_active {
+                return;
+            }
+            bounds = active.stroke_bounds;
+            let Ok(document) = engine.document(active.handle) else { return; };
+            let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cancel {
+                active.session.stroke_cancel(&mut document);
+            } else if let Err(error) = active.session.stroke_end(&mut document) {
+                failure = Some(error.to_string());
+            }
+            changed = true;
+            active.stroke_active = false;
+            active.last_pointer = None;
+            active.stroke_bounds = None;
         }
-        let bounds = active.stroke_bounds;
-        let Ok(document) = engine.document(active.handle) else { return; };
-        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cancel {
-            active.session.stroke_cancel(&mut document);
-        } else if let Err(error) = active.session.stroke_end(&mut document) {
-            self.status = Some(error.to_string());
+        if let Some(error) = failure {
+            self.status = Some(error);
         }
-        active.stroke_active = false;
-        active.last_pointer = None;
-        active.stroke_bounds = None;
-        drop(document);
-
-        if let Some(bounds) = bounds {
-            self.render_dirty_region(bounds);
-        } else {
-            self.refresh_full_surface(ctx);
+        if changed {
+            if let Some(bounds) = bounds {
+                self.render_dirty_region(bounds);
+            } else {
+                self.refresh_full_surface(ctx);
+            }
         }
     }
 
@@ -461,17 +470,17 @@ impl DzpApp {
                     self.touch_tracker.reset();
                 }
 
-                let point = TouchPoint { position, pressure };
+                let local = position - canvas_rect.min.to_vec2();
+                let point = TouchPoint { position: local, pressure };
                 self.touch_tracker.update_or_insert(id, point);
                 if self.touch_tracker.active.len() >= 2 {
                     self.finish_stroke(ctx, true);
                     self.touch_tracker.stroke_touch = None;
                     self.touch_tracker.pan_touch = None;
-                    self.touch_tracker.camera_gesture = true;
                     self.refresh_full_surface(ctx);
                 } else if pressure.is_some() || self.finger_drawing {
                     self.touch_tracker.stroke_touch = Some(id);
-                    self.begin_stroke(ctx, position, pressure.unwrap_or(1.0));
+                    self.begin_stroke(ctx, local_pixel(local, ctx.pixels_per_point()), pressure.unwrap_or(1.0));
                     self.touch_tracker.stroke_touch = Some(id);
                 } else {
                     self.touch_tracker.pan_touch = Some(id);
@@ -479,9 +488,10 @@ impl DzpApp {
             }
             egui::TouchPhase::Move => {
                 let Some(index) = self.touch_tracker.index_of(id) else { return; };
+                let local = position - canvas_rect.min.to_vec2();
                 let previous_pair = self.touch_tracker.positions();
                 let previous_position = self.touch_tracker.active[index].1.position;
-                self.touch_tracker.update_or_insert(id, TouchPoint { position, pressure });
+                self.touch_tracker.update_or_insert(id, TouchPoint { position: local, pressure });
 
                 if self.touch_tracker.active.len() >= 2 {
                     if let Some(old_pair) = previous_pair {
@@ -490,9 +500,9 @@ impl DzpApp {
                         }
                     }
                 } else if self.touch_tracker.stroke_touch == Some(id) {
-                    self.move_stroke(ctx, position, pressure.unwrap_or(1.0));
+                    self.move_stroke(ctx, local_pixel(local, ctx.pixels_per_point()), pressure.unwrap_or(1.0));
                 } else if self.touch_tracker.pan_touch == Some(id) {
-                    let delta = (position - previous_position) * ctx.pixels_per_point();
+                    let delta = (local - previous_position) * ctx.pixels_per_point();
                     self.pan_viewport(ctx, delta);
                 }
             }
@@ -514,8 +524,8 @@ impl DzpApp {
     }
 
     fn apply_camera_gesture(&mut self, ctx: &egui::Context, old: [Pos2; 2], new: [Pos2; 2]) {
-        let old_centroid = (old[0] + old[1].to_vec2()) * 0.5;
-        let new_centroid = (new[0] + new[1].to_vec2()) * 0.5;
+        let old_centroid = old[0].lerp(old[1], 0.5);
+        let new_centroid = new[0].lerp(new[1], 0.5);
         let old_vector = old[1] - old[0];
         let new_vector = new[1] - new[0];
         let old_distance = old_vector.length().max(1.0);
@@ -559,12 +569,14 @@ impl DzpApp {
             return;
         }
         if let Some(position) = response.interact_pointer_pos() {
+            let local = position - rect.min.to_vec2();
+            let point = local_pixel(local, ctx.pixels_per_point());
             if response.drag_started() {
                 if self.finger_drawing || ctx.input(|input| input.pointer.any_down()) {
-                    self.begin_stroke(ctx, position, 1.0);
+                    self.begin_stroke(ctx, point, 1.0);
                 }
             } else if response.dragged() {
-                self.move_stroke(ctx, position, 1.0);
+                self.move_stroke(ctx, point, 1.0);
             } else if response.drag_stopped() {
                 self.finish_stroke(ctx, false);
             }
@@ -686,13 +698,16 @@ fn show_layers_dock(ui: &mut egui::Ui, engine: &Engine, active: &mut ActiveDocum
         if ui.button("＋ Add layer").clicked() {
             if let Ok(document) = engine.document(active.handle) {
                 let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                match document.add_layer(&format!("Layer {}", document.layer_ids().len() + 1)) {
+                let next_layer_name = format!("Layer {}", document.layer_ids().len() + 1);
+                match document.add_layer(&next_layer_name) {
                     Ok(id) => {
                         active.active_layer = id.0;
                         active.session.add_layer(id);
                         let _ = active.session.set_active_layer(&document, id);
                     }
-                    Err(error) => ui.label(RichText::new(error.to_string()).color(Color32::LIGHT_RED)),
+                    Err(error) => {
+                        ui.label(RichText::new(error.to_string()).color(Color32::LIGHT_RED));
+                    }
                 }
             }
         }
