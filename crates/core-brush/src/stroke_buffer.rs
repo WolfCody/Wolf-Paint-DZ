@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(store.pixel(20, 20), [128, 0, 0, 128]);
 
         store = before.clone();
-        buffer.commit(&mut store, &brush);
+        let _committed_tiles = buffer.commit(&mut store, &brush);
         let pixel = store.pixel(20, 20);
         assert!((84..=87).contains(&pixel[3]), "unexpected high-precision erase result: {pixel:?}");
         assert!(pixel[0] <= pixel[3]);
