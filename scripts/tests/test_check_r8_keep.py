@@ -331,7 +331,7 @@ class FilesAndUsageTests(unittest.TestCase):
             "nativeInit", "nativeVersion", "nativeCreateDocument", "nativeDocumentInfo",
             "nativeDocumentName", "nativeCloseDocument", "nativeOpenDocuments", "nativeDebugPanic",
             "nativeAddLayer", "nativeRemoveLayer", "nativeRenameLayer", "nativeMoveLayer",
-            "nativeSetActiveLayer", "nativeSetLayerVisible", "nativeSetLayerOpacity",
+            "nativeSetActiveLayer", "nativeSetLayerVisible", "nativeSetLayerOpacity", "nativeSetLayerLocked",
             "nativeBrushSet", "nativeStrokeBegin", "nativeStrokePoints",
             "nativeStrokeEnd", "nativeStrokeCancel", "nativeUndo", "nativeRedo",
             "nativeRenderToBuffer", "nativeRenderEditorFrame", "nativeRenderThumbnail", "nativeViewportUpdate",
