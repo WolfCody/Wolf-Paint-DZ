@@ -33,6 +33,7 @@ RETURN_TYPES = {
     "LongArray": "jlongArray",
     "Boolean": "jboolean",
     "ByteArray": "jbyteArray",
+    "FloatArray": "jfloatArray",
 }
 
 

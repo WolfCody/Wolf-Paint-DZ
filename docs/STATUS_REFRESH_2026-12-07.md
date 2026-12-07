@@ -80,3 +80,22 @@ Follow `IMAGE_IMPORT_TRANSFORM_PLAN.md` in order:
 After this importer slice, re-read the updated stage plan and function audit before selecting the next task. Keep each implementation slice in its own branch and PR. Never merge PRs or push directly to `main`.
 
 🐾
+
+
+## Current-main refresh — PRs #152–#159 (2026-12-07)
+
+The earlier addenda above are historical snapshots. The current main is `d5ea99c0b049f4a0b1878a165a5131db6cc55fa4` after PR #159.
+
+- **PR #152:** system `OpenDocument` picker, bounded local decode, Rust preview and non-destructive Cancel.
+- **PR #153:** orders image preview begin/cancel with canvas input commands.
+- **PR #154:** adds debug-only R/C/S frame-phase timing (Rust render, Bitmap copy, and Surface presentation).
+- **PR #155:** lets the editor compositor initialize an opaque page/workspace backing and composite layers over it, reducing redundant full-frame work while preserving the transparent renderer.
+- **PR #157:** removes the redundant Surface clear immediately before drawing the full opaque frame; also fixes the zero-index expression in its regression test.
+- **PR #158:** fixes a Clippy `erasing_op` error introduced in the sparse-backdrop regression assertion.
+- **PR #159:** routes input-triggered redraws directly to `CanvasSurfaceView.requestRedraw()` instead of updating the editor ViewModel state for every input batch, avoiding whole-screen Compose recomposition on the high-frequency input path.
+
+**CI:** Main Actions run [#357](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47874397109) passed all four job groups: Bootstrap, supply-chain, Android debug APK/unit tests, and Rust host tests/Android target checks. This is CI evidence only, not a physical-device FPS benchmark.
+
+**Performance qualification:** the source now has specific optimizations and the debug HUD splits posted-frame time into R/C/S. The reported 0–20 FPS/stutter still cannot be attributed to one phase without physical-device measurements. `docs/PERF.md` records what each timing means and a repeatable measurement procedure. Physical Android 15 acceptance remains outstanding.
+
+**Next image-import step:** transform interaction is being connected through Rust/JNI/InputDispatcher. Apply to a sparse raster layer, exactly-one history operation, `.rpx` save/open and flattened export remain later stages.

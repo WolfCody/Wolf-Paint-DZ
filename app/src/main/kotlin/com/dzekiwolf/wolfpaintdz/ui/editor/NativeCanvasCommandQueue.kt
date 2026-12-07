@@ -31,7 +31,21 @@ internal class NativeCanvasCommandQueue(
             // MotionEvent history often arrives as several adjacent point packets.
             // Combine only consecutive StrokePoints commands; every control command
             // remains an ordering barrier (begin/end/cancel/viewport are never crossed).
-            val command = if (next is CanvasInputCommand.StrokePoints) {
+            val command = if (next is CanvasInputCommand.UpdateImageImportQuadFromScreen) {
+                // Quad updates are absolute, so only the latest adjacent pointer position
+                // matters. Coalesce them without crossing strokes, Cancel or any other command.
+                var latest = next
+                while (true) {
+                    val queued = channel.tryReceive().getOrNull() ?: break
+                    if (queued is CanvasInputCommand.UpdateImageImportQuadFromScreen) {
+                        latest = queued
+                    } else {
+                        pending = queued
+                        break
+                    }
+                }
+                latest
+            } else if (next is CanvasInputCommand.StrokePoints) {
                 val parts = ArrayList<FloatArray>()
                 var totalFloats = next.points.size
                 var merged: CanvasInputCommand = next
@@ -111,6 +125,10 @@ internal sealed interface CanvasInputCommand {
     data class CancelImageImport(
         val onComplete: (Throwable?) -> Unit,
     ) : CanvasInputCommand
+    data class LoadImageImportQuad(
+        val onComplete: (FloatArray?, Throwable?) -> Unit,
+    ) : CanvasInputCommand
+    data class UpdateImageImportQuadFromScreen(val screenPoints: FloatArray) : CanvasInputCommand
     data object Undo : CanvasInputCommand
     data object Redo : CanvasInputCommand
     data class SetLayerLocked(

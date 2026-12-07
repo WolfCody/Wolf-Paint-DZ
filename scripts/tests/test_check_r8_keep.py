@@ -335,7 +335,8 @@ class FilesAndUsageTests(unittest.TestCase):
             "nativeBrushSet", "nativeStrokeBegin", "nativeStrokePoints",
             "nativeStrokeEnd", "nativeStrokeCancel", "nativeUndo", "nativeRedo",
             "nativeRenderToBuffer", "nativeRenderEditorFrame", "nativeRenderThumbnail",
-            "nativeBeginImageImport", "nativeCancelImageImport", "nativeViewportUpdate",
+            "nativeBeginImageImport", "nativeGetImageImportQuadScreen",
+            "nativeUpdateImageImportQuadFromScreen", "nativeCancelImageImport", "nativeViewportUpdate",
         }
         self.assertEqual(set(EXP["natives"]), expected_names)
         self.assertEqual(EXP["natives"]["nativeCreateDocument"], ("long", ["java.lang.String", "int", "int", "int"]))
@@ -357,6 +358,11 @@ class FilesAndUsageTests(unittest.TestCase):
         self.assertEqual(
             EXP["natives"]["nativeBeginImageImport"],
             ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
+        )
+        self.assertEqual(EXP["natives"]["nativeGetImageImportQuadScreen"], ("float[]", ["long"]))
+        self.assertEqual(
+            EXP["natives"]["nativeUpdateImageImportQuadFromScreen"],
+            ("void", ["long", "float[]"]),
         )
         self.assertEqual(EXP["natives"]["nativeCancelImageImport"], ("void", ["long"]))
         self.assertEqual(len(EXP["subclasses"]), 9)

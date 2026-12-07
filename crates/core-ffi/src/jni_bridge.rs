@@ -8,7 +8,7 @@ std::thread_local! {
     static STROKE_POINT_SCRATCH: RefCell<Vec<f32>> = RefCell::new(Vec::new());
 }
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JString};
-use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use core_model::{CanvasSize, DocumentMode, Handle, RpxError};
 use core_brush::BrushKind;
@@ -363,6 +363,47 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeBegi
             Ok(())
         })?;
         Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeGetImageImportQuadScreen<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+) -> jfloatArray {
+    run(&mut env, std::ptr::null_mut(), |e| {
+        let h = hnd(handle)?;
+        let screen_points = with_session_document(h, |session, _document| {
+            Ok(session.image_import_quad_screen()?)
+        })?;
+        let array = e.new_float_array(screen_points.len() as jint)?;
+        e.set_float_array_region(&array, 0, &screen_points)?;
+        Ok(array.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeUpdateImageImportQuadFromScreen<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+    points: JFloatArray<'l>,
+) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let length = e.get_array_length(&points)? as usize;
+        if length != 8 {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!(
+                "image-import quad requires exactly 8 screen coordinates, got {length}",
+            ))));
+        }
+        let mut screen_points = [0.0_f32; 8];
+        e.get_float_array_region(&points, 0, &mut screen_points)?;
+        with_session_document(h, |session, _document| {
+            session.update_image_import_quad_from_screen(screen_points)?;
+            Ok(())
+        })
     })
 }
 
