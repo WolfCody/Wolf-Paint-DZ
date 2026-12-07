@@ -34,8 +34,8 @@ internal fun EditorToolRail(
 ) {
     Surface(
         modifier = modifier.testTag("editor_tool_rail"),
-        color = EditorChromePalette.toolbar.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.82f)),
+        color = EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current),
+        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = LocalEditorChromeOpacity.current * 0.9f)),
         shape = RoundedCornerShape(14.dp),
         shadowElevation = 6.dp,
     ) {
@@ -72,7 +72,7 @@ private fun ToolRailButton(
 ) {
     Surface(
         modifier = Modifier.size(48.dp),
-        color = if (selected) EditorChromePalette.accentSurface else Color.Transparent,
+        color = if (selected) EditorChromePalette.accentSurface.copy(alpha = LocalEditorChromeOpacity.current) else Color.Transparent,
         shape = RoundedCornerShape(10.dp),
     ) {
         IconButton(

@@ -108,6 +108,8 @@
 
     <string name="editor_settings_title">Настройки редактора</string>
     <string name="settings_window_color">Цвет окна</string>
+    <string name="settings_canvas_ui_opacity">Прозрачность элементов поверх холста</string>
+    <string name="settings_canvas_ui_opacity_note">Уменьшите непрозрачность панелей, чтобы видеть рисунок под ними.</string>
     <string name="settings_black">Чёрный</string>
     <string name="settings_white">Белый</string>
     <string name="settings_interpolation">Интерполяция при увеличении изображения</string>

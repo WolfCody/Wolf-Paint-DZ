@@ -119,7 +119,7 @@ private fun LayersDockPanel(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("editor_layers_dock"),
-        color = EditorChromePalette.toolbar.copy(alpha = 0.97f),
+        color = EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.9f)),
         shadowElevation = 5.dp,
@@ -170,7 +170,7 @@ private fun LayersDockPanel(
                         onClick = { onSelectLayer(layer.id) },
                         modifier = Modifier.fillMaxWidth().testTag("editor_layer_dock_item_${layer.id}"),
                         color = if (selected) {
-                            EditorChromePalette.accentSurface
+                            EditorChromePalette.accentSurface.copy(alpha = LocalEditorChromeOpacity.current)
                         } else {
                             EditorChromePalette.actionSurface.copy(alpha = 0.72f)
                         },
@@ -288,7 +288,7 @@ private fun ColorDockPanel(
 
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("editor_color_dock"),
-        color = EditorChromePalette.toolbar.copy(alpha = 0.97f),
+        color = EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.9f)),
         shadowElevation = 5.dp,

@@ -298,41 +298,14 @@ fun EditorScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize()
-            .background(EditorChromePalette.workspace)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .testTag("editor_screen_root"),
-    ) {
-        EditorTopBar(
-            title = documentTitle,
-            brushColor = currentBrushColor,
-            touchDrawingEnabled = touchDrawingEnabled,
-            brushPanelOpen = activePanel == EditorPanel.BRUSH || activePanel == EditorPanel.BRUSH_LIBRARY,
-            layersPanelOpen = activePanel == EditorPanel.LAYERS,
-            onBack = {
-                when {
-                    activeImageImportPreview != null -> cancelImageImport()
-                    imageImportInProgress -> Unit
-                    else -> onBack()
-                }
-            },
-            onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
-            onOpenBrush = { activePanel = EditorPanel.BRUSH },
-            onOpenLayers = { activePanel = EditorPanel.LAYERS },
-            onOpenSettings = { activePanel = EditorPanel.SETTINGS },
-            onUndo = {
-                val dispatcher = inputDispatcher
-                if (dispatcher != null) dispatcher.undo() else vm.undo()
-            },
-            onRedo = {
-                val dispatcher = inputDispatcher
-                if (dispatcher != null) dispatcher.redo() else vm.redo()
-            },
-        )
-
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+    CompositionLocalProvider(LocalEditorChromeOpacity provides editorSettings.chromeOpacity) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .background(EditorChromePalette.workspace)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .testTag("editor_screen_root"),
+        ) {
             AndroidView(
                 factory = { ctx ->
                     CanvasSurfaceView(ctx).also { view ->
@@ -361,11 +334,39 @@ fun EditorScreen(
                 },
                 modifier = Modifier.fillMaxSize().testTag("editor_canvas_host"),
             )
+            EditorTopBar(
+                title = documentTitle,
+                brushColor = currentBrushColor,
+                touchDrawingEnabled = touchDrawingEnabled,
+                brushPanelOpen = activePanel == EditorPanel.BRUSH || activePanel == EditorPanel.BRUSH_LIBRARY,
+                layersPanelOpen = activePanel == EditorPanel.LAYERS,
+                onBack = {
+                    when {
+                        activeImageImportPreview != null -> cancelImageImport()
+                        imageImportInProgress -> Unit
+                        else -> onBack()
+                    }
+                },
+                onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
+                onOpenBrush = { activePanel = EditorPanel.BRUSH },
+                onOpenLayers = { activePanel = EditorPanel.LAYERS },
+                onOpenSettings = { activePanel = EditorPanel.SETTINGS },
+                onUndo = {
+                    val dispatcher = inputDispatcher
+                    if (dispatcher != null) dispatcher.undo() else vm.undo()
+                },
+                onRedo = {
+                    val dispatcher = inputDispatcher
+                    if (dispatcher != null) dispatcher.redo() else vm.redo()
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
             EditorToolRail(
                 activeEraser = state.brush.eraser,
                 onSelectBrush = { vm.setBrush(state.brush.copy(eraser = false)) },
                 onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.align(Alignment.CenterStart)
+                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             )
             activeImageImportPreview?.let { preview ->
                 Surface(
@@ -439,37 +440,39 @@ fun EditorScreen(
                     onOpenLayerManager = { activePanel = EditorPanel.LAYERS },
                     onBrushChanged = vm::setBrush,
                     onOpenColorSettings = { activePanel = EditorPanel.BRUSH },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                        .padding(end = 8.dp, top = 76.dp, bottom = 156.dp),
                 )
             }
-        }
-
-        if (state.inputNotice != null) {
-            androidx.compose.material3.Snackbar(
-                action = {
-                    androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
-                        Text(stringResource(R.string.action_done))
-                    }
-                },
-            ) {
-                Text(
-                    when (state.inputNotice) {
-                        EditorNotice.StrokeMemoryLimitExceeded -> stringResource(R.string.stroke_memory_limit_notice)
-                        EditorNotice.LayerLocked -> stringResource(R.string.layer_locked_input_notice)
-                        null -> ""
+            if (state.inputNotice != null) {
+                androidx.compose.material3.Snackbar(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, bottom = 156.dp),
+                    action = {
+                        androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
+                            Text(stringResource(R.string.action_done))
+                        }
                     },
-                )
+                ) {
+                    Text(
+                        when (state.inputNotice) {
+                            EditorNotice.StrokeMemoryLimitExceeded -> stringResource(R.string.stroke_memory_limit_notice)
+                            EditorNotice.LayerLocked -> stringResource(R.string.layer_locked_input_notice)
+                            null -> ""
+                        },
+                    )
+                }
             }
+            QuickBrushBar(
+                brush = state.brush,
+                onBrushChanged = vm::setBrush,
+                onOpenTools = { activePanel = EditorPanel.TOOLS },
+                onOpenSettings = { activePanel = EditorPanel.BRUSH },
+                onOpenBrushLibrary = { activePanel = EditorPanel.BRUSH_LIBRARY },
+                onOpenLayers = { activePanel = EditorPanel.LAYERS },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
-
-        QuickBrushBar(
-            brush = state.brush,
-            onBrushChanged = vm::setBrush,
-            onOpenTools = { activePanel = EditorPanel.TOOLS },
-            onOpenSettings = { activePanel = EditorPanel.BRUSH },
-            onOpenBrushLibrary = { activePanel = EditorPanel.BRUSH_LIBRARY },
-            onOpenLayers = { activePanel = EditorPanel.LAYERS },
-        )
     }
 
     if (imageImportInProgress) {
@@ -512,7 +515,10 @@ fun EditorScreen(
         )
     }
 
-    CompositionLocalProvider(LocalEditorWindowColors provides editorSettings.windowColor.toPalette()) {
+    CompositionLocalProvider(
+        LocalEditorWindowColors provides editorSettings.windowColor.toPalette(),
+        LocalEditorChromeOpacity provides editorSettings.chromeOpacity,
+    ) {
         when (activePanel) {
             EditorPanel.TOOLS -> ToolSelectionSheet(
                 brush = state.brush,
@@ -574,10 +580,11 @@ private fun QuickBrushBar(
     onOpenSettings: () -> Unit,
     onOpenBrushLibrary: () -> Unit,
     onOpenLayers: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        Modifier.fillMaxWidth()
-            .background(EditorChromePalette.toolbar),
+        modifier.fillMaxWidth()
+            .background(EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current)),
     ) {
         // Match the supplied reference: two full-width horizontal slider rows,
         // with their numeric values at the left and +/- controls at the right.

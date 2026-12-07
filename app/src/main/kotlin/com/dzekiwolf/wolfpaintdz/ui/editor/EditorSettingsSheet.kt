@@ -21,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +69,33 @@ internal fun EditorSettingsSheet(
                         modifier = Modifier.testTag("settings_window_white"),
                     )
                 }
+            }
+            HorizontalDivider(color = colors.border)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.settings_canvas_ui_opacity),
+                        modifier = Modifier.weight(1f),
+                        color = colors.foreground,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "${(settings.chromeOpacity * 100).toInt()}%",
+                        color = colors.secondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Slider(
+                    value = settings.chromeOpacity.coerceIn(0.55f, 1f),
+                    onValueChange = { onSettingsChanged(settings.copy(chromeOpacity = it)) },
+                    valueRange = 0.55f..1f,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_chrome_opacity"),
+                )
+                Text(
+                    stringResource(R.string.settings_canvas_ui_opacity_note),
+                    color = colors.secondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             HorizontalDivider(color = colors.border)
             SettingsSwitchRow(

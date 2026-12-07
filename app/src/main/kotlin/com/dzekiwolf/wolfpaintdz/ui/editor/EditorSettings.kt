@@ -12,8 +12,12 @@ internal enum class SmallCanvasScalingMode {
 
 internal enum class ToolPickerPosition { POPUP, BOTTOM_SHEET }
 
+private const val DEFAULT_CHROME_OPACITY = 0.82f
+private const val MIN_CHROME_OPACITY = 0.55f
+
 internal data class EditorSettings(
     val windowColor: EditorWindowColor = EditorWindowColor.BLACK,
+    val chromeOpacity: Float = DEFAULT_CHROME_OPACITY,
     val interpolateWhenZooming: Boolean = false,
     val smallCanvasScalingMode: SmallCanvasScalingMode = SmallCanvasScalingMode.PIXELATE_SMALL_CANVAS,
     val suggestProcessingAfterImport: Boolean = true,
@@ -26,6 +30,10 @@ internal class EditorSettingsStore(context: Context) {
 
     fun load(): EditorSettings = EditorSettings(
         windowColor = readEnum(KEY_WINDOW_COLOR, EditorWindowColor.BLACK),
+        chromeOpacity = preferences.getFloat(KEY_CHROME_OPACITY, DEFAULT_CHROME_OPACITY)
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MIN_CHROME_OPACITY, 1f)
+            ?: DEFAULT_CHROME_OPACITY,
         interpolateWhenZooming = preferences.getBoolean(KEY_INTERPOLATION, false),
         smallCanvasScalingMode = readEnum(
             KEY_SMALL_CANVAS_SCALING,
@@ -38,6 +46,7 @@ internal class EditorSettingsStore(context: Context) {
     fun save(settings: EditorSettings) {
         preferences.edit()
             .putString(KEY_WINDOW_COLOR, settings.windowColor.name)
+            .putFloat(KEY_CHROME_OPACITY, settings.chromeOpacity.coerceIn(MIN_CHROME_OPACITY, 1f))
             .putBoolean(KEY_INTERPOLATION, settings.interpolateWhenZooming)
             .putString(KEY_SMALL_CANVAS_SCALING, settings.smallCanvasScalingMode.name)
             .putBoolean(KEY_SUGGEST_IMPORT_PROCESSING, settings.suggestProcessingAfterImport)
@@ -53,6 +62,7 @@ internal class EditorSettingsStore(context: Context) {
     private companion object {
         const val PREFERENCES_NAME = "wolf_paint_editor_preferences"
         const val KEY_WINDOW_COLOR = "window_color"
+        const val KEY_CHROME_OPACITY = "chrome_opacity"
         const val KEY_INTERPOLATION = "interpolate_when_zooming"
         const val KEY_SMALL_CANVAS_SCALING = "small_canvas_scaling"
         const val KEY_SUGGEST_IMPORT_PROCESSING = "suggest_import_processing"

@@ -108,6 +108,8 @@
 
     <string name="editor_settings_title">Editor settings</string>
     <string name="settings_window_color">Window colour</string>
+    <string name="settings_canvas_ui_opacity">Canvas control opacity</string>
+    <string name="settings_canvas_ui_opacity_note">Lower the opacity to keep more of your artwork visible beneath the controls.</string>
     <string name="settings_black">Black</string>
     <string name="settings_white">White</string>
     <string name="settings_interpolation">Interpolate when enlarging the image</string>
