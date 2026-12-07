@@ -69,13 +69,15 @@ fun EditorScreen(
 
     Column(
         Modifier.fillMaxSize()
-            .background(Color(0xFF14161A))
+            .background(EditorChromePalette.workspace)
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("editor_screen_root"),
     ) {
-        TopToolbar(
+        EditorTopBar(
             touchDrawingEnabled = touchDrawingEnabled,
+            brushPanelOpen = activePanel == EditorPanel.BRUSH,
+            layersPanelOpen = activePanel == EditorPanel.LAYERS,
             onBack = onBack,
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
             onOpenBrush = { activePanel = EditorPanel.BRUSH },
@@ -171,36 +173,6 @@ fun EditorScreen(
 }
 
 @Composable
-private fun TopToolbar(
-    touchDrawingEnabled: Boolean,
-    onBack: () -> Unit,
-    onToggleTouchMode: () -> Unit,
-    onOpenBrush: () -> Unit,
-    onOpenLayers: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .height(48.dp)
-            .background(Color(0xFF1C1F25))
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // History stays on the left, while editor-wide actions stay on the right.
-        IconButton(onClick = onUndo) { Text("↶", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-        IconButton(onClick = onRedo) { Text("↷", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenBrush) { Text("☷", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        IconButton(onClick = onToggleTouchMode) {
-            Text(if (touchDrawingEnabled) "✎" else "✋", color = Color.White, style = MaterialTheme.typography.titleMedium)
-        }
-        IconButton(onClick = onOpenLayers) { Text("▤", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        IconButton(onClick = onBack) { Text("←", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-    }
-}
-
-@Composable
 private fun QuickBrushBar(
     brush: BrushState,
     onBrushChanged: (BrushState) -> Unit,
@@ -210,7 +182,7 @@ private fun QuickBrushBar(
 ) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Color(0xFF1C1F25)),
+            .background(EditorChromePalette.toolbar),
     ) {
         // Match the supplied reference: two full-width horizontal slider rows,
         // with their numeric values at the left and +/- controls at the right.
