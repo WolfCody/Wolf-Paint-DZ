@@ -66,6 +66,8 @@
     <string name="layers_title">Слои</string>
     <string name="layers_empty">Добавьте слой, чтобы начать рисовать.</string>
     <string name="layer_opacity">Непрозрачность слоя</string>
+    <string name="layer_rename_title">Переименовать слой</string>
+    <string name="layer_order">Порядок</string>
 
     <string name="welcome_title">DZP wolf Paint</string>
     <string name="welcome_gallery">Моя галерея</string>
