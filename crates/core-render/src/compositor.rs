@@ -752,6 +752,126 @@ where
     composite_editor_iter_with_sampling(layers, cw, ch, vp, None, workspace, out, false);
 }
 
+/// Draw a thin transient line into an opaque editor frame, clipping to a bounded range.
+fn draw_import_line(
+    out: &mut [u8],
+    screen_w: usize,
+    screen_h: usize,
+    from: (f32, f32),
+    to: (f32, f32),
+    color: [u8; 4],
+    radius: i32,
+) {
+    if screen_w == 0 || screen_h == 0
+        || !from.0.is_finite() || !from.1.is_finite()
+        || !to.0.is_finite() || !to.1.is_finite()
+    {
+        return;
+    }
+    let max_x = (screen_w as i32).saturating_mul(2);
+    let max_y = (screen_h as i32).saturating_mul(2);
+    let mut x0 = (from.0.round() as i32).clamp(-max_x, max_x);
+    let mut y0 = (from.1.round() as i32).clamp(-max_y, max_y);
+    let x1 = (to.0.round() as i32).clamp(-max_x, max_x);
+    let y1 = (to.1.round() as i32).clamp(-max_y, max_y);
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut error = dx + dy;
+
+    loop {
+        for offset_y in -radius..=radius {
+            for offset_x in -radius..=radius {
+                let px = x0 + offset_x;
+                let py = y0 + offset_y;
+                if px < 0 || py < 0 || px >= screen_w as i32 || py >= screen_h as i32 {
+                    continue;
+                }
+                let index = (py as usize * screen_w + px as usize) * 4;
+                out[index..index + 4].copy_from_slice(&color);
+            }
+        }
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let twice_error = 2 * error;
+        if twice_error >= dy {
+            error += dy;
+            x0 += sx;
+        }
+        if twice_error <= dx {
+            error += dx;
+            y0 += sy;
+        }
+    }
+}
+
+fn draw_import_corner_handle(
+    out: &mut [u8],
+    screen_w: usize,
+    screen_h: usize,
+    center: (f32, f32),
+) {
+    if !center.0.is_finite() || !center.1.is_finite() {
+        return;
+    }
+    let cx = center.0.round() as i32;
+    let cy = center.1.round() as i32;
+    let outer_radius = 8_i32;
+    let inner_radius_sq = 25_i32;
+    for y in -outer_radius..=outer_radius {
+        for x in -outer_radius..=outer_radius {
+            let distance_sq = x * x + y * y;
+            if distance_sq > outer_radius * outer_radius {
+                continue;
+            }
+            let px = cx + x;
+            let py = cy + y;
+            if px < 0 || py < 0 || px >= screen_w as i32 || py >= screen_h as i32 {
+                continue;
+            }
+            let color = if distance_sq <= inner_radius_sq {
+                [245, 249, 255, 255]
+            } else {
+                [42, 150, 255, 255]
+            };
+            let index = (py as usize * screen_w + px as usize) * 4;
+            out[index..index + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+/// Transient transform affordances belong only to the opaque editor frame.
+fn draw_image_import_handles(
+    vp: &Viewport,
+    image_import: &ImageImportSession,
+    out: &mut [u8],
+) {
+    let screen_w = vp.screen_w as usize;
+    let screen_h = vp.screen_h as usize;
+    if screen_w == 0 || screen_h == 0 || out.len() != screen_w * screen_h * 4 {
+        return;
+    }
+    let corners = image_import.destination().points().map(|point| {
+        vp.canvas_to_screen(point.x as f32, point.y as f32)
+    });
+    for index in 0..4 {
+        draw_import_line(
+            out,
+            screen_w,
+            screen_h,
+            corners[index],
+            corners[(index + 1) % 4],
+            [30, 115, 220, 255],
+            1,
+        );
+    }
+    for corner in corners {
+        draw_import_corner_handle(out, screen_w, screen_h, corner);
+    }
+}
+
 /// Opaque editor frame with optional temporary image preview and Rust-side pixel interpolation.
 pub fn composite_editor_iter_with_sampling<'a, I>(
     layers: I, cw: u32, ch: u32, vp: &Viewport,
@@ -844,6 +964,8 @@ where
             }
         }
     }
+
+    draw_image_import_handles(vp, image_import.expect("preview checked above"), out);
 }
 
 #[cfg(test)]

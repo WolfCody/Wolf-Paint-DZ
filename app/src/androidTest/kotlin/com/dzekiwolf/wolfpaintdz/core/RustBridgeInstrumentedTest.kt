@@ -304,6 +304,22 @@ class RustBridgeInstrumentedTest {
             assertEquals(0, editor.get(center + 2).toInt() and 0xFF)
             assertEquals(255, editor.get(center + 3).toInt() and 0xFF)
 
+            val initialQuad = engine.imageImportQuadScreen(handle)
+            assertEquals(8, initialQuad.size)
+            val movedQuad = initialQuad.copyOf()
+            for (corner in 0 until 4) {
+                movedQuad[corner * 2] += 3f
+                movedQuad[corner * 2 + 1] += 2f
+            }
+            engine.updateImageImportQuadFromScreen(handle, movedQuad)
+            val actualQuad = engine.imageImportQuadScreen(handle)
+            for (index in movedQuad.indices) {
+                assertEquals("quad coordinate $index", movedQuad[index], actualQuad[index], 0.01f)
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.updateImageImportQuadFromScreen(handle, FloatArray(7))
+            }
+
             val during = engine.documentInfo(handle)
             assertEquals(before.tilesAllocated, during.tilesAllocated)
             assertTrue("preview is not a document history operation", !engine.undo(handle))

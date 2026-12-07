@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status:** Rust perspective geometry, bounded native image-import source storage, Android bounded decode, a Rust/JNI editor-frame preview with Cancel, and a Compose SAF picker that begins the preview in the editor are implemented. Move/scale/rotate/perspective controls, Apply/raster-layer commit, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
+**Status:** Rust perspective geometry, bounded native image-import source storage, Android bounded decode, the SAF picker, a Rust/JNI preview with Cancel, screen-space quad access/update APIs, Rust-rendered perspective handles, drag-to-move, corner-drag perspective editing and two-finger scale/rotate are implemented in the current transform slice. Apply/raster-layer commit, .rpx save/open and PNG/JPEG/WebP export remain unimplemented.
 
 ## Product behavior
 
@@ -9,7 +9,7 @@ The editor will support two distinct file operations:
 - **Import image:** choose one local image through Android's system document picker. The image enters the document as a new raster layer, not as a Compose decoration or a second canvas.
 - **Save/export:** save the editable project as .rpx; export a flattened copy as PNG, JPEG or WebP. These are different operations and must not overwrite one another.
 
-The import flow is modal and reversible:
+The import preview is a reversible editor mode. Its controls are a small non-modal panel so the SurfaceView remains available for pointer gestures:
 
 1. The user chooses an image from the system picker.
 2. The app validates its decoded dimensions and memory cost before allocating native tiles.
@@ -74,7 +74,7 @@ The editor's existing tool-selection window now exposes **Import image**:
 - Reads the provider display name and decodes the selected URI immediately with the existing ImageImportDecoder on a background dispatcher. The URI is not retained, so the app does not request a persistable grant.
 - Reuses the decoder's bounds-first validation and 64 MiB straight-alpha RGBA8 direct-buffer contract. During the synchronous JNI handoff, the Kotlin direct buffer and Rust-owned source copy coexist; at the full source limit this is up to approximately 128 MiB of image payload before allocator/runtime overhead. The Kotlin buffer becomes eligible for release after the call; Rust retains the bounded source for preview.
 - Calls NativeEngine.beginImageImport; the image is drawn only by the Rust opaque SurfaceView compositor. No Compose image overlay or Kotlin-side viewport transform is introduced.
-- The preview dialog shows the selected name and pixel dimensions. Cancel, dialog dismissal, top-bar Back and system Back call cancelImageImport. Back during decode/native transfer is consumed until that operation completes safely; coroutine cancellation also attempts native preview cleanup.
+- A non-modal preview panel shows the selected name and pixel dimensions while leaving the canvas touchable. Cancel, top-bar Back and system Back call cancelImageImport. Back during decode/native transfer is consumed until that operation completes safely; coroutine cancellation also attempts native preview cleanup.
 - Vector documents are rejected before opening the picker. Provider, decode and JNI errors are surfaced in the editor.
 
 This milestone exposes **preview and Cancel only**. It does not imply that the image can yet be moved, scaled, perspective-adjusted or applied as a layer.
@@ -90,7 +90,7 @@ A decoded direct RGBA8 buffer can be passed synchronously into the document's `D
 - `MemoryUsage` includes the Rust-owned source capacity in the per-session tracked total; caller-owned Kotlin buffers and other process allocations remain outside that figure.
 - Rust and Android instrumentation tests cover preview display, transparent-render separation, source-memory tracking, tile-count stability, Cancel, unchanged history and invalid direct-buffer/size requests.
 
-This is not yet the full feature. Transform handles, move/scale/rotate and perspective UI, Apply, new-layer creation and one-step tile/history commit remain unimplemented.
+This is not yet the full feature. Transform gestures now update the temporary quad only; Apply, new-layer creation and one-step tile/history commit remain unimplemented.
 
 ## .rpx project format
 
@@ -109,7 +109,7 @@ This is not yet the full feature. Transform handles, move/scale/rotate and persp
 1. **Native geometry:** tested projective transform math and validation, independent of Android/UI (implemented).
 2. **Native source session:** bounded straight-alpha RGBA ownership, transactional quad updates and bilinear premultiplied sampling (implemented in this change).
 3. **Image decode, SAF picker and native preview:** bounded Android decode, a system OpenDocument picker, and Rust/JNI editor-frame preview with Cancel are implemented. The preview is modal and non-destructive.
-4. **Transform interaction (next):** add move/scale/rotate and perspective-corner gestures, with every pointer position mapped through the existing Rust viewport. Handles remain transient presentation and never write to document pixels.
+4. **Transform interaction (implemented in the current slice):** move the image by dragging inside its frame, edit perspective by dragging one of four corner handles, and scale/rotate with two fingers. Rust returns and validates the quad; every pointer coordinate is mapped through the existing Rust viewport. The visible blue outline/handles are drawn only into the opaque editor frame, never into document pixels or transparent export. The input queue coalesces adjacent absolute quad updates to the newest pointer position without crossing stroke or Cancel commands.
 5. **Commit/history:** add Apply after transform interaction is validated. Rasterize into sparse tiles with complete tile-budget rollback and exactly one new layer / one Undo-Redo unit. Keep Cancel non-destructive.
 6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
 7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
@@ -123,7 +123,10 @@ This is not yet the full feature. Transform handles, move/scale/rotate and persp
 - Concave, bow-tie, degenerate, non-finite and near-singular inputs are rejected.
 - Cancel leaves layer count, tile payloads, history and active-layer selection unchanged.
 - Apply creates exactly one layer and exactly one undo unit.
-- Temporary preview appears only in the opaque editor frame; transparent render output remains byte-for-byte unchanged.
+- Temporary preview and transform handles appear only in the opaque editor frame; transparent render output remains byte-for-byte unchanged.
+- Screen-space quad queries round-trip through the current Rust viewport after pan, zoom and rotation.
+- A corner drag updates the projective quad; self-intersecting/invalid quads are rejected without replacing the previous valid transform.
+- Two-finger gestures transform all four screen-space corners about the gesture midpoint; adjacent absolute updates may be coalesced, but stroke points and control barriers are never dropped or crossed.
 - While preview is active, stroke input is rejected and Undo/Redo do not mutate history.
 - Undo removes the imported content/layer; redo restores identical pixels and layer metadata.
 - Import exceeding image or tile memory caps leaves the document unchanged.

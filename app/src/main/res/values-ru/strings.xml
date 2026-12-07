@@ -131,7 +131,8 @@
     <string name="image_import_loading">Чтение изображения…</string>
     <string name="image_import_preview_title">Предпросмотр изображения</string>
     <string name="image_import_dimensions">%1$d × %2$d пикселей</string>
-    <string name="image_import_preview_note">Это временный предпросмотр. Перемещение, масштабирование, перспектива и применение в слой будут добавлены следующим этапом. Сейчас можно отменить импорт.</string>
+    <string name="image_import_preview_note">Это временный предпросмотр изображения. Импорт можно отменить в любой момент.</string>
+    <string name="image_import_transform_hint">Перетаскивай изображение для перемещения, синие угловые маркеры — для изменения перспективы, двумя пальцами можно менять масштаб и поворачивать. Применение в слой будет добавлено позже.</string>
     <string name="image_import_error_title">Не удалось импортировать изображение</string>
     <string name="image_import_generic_error">Не удалось прочитать выбранное изображение.</string>
     <string name="image_import_cancel_error">Не удалось отменить предпросмотр изображения.</string>

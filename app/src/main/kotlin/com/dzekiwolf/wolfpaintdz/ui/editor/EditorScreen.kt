@@ -121,6 +121,15 @@ fun EditorScreen(
                                 imageImportInProgress = false
                                 if (error == null) {
                                     activeImageImportPreview = preview
+                                    dispatcher.enableImageImportTransform { transformError ->
+                                        if (transformError != null) {
+                                            coroutineScope.launch(Dispatchers.Main.immediate) {
+                                                imageImportError = transformError.message
+                                                    ?.takeIf(String::isNotBlank)
+                                                    ?: appContext.getString(R.string.image_import_generic_error)
+                                            }
+                                        }
+                                    }
                                     vm.redraw()
                                 } else {
                                     dispatcher.drawingEnabled = true
@@ -315,6 +324,7 @@ fun EditorScreen(
                             onCanvasChanged = view::requestRedraw,
                             touchDrawingEnabled = touchDrawingEnabled,
                             onInputError = vm::handleInputError,
+                            imageImportHandleHitRadiusPx = 28f * ctx.resources.displayMetrics.density,
                         )
                         inputDispatcher = dispatcher
                         view.setOnTouchListener { _, event ->
@@ -358,8 +368,56 @@ fun EditorScreen(
                 modifier = Modifier.align(Alignment.CenterStart)
                     .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             )
-            // The dock floats above the canvas on wide screens. Its translucent
-            // surfaces keep the artwork visible without reducing the canvas bounds.
+            activeImageImportPreview?.let { preview ->
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(8.dp)
+                        .widthIn(max = 340.dp)
+                        .testTag("image_import_preview_controls"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = EditorChromePalette.toolbar,
+                    contentColor = EditorChromePalette.foreground,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.image_import_preview_title),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(preview.displayName, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            stringResource(
+                                R.string.image_import_dimensions,
+                                preview.width,
+                                preview.height,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            stringResource(R.string.image_import_transform_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = cancelImageImport,
+                                enabled = !imageImportInProgress,
+                            ) {
+                                Text(stringResource(R.string.action_cancel_import))
+                            }
+                        }
+                    }
+                }
+            }
+            // The reference layout keeps layer and colour controls visible beside the
+            // canvas on wide screens. Phones retain the existing modal-sheet workflow.
             if (maxWidth >= 560.dp) {
                 EditorRightDock(
                     layers = state.layers,
@@ -442,29 +500,6 @@ fun EditorScreen(
                 }
             }
         }
-    }
-
-    activeImageImportPreview?.let { preview ->
-        AlertDialog(
-            onDismissRequest = cancelImageImport,
-            title = { Text(stringResource(R.string.image_import_preview_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(preview.displayName)
-                    Text(stringResource(
-                        R.string.image_import_dimensions,
-                        preview.width,
-                        preview.height,
-                    ))
-                    Text(stringResource(R.string.image_import_preview_note))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = cancelImageImport) {
-                    Text(stringResource(R.string.action_cancel_import))
-                }
-            },
-        )
     }
 
     imageImportError?.let { message ->

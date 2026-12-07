@@ -217,6 +217,49 @@ impl DrawingSession {
         Ok(())
     }
 
+    /// Returns the current image-import corners in SurfaceView-local screen pixels.
+    /// Corner order is top-left, top-right, bottom-right, bottom-left.
+    pub fn image_import_quad_screen(&self) -> Result<[f32; 8]> {
+        let preview = self.image_import_preview.as_ref().ok_or_else(|| {
+            RpxError::InvalidArgument("no image-import preview is active".into())
+        })?;
+        let mut result = [0.0_f32; 8];
+        for (index, point) in preview.destination().points().iter().enumerate() {
+            let screen = self.viewport.canvas_to_screen(point.x as f32, point.y as f32);
+            if !screen.0.is_finite() || !screen.1.is_finite() {
+                return Err(RpxError::InvalidArgument(
+                    "image-import preview corners cannot be represented in screen coordinates".into(),
+                ));
+            }
+            result[index * 2] = screen.0;
+            result[index * 2 + 1] = screen.1;
+        }
+        Ok(result)
+    }
+
+    /// Updates the temporary image's four corners from SurfaceView-local screen pixels.
+    ///
+    /// The Rust-owned viewport performs the screen-to-document mapping. Invalid quads
+    /// are rejected transactionally and leave the last valid preview transform intact.
+    pub fn update_image_import_quad_from_screen(&mut self, screen_points: [f32; 8]) -> Result<()> {
+        let top_left = self.viewport.screen_to_canvas(screen_points[0], screen_points[1]);
+        let top_right = self.viewport.screen_to_canvas(screen_points[2], screen_points[3]);
+        let bottom_right = self.viewport.screen_to_canvas(screen_points[4], screen_points[5]);
+        let bottom_left = self.viewport.screen_to_canvas(screen_points[6], screen_points[7]);
+        let destination = TransformQuad::new(
+            TransformPoint::new(f64::from(top_left.0), f64::from(top_left.1)),
+            TransformPoint::new(f64::from(top_right.0), f64::from(top_right.1)),
+            TransformPoint::new(f64::from(bottom_right.0), f64::from(bottom_right.1)),
+            TransformPoint::new(f64::from(bottom_left.0), f64::from(bottom_left.1)),
+        );
+        let preview = self.image_import_preview.as_mut().ok_or_else(|| {
+            RpxError::InvalidArgument("no image-import preview is active".into())
+        })?;
+        preview
+            .update_destination(destination)
+            .map_err(map_image_import_error)
+    }
+
     /// Drops only the temporary source; document tiles and history remain unchanged.
     pub fn cancel_image_import(&mut self) {
         self.image_import_preview = None;
@@ -1017,6 +1060,84 @@ mod tests {
         assert_eq!(&editor[center..center + 4], &[255, 0, 0, 255]);
         assert_eq!(document.tiles_allocated(), 0);
         session.cancel_image_import();
+    }
+
+    #[test]
+    fn image_import_quad_screen_mapping_round_trips_and_invalid_updates_are_transactional() {
+        let canvas = CanvasSize::new(256, 192).unwrap();
+        let mut document = Document::new(
+            "image-import-quad-screen-test",
+            DocumentMode::Raster,
+            canvas,
+        ).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        let mut session = DrawingSession::new(256, 192);
+        session.add_layer(layer);
+        session.prepare_viewport(&document, 320, 240);
+        session.viewport.apply_pan(17.0, -9.0);
+        session.viewport.apply_zoom(1.35, 142.0, 101.0);
+        session.viewport.apply_rotation_at(11.0, 142.0, 101.0);
+        session.begin_image_import(&mut document, 2, 2, &[
+            255, 0, 0, 255, 0, 255, 0, 255,
+            0, 0, 255, 255, 255, 255, 255, 255,
+        ]).unwrap();
+
+        let destination = TransformQuad::new(
+            TransformPoint::new(34.0, 28.0),
+            TransformPoint::new(210.0, 36.0),
+            TransformPoint::new(198.0, 160.0),
+            TransformPoint::new(42.0, 151.0),
+        );
+        session.image_import_preview.as_mut().unwrap()
+            .update_destination(destination).unwrap();
+
+        let screen_points = session.image_import_quad_screen().unwrap();
+        let previous = session.image_import_preview.as_ref().unwrap().destination();
+        session.update_image_import_quad_from_screen(screen_points).unwrap();
+        assert_eq!(
+            session.image_import_preview.as_ref().unwrap().destination(),
+            previous,
+            "screen-space round trip must preserve document-space corners",
+        );
+
+        let invalid_doc_points = [
+            TransformPoint::new(20.0, 20.0),
+            TransformPoint::new(220.0, 170.0),
+            TransformPoint::new(20.0, 170.0),
+            TransformPoint::new(220.0, 20.0),
+        ];
+        let mut invalid_screen_points = [0.0_f32; 8];
+        for (index, point) in invalid_doc_points.iter().enumerate() {
+            let screen = session.viewport.canvas_to_screen(point.x as f32, point.y as f32);
+            invalid_screen_points[index * 2] = screen.0;
+            invalid_screen_points[index * 2 + 1] = screen.1;
+        }
+        assert!(session.update_image_import_quad_from_screen(invalid_screen_points).is_err());
+        assert_eq!(
+            session.image_import_preview.as_ref().unwrap().destination(),
+            previous,
+            "invalid screen-space quad must not replace the last good transform",
+        );
+    }
+
+    #[test]
+    fn image_import_quad_screen_api_requires_a_live_preview() {
+        let (_document, session, _) = setup();
+        assert!(matches!(
+            session.image_import_quad_screen(),
+            Err(RpxError::InvalidArgument(message)) if message.contains("no image-import preview")
+        ));
+    }
+
+    #[test]
+    fn image_import_quad_update_requires_a_live_preview() {
+        let (_document, mut session, _) = setup();
+        assert!(matches!(
+            session.update_image_import_quad_from_screen([
+                0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0,
+            ]),
+            Err(RpxError::InvalidArgument(message)) if message.contains("no image-import preview")
+        ));
     }
 
     #[test]
