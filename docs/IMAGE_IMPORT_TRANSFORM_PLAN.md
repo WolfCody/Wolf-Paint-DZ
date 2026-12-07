@@ -77,7 +77,7 @@ The editor's existing tool-selection window now exposes **Import image**:
 - A non-modal preview panel shows the selected name and pixel dimensions while leaving the canvas touchable. Cancel, top-bar Back and system Back call cancelImageImport. Back during decode/native transfer is consumed until that operation completes safely; coroutine cancellation also attempts native preview cleanup.
 - Vector documents are rejected before opening the picker. Provider, decode and JNI errors are surfaced in the editor.
 
-This milestone exposes **preview and Cancel only**. It does not imply that the image can yet be moved, scaled, perspective-adjusted or applied as a layer.
+The SAF picker milestone itself exposes **preview and Cancel**. The subsequent transform-interaction slice now supports move, corner-drag perspective editing, and two-finger scale/rotate in that temporary preview. Applying the transformed image into a new raster layer with a single history operation remains pending.
 ## Current Rust/JNI preview milestone
 
 A decoded direct RGBA8 buffer can be passed synchronously into the document's `DrawingSession`:
