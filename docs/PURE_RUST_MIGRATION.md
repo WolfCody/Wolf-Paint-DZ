@@ -162,3 +162,58 @@ The post-PR #208 main Actions runs were queued when this addendum was prepared. 
 4. Add tests for switching between several documents, active document close, last-document replacement, per-document undo history and thumbnail cache invalidation after edits.
 
 The owner-approved legacy retirement gates remain unchanged: keep the old app/Gradle/JNI path until the Pure Rust replacement achieves feature parity, passing CI/packaging checks and physical-device acceptance.
+
+
+## Current-main addendum — PR #222 and feature-port audit (2026-12-08)
+
+**Reviewed main:** `3f024a3ab76030995527a37903bdb707369b1ee5` (PR #222 merge).
+
+### What is connected to the Pure Rust UI
+
+- **Application entry:** `dzp-ui-egui` is the active Rust UI crate. Android enters via `android_main` through winit/GameActivity and uses eframe with the glow renderer. The event loop uses `ControlFlow::Wait` while idle.
+- **Shared engine:** `EditorRuntime` uses `core-model` and the platform-independent `core-session`; raster pixels and session/history state are not duplicated in egui.
+- **Canvas:** starter sparse raster document/layer; Brush and Eraser strokes; cancel, Undo/Redo and viewport navigation.
+- **GPU presentation:** a retained Glow texture is updated with dirty-rectangle GLES `glTexSubImage2D` uploads using row length into the full CPU frame. Clean frames skip CPU compositing. The CPU compositor still recomputes the full viewport on a dirty frame.
+- **Welcome and Gallery:** in-memory multi-document list/create/open/close, per-document session/history, virtualized visible-row thumbnails and a bounded 32-entry texture cache. New canvases currently default to 2048×2048.
+- **Brush controls:** five parameter profiles (Soft, Balanced, Crisp, Sketch, Wash), size/hardness/opacity/flow/colour settings and Brush/Eraser mode.
+- **Layers:** runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock.
+- **Input:** finger-drawing toggle; egui touch force is forwarded when supplied, otherwise pressure defaults to 1.0; basic two-touch pan/zoom/rotation and live-stroke cancellation when a second contact is recognised.
+- **Memory:** the Rust runtime retains 512 MiB unique tile payload, 128 MiB shared active-stroke reservation, 64 MiB per-stroke, 256 MiB shared default history and 64 MiB CPU presentation-frame logical caps. These are separate categories, not a process-RSS guarantee.
+
+### Features not yet ported or accepted
+
+| Feature | Pure Rust status |
+|---|---|
+| Android ToolType::Stylus classification | Not implemented in the egui router |
+| Device pressure/tilt/buttons and palm rejection | Not measured/implemented on target Android hardware |
+| Raw pointer panel-priority routing | Not complete across all Android tool types |
+| Full multitouch conflict handling | Basic two-touch camera and cancel-on-second-contact exist; edge cases remain |
+| R/C/S phase timing HUD | Not implemented in the egui UI |
+| System image picker and 64 MiB decode-to-preview flow | Not connected end-to-end to the egui UI |
+| Transform handles and transactional Apply | Not ported; one-layer/one-Undo atomic commit remains pending |
+| Native `.rpx`, autosave and crash recovery | Not implemented |
+| Custom canvas dimensions/name | Not implemented; current create action is fixed at 2048×2048 |
+| Incremental CPU tile compositing | Not implemented; dirty rectangles only constrain GPU upload |
+| Physical Android 15 acceptance | Pending |
+
+The reusable `ImageImportSession` in `core-session` is an engine API, not a complete UI import feature. Likewise, legacy Kotlin/Compose image picking and stylus input do not count as completed Pure Rust ports.
+
+### Owner-approved legacy retirement
+
+The owner has approved eventual retirement of Kotlin/Jetpack Compose/Gradle/application-JNI. This is approval for a staged migration, **not** immediate deletion.
+
+Until feature parity and acceptance are proven, retain `app/`, Gradle files/wrapper, `core-ffi` and the JNI bridge as fallback. Do not weaken or remove their checks merely to make a Pure Rust workflow green. Remove legacy files only in a separate cleanup PR after:
+1. Pure Rust parity for canvas, brush/eraser, history, full runtime-backed layers, document/gallery lifecycle and image import/Apply.
+2. Android stylus ToolType/pressure/palm rejection and multitouch edge cases have tests.
+3. Durable save/reopen, `.rpx`, autosave and recovery exist.
+4. A Pure Rust APK builds from the committed lockfile with `--locked`, contains no INTERNET permission and passes 16 KiB ELF plus APK zip-alignment checks.
+5. Rust tests, Clippy, Python tests, cargo-deny and the Pure Rust APK workflow pass on the exact cleanup candidate.
+6. Emulator tests and the owner's Android 15 device tests cover lifecycle, keyboard, rotation/resume and sustained drawing.
+
+Only after those gates pass should a separate cleanup PR remove legacy Kotlin/Compose/Gradle/JNI paths and replace each legacy-only checker/workflow with equivalent Pure Rust validation.
+
+### CI workflow split
+
+- `.github/workflows/android.yml` still validates the legacy Kotlin/Compose/JNI fallback.
+- `.github/workflows/pure-rust-android.yml` is the new Pure Rust APK gate. PR #222 enabled `push: main` and expanded PR path filters to core crates/build policy. It runs formatting/tests/Clippy, Python checks, Android target checks, cargo-deny, GameActivity APK build, no-INTERNET inspection, ELF 16 KiB verification and APK zip alignment.
+- Do not treat a `startup_failure` without job records as a Rust compile/test failure. Do not claim CI green until a post-merge run for the exact main SHA completes successfully. Physical-device acceptance remains a separate gate.
