@@ -24,6 +24,7 @@ PARAM_TYPES = {
     "Float": "jfloat",
     "Boolean": "jboolean",
     "FloatArray": "JFloatArray",
+    "ByteBuffer": "JByteBuffer",
 }
 RETURN_TYPES = {
     "String": "jstring",

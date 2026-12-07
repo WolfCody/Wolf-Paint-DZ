@@ -2,6 +2,7 @@ package com.dzekiwolf.wolfpaintdz.core
 
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -82,6 +83,46 @@ class RustBridgeInstrumentedTest {
         // Engine still works afterwards.
         val handle = engine.createDocument("After panic", DocumentMode.RASTER, 10, 10)
         engine.closeDocument(handle)
+    }
+
+
+    @Test
+    fun renderWritesIntoCallerOwnedDirectBufferAndReusesIt() {
+        val handle = engine.createDocument("Direct buffer", DocumentMode.RASTER, 128, 128)
+        val width = 64
+        val height = 48
+        val bytes = ByteBuffer.allocateDirect(width * height * 4)
+        try {
+            for (index in 0 until bytes.capacity()) bytes.put(index, 0x7F.toByte())
+            engine.renderToBuffer(handle, width, height, bytes)
+
+            assertTrue(bytes.isDirect)
+            for (index in 0 until bytes.capacity()) {
+                assertEquals("byte $index should be transparent", 0, bytes.get(index).toInt())
+            }
+
+            // Reuse the same native allocation on the next render.
+            for (index in 0 until bytes.capacity()) bytes.put(index, 0x55.toByte())
+            engine.renderToBuffer(handle, width, height, bytes)
+            assertEquals(0, bytes.get(0).toInt())
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
+    @Test
+    fun renderRejectsHeapAndUndersizedBuffers() {
+        val handle = engine.createDocument("Invalid render buffer", DocumentMode.RASTER, 32, 32)
+        try {
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.renderToBuffer(handle, 8, 8, ByteBuffer.allocate(8 * 8 * 4))
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.renderToBuffer(handle, 8, 8, ByteBuffer.allocateDirect(8 * 8 * 4 - 1))
+            }
+        } finally {
+            engine.closeDocument(handle)
+        }
     }
 
     @Test

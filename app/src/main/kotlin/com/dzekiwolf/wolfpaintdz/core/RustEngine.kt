@@ -1,6 +1,7 @@
 package com.dzekiwolf.wolfpaintdz.core
 
 import java.io.File
+import java.nio.ByteBuffer
 
 class RustEngine private constructor(override val version: String) : NativeEngine {
     override fun createDocument(name: String, mode: DocumentMode, width: Int, height: Int) =
@@ -26,7 +27,8 @@ class RustEngine private constructor(override val version: String) : NativeEngin
 
     override fun undo(h: DocumentHandle) = RustBridge.nativeUndo(h.raw)
     override fun redo(h: DocumentHandle) = RustBridge.nativeRedo(h.raw)
-    override fun renderToBuffer(h: DocumentHandle, screenW: Int, screenH: Int) = RustBridge.nativeRenderToBuffer(h.raw, screenW, screenH)
+    override fun renderToBuffer(h: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) =
+        RustBridge.nativeRenderToBuffer(h.raw, screenW, screenH, buffer)
     override fun viewportUpdate(
         h: DocumentHandle,
         panX: Float,

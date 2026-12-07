@@ -24,6 +24,7 @@ class JniSymbolCheckerTests(unittest.TestCase):
         self.assertEqual(check_jni_symbols.PARAM_TYPES["Float"], "jfloat")
         self.assertEqual(check_jni_symbols.PARAM_TYPES["Boolean"], "jboolean")
         self.assertEqual(check_jni_symbols.PARAM_TYPES["FloatArray"], "JFloatArray")
+        self.assertEqual(check_jni_symbols.PARAM_TYPES["ByteBuffer"], "JByteBuffer")
         self.assertEqual(check_jni_symbols.RETURN_TYPES["ByteArray"], "jbyteArray")
 
     def test_kotlin_and_rust_parameter_and_return_types_match(self):
