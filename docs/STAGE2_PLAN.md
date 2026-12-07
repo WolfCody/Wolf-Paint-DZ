@@ -54,6 +54,12 @@ Each u16 coverage tile currently consumes 128 KiB. The buffer is sparse, but the
 
 The Rust CPU compositor outputs premultiplied RGBA8. Android's `CanvasSurfaceView` uses a reusable direct `ByteBuffer`, copies the pixels into a reusable `Bitmap.Config.ARGB_8888` with `copyPixelsFromBuffer`, and draws it to the `SurfaceView`. The Bitmap is a presentation buffer only; it is not the document model or drawing engine.
 
+
+
+### Editor presentation baseline
+
+See [`EDITOR_UI_REFERENCE.md`](EDITOR_UI_REFERENCE.md) for the owner-supplied reference and acceptance checklist. The editor display pass uses a white backing inside the document bounds and a `#808080` workspace outside them. This backing is presentation-only: it does not allocate white raster tiles, alter the transparent document model or replace the generic transparent compositor needed by export. The Compose layout keeps undo/redo in the top row, brush size/opacity directly above the bottom tool row, and the canvas in the central viewport.
+
 ### Offline and verification
 
 The offline promise is enforced by several checks described in `docs/CI.md`. A successful host Rust run does not prove Android runtime behavior; Android target checks, APK/R8 checks, emulator tests and physical-device tests must be reported separately.

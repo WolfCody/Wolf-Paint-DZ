@@ -50,7 +50,12 @@ fun EditorScreen(
         onDispose { inputDispatcher?.close() }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF14161A))) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Color(0xFF14161A))
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
         TopToolbar(
             touchDrawingEnabled = touchDrawingEnabled,
             onBack = onBack,
@@ -136,26 +141,22 @@ private fun TopToolbar(
     onRedo: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp).background(Color(0xFF1C1F25)).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth()
+            .height(48.dp)
+            .background(Color(0xFF1C1F25))
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) { Text("←", color = Color.White) }
-        TextButton(onClick = onToggleTouchMode) {
-            Text(
-                stringResource(if (touchDrawingEnabled) R.string.action_finger_draw else R.string.action_finger_pan),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
+        // History stays on the left, while editor-wide actions stay on the right.
+        IconButton(onClick = onUndo) { Text("↶", color = Color.White, style = MaterialTheme.typography.titleLarge) }
+        IconButton(onClick = onRedo) { Text("↷", color = Color.White, style = MaterialTheme.typography.titleLarge) }
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenBrush) {
-            Text("◉", color = Color.White, style = MaterialTheme.typography.titleMedium)
+        IconButton(onClick = onOpenBrush) { Text("☷", color = Color.White, style = MaterialTheme.typography.titleMedium) }
+        IconButton(onClick = onToggleTouchMode) {
+            Text(if (touchDrawingEnabled) "✎" else "✋", color = Color.White, style = MaterialTheme.typography.titleMedium)
         }
-        IconButton(onClick = onOpenLayers) {
-            Text("▤", color = Color.White, style = MaterialTheme.typography.titleMedium)
-        }
-        IconButton(onClick = onUndo) { Text("↩", color = Color.White) }
-        IconButton(onClick = onRedo) { Text("↪", color = Color.White) }
+        IconButton(onClick = onOpenLayers) { Text("▤", color = Color.White, style = MaterialTheme.typography.titleMedium) }
+        IconButton(onClick = onBack) { Text("←", color = Color.White, style = MaterialTheme.typography.titleLarge) }
     }
 }
 
@@ -166,47 +167,94 @@ private fun QuickBrushBar(
     onOpenSettings: () -> Unit,
     onOpenLayers: () -> Unit,
 ) {
-    Surface(tonalElevation = 2.dp, color = Color(0xFF1C1F25)) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Color(0xFF1C1F25)),
+    ) {
+        // Match the supplied reference: two full-width horizontal slider rows,
+        // with their numeric values at the left and +/- controls at the right.
         Row(
-            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp),
+            Modifier.fillMaxWidth()
+                .height(48.dp)
+                .padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "${stringResource(R.string.brush_size)} · ${brush.size.toInt()}",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Slider(
-                    value = brush.size,
-                    onValueChange = { onBrushChanged(brush.copy(size = it)) },
-                    valueRange = 1f..200f,
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "${stringResource(R.string.brush_opacity)} · ${(brush.opacity * 100).toInt()}%",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Slider(
-                    value = brush.opacity,
-                    onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
-                    valueRange = 0f..1f,
-                )
+            Text(
+                "${brush.size} px",
+                modifier = Modifier.width(72.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Slider(
+                modifier = Modifier.weight(1f),
+                value = brush.size,
+                onValueChange = { onBrushChanged(brush.copy(size = it)) },
+                valueRange = 1f..1000f,
+            )
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(size = (brush.size - 1f).coerceAtLeast(1f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("−", color = Color.White) }
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(1000f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("+", color = Color.White) }
+        }
+
+        Row(
+            Modifier.fillMaxWidth()
+                .height(48.dp)
+                .padding(start = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${(brush.opacity * 100).toInt()}%",
+                modifier = Modifier.width(72.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Slider(
+                modifier = Modifier.weight(1f),
+                value = brush.opacity,
+                onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
+                valueRange = 0f..1f,
+            )
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity - 0.01f).coerceAtLeast(0f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("−", color = Color.White) }
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity + 0.01f).coerceAtMost(1f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("+", color = Color.White) }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+
+        Row(
+            Modifier.fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
+                Text(if (brush.eraser) "▱" else "✎", color = Color.White, style = MaterialTheme.typography.titleLarge)
             }
             Box(
-                Modifier.size(32.dp)
+                Modifier.size(30.dp)
                     .clip(CircleShape)
                     .background(brushColor(brush))
-                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape)
                     .clickable(onClick = onOpenSettings),
             )
-            IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
-                Text(if (brush.eraser) "E" else "B", color = Color.White)
+            IconButton(onClick = onOpenSettings) {
+                Text("◉", color = Color.White, style = MaterialTheme.typography.titleMedium)
             }
-            IconButton(onClick = onOpenLayers) { Text("L", color = Color.White) }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onOpenLayers) {
+                Text("▤", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
         }
     }
 }
@@ -253,7 +301,7 @@ private fun BrushSettingsSheet(
             BrushSlider(
                 title = stringResource(R.string.brush_size),
                 value = brush.size,
-                range = 1f..200f,
+                range = 1f..1000f,
                 valueLabel = "${brush.size.toInt()} px",
                 onValueChange = { onBrushChanged(brush.copy(size = it)) },
             )

@@ -550,10 +550,129 @@ pub fn composite(
     composite_iter(layers.iter().copied(), cw, ch, vp, &mut RenderWorkspace::default(), out);
 }
 
+
+/// Editor-only presentation pass: opaque workspace outside the document and a white
+/// backing surface inside it. The backing is never written to document tiles, so a
+/// large blank canvas remains sparse and PNG/export paths can stay transparent.
+pub fn composite_editor_iter<'a, I>(
+    layers: I,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
+    composite_iter(layers, cw, ch, vp, workspace, out);
+
+    let sw = vp.screen_w as usize;
+    let sh = vp.screen_h as usize;
+    if sw == 0 || sh == 0 {
+        return;
+    }
+
+    let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 { vp.zoom } else { 1.0 };
+    let (sin, cos) = (-vp.rotation_deg).to_radians().sin_cos();
+    let half_w = vp.screen_w as f32 * 0.5;
+    let half_h = vp.screen_h as f32 * 0.5;
+
+    // Reuse the compositor's retained x-axis lookup allocation. Precomputing the
+    // rotated x terms avoids two divisions per output pixel in this display pass.
+    workspace.screen_x_offsets.clear();
+    if workspace.screen_x_offsets.capacity() < sw {
+        workspace.screen_x_offsets.reserve(sw);
+    }
+    for sx in 0..sw {
+        let dx = (sx as f32 + 0.5 - half_w - vp.pan_x) / zoom;
+        workspace.screen_x_offsets.push((dx * cos, dx * sin));
+    }
+
+    // The full output frame must have a defined opaque background even when the
+    // document has no allocated tiles. Keep the backing display-only: no white
+    // canvas-sized tile store or second document image is created.
+    for sy in 0..sh {
+        let dy = (sy as f32 + 0.5 - half_h - vp.pan_y) / zoom;
+        for sx in 0..sw {
+            let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
+            let canvas_x = x_cos - dy * sin;
+            let canvas_y = x_sin + dy * cos;
+            let index = (sy * sw + sx) * 4;
+
+            if canvas_x >= 0.0
+                && canvas_y >= 0.0
+                && canvas_x < cw as f32
+                && canvas_y < ch as f32
+            {
+                // composite_iter stores premultiplied RGBA. Composite that result
+                // over white and make the display frame opaque.
+                let alpha = out[index + 3] as f32 / 255.0;
+                let backdrop = 255.0 * (1.0 - alpha);
+                out[index] = (out[index] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
+                out[index + 1] = (out[index + 1] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
+                out[index + 2] = (out[index + 2] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
+                out[index + 3] = 255;
+            } else {
+                // Neutral #808080 editor workspace, outside the document bounds.
+                out[index] = 128;
+                out[index + 1] = 128;
+                out[index + 2] = 128;
+                out[index + 3] = 255;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core_raster::TileStore;
+
+    #[test]
+    fn editor_pass_shows_white_empty_canvas_on_gray_workspace_without_tiles() {
+        let viewport = {
+            let mut value = Viewport::new(20, 20);
+            value.fit_canvas(2, 2);
+            value
+        };
+        let layers: [(LayerId, &TileStore, bool, f32); 0] = [];
+        let mut out = vec![0u8; 20 * 20 * 4];
+
+        composite_editor_iter(
+            layers,
+            2,
+            2,
+            &viewport,
+            &mut RenderWorkspace::default(),
+            &mut out,
+        );
+
+        assert_eq!(&out[0..4], &[128, 128, 128, 255], "outside the canvas is #808080");
+        let center = (10 * 20 + 10) * 4;
+        assert_eq!(&out[center..center + 4],
+            &[255, 255, 255, 255], "an empty canvas is white and centred");
+    }
+
+    #[test]
+    fn editor_pass_composites_transparent_paint_over_white_backing() {
+        let mut store = TileStore::new();
+        store.set_pixel(0, 0, [128, 0, 0, 128]);
+        let viewport = Viewport::new(1, 1);
+        let mut out = [0u8; 4];
+
+        composite_editor_iter(
+            [(LayerId(1), &store, true, 1.0)],
+            1,
+            1,
+            &viewport,
+            &mut RenderWorkspace::default(),
+            &mut out,
+        );
+
+        assert_eq!(out, [255, 127, 127, 255]);
+    }
+
 
     #[test]
     fn layer_cache_uses_occupied_iteration_for_sparse_layers_and_lookup_for_dense_layers() {

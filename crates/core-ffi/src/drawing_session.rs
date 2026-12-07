@@ -261,7 +261,7 @@ fn render_document_to_buffer(
         Some((*id, store, meta.visible, meta.opacity))
     });
     let canvas = document.canvas();
-    core_render::compositor::composite_iter(
+    core_render::compositor::composite_editor_iter(
         layers,
         canvas.width(),
         canvas.height(),
