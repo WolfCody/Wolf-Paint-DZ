@@ -380,3 +380,29 @@ The owner approved eventual removal of the legacy Kotlin/Compose/Gradle/applicat
 | Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved in repository; not retired |
 
 The in-memory Gallery rows represent open runtime documents, not files on disk. Do not claim a durable project library until `.rpx` persistence, recovery and lifecycle tests have landed.
+
+
+## Pure Rust port audit — main after PR #222 (2026-12-08)
+
+| Feature | Pure Rust state |
+|---|---|
+| GameActivity/egui/glow app entry | Implemented in `crates/dzp-ui-egui`; APK build acceptance remains a separate CI/device gate |
+| Raster document/session/brush/history | Reuses existing Rust crates through `EditorRuntime` and `core-session` |
+| Canvas brush/eraser and Undo/Redo | Connected to the Rust runtime |
+| Dirty-rectangle GL texture upload | Implemented; CPU composition still full-viewport on dirty frames |
+| Welcome screen | Implemented |
+| In-memory multi-document gallery | Implemented: create/list/open/close; new canvas defaults to 2048×2048 |
+| Lazy thumbnails | Implemented: virtualized rows and bounded 32-entry GPU texture cache |
+| Layer panel | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
+| Brush panel | Five parameter profiles, size/hardness/opacity/flow/colour, Brush/Eraser |
+| Two-touch camera | Basic pan/zoom/rotation and cancel-on-second-contact |
+| Stylus ToolType, hardware pressure, tilt/buttons | Not yet implemented/device-validated in egui path |
+| Palm rejection and raw-input panel priority | Not yet complete |
+| R/C/S phase HUD | Not implemented in egui UI |
+| System image picker / bounded preview / Apply | Rust image-import API exists; end-to-end egui flow is not implemented |
+| Durable `.rpx`, autosave and recovery | Not implemented |
+| Custom canvas dimensions/name | Not implemented |
+| Physical Android 15 acceptance | Pending |
+| Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved; retirement conditional on acceptance gates |
+
+Do not mark the legacy rows as ported to Pure Rust. The old Android application remains a compatibility fallback until the new UI has matching implementation and tests.
