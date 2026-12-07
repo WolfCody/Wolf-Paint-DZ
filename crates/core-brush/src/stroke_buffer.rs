@@ -11,7 +11,7 @@ use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
 use core_raster::{Tile, TileCoord, TileStore, TILE_BYTES, TILE_SIZE};
 
 use crate::brush::{Brush, BrushKind};
-use crate::StrokeTileSnapshot;
+use crate::{StrokeError, StrokeTileSnapshot, DEFAULT_STROKE_MEMORY_BUDGET_BYTES};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
 const COVERAGE_ROUNDING: u64 = (COVERAGE_MAX as u64) / 2;
@@ -23,6 +23,11 @@ const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 // scans all 65,536 entries for a tiny mark.
 const DENSE_COVERAGE_THRESHOLD: usize = 2048;
 const DIRTY_WORDS: usize = TILE_PIXELS / u64::BITS as usize;
+
+// Conservative per-tile reservations include sparse-to-dense overlap, dirty bits,
+// collection entries, one RGBA8 preview/COW allocation and rollback bookkeeping.
+const COVERAGE_TILE_RESERVATION_BYTES: usize = 160 * 1024;
+const PREVIEW_TILE_RESERVATION_BYTES: usize = TILE_BYTES + 512;
 
 #[derive(Clone)]
 enum CoverageValues {
@@ -46,7 +51,7 @@ struct CoverageTile {
 
 impl CoverageTile {
     #[inline]
-    fn accumulate(&mut self, index: u16, sample: u16) {
+    fn try_accumulate(&mut self, index: u16, sample: u16) -> Result<(), StrokeError> {
         let promote_to_dense = match &mut self.values {
             CoverageValues::Sparse(values) => match values.get_mut(&index) {
                 Some(previous) => {
@@ -54,6 +59,7 @@ impl CoverageTile {
                     false
                 }
                 None => {
+                    values.try_reserve(1).map_err(|_| StrokeError::AllocationFailed)?;
                     values.insert(index, sample);
                     values.len() >= DENSE_COVERAGE_THRESHOLD
                 }
@@ -67,8 +73,15 @@ impl CoverageTile {
         };
 
         if promote_to_dense {
-            self.promote_to_dense();
+            self.try_promote_to_dense()?;
         }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn accumulate(&mut self, index: u16, sample: u16) {
+        self.try_accumulate(index, sample).expect("test coverage allocation");
     }
 
     #[inline]
@@ -108,26 +121,36 @@ impl CoverageTile {
         }
     }
 
-    fn promote_to_dense(&mut self) {
-        let previous = std::mem::replace(
-            &mut self.values,
-            CoverageValues::Sparse(HashMap::new()),
-        );
-        match previous {
-            CoverageValues::Sparse(sparse) => {
-                let mut pixels = vec![0u16; TILE_PIXELS].into_boxed_slice();
-                let mut dirty_bits = vec![0u64; DIRTY_WORDS].into_boxed_slice();
-                for (index, coverage) in sparse {
-                    let index = index as usize;
-                    pixels[index] = coverage;
-                    dirty_bits[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
-                }
-                self.values = CoverageValues::Dense { pixels, dirty_bits };
-            }
-            dense @ CoverageValues::Dense { .. } => {
-                self.values = dense;
-            }
+    fn try_promote_to_dense(&mut self) -> Result<(), StrokeError> {
+        let CoverageValues::Sparse(sparse) = &self.values else {
+            return Ok(());
+        };
+
+        // Allocate dense arrays before dropping sparse coverage. On allocation
+        // failure the accumulated sparse coverage remains unchanged.
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(TILE_PIXELS).map_err(|_| StrokeError::AllocationFailed)?;
+        pixels.resize(TILE_PIXELS, 0u16);
+
+        let mut dirty_bits = Vec::new();
+        dirty_bits.try_reserve_exact(DIRTY_WORDS).map_err(|_| StrokeError::AllocationFailed)?;
+        dirty_bits.resize(DIRTY_WORDS, 0u64);
+
+        for (&index, &coverage) in sparse {
+            let index = index as usize;
+            pixels[index] = coverage;
+            dirty_bits[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
         }
+        self.values = CoverageValues::Dense {
+            pixels: pixels.into_boxed_slice(),
+            dirty_bits: dirty_bits.into_boxed_slice(),
+        };
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn promote_to_dense(&mut self) {
+        self.try_promote_to_dense().expect("test dense coverage allocation");
     }
 
     /// Visit each covered pixel once. Sparse tiles enumerate map entries; dense
@@ -164,15 +187,59 @@ fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
     (previous + addition).min(COVERAGE_MAX as u64) as u16
 }
 
-#[derive(Default)]
 pub(crate) struct StrokeBuffer {
     tiles: HashMap<TileCoord, CoverageTile>,
     // Original tile handles are captured only when the live RGBA8 preview first
     // writes to a tile. This replaces a full TileStore snapshot for each stroke.
     preview_before: HashMap<TileCoord, Option<Arc<Tile>>>,
+    memory_budget_bytes: usize,
+    reserved_bytes: usize,
+}
+
+impl Default for StrokeBuffer {
+    fn default() -> Self {
+        Self::with_budget(DEFAULT_STROKE_MEMORY_BUDGET_BYTES)
+    }
+}
+
+fn reserve_memory(
+    budget_bytes: usize,
+    reserved_bytes: &mut usize,
+    requested_bytes: usize,
+) -> Result<(), StrokeError> {
+    let next = reserved_bytes.checked_add(requested_bytes).ok_or(
+        StrokeError::MemoryBudgetExceeded {
+            budget_bytes,
+            reserved_bytes: *reserved_bytes,
+            requested_bytes,
+        },
+    )?;
+    if next > budget_bytes {
+        return Err(StrokeError::MemoryBudgetExceeded {
+            budget_bytes,
+            reserved_bytes: *reserved_bytes,
+            requested_bytes,
+        });
+    }
+    *reserved_bytes = next;
+    Ok(())
 }
 
 impl StrokeBuffer {
+    #[cfg(test)]
+    fn with_budget(memory_budget_bytes: usize) -> Self {
+        Self {
+            tiles: HashMap::new(),
+            preview_before: HashMap::new(),
+            memory_budget_bytes,
+            reserved_bytes: 0,
+        }
+    }
+
+    #[cfg(test)]
+    fn reserved_bytes(&self) -> usize {
+        self.reserved_bytes
+    }
     /// Capacity-based payload estimate for all coverage tiles.
     /// Outer/inner hash-table control bytes and allocator metadata are excluded.
     pub(crate) fn resident_bytes(&self) -> usize {
@@ -223,7 +290,7 @@ impl StrokeBuffer {
         cx: f32,
         cy: f32,
         pressure: f32,
-    ) {
+    ) -> Result<(), StrokeError> {
         if !cx.is_finite()
             || !cy.is_finite()
             || !pressure.is_finite()
@@ -232,7 +299,7 @@ impl StrokeBuffer {
             || !brush.opacity.is_finite()
             || !brush.flow.is_finite()
         {
-            return;
+            return Ok(());
         }
 
         let pressure = pressure.clamp(0.01, 1.0);
@@ -245,12 +312,12 @@ impl StrokeBuffer {
             height: radius_ceil as u32 * 2 + 2,
         };
         let Some(clip) = clip_to_canvas(rect, canvas_w, canvas_h) else {
-            return;
+            return Ok(());
         };
 
         let alpha_base = (brush.flow * brush.opacity * pressure).clamp(0.0, 1.0);
         if alpha_base <= 0.0 {
-            return;
+            return Ok(());
         }
 
         let erase = matches!(brush.kind, BrushKind::Eraser);
@@ -259,7 +326,7 @@ impl StrokeBuffer {
         } else {
             let colour = core_raster::premultiply(brush.color);
             if colour[3] == 0 {
-                return;
+                return Ok(());
             }
             Some(colour)
         };
@@ -270,7 +337,7 @@ impl StrokeBuffer {
         let soft_start_squared = soft_start * soft_start;
         let soft_edge_width = radius - soft_start;
         let Some(tile_range) = TileRange::covering(clip) else {
-            return;
+            return Ok(());
         };
 
         let clip_end_x = clip.x + clip.width;
@@ -326,12 +393,20 @@ impl StrokeBuffer {
                         let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
                         if sample_u16 > 0 {
                             if coverage_tile.is_none() {
+                                if !self.tiles.contains_key(&coord) {
+                                    reserve_memory(
+                                        self.memory_budget_bytes,
+                                        &mut self.reserved_bytes,
+                                        COVERAGE_TILE_RESERVATION_BYTES,
+                                    )?;
+                                    self.tiles.try_reserve(1).map_err(|_| StrokeError::AllocationFailed)?;
+                                }
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
                             }
                             coverage_tile
                                 .as_deref_mut()
                                 .expect("coverage tile is acquired for non-zero samples")
-                                .accumulate(index as u16, sample_u16);
+                                .try_accumulate(index as u16, sample_u16)?;
                         }
 
                         // Keep the live preview responsive using the existing
@@ -345,12 +420,22 @@ impl StrokeBuffer {
 
                         if preview_pixels.is_none() {
                             if !self.preview_before.contains_key(&coord) {
+                                reserve_memory(
+                                    self.memory_budget_bytes,
+                                    &mut self.reserved_bytes,
+                                    PREVIEW_TILE_RESERVATION_BYTES,
+                                )?;
+                                self.preview_before.try_reserve(1).map_err(|_| StrokeError::AllocationFailed)?;
                                 self.preview_before.insert(
                                     coord,
                                     store.shared_tile(coord).cloned(),
                                 );
                             }
-                            preview_pixels = Some(store.tile_mut(coord).as_bytes_mut());
+                            preview_pixels = Some(
+                                store.try_tile_mut(coord)
+                                    .map_err(|_| StrokeError::AllocationFailed)?
+                                    .as_bytes_mut(),
+                            );
                         }
                         let pixels = preview_pixels
                             .as_deref_mut()
@@ -405,6 +490,7 @@ impl StrokeBuffer {
                 }
             }
         }
+        Ok(())
     }
 
     /// Applies u16 coverage over the original tile bytes and returns one before-snapshot
@@ -772,7 +858,7 @@ mod tests {
 
         let result = buffer.accumulate_dab_and_preview(
             &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
-        );
+        ).unwrap();
 
         assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
         assert!(buffer.reserved_bytes() <= budget);
