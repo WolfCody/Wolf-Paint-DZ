@@ -111,6 +111,31 @@ class RustBridgeInstrumentedTest {
     }
 
     @Test
+    fun editorFrameRendersWhitePageOnGrayWorkspaceThroughJni() {
+        val handle = engine.createDocument("Editor frame", DocumentMode.RASTER, 128, 128)
+        val width = 64
+        val height = 48
+        val bytes = ByteBuffer.allocateDirect(width * height * 4)
+        try {
+            for (index in 0 until bytes.capacity()) bytes.put(index, 0x55.toByte())
+            engine.renderEditorFrameToBuffer(handle, width, height, bytes)
+
+            assertEquals(128, bytes.get(0).toInt() and 0xFF)
+            assertEquals(128, bytes.get(1).toInt() and 0xFF)
+            assertEquals(128, bytes.get(2).toInt() and 0xFF)
+            assertEquals(255, bytes.get(3).toInt() and 0xFF)
+
+            val center = (height / 2 * width + width / 2) * 4
+            assertEquals(255, bytes.get(center).toInt() and 0xFF)
+            assertEquals(255, bytes.get(center + 1).toInt() and 0xFF)
+            assertEquals(255, bytes.get(center + 2).toInt() and 0xFF)
+            assertEquals(255, bytes.get(center + 3).toInt() and 0xFF)
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
+    @Test
     fun renderRejectsHeapAndUndersizedBuffers() {
         val handle = engine.createDocument("Invalid render buffer", DocumentMode.RASTER, 32, 32)
         try {
