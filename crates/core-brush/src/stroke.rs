@@ -1,7 +1,7 @@
 use crate::brush::Brush;
 use crate::stroke_buffer::StrokeBuffer;
 use core_raster::tile_store::TileStore;
-use crate::StrokeTileSnapshot;
+use crate::{StrokeError, StrokeTileSnapshot};
 
 pub struct StrokeState {
     last_x: f32,
@@ -46,19 +46,24 @@ impl StrokeState {
         canvas_w: u32,
         canvas_h: u32,
         brush: &Brush,
-    ) -> Self {
+    ) -> Result<Self, StrokeError> {
         let brush = brush.clone();
         let pressure = pressure.clamp(0.01, 1.0);
         let mut buffer = StrokeBuffer::default();
-        buffer.accumulate_dab_and_preview(store, canvas_w, canvas_h, &brush, x, y, pressure);
-        Self {
+        if let Err(error) = buffer.accumulate_dab_and_preview(
+            store, canvas_w, canvas_h, &brush, x, y, pressure,
+        ) {
+            buffer.cancel(store);
+            return Err(error);
+        }
+        Ok(Self {
             last_x: x,
             last_y: y,
             last_pressure: pressure,
             distance_acc: 0.0,
             brush,
             buffer,
-        }
+        })
     }
 
     /// Resamples the pointer path at the brush-spacing interval captured when
@@ -72,9 +77,9 @@ impl StrokeState {
         store: &mut TileStore,
         canvas_w: u32,
         canvas_h: u32,
-    ) {
+    ) -> Result<(), StrokeError> {
         if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
-            return;
+            return Ok(());
         }
 
         let pressure = pressure.clamp(0.01, 1.0);
@@ -86,10 +91,10 @@ impl StrokeState {
             if (pressure - self.last_pressure).abs() >= 0.02 {
                 self.buffer.accumulate_dab_and_preview(
                     store, canvas_w, canvas_h, &self.brush, x, y, pressure,
-                );
+                )?;
             }
             self.last_pressure = pressure;
-            return;
+            return Ok(());
         }
 
         let spacing = (self.brush.size * self.brush.spacing).clamp(0.5, 128.0);
@@ -107,7 +112,7 @@ impl StrokeState {
                 dab_x,
                 dab_y,
                 dab_pressure.clamp(0.01, 1.0),
-            );
+            )?;
             distance_to_next_dab += spacing;
         }
 
@@ -115,6 +120,7 @@ impl StrokeState {
         self.last_x = x;
         self.last_y = y;
         self.last_pressure = pressure;
+        Ok(())
     }
 
     /// Replaces the live RGBA8 preview with one composite from the u16 coverage
@@ -124,9 +130,9 @@ impl StrokeState {
         store: &mut TileStore,
         canvas_w: u32,
         canvas_h: u32,
-    ) -> Vec<StrokeTileSnapshot> {
+    ) -> Result<Vec<StrokeTileSnapshot>, StrokeError> {
         if self.distance_acc > 0.001 {
-            self.buffer.accumulate_dab_and_preview(
+            if let Err(error) = self.buffer.accumulate_dab_and_preview(
                 store,
                 canvas_w,
                 canvas_h,
@@ -134,10 +140,13 @@ impl StrokeState {
                 self.last_x,
                 self.last_y,
                 self.last_pressure,
-            );
+            ) {
+                self.buffer.cancel(store);
+                return Err(error);
+            }
         }
 
-        self.buffer.commit(store, &self.brush)
+        Ok(self.buffer.commit(store, &self.brush))
     }
 }
 
@@ -156,8 +165,8 @@ mod tests {
         brush.hardness = 1.0;
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush).unwrap();
-        stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64);
-        let _committed_tiles = stroke.end(&mut store, 64, 64);
+        stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
+        let _committed_tiles = stroke.end(&mut store, 64, 64).unwrap();
 
         // The interpolated dabs at x=15 and x=20 reach y=23; pressure also
         // changes opacity and neighbouring dabs overlap, so the exact alpha is not 255.
@@ -174,7 +183,7 @@ mod tests {
         brush.hardness = 1.0;
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
-        stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64);
+        stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
         stroke.end(&mut store, 64, 64);
 
         assert_eq!(store.pixel(32, 20)[3], 255);
@@ -196,7 +205,7 @@ mod tests {
 
         // A subsequent pressure sample contributes to the same high-precision buffer.
         let mut stroke = stroke;
-        stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64);
+        stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
         stroke.end(&mut store, 64, 64);
 
         assert!(store.pixel(20, 20)[3] > 0);
@@ -214,7 +223,7 @@ mod tests {
         let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         brush.color = [0, 0, 255, 255];
         assert_eq!(brush.color, [0, 0, 255, 255]);
-        stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64);
+        stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64).unwrap();
         stroke.end(&mut store, 64, 64);
 
         let pixel = store.pixel(14, 10);
@@ -233,7 +242,7 @@ mod tests {
 
         // This dab straddles the x=256 tile boundary.
         let stroke = StrokeState::begin(255.0, 128.0, 1.0, &mut store, 512, 256, &brush).unwrap();
-        let changed_tiles = stroke.end(&mut store, 512, 256);
+        let changed_tiles = stroke.end(&mut store, 512, 256).unwrap();
 
         assert_eq!(
             changed_tiles.iter().map(|snapshot| snapshot.coord).collect::<Vec<_>>(),
