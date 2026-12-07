@@ -73,9 +73,8 @@ fun EditorScreen(
                             handle = handle,
                             onCanvasChanged = vm::redraw,
                             touchDrawingEnabled = touchDrawingEnabled,
-                        ,
-                                onInputError = vm::handleInputError
-)
+                            onInputError = vm::handleInputError,
+                        )
                         inputDispatcher = dispatcher
                         view.setOnTouchListener { _, event ->
                             dispatcher.dispatch(event)
@@ -86,8 +85,7 @@ fun EditorScreen(
             )
         }
 
-        
-            if (state.inputNotice == EditorNotice.StrokeMemoryLimitExceeded) {
+        if (state.inputNotice == EditorNotice.StrokeMemoryLimitExceeded) {
                 androidx.compose.material3.Snackbar(
                     action = {
                         androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
@@ -99,7 +97,7 @@ fun EditorScreen(
                 }
             }
 
-QuickBrushBar(
+        QuickBrushBar(
             brush = state.brush,
             onBrushChanged = vm::setBrush,
             onOpenSettings = { activePanel = EditorPanel.BRUSH },
