@@ -15,9 +15,38 @@ const COVERAGE_MAX: u32 = u16::MAX as u32;
 const COVERAGE_ROUNDING: u64 = (COVERAGE_MAX as u64) / 2;
 const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 
+struct CoverageTile {
+    pixels: Box<[u16]>,
+    // Half-open local pixel bounds of non-zero coverage.
+    min_x: usize,
+    min_y: usize,
+    max_x: usize,
+    max_y: usize,
+}
+
+impl CoverageTile {
+    fn new() -> Self {
+        Self {
+            pixels: vec![0u16; TILE_PIXELS].into_boxed_slice(),
+            min_x: TILE_SIZE as usize,
+            min_y: TILE_SIZE as usize,
+            max_x: 0,
+            max_y: 0,
+        }
+    }
+
+    #[inline]
+    fn include(&mut self, x: usize, y: usize) {
+        self.min_x = self.min_x.min(x);
+        self.min_y = self.min_y.min(y);
+        self.max_x = self.max_x.max(x + 1);
+        self.max_y = self.max_y.max(y + 1);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct StrokeBuffer {
-    tiles: HashMap<TileCoord, Box<[u16]>>,
+    tiles: HashMap<TileCoord, CoverageTile>,
 }
 
 impl StrokeBuffer {
@@ -97,7 +126,7 @@ impl StrokeBuffer {
                 let x1 = clip_end_x.min(origin_x + TILE_SIZE);
                 let y1 = clip_end_y.min(origin_y + TILE_SIZE);
 
-                let mut coverage_pixels: Option<&mut [u16]> = None;
+                let mut coverage_tile: Option<&mut CoverageTile> = None;
                 let mut preview_pixels: Option<&mut [u8]> = None;
 
                 for py in y0..y1 {
@@ -130,22 +159,25 @@ impl StrokeBuffer {
                         let sample = (edge_alpha * alpha_base * source_alpha).clamp(0.0, 1.0);
                         let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
                         if sample_u16 > 0 {
-                            if coverage_pixels.is_none() {
-                                let pixels = self
-                                    .tiles
-                                    .entry(coord)
-                                    .or_insert_with(|| vec![0u16; TILE_PIXELS].into_boxed_slice());
-                                coverage_pixels = Some(pixels.as_mut());
+                            if coverage_tile.is_none() {
+                                coverage_tile = Some(
+                                    self.tiles.entry(coord).or_insert_with(CoverageTile::new),
+                                );
                             }
-                            let pixels = coverage_pixels
+                            let tile = coverage_tile
                                 .as_deref_mut()
                                 .expect("coverage tile is acquired for non-zero samples");
-                            let previous = pixels[index] as u64;
+                            let local_x = (px - origin_x) as usize;
+                            let local_y = (py - origin_y) as usize;
+                            tile.include(local_x, local_y);
+
+                            let previous = tile.pixels[index] as u64;
                             let remaining = COVERAGE_MAX as u64 - previous;
                             let addition =
                                 (remaining * sample_u16 as u64 + COVERAGE_ROUNDING)
                                     / COVERAGE_MAX as u64;
-                            pixels[index] = (previous + addition).min(COVERAGE_MAX as u64) as u16;
+                            tile.pixels[index] =
+                                (previous + addition).min(COVERAGE_MAX as u64) as u16;
                         }
 
                         // Keep the live preview responsive using the existing
@@ -219,8 +251,13 @@ impl StrokeBuffer {
     pub(crate) fn commit(self, store: &mut TileStore, brush: &Brush) {
         let erase = matches!(brush.kind, BrushKind::Eraser);
 
-        for (coord, coverage) in self.tiles {
+        for (coord, coverage_tile) in self.tiles {
             if erase && !store.contains(coord) {
+                continue;
+            }
+            if coverage_tile.min_x >= coverage_tile.max_x
+                || coverage_tile.min_y >= coverage_tile.max_y
+            {
                 continue;
             }
 
@@ -228,42 +265,47 @@ impl StrokeBuffer {
             let tile = store.tile_mut(coord);
             let pixels = tile.as_bytes_mut();
 
-            for (index, coverage) in coverage.into_iter().enumerate() {
-                if coverage == 0 {
-                    continue;
+            // Only scan the half-open rectangle that received non-zero coverage.
+            for y in coverage_tile.min_y..coverage_tile.max_y {
+                for x in coverage_tile.min_x..coverage_tile.max_x {
+                    let index = y * TILE_SIZE as usize + x;
+                    let coverage = coverage_tile.pixels[index];
+                    if coverage == 0 {
+                        continue;
+                    }
+
+                    let offset = index * 4;
+                    let destination = [
+                        pixels[offset],
+                        pixels[offset + 1],
+                        pixels[offset + 2],
+                        pixels[offset + 3],
+                    ];
+                    let factor = coverage as f32 / COVERAGE_MAX as f32;
+                    let inverse = 1.0 - factor;
+
+                    let output = if erase {
+                        [
+                            (destination[0] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                            (destination[1] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                            (destination[2] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                            (destination[3] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                        ]
+                    } else {
+                        [
+                            (brush.color[0] as f32 * factor + destination[0] as f32 * inverse)
+                                .round().clamp(0.0, 255.0) as u8,
+                            (brush.color[1] as f32 * factor + destination[1] as f32 * inverse)
+                                .round().clamp(0.0, 255.0) as u8,
+                            (brush.color[2] as f32 * factor + destination[2] as f32 * inverse)
+                                .round().clamp(0.0, 255.0) as u8,
+                            (factor * 255.0 + destination[3] as f32 * inverse)
+                                .round().clamp(0.0, 255.0) as u8,
+                        ]
+                    };
+
+                    pixels[offset..offset + 4].copy_from_slice(&output);
                 }
-
-                let offset = index * 4;
-                let destination = [
-                    pixels[offset],
-                    pixels[offset + 1],
-                    pixels[offset + 2],
-                    pixels[offset + 3],
-                ];
-                let factor = coverage as f32 / COVERAGE_MAX as f32;
-                let inverse = 1.0 - factor;
-
-                let output = if erase {
-                    [
-                        (destination[0] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
-                        (destination[1] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
-                        (destination[2] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
-                        (destination[3] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
-                    ]
-                } else {
-                    [
-                        (brush.color[0] as f32 * factor + destination[0] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
-                        (brush.color[1] as f32 * factor + destination[1] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
-                        (brush.color[2] as f32 * factor + destination[2] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
-                        (factor * 255.0 + destination[3] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
-                    ]
-                };
-
-                pixels[offset..offset + 4].copy_from_slice(&output);
             }
         }
     }
@@ -332,6 +374,32 @@ mod tests {
         assert!(pixel[0] <= pixel[3]);
         assert_eq!(pixel[1], 0);
         assert_eq!(pixel[2], 0);
+    }
+
+
+    #[test]
+    fn coverage_commit_bounds_expand_across_a_sparse_stroke() {
+        let brush = Brush {
+            size: 6.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            ..Brush::default()
+        };
+        let mut preview = TileStore::new();
+        let mut buffer = StrokeBuffer::default();
+        buffer.accumulate_dab_and_preview(&mut preview, 256, 256, &brush, 20.0, 20.0, 1.0);
+        buffer.accumulate_dab_and_preview(&mut preview, 256, 256, &brush, 100.0, 100.0, 1.0);
+
+        let coverage = buffer.tiles.values().next().expect("coverage tile exists");
+        let commit_area = (coverage.max_x - coverage.min_x) * (coverage.max_y - coverage.min_y);
+        assert!(commit_area < TILE_PIXELS / 4, "commit should avoid scanning most of the tile");
+
+        // Final commit still paints both separated dab positions.
+        let mut final_store = TileStore::new();
+        buffer.commit(&mut final_store, &brush);
+        assert!(final_store.pixel(20, 20)[3] > 0);
+        assert!(final_store.pixel(100, 100)[3] > 0);
     }
 
     #[test]
