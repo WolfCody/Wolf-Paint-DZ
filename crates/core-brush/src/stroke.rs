@@ -163,7 +163,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush);
         stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        let _changed_tiles = stroke.end(&mut store, &before, 64, 64);
 
         assert_eq!(store.pixel(32, 20)[3], 255);
     }
