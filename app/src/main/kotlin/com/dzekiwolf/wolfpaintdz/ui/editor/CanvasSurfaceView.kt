@@ -373,12 +373,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                 targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
                 if (debugHudEnabled) {
-                    recordRenderedFrame(
-                        frameStartedNanos,
-                        rustRenderNanos,
-                        bitmapCopyNanos,
-                        System.nanoTime() - surfaceStartedNanos,
-                    )
                     drawFpsHud(targetCanvas)
                 }
             } finally {
@@ -387,7 +381,16 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             // Record a frame only after Android accepted the completed buffer. This is
             // intentionally after unlockCanvasAndPost: a rendered Bitmap alone is not
             // proof that the opaque SurfaceView actually presented anything.
-            lastFramePresentedAtNanos = System.nanoTime()
+            val framePresentedAtNanos = System.nanoTime()
+            if (debugHudEnabled) {
+                recordRenderedFrame(
+                    frameStartedNanos,
+                    rustRenderNanos,
+                    bitmapCopyNanos,
+                    framePresentedAtNanos - surfaceStartedNanos,
+                )
+            }
+            lastFramePresentedAtNanos = framePresentedAtNanos
             lastRenderPhase = "frame-posted"
             renderRetryCount.set(0)
             mainHandler.removeCallbacks(renderRetry)
