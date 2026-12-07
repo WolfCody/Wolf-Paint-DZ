@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
@@ -142,16 +141,16 @@ impl DrawingSession {
         let Some(stroke) = self.stroke.take() else { return; };
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        stroke.state.end(store, &stroke.before, canvas.width(), canvas.height());
-        store.prune_all_transparent();
+        let touched_coords = stroke.state.end(store, &stroke.before, canvas.width(), canvas.height());
 
-        let mut coords: HashSet<TileCoord> = stroke.before.sorted_coords().into_iter().collect();
-        coords.extend(store.sorted_coords());
-        let mut coords: Vec<_> = coords.into_iter().collect();
-        coords.sort_by_key(|coord| (coord.y, coord.x));
+        // The stroke buffer already knows exactly which tiles received coverage.
+        // Prune and compare only those tiles instead of scanning every tile in the document.
+        for coord in touched_coords.iter().copied() {
+            store.prune_transparent(coord);
+        }
 
-        let mut changed = Vec::new();
-        for coord in coords {
+        let mut changed = Vec::with_capacity(touched_coords.len());
+        for coord in touched_coords {
             let before = stroke.before.shared_tile(coord).cloned();
             let after = store.shared_tile(coord);
             let unchanged = match (before.as_ref(), after) {
