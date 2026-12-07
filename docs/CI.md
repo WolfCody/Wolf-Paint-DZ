@@ -1,8 +1,14 @@
-# CI guide (`.github/workflows/android.yml`)
+# CI guide — legacy fallback and Pure Rust Android
 
-CI is a development tool. The shipped app has no network code and no INTERNET permission; CI only builds and checks it.
+CI is a development tool. Both installed-app targets must remain offline and must not request the INTERNET permission.
 
-## Jobs
+This guide documents two separate build paths:
+- `.github/workflows/android.yml` validates the legacy Kotlin/Compose/JNI fallback.
+- `.github/workflows/pure-rust-android.yml` validates the Pure Rust egui/GameActivity APK.
+
+A pass on one workflow does not imply the other build path passed. The legacy workflow section below describes `android.yml`; the Pure Rust workflow is described separately at the end.
+
+## Legacy workflow jobs
 | Job | Purpose | Blocks the workflow |
 |---|---|---|
 | `bootstrap` | reuse (or, if absent, generate) `Cargo.lock` and the Gradle wrapper; verify third-party action pins online; check that `./gradlew --version` prints exactly the pinned Gradle; upload them as `bootstrap-files` | yes |
