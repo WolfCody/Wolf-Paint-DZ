@@ -244,3 +244,28 @@ The Rust round-trip test now validates the screen-to-document mapping with a 0.0
 ## Emulator display-test correction — PR #170 (2026-12-07)
 
 Main run #376's only failing check was `CanvasSurfaceViewInstrumentedTest.productionEditorShowsGrayWorkspaceAndWhiteRustCanvasOnTheActualDisplay`. Surface PixelCopy passed; the UiAutomation display sample was taken at `top + 1`, a location covered by the translucent editor top bar after the editor became a Box overlay. The observed `#3a4350` is the expected toolbar composite, not the Rust workspace color. PR #170 samples the left workspace at mid-height (`left + 1`, `top + view.height / 2`) for both the wait predicate and final assertion. Rust rendering and production SurfaceView code are untouched.
+
+
+## Current migration audit — Pure Rust Android transition (2026-12-07)
+
+This is an addendum to the earlier Kotlin/Compose implementation audit. It records migration status separately so existing features are not mistaken for already-ported egui functionality.
+
+| Area | Current state on main `8f7cc57b25e9bb93564aea5f4b172d76e32edfd2` |
+|---|---|
+| Existing Kotlin/Compose editor and gallery | Still present in `app/`; retained as transition fallback |
+| Existing Rust raster core | Preserved in `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` |
+| Platform-independent drawing session | Extracted into `core-session` by merged PR #178 |
+| Legacy JNI bridge / `core-ffi` | Still present; not yet retired |
+| Pure Rust GameActivity/egui UI | Scaffold present in `crates/dzp-ui-egui`; not full feature parity |
+| Egui brush/stroke/Undo/Redo integration | Proposed in open PR #179 at this audit; not counted as merged |
+| Stylus pressure, palm rejection, two-finger camera gestures | Not yet verified in Pure Rust path |
+| Dirty-rectangle GL texture updates | Not implemented; full texture replacement is the current proposed first integration fallback |
+| New gallery, lazy thumbnails, complete layer UI | Not yet ported/verified in Pure Rust path |
+| SAF import, transform preview and transactional Apply | Not yet ported/verified in Pure Rust path |
+| Pure Rust APK on physical Android 15 device | Pending; no physical-device acceptance claim |
+
+### Explicit no-regression / retirement rule
+
+The owner has approved full retirement of the legacy Android UI/build/JNI path **after** the Pure Rust implementation reaches the acceptance gates in `docs/PURE_RUST_MIGRATION.md`. Until then, legacy files, legacy workflow checks and the original feature audit are to remain available. A feature is only marked as ported when the new UI reaches the real engine path and is covered by a relevant test; legacy code presence alone is preservation, not migration completion.
+
+Do not downgrade an existing feature from implemented to removed simply because its new UI control is not yet wired. Track its state as “preserved in legacy path; Pure Rust port pending” until the new implementation passes its gate.
