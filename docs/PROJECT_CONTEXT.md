@@ -84,6 +84,7 @@ The editor has two native output paths: an opaque white-page/gray-workspace fram
 **Physical-device acceptance still required on the owner's Xiaomi Android 15 / API 35:** first-open rendering, background/resume, rotation/resize, repeated document open/close, sustained drawing, PixelCopy/visible display capture and memory behaviour near the 512 MiB tile cap.
 ### Surface presentation regression test
 
+PR work on branch `test/surfaceview-pixelcopy-render-path-2026-12-07` adds an Android presentation test beyond the JNI buffer assertions. It waits until `CanvasSurfaceView` has successfully posted a frame, captures the actual SurfaceView buffer with PixelCopy, then captures the actual display with `UiAutomation.takeScreenshot()` (including SurfaceFlinger layers) and verifies `#808080` around the white `#FFFFFF` document. This is intended to isolate any failure between native frame generation and the Android window compositor. CI and physical-device results are pending; do not treat this test as passed until the Actions run reports it.
 PRs #89–#97 are merged. The production test first exposed a premature Compose lifecycle disposal (fixed by PR #91), then a main-thread screen-coordinate race (PR #92), then API 34 colour-space rounding in PixelCopy (PR #95/#96). Run #221 is the current CI check on main. The native renderer/JNI assertions remain exact; only colour-managed PixelCopy readback uses the small tolerance. Physical Android 15 first-open, rotation/resize, background/resume and sustained drawing checks remain required.
 
 ## Explicitly unfinished

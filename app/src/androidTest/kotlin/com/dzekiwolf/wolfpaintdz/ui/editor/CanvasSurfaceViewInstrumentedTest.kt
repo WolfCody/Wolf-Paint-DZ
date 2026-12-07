@@ -67,6 +67,26 @@ class CanvasSurfaceViewInstrumentedTest {
             // Prove the production route switched to EditorScreen before touching
             // AndroidView internals. This separates navigation from Surface lookup.
             rule.waitUntil(timeoutMillis = 10_000) {
+                val handle = engine.openDocuments().firstOrNull { it !in previouslyOpen }
+                if (handle != null) newHandle.set(handle)
+                handle != null &&
+                    rule.onAllNodesWithTag("document_card").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithTag("document_card").performClick()
+
+            rule.waitUntil(timeoutMillis = 15_000) {
+                activity.runOnUiThread {
+                    canvasReference.set(findCanvasSurfaceView(activity.window.decorView))
+                }
+                val view = canvasReference.get()
+                view != null &&
+                    view.width > 0 &&
+                    view.height > 0 &&
+                    view.holder.surface.isValid &&
+                    view.lastFramePresentedAtNanos > 0L
+            }
+            val view = requireNotNull(canvasReference.get())
+
                 rule.onAllNodesWithTag("editor_screen_root").fetchSemanticsNodes().isNotEmpty() &&
                     rule.onAllNodesWithTag("editor_canvas_host").fetchSemanticsNodes().isNotEmpty()
             }
@@ -141,12 +161,14 @@ class CanvasSurfaceViewInstrumentedTest {
 
             // SurfaceView has its own Surface and bypasses PixelCopy(Window). Capture the
             // complete display via UiAutomation so the test includes SurfaceFlinger layers.
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
             // Reuse the instrumentation instance used for the synchronous View lookup.
             val screenBitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
                 "UiAutomation.takeScreenshot returned no frame"
             }
             try {
                 val location = IntArray(2)
+                activity.runOnUiThread { view.getLocationOnScreen(location) }
                 instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
                 val left = location[0]
                 val top = location[1]
