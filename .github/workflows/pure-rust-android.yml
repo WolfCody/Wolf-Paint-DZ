@@ -119,6 +119,12 @@ jobs:
       - name: Install pinned cargo-apk2
         run: cargo install cargo-apk2 --version "$CARGO_APK2_VERSION" --locked
 
+      - name: Fetch the locked Android target dependency graphs
+        run: |
+          cargo fetch --locked --target aarch64-linux-android
+          cargo fetch --locked --target x86_64-linux-android
+          cargo fetch --locked --target armv7-linux-androideabi
+
       - name: Build Pure Rust GameActivity APK
         env:
           CARGO_NET_OFFLINE: "true"
