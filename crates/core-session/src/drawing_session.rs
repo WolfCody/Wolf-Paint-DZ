@@ -135,9 +135,16 @@ impl DrawingSession {
         self.active_layer
     }
 
-    /// Returns the process-shared stroke budget attached by the session factory.
-    pub(crate) fn stroke_memory_budget(&self) -> Option<&Arc<StrokeMemoryBudget>> {
-        self.active_stroke_memory_budget.as_ref()
+    /// Test-only identity check for the process-wide stroke-budget factory.
+    #[cfg(test)]
+    pub(crate) fn shares_active_stroke_budget_with(&self, other: &Self) -> bool {
+        match (
+            self.active_stroke_memory_budget.as_ref(),
+            other.active_stroke_memory_budget.as_ref(),
+        ) {
+            (Some(first), Some(second)) => Arc::ptr_eq(first, second),
+            _ => false,
+        }
     }
 
     /// Selects an existing raster layer while the caller holds the document lock.
