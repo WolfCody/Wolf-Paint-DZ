@@ -1,5 +1,7 @@
 # Verification log (Stage 2.1a: core-raster + CI hardening after CI runs #6/#7)
 
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+
 Authoring sandbox: Python 3.12, bash, OpenJDK 21 (runtime only), xmllint, PyYAML, zip. Network: only public GitHub pages. **Rust, Gradle, Android SDK/NDK, cargo-deny, aapt2, zipalign, emulator** — not available.
 
 ## Real CI artifact analysis (run #7, commit 8e7ce0b, artifacts uploaded by user)

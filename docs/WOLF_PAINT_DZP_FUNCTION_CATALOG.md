@@ -1,5 +1,7 @@
 # Wolf Paint DZP — полный реестр функций и рекомендуемые дополнения
 
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+
 **Проект:** DZP — Dzek Wolf Paint  
 **Репозиторий:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Исходный документ:** «Свод Функций Wolf Paint DZ.pdf», 13 страниц, получен 2026-12-07  
