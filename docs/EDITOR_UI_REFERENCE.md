@@ -1,6 +1,6 @@
 # DZP editor workspace — visual reference and acceptance criteria
 
-**Status:** reference contract; a second implementation pass separates the transparent document renderer from the opaque editor-frame renderer. Android instrumentation and physical-device acceptance are required.  
+**Status:** reference contract; the dedicated editor-frame JNI renderer is merged. This follow-up adds the bottom tool selector and debug-only FPS HUD. Android instrumentation and physical-device acceptance are required.  
 **Primary reference:** the two screenshots supplied by the project owner on 2026-12-07.
 
 ## Product intent
