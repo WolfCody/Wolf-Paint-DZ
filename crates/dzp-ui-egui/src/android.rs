@@ -193,11 +193,19 @@ impl DzpApp {
                     pivot_y,
                 );
                 ui.ctx().request_repaint();
+            } else if self.runtime.has_active_stroke() {
+                // A second contact outside the canvas still invalidates the
+                // in-progress stroke, but never steals the panel's own input.
+                self.runtime.stroke_cancel();
+                ui.ctx().request_repaint();
             }
             return;
         }
 
-        if !self.finger_drawing || !(response.hovered() || response.dragged()) {
+        let active_stroke = self.runtime.has_active_stroke();
+        if (!self.finger_drawing && !active_stroke)
+            || !(response.hovered() || response.dragged() || active_stroke)
+        {
             return;
         }
 
@@ -224,6 +232,11 @@ impl DzpApp {
         });
 
         let Some(position) = position else {
+            if released {
+                if let Err(error) = self.runtime.stroke_end() {
+                    self.last_error = Some(error.to_string());
+                }
+            }
             return;
         };
         let x = (position.x - response.rect.min.x) * pixels_per_point;
