@@ -118,6 +118,8 @@ class NativeCanvasCommandQueueTest {
                     is CanvasInputCommand.StrokePoints -> received += "points"
                     CanvasInputCommand.StrokeEnd -> received += "end"
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    CanvasInputCommand.Undo -> received += "undo"
+                    CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
                 }
             },
