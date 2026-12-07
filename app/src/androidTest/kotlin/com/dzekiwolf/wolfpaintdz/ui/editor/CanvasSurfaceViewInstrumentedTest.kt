@@ -46,7 +46,7 @@ class CanvasSurfaceViewInstrumentedTest {
             2048,
             2048,
         )
-        lateinit var canvasView: CanvasSurfaceView
+        var canvasView: CanvasSurfaceView? = null
 
         try {
             rule.setContent {
@@ -63,20 +63,22 @@ class CanvasSurfaceViewInstrumentedTest {
             }
 
             rule.waitUntil(timeoutMillis = 10_000) {
-                ::canvasView.isInitialized &&
-                    canvasView.width > 0 &&
-                    canvasView.height > 0 &&
-                    canvasView.holder.surface.isValid &&
-                    canvasView.lastFramePresentedAtNanos > 0L
+                val view = canvasView
+                view != null &&
+                    view.width > 0 &&
+                    view.height > 0 &&
+                    view.holder.surface.isValid &&
+                    view.lastFramePresentedAtNanos > 0L
             }
+            val view = requireNotNull(canvasView)
 
             val surfaceBitmap = Bitmap.createBitmap(
-                canvasView.width,
-                canvasView.height,
+                view.width,
+                view.height,
                 Bitmap.Config.ARGB_8888,
             )
             try {
-                val result = copySurface(canvasView.holder.surface, surfaceBitmap)
+                val result = copySurface(view.holder.surface, surfaceBitmap)
                 assertEquals("PixelCopy from SurfaceView failed", PixelCopy.SUCCESS, result)
 
                 assertGrayWorkspace(surfaceBitmap, 0, 0, "SurfaceView surface corner")
@@ -103,11 +105,11 @@ class CanvasSurfaceViewInstrumentedTest {
                 assertEquals("PixelCopy from Activity window failed", PixelCopy.SUCCESS, result)
 
                 val location = IntArray(2)
-                canvasView.getLocationInWindow(location)
+                view.getLocationInWindow(location)
                 val pageLeft = location[0]
                 val pageTop = location[1]
-                val pageCenterX = pageLeft + canvasView.width / 2
-                val pageCenterY = pageTop + canvasView.height / 2
+                val pageCenterX = pageLeft + view.width / 2
+                val pageCenterY = pageTop + view.height / 2
 
                 assertTrue(
                     "SurfaceView bounds must be inside the copied Activity window: " +
@@ -115,8 +117,8 @@ class CanvasSurfaceViewInstrumentedTest {
                         "window=${windowBitmap.width}x${windowBitmap.height}",
                     pageLeft >= 0 &&
                         pageTop >= 0 &&
-                        pageLeft + canvasView.width <= windowBitmap.width &&
-                        pageTop + canvasView.height <= windowBitmap.height,
+                        pageLeft + view.width <= windowBitmap.width &&
+                        pageTop + view.height <= windowBitmap.height,
                 )
                 assertGrayWorkspace(windowBitmap, pageLeft + 1, pageTop + 1, "composed window corner")
                 assertWhitePage(windowBitmap, pageCenterX, pageCenterY, "composed window center")
@@ -124,9 +126,7 @@ class CanvasSurfaceViewInstrumentedTest {
                 windowBitmap.recycle()
             }
         } finally {
-            if (::canvasView.isInitialized) {
-                rule.runOnUiThread { canvasView.destroy() }
-            }
+            canvasView?.let { view -> rule.runOnUiThread { view.destroy() } }
             engine.closeDocument(handle)
         }
     }
