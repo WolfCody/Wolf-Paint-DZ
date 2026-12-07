@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `420fcf062a043bda18e7a818d3146528cb7f6df1` (PR #107). [Actions run #239](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47831565558) passed bootstrap, Rust host/Android target checks and supply-chain checks; emulator instrumentation was still running at the time of this snapshot.
+**Status snapshot:** 2026-12-07, `main` at `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114). [Actions run #258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223) is red: a Rust test type mismatch and an Android Compose padding compile error were found. PRs #116 and #117 carry the respective fixes; full validation on the updated source is pending.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -26,9 +26,9 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 | 2.2 Brush and stroke v0 | **Implemented** | Round brush, eraser, dab coverage/hardness, spacing, pressure resampling, u16 per-stroke coverage with RGBA8 live preview and commit-on-release. Seeded randomness and additional brush tips remain future work. |
 | 2.3 History v0 | **Implemented** | Tile-level before snapshots, undo/redo, stroke cancellation, layer cleanup and a 256 MiB history budget. Eviction currently removes oldest past entries; this is not an LRU/global memory manager. |
 | 2.4 CPU compositor and viewport | **Implemented baseline** | Rust CPU compositor, premultiplied RGBA8 output, visible tile window, sparse layer cache, reusable render workspace, pan/zoom/rotation and viewport coordinate mapping. Incremental dirty-rectangle rendering remains future work. |
-| 2.5 Surface and presenter | **CPU path implemented; GPU pending** | Android `SurfaceView`, serialized/coalesced redraw, reusable direct frame buffer and Bitmap presenter. No `wgpu` backend yet. Gate G1 is still required. |
-| 2.6 Input and gestures | **Core implemented; device verification pending** | Stylus/eraser priority, finger-draw toggle, one-finger pan, two-finger pan/zoom/rotation, MotionEvent history batching and ordered background JNI command queue. Physical stylus axes/ranges and latency have not been measured. |
-| 2.7 Editor UI | **Partial** | Brush controls/colour palette and layer add/remove/visibility/opacity controls exist. Layer reordering, selection, masks, pressure curves and broader tool UX remain future work. |
+| 2.5 Surface and presenter | **CPU path implemented; GPU pending** | Android `SurfaceView`, serialized/coalesced redraw, reusable direct frame buffer and Bitmap presenter. Production navigation/first-frame/PixelCopy/display-capture test passed in PR #108 Actions #242; physical Android 15 acceptance remains pending. No `wgpu` backend yet. Gate G1 is still required. |
+| 2.6 Input and gestures | **Core implemented; device verification pending** | Stylus/eraser priority, finger-draw toggle, one-finger pan, two-finger pan/zoom/rotation, MotionEvent history batching and ordered background JNI command queue. Live strokes are cancelled before replacement (PR #109); new-editor input is gated until the initial layer is ready (PR #110). Physical stylus axes/ranges and latency have not been measured. |
+| 2.7 Editor UI | **Partial** | Brush controls/colour palette, layer add/remove/visibility/opacity/rename/reorder, and a compact Brush/Eraser rail are implemented. The top-bar redesign is in PR #116. Functional layer locking, duplication/merge/clipping, selection/masks, pressure curves and broader tools remain future work. |
 | 2.8 Memory budget and spill | **In progress** | The Engine has a shared 512 MiB budget for unique RGBA8 tile payloads and a separate shared 128 MiB budget for active-stroke tile reservations across JNI raster documents. Each stroke retains a 64 MiB local cap; history remains 256 MiB per session. RAII leases release shared reservations on commit/cancel/failure/session drop. Remaining: process-wide auxiliary allocation accounting, render/presentation budgets, deterministic pressure policy, tile eviction/spill and crash-safe tile recovery. |
 | 2.9 Basic save/reopen | **Not started** | No native document serialization or `.rpx` save/open implementation is present yet. |
 | 2.10 Acceptance and measurements | **Not complete** | Correctness tests exist, but there is no maintained `docs/PERF.md` benchmark report or verified physical-device performance baseline yet. |
@@ -95,3 +95,14 @@ PR #102 scopes editor ViewModels by generational document handle. PR #103 makes 
 JNI-created raster DrawingSessions receive the same process-lifetime StrokeMemoryBudget from the native FFI layer. The default cap is **128 MiB** across all such sessions; the existing **64 MiB per-stroke** limit remains in force. A stroke reserves one conservative coverage-plus-preview amount for each newly touched tile. Reservations are obtained atomically and held by RAII leases until the stroke is committed, cancelled, rolled back after an error or dropped with its session. A rejected aggregate reservation is surfaced as the existing typed ResourceLimit exception, and the active stroke's touched-tile preview rollback remains in place.
 
 Rust regression tests verify that a second independent store is rejected when the first has consumed the shared allowance, that cancellation and commit release the allowance, and that two concurrent attempts cannot overbook a one-tile budget. This caps only the temporary stroke reservation category; it does not solve total process-memory budgeting or tile spill.
+
+## Follow-up — PRs #108–#114 (2026-12-07)
+
+- PR #108 repairs the production PixelCopy instrumentation path; Actions #242 passed the 14-test emulator suite (0 failures, 0 skipped). Device-level verification is still required.
+- PR #109 cancels an unfinished live preview before a replacement stroke begins.
+- PR #110 gates input until the first document layer is ready.
+- PR #111 implements layer rename/reorder, stable-ID preservation and removal of the arbitrary 256-layer count cap using fallible collection reservation.
+- PR #112 implements an additional 128 MiB Engine-wide active-stroke reservation category; 64 MiB per stroke, 512 MiB tile payload and 256 MiB history remain separate limits.
+- PRs #113/#114 provide a compact Brush/Eraser tool rail and touch-target refinements. PR #116 is refining the editor top bar.
+
+Current-main Actions #258 is red due a Rust test argument mismatch and invalid Compose padding parameters; fixes are in PR #117 and #116 respectively. The current tree must be revalidated after those changes merge. Do not conflate these compile failures with the separate PixelCopy result from #242.
