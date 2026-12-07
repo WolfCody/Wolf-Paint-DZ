@@ -1,4 +1,4 @@
-use eframe::{egui, NativeOptions, Renderer};
+use eframe::{NativeOptions, Renderer, egui};
 use winit::platform::android::activity::AndroidApp;
 
 struct DzpApp;
@@ -25,10 +25,7 @@ impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let top_space = (ui.available_height() * 0.2).max(36.0);
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(egui::Color32::from_rgb(21, 26, 33)),
-            )
+            .frame(egui::Frame::default().fill(egui::Color32::from_rgb(21, 26, 33)))
             .show(ui.ctx(), |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(top_space);
