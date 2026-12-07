@@ -182,3 +182,28 @@ See [`PURE_RUST_MIGRATION.md`](PURE_RUST_MIGRATION.md) for the complete retireme
 **Memory qualification:** the presentation-frame cap is 64 MiB of logical RGBA8 data. It is separate from the existing 512 MiB unique tile-payload, 128 MiB shared active-stroke, 64 MiB per-stroke and 256 MiB history budgets. None of these alone is a total process RSS limit.
 
 **CI qualification:** the main push run immediately after PR #190 was still queued at the time of this refresh. Do not call the current main CI-green until the post-merge workflow completes. Physical Android 15 validation is a separate outstanding gate.
+
+
+## Current-main refresh — Pure Rust capabilities through PR #208 (2026-12-07)
+
+**Audited main:** `a2920810fae39141559fba97b3547e37d29929f0`.
+
+- **PR #197/#201:** the egui layer panel and regression tests now exercise the Rust document layer APIs: add/remove/select, rename, reorder, visibility, opacity and lock.
+- **PR #199/#202:** active-stroke memory reservations are shared by all `core-session` sessions, not just sessions created through JNI.
+- **PR #204:** removes the obsolete duplicate first-stage `crates/dzp-app` scaffold and its unused build helpers; the actual legacy `app/`, Gradle, Kotlin/Compose and JNI implementation remains in main.
+- **PR #206:** ports five brush parameter profiles (Soft, Balanced, Crisp, Sketch, Wash), brush size/hardness/opacity/flow/colour controls and Brush/Eraser mode into the egui runtime.
+- **PR #208:** makes the default 256 MiB Undo/Redo budget process-wide across sessions; releases are accounted for on redo-branch invalidation, entry eviction, layer removal and session drop.
+
+### Current new-UI scope
+
+The Rust canvas is connected to the actual sparse document/session/brush/history model. It supports basic finger strokes, eraser mode, Undo/Redo, two-finger viewport gestures, partial GL texture uploads, adaptive layer controls, brush profiles/settings and an FPS/memory HUD. The CPU compositor still produces a full viewport buffer for each dirty frame.
+
+### Remaining Pure Rust gaps
+
+Gallery and multi-document lifecycle/lazy thumbnails; full Android stylus ToolType and device-specific pressure/tilt/palm rejection; full brush library/pressure curves; SAF image picker and transactional transform/Apply; native `.rpx` save/reopen/autosave/recovery; incremental CPU tile compositing; physical Android 15 acceptance.
+
+**Memory accounting:** 512 MiB unique tile payloads, 128 MiB global active-stroke reservation, 64 MiB per stroke, 256 MiB per-history and shared default history budget, and 64 MiB CPU presentation frame are separate logical categories, not a process RSS ceiling.
+
+**Legacy path:** the owner has approved eventual Kotlin/Compose/Gradle/application-JNI retirement only after the gates in `docs/PURE_RUST_MIGRATION.md`. PR #204 removed only the redundant earlier Rust scaffold; it did not remove the legacy app fallback.
+
+**CI:** the post-PR #208 main push was queued at this refresh. Do not claim the newest main is green until that exact run completes; physical-device acceptance remains distinct.

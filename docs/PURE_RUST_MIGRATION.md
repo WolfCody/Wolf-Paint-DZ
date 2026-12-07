@@ -106,3 +106,38 @@ PR #182 (engine connection), #188 (segment-wide dirty rects), #190 (64 MiB frame
 **Memory qualification:** the presentation-frame cap is 64 MiB of logical RGBA8 data. It is separate from the existing 512 MiB unique tile-payload, 128 MiB shared active-stroke, 64 MiB per-stroke and 256 MiB history budgets. None of these alone is a total process RSS limit.
 
 **CI qualification:** the main push run immediately after PR #190 was still queued at the time of this refresh. Do not call the current main CI-green until the post-merge workflow completes. Physical Android 15 validation is a separate outstanding gate.
+
+
+## Verified current-main addendum — PRs #197, #199, #201, #202, #204, #206 and #208 (2026-12-07)
+
+**Reviewed main:** `a2920810fae39141559fba97b3547e37d29929f0`.
+
+### Current Pure Rust editor capabilities
+
+- **Document/session foundation:** `core-session` owns platform-independent `DrawingSession`; the egui runtime uses the same shared raster-session factory as the legacy JNI adapter.
+- **Canvas:** sparse 2048×2048 starter raster document and layer; drawing/eraser, Undo/Redo, basic viewport navigation, panel opacity, finger mode, FPS/memory HUD.
+- **Input:** egui multi-touch pan/zoom/rotation and cancellation of a live stroke on a recognized second-contact gesture; a stroke that leaves the canvas can still be ended/cancelled.
+- **GPU transfer:** persistent Glow texture and dirty-rectangle `glTexSubImage2D` uploads, with row length read directly from the CPU frame. PR #188 expands dirty bounds to cover the entire segment between pointer samples, and flushes dirty stroke bounds after commit/cancel. The CPU compositor still recomposites the full viewport on a dirty frame.
+- **Layers:** adaptive panel with runtime-backed add, select, remove, rename, reorder, visibility, opacity and lock; PR #201 adds regression coverage for metadata/order/removal. Locking or changing the active layer is intended to cancel an in-progress stroke before the operation.
+- **Brushes:** five built-in parameter profiles (Soft, Balanced, Crisp, Sketch, Wash), editable size/hardness/opacity/flow and colour, plus Brush/Eraser mode. These profiles configure the existing brush model; they are not custom texture tips or an imported brush library.
+- **Shared memory accounting:** tile payloads share the existing 512 MiB Engine budget; active strokes share a 128 MiB `core-session` budget (PRs #199/#202); each stroke still has its 64 MiB local cap; default Undo/Redo histories now share a 256 MiB process-wide budget (PR #208) while each history retains its own 256 MiB cap; CPU RGBA8 presentation frames are separately capped at 64 MiB (PR #190). These logical budgets are not a total process-RSS limit.
+- **Build hygiene:** PR #204 removed the unused duplicate early `crates/dzp-app` scaffold and obsolete first-iteration APK helper scripts, and aligned the Pure Rust packaging workflow to SDK platform `android-37.0`. It did **not** delete the real legacy `app/`, Gradle project, Kotlin/Compose UI or `core-ffi`/JNI adapter.
+
+### Still not ported or not accepted
+
+- Complete gallery and multiple-document lifecycle, lazy thumbnails and persistent document index.
+- Exact Android ToolType stylus/finger classification, verified hardware pressure/tilt/buttons, device-tested palm rejection.
+- Full multi-contact gesture conflict policy, including guaranteed cancellation when additional fingers interact with UI chrome.
+- Full brush-library/texture-tip/preset editing and pressure curves.
+- SAF image picker inside the egui app, transform preview, transactional Apply into a layer/one Undo unit.
+- Durable `.rpx` save/reopen, autosave and crash recovery.
+- Incremental tile-local CPU compositing; current dirty rectangles reduce GPU upload size only.
+- Physical Android 15 launch/input/rotation/resume/performance acceptance.
+
+### Legacy retirement remains conditional
+
+The owner has approved eventual removal of the legacy Kotlin/Compose/Gradle/application-JNI implementation. The approval is conditional: keep the fallback and its validation until the new app has feature parity for every required legacy feature, a reproducible Pure Rust APK passes offline/manifest/ELF/zip-alignment checks, emulator tests pass, and the owner’s Android 15 device has been exercised. Perform deletion only in a separate cleanup PR that simultaneously replaces every legacy-only check with Pure Rust verification.
+
+### Current CI qualification
+
+The post-PR #208 main Actions runs were queued when this addendum was prepared. Do not mark main CI-green from a successful local/host test or an earlier PR run. Recheck the exact current-main push run and report physical-device acceptance separately.
