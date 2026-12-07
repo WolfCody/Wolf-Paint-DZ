@@ -22,7 +22,7 @@ pub struct MemoryUsage {
     pub history_snapshot_bytes: usize,
     /// Detached pre-stroke tile payloads retained by an active COW snapshot.
     pub active_stroke_snapshot_bytes: usize,
-    /// u16 coverage-plane bytes allocated by the active stroke, if any.
+    /// Capacity-based byte estimate for sparse/dense u16 coverage storage, excluding hash-table control bytes.
     pub active_stroke_coverage_bytes: usize,
     /// Retained Vec-capacity bytes in the CPU render workspace.
     pub render_workspace_bytes: usize,
@@ -308,7 +308,8 @@ mod tests {
         session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
         let during_stroke = session.memory_usage(&document);
         assert_eq!(during_stroke.document_tile_bytes, 256 * 1024);
-        assert!(during_stroke.active_stroke_coverage_bytes >= 256 * 256 * 2);
+        assert!(during_stroke.active_stroke_coverage_bytes > 0);
+        assert!(during_stroke.active_stroke_coverage_bytes < 256 * 256 * 2);
         assert!(during_stroke.tracked_bytes() >= during_stroke.active_stroke_coverage_bytes);
 
         session.stroke_end(&mut document);
