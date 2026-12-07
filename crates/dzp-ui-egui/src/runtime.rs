@@ -3,6 +3,7 @@
 //! The UI owns this runtime and calls the session directly. No JNI handles,
 //! command queue, Bitmap, or Kotlin adapter is involved.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,7 @@ const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
 /// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
 const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
 
 fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
     if width == 0 || height == 0 {
@@ -86,11 +88,22 @@ pub struct BrushSettings {
     pub eraser: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSummary {
+    pub handle: Handle,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub layer_count: usize,
+    pub active: bool,
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
-    _engine: Engine,
-    _document_handle: Handle,
+    engine: Engine,
+    document_handle: Handle,
+    sessions: HashMap<Handle, DrawingSession>,
     document: Arc<Mutex<Document>>,
     session: DrawingSession,
     frame_rgba: Vec<u8>,
@@ -98,6 +111,18 @@ pub struct EditorRuntime {
     dirty_rect: Option<DirtyRect>,
     active_stroke_rect: Option<DirtyRect>,
     last_pointer: Option<(f32, f32)>,
+}
+
+fn make_session(document: &Document) -> Result<DrawingSession> {
+    let canvas = document.canvas();
+    let mut session = new_shared_raster_drawing_session(canvas.width(), canvas.height());
+    for layer in document.layer_ids().iter().copied() {
+        session.add_layer(layer);
+    }
+    if let Some(active_layer) = document.layer_ids().last().copied() {
+        session.set_active_layer(document, active_layer)?;
+    }
+    Ok(session)
 }
 
 impl EditorRuntime {
@@ -120,10 +145,17 @@ impl EditorRuntime {
 
         let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
         session.add_layer(LayerId(layer_id));
+        {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.set_active_layer(&document_guard, LayerId(layer_id))?;
+        }
 
         Ok(Self {
-            _engine: engine,
-            _document_handle: document_handle,
+            engine,
+            document_handle,
+            sessions: HashMap::new(),
             document,
             session,
             frame_rgba: Vec::new(),
@@ -548,6 +580,170 @@ impl EditorRuntime {
         };
     }
 
+    pub fn active_document_handle(&self) -> Handle {
+        self.document_handle
+    }
+
+    /// Lists all open in-memory documents. Thumbnail pixels are generated separately
+    /// so the gallery can request them only for visible cards.
+    pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
+        let mut summaries = Vec::new();
+        for handle in self.engine.open_documents() {
+            let document = self.engine.document(handle)?;
+            let document = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let canvas = document.canvas();
+            summaries.push(DocumentSummary {
+                handle,
+                name: document.name().to_owned(),
+                width: canvas.width(),
+                height: canvas.height(),
+                layer_count: document.layer_ids().len(),
+                active: handle == self.document_handle,
+            });
+        }
+        Ok(summaries)
+    }
+
+    /// Creates a new in-memory document and makes it the active editor document.
+    pub fn create_document(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Handle> {
+        let canvas = CanvasSize::new(width, height)?;
+        let handle = self
+            .engine
+            .create_document(name, DocumentMode::Raster, canvas)?;
+        let layer_id = match self.engine.add_layer(handle, "Layer 1".to_owned()) {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let document = match self.engine.document(handle) {
+            Ok(document) => document,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let mut session = new_shared_raster_drawing_session(width, height);
+        session.add_layer(LayerId(layer_id));
+        {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Err(error) = session.set_active_layer(&document_guard, LayerId(layer_id)) {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        }
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions
+            .insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(handle)
+    }
+
+    /// Switches to an open document while retaining its independent Undo/Redo session.
+    pub fn select_document(&mut self, handle: Handle) -> Result<()> {
+        if handle == self.document_handle {
+            return Ok(());
+        }
+        let document = self.engine.document(handle)?;
+        let session = if let Some(session) = self.sessions.remove(&handle) {
+            session
+        } else {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            make_session(&document_guard)?
+        };
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions
+            .insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(())
+    }
+
+    /// Closes an in-memory document. At least one document remains open so the
+    /// editor always has a valid active document if the user returns from the gallery.
+    pub fn close_document(&mut self, handle: Handle) -> Result<()> {
+        let open = self.engine.open_documents();
+        if !open.contains(&handle) {
+            return Err(RpxError::InvalidHandle(handle.raw()));
+        }
+
+        if open.len() == 1 && handle == self.document_handle {
+            let canvas = {
+                let document = self
+                    .document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                document.canvas()
+            };
+            self.create_document("Untitled", canvas.width(), canvas.height())?;
+        } else if handle == self.document_handle {
+            let next = open
+                .into_iter()
+                .find(|candidate| *candidate != handle)
+                .ok_or(RpxError::InvalidHandle(handle.raw()))?;
+            self.select_document(next)?;
+        }
+
+        self.sessions.remove(&handle);
+        self.engine.close_document(handle)
+    }
+
+    /// Renders a bounded thumbnail for a gallery card. The caller should invoke
+    /// this only for visible rows; inactive documents reuse their retained session.
+    pub fn thumbnail_rgba(
+        &mut self,
+        handle: Handle,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>> {
+        let byte_len = checked_frame_buffer_len(width, height, MAX_THUMBNAIL_BYTES)?;
+        let document = self.engine.document(handle)?;
+        let document = document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(byte_len).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve gallery thumbnail: {error}"))
+        })?;
+        pixels.resize(byte_len, 0);
+
+        if handle == self.document_handle {
+            self.session
+                .render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        } else if let Some(session) = self.sessions.get_mut(&handle) {
+            session.render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        } else {
+            let mut session = make_session(&document)?;
+            session.render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        }
+        Ok(pixels)
+    }
+
+    fn reset_presentation(&mut self) {
+        self.frame_rgba.clear();
+        self.frame_size = [0, 0];
+        self.dirty_rect = None;
+        self.active_stroke_rect = None;
+        self.last_pointer = None;
+    }
+
     pub fn memory_usage(&self) -> MemoryUsage {
         let document = self
             .document
@@ -666,6 +862,50 @@ mod tests {
         assert!(runtime.has_active_stroke());
         runtime.stroke_end().unwrap();
         assert!(!runtime.has_active_stroke());
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn gallery_runtime_switches_documents_and_preserves_undo_history() {
+        let work_dir = temp_work_dir("gallery-documents");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let first = runtime.active_document_handle();
+
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_begin(48.0, 48.0, 1.0).unwrap();
+        runtime.stroke_move(80.0, 80.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+
+        let second = runtime.create_document("Second", 256, 128).unwrap();
+        assert_eq!(runtime.active_document_handle(), second);
+        assert_eq!(runtime.document_name(), "Second");
+        let documents = runtime.documents().unwrap();
+        assert_eq!(documents.len(), 2);
+        assert!(documents.iter().any(|document| document.handle == first && !document.active));
+        assert!(documents.iter().any(|document| document.handle == second && document.active));
+
+        runtime.select_document(first).unwrap();
+        assert_eq!(runtime.document_name(), "Untitled");
+        assert!(runtime.undo(), "the first document keeps its independent history");
+        runtime.select_document(second).unwrap();
+        assert_eq!(runtime.document_name(), "Second");
+
+        let thumbnail = runtime.thumbnail_rgba(first, 64, 64).unwrap();
+        assert_eq!(thumbnail.len(), 64 * 64 * 4);
+        assert!(runtime.thumbnail_rgba(first, 8192, 8192).is_err());
+
+        runtime.close_document(first).unwrap();
+        assert_eq!(runtime.documents().unwrap().len(), 1);
+        assert_eq!(runtime.active_document_handle(), second);
+
+        runtime.close_document(second).unwrap();
+        let remaining = runtime.documents().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_ne!(remaining[0].handle, second);
+        assert!(remaining[0].active);
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
