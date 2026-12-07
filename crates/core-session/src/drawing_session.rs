@@ -127,6 +127,19 @@ impl DrawingSession {
         }
     }
 
+    /// Test-only identity check for the process-wide stroke budget factory.
+    /// The budget stays private to the session implementation in production.
+    #[cfg(test)]
+    pub(crate) fn shares_active_stroke_budget_with(&self, other: &Self) -> bool {
+        match (
+            self.active_stroke_memory_budget.as_ref(),
+            other.active_stroke_memory_budget.as_ref(),
+        ) {
+            (Some(first), Some(second)) => Arc::ptr_eq(first, second),
+            _ => false,
+        }
+    }
+
     pub fn add_layer(&mut self, id: LayerId) {
         if self.active_layer.is_none() { self.active_layer = Some(id); }
     }
