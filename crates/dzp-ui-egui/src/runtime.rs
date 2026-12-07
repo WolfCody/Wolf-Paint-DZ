@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use core_brush::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 use core_model::raster_layer::LayerId;
-use core_model::{CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError};
+use core_model::{
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
+};
 use core_session::{DrawingSession, MemoryUsage};
 
 const DEFAULT_CANVAS_WIDTH: u32 = 2048;
@@ -162,11 +164,7 @@ impl EditorRuntime {
         });
     }
 
-    fn dirty_rect_around_segment(
-        &self,
-        from: (f32, f32),
-        to: (f32, f32),
-    ) -> Option<DirtyRect> {
+    fn dirty_rect_around_segment(&self, from: (f32, f32), to: (f32, f32)) -> Option<DirtyRect> {
         let [width, height] = self.frame_size;
         if width == 0
             || height == 0
@@ -183,9 +181,7 @@ impl EditorRuntime {
         let radius = (self.session.brush.size * self.session.viewport.zoom * 0.5 + 2.0)
             .ceil()
             .clamp(2.0, width.max(height) as f32);
-        let left = (from.0.min(to.0) - radius)
-            .floor()
-            .clamp(0.0, width as f32) as u32;
+        let left = (from.0.min(to.0) - radius).floor().clamp(0.0, width as f32) as u32;
         let top = (from.1.min(to.1) - radius)
             .floor()
             .clamp(0.0, height as f32) as u32;
@@ -308,25 +304,47 @@ impl EditorRuntime {
 
     pub fn undo(&mut self) -> bool {
         let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.mark_dirty_rect(DirtyRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.undo(&mut document)
     }
 
     pub fn redo(&mut self) -> bool {
         let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.mark_dirty_rect(DirtyRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
     }
 
     pub fn memory_usage(&self) -> MemoryUsage {
-        let document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.memory_usage(&document)
     }
 
     pub fn document_name(&self) -> String {
-        let document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         document.name().to_owned()
     }
 }
@@ -367,7 +385,12 @@ mod tests {
         runtime.render_frame(128, 128).unwrap();
         assert_eq!(
             runtime.take_dirty_rect(),
-            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+            Some(DirtyRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128
+            }),
         );
 
         runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
@@ -417,7 +440,12 @@ mod tests {
         runtime.stroke_end().unwrap();
         assert_eq!(
             runtime.take_dirty_rect(),
-            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+            Some(DirtyRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128
+            }),
         );
         assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
         drop(runtime);
