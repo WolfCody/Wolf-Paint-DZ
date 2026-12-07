@@ -11,6 +11,7 @@ pub enum RpxError {
     Unsupported(&'static str),
     Io(String),
     Internal(String),
+    ResourceLimit(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub enum ErrorKind {
     Unsupported,
     Io,
     Internal,
+    ResourceLimit,
 }
 
 impl RpxError {
@@ -34,6 +36,7 @@ impl RpxError {
             RpxError::Unsupported(_) => ErrorKind::Unsupported,
             RpxError::Io(_) => ErrorKind::Io,
             RpxError::Internal(_) => ErrorKind::Internal,
+            RpxError::ResourceLimit(_) => ErrorKind::ResourceLimit,
         }
     }
 }
@@ -51,6 +54,7 @@ impl fmt::Display for RpxError {
             RpxError::Unsupported(m) => write!(f, "unsupported: {m}"),
             RpxError::Io(m) => write!(f, "io error: {m}"),
             RpxError::Internal(m) => write!(f, "internal error: {m}"),
+            RpxError::ResourceLimit(m) => write!(f, "resource limit: {m}"),
         }
     }
 }
