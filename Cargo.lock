@@ -320,15 +320,6 @@ dependencies = [
  "core-raster",
 ]
 
-[[package]]
-name = "core-session"
-version = "0.1.0"
-dependencies = [
- "core-brush",
- "core-history",
- "core-model",
- "core-render",
-]
 
 [[package]]
 name = "core-model"
@@ -347,6 +338,16 @@ version = "0.1.0"
 dependencies = [
  "core-model",
  "core-raster",
+]
+
+[[package]]
+name = "core-session"
+version = "0.1.0"
+dependencies = [
+ "core-brush",
+ "core-history",
+ "core-model",
+ "core-render",
 ]
 
 [[package]]
