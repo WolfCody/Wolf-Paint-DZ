@@ -92,7 +92,7 @@ class EditorViewModel(
 
     fun setBrush(brush: BrushState) {
         val safe = brush.copy(
-            size = brush.size.coerceIn(1f, 200f),
+            size = brush.size.coerceIn(1f, 1000f),
             hardness = brush.hardness.coerceIn(0f, 1f),
             opacity = brush.opacity.coerceIn(0f, 1f),
             flow = brush.flow.coerceIn(0f, 1f),
