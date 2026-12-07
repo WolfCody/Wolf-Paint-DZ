@@ -340,7 +340,10 @@ class FilesAndUsageTests(unittest.TestCase):
         self.assertEqual(EXP["natives"]["nativeOpenDocuments"], ("long[]", []))
         self.assertEqual(EXP["natives"]["nativeAddLayer"], ("long", ["long", "java.lang.String"]))
         self.assertEqual(EXP["natives"]["nativeStrokePoints"], ("void", ["long", "float[]"]))
-        self.assertEqual(EXP["natives"]["nativeRenderToBuffer"], ("byte[]", ["long", "int", "int"]))
+        self.assertEqual(
+            EXP["natives"]["nativeRenderToBuffer"],
+            ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
+        )
         self.assertEqual(len(EXP["subclasses"]), 8)
         self.assertTrue(EXP["bridge"].endswith(".core.RustBridge"))
 

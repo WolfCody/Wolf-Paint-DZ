@@ -39,6 +39,7 @@ JAVA_TYPES = {
     "Float": "float",
     "FloatArray": "float[]",
     "ByteArray": "byte[]",
+    "ByteBuffer": "java.nio.ByteBuffer",
 }
 
 # `original.Name -> obfuscated.Name:`  (any non-blank characters: `$`, `-`, ...)

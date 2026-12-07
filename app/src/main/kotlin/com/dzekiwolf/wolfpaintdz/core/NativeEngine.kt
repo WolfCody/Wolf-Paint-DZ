@@ -1,5 +1,7 @@
 package com.dzekiwolf.wolfpaintdz.core
 
+import java.nio.ByteBuffer
+
 interface NativeEngine {
     val version: String
     @Throws(RpxNativeException::class) fun createDocument(name: String, mode: DocumentMode, width: Int, height: Int): DocumentHandle
@@ -24,7 +26,12 @@ interface NativeEngine {
     @Throws(RpxNativeException::class) fun undo(handle: DocumentHandle): Boolean
     @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle): Boolean
 
-    @Throws(RpxNativeException::class) fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int): ByteArray
+    /**
+     * Renders RGBA8 pixels into caller-owned direct memory.
+     * The buffer must be direct and have at least screenW * screenH * 4 bytes of capacity.
+     */
+    @Throws(RpxNativeException::class)
+    fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer)
     @Throws(RpxNativeException::class) fun viewportUpdate(handle: DocumentHandle,
         panX: Float, panY: Float, zoom: Float, rotDeg: Float,
         pivotX: Float, pivotY: Float, screenW: Int, screenH: Int)

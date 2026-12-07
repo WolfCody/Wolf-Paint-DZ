@@ -6,6 +6,7 @@ import com.dzekiwolf.wolfpaintdz.core.DocumentMode
 import com.dzekiwolf.wolfpaintdz.core.EngineState
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 import com.dzekiwolf.wolfpaintdz.core.RpxNativeException
+import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -85,11 +86,13 @@ private class FakeEngine : NativeEngine {
         return false
     }
 
-    override fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int): ByteArray {
+    override fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) {
         requireOpen(handle)
         require(screenW > 0 && screenH > 0) { "render dimensions must be positive" }
+        require(buffer.isDirect) { "render buffer must be direct" }
         val byteCount = Math.multiplyExact(Math.multiplyExact(screenW, screenH), 4)
-        return ByteArray(byteCount)
+        require(buffer.capacity() >= byteCount) { "render buffer is too small" }
+        for (index in 0 until byteCount) buffer.put(index, 0)
     }
 
     override fun viewportUpdate(

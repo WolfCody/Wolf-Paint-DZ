@@ -1,5 +1,5 @@
 #![allow(non_snake_case)]
-use jni::objects::{JClass, JFloatArray, JString};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use core_model::{CanvasSize, DocumentMode, Handle, RpxError};
@@ -259,8 +259,14 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRedo
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenderToBuffer<'l>(
-    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, sw: jint, sh: jint) -> jni::sys::jbyteArray {
-    run(&mut env, std::ptr::null_mut(), |e| {
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+    sw: jint,
+    sh: jint,
+    buffer: JByteBuffer<'l>,
+) {
+    run(&mut env, (), |e| {
         let h = hnd(handle)?;
         let width = usize::try_from(sw)
             .map_err(|_| BE::Rpx(RpxError::InvalidArgument("render width must be positive".into())))?;
@@ -272,17 +278,31 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
         let size = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4))
             .filter(|bytes| *bytes <= 64 * 1024 * 1024)
             .ok_or_else(|| BE::Rpx(RpxError::InvalidArgument("render buffer exceeds 64 MiB".into())))?;
-        let mut buf = vec![0u8; size];
+        let capacity = e.get_direct_buffer_capacity(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("render buffer must be a direct ByteBuffer".into()))
+        })?;
+        if capacity < size {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!(
+                "render buffer is too small: {capacity} bytes, need {size}",
+            ))));
+        }
+        let address = e.get_direct_buffer_address(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("render buffer has no accessible direct memory".into()))
+        })?;
+        if address.is_null() {
+            return Err(BE::Rpx(RpxError::InvalidArgument("render buffer has no accessible direct memory".into())));
+        }
+
+        // SAFETY: this ByteBuffer is a live local JNI reference for the synchronous call.
+        // Its direct capacity was checked above, size is within that capacity, and the
+        // caller must not access the buffer until this method returns.
+        let output = unsafe { std::slice::from_raw_parts_mut(address, size) };
         with_session_document(h, |session, document| {
             session.prepare_viewport(document, width as u32, height as u32);
-            session.render_to_buffer(document, &mut buf);
+            session.render_to_buffer(document, output);
             Ok(())
         })?;
-        let arr = e.new_byte_array(size as jint)?;
-        // SAFETY: &[u8] reinterpreted as &[i8] — standard JNI idiom, same size
-        let sbuf: &[i8] = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const i8, size) };
-        e.set_byte_array_region(&arr, 0, sbuf)?;
-        Ok(arr.into_raw())
+        Ok(())
     })
 }
 #[unsafe(no_mangle)]

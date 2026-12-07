@@ -1,5 +1,7 @@
 package com.dzekiwolf.wolfpaintdz.core
 
+import java.nio.ByteBuffer
+
 internal object RustBridge {
     private const val LIBRARY = "rpx_core"
     init { System.loadLibrary(LIBRARY) }
@@ -35,7 +37,9 @@ internal object RustBridge {
     @JvmStatic external fun nativeRedo(handle: Long): Boolean
 
     // ── rendering / viewport ─────────────────────────────────────────────────
-    @JvmStatic external fun nativeRenderToBuffer(handle: Long, screenW: Int, screenH: Int): ByteArray
+    @JvmStatic external fun nativeRenderToBuffer(
+        handle: Long, screenW: Int, screenH: Int, buffer: ByteBuffer,
+    )
     @JvmStatic external fun nativeViewportUpdate(
         handle: Long, panX: Float, panY: Float, zoom: Float, rotDeg: Float,
         pivotX: Float, pivotY: Float, screenW: Int, screenH: Int)
