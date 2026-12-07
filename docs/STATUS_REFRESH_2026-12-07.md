@@ -221,3 +221,22 @@ Gallery and multi-document lifecycle/lazy thumbnails; full Android stylus ToolTy
 - The existing legacy Kotlin/Compose app, Gradle build and JNI bridge remain present as a fallback.
 
 **CI qualification:** the post-merge workflow runs for PR #213 were queued at this refresh. Do not label the latest main CI-green until its exact push run completes. Physical Android 15 gallery/touch acceptance is separate.
+
+
+## Current-main refresh — PR #222 and Pure Rust APK CI (2026-12-08)
+
+**Reviewed main:** `3f024a3ab76030995527a37903bdb707369b1ee5`.
+
+- **PR #222** enables the Pure Rust APK workflow on `push: main`, expands PR path filters to Rust core/build-policy changes and makes the workflow read-only. It validates Cargo lockfile/target dependencies, Rust formatting/tests/Clippy, Python policy tests, Android targets, cargo-deny, the GameActivity APK, INTERNET permission, ELF PT_LOAD 16 KiB alignment and APK zip alignment.
+- **PR #221** is a formatting-only fix to the multi-document session-switch method.
+- **PR #220** reworks an obsolete duplicate migration bootstrap workflow; the legacy Android application remains.
+- PRs #210–#213 add runtime-backed multi-document gallery, virtualized lazy thumbnails and Welcome/Gallery/Editor UI.
+- Current Pure Rust UI capabilities and gaps are documented in `docs/PURE_RUST_MIGRATION.md`.
+
+### CI qualification
+
+Earlier main runs #105/#484 are marked `startup_failure` and have no job records. That outcome does not identify a source-code failure. The exact current main commit must have successful post-merge legacy and Pure Rust workflow runs before CI is called green. Physical Android 15 acceptance remains separate.
+
+### Function-preservation rule
+
+Legacy features retained in `app/` are preserved, but are not automatically ports to egui. The current Rust UI has its own implementation matrix in `docs/FUNCTION_IMPLEMENTATION_STATUS.md`. Do not remove the fallback or downgrade feature claims until each Pure Rust replacement is wired to the real Rust engine and covered by tests.
