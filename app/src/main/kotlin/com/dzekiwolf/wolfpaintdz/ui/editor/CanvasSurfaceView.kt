@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -56,7 +57,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var frameBitmap: Bitmap? = null
     private var framePixels = IntArray(0)
-    private var frameBytes = ByteArray(0)
     private var frameDirectBuffer: ByteBuffer? = null
     private var frameWidth = 0
     private var frameHeight = 0
@@ -106,7 +106,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             frameBitmap?.recycle()
             frameBitmap = null
             framePixels = IntArray(0)
-            frameBytes = ByteArray(0)
             frameDirectBuffer = null
             frameWidth = 0
             frameHeight = 0
@@ -156,8 +155,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             val byteCount = Math.multiplyExact(pixelCount, 4)
             frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             framePixels = IntArray(pixelCount)
-            frameBytes = ByteArray(byteCount)
-            frameDirectBuffer = ByteBuffer.allocateDirect(byteCount)
+            frameDirectBuffer = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.BIG_ENDIAN)
             frameWidth = width
             frameHeight = height
         }
@@ -191,21 +189,18 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             // JNI writes into this reusable direct buffer. Copy once into the reusable
             // heap array because the current Bitmap.setPixels path consumes IntArray.
             // Neither the Rust frame Vec nor a fresh Java ByteArray is created per frame.
-            if (directBuffer.capacity() < expectedBytes || frameBytes.size != expectedBytes) {
+            if (directBuffer.capacity() < expectedBytes) {
                 Log.e(TAG, "Render buffer capacity mismatch; expected $expectedBytes bytes")
                 return@synchronized
             }
-            directBuffer.position(0)
-            directBuffer.get(frameBytes, 0, expectedBytes)
 
-            // Convert Rust RGBA8 to Android ARGB8 into a reusable array.
+            // Rust writes byte-ordered RGBA8 into this BIG_ENDIAN buffer. Read each
+            // pixel as one word and rotate RGBA -> ARGB directly into the reusable array.
+            // This removes the intermediate full-frame ByteArray copy.
+            directBuffer.position(0)
             for (index in framePixels.indices) {
-                val offset = index * 4
-                val red = frameBytes[offset].toInt() and 0xFF
-                val green = frameBytes[offset + 1].toInt() and 0xFF
-                val blue = frameBytes[offset + 2].toInt() and 0xFF
-                val alpha = frameBytes[offset + 3].toInt() and 0xFF
-                framePixels[index] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+                val rgba = directBuffer.getInt()
+                framePixels[index] = (rgba ushr 8) or (rgba shl 24)
             }
             bitmap.setPixels(framePixels, 0, width, 0, 0, width, height)
             targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
