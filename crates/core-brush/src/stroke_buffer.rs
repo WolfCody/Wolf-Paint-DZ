@@ -177,6 +177,29 @@ fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
     (previous + addition).min(COVERAGE_MAX as u64) as u16
 }
 
+fn reserve_memory(
+    budget_bytes: usize,
+    reserved_bytes: &mut usize,
+    requested_bytes: usize,
+) -> Result<(), StrokeError> {
+    let next = reserved_bytes.checked_add(requested_bytes).ok_or(
+        StrokeError::MemoryBudgetExceeded {
+            budget_bytes,
+            reserved_bytes: *reserved_bytes,
+            requested_bytes,
+        },
+    )?;
+    if next > budget_bytes {
+        return Err(StrokeError::MemoryBudgetExceeded {
+            budget_bytes,
+            reserved_bytes: *reserved_bytes,
+            requested_bytes,
+        });
+    }
+    *reserved_bytes = next;
+    Ok(())
+}
+
 pub(crate) struct StrokeBuffer {
     tiles: HashMap<TileCoord, CoverageTile>,
     // Original tile handles are captured only when the live RGBA8 preview first
@@ -200,25 +223,6 @@ impl StrokeBuffer {
             memory_budget_bytes,
             reserved_bytes: 0,
         }
-    }
-
-    fn reserve(&mut self, requested_bytes: usize) -> Result<(), StrokeError> {
-        let next = self.reserved_bytes.checked_add(requested_bytes).ok_or(
-            StrokeError::MemoryBudgetExceeded {
-                budget_bytes: self.memory_budget_bytes,
-                reserved_bytes: self.reserved_bytes,
-                requested_bytes,
-            },
-        )?;
-        if next > self.memory_budget_bytes {
-            return Err(StrokeError::MemoryBudgetExceeded {
-                budget_bytes: self.memory_budget_bytes,
-                reserved_bytes: self.reserved_bytes,
-                requested_bytes,
-            });
-        }
-        self.reserved_bytes = next;
-        Ok(())
     }
 
     #[cfg(test)]
@@ -380,7 +384,7 @@ impl StrokeBuffer {
                         if sample_u16 > 0 {
                             if coverage_tile.is_none() {
                                 if !self.tiles.contains_key(&coord) {
-                                    self.reserve(COVERAGE_TILE_RESERVATION_BYTES)?;
+                                    reserve_memory(self.memory_budget_bytes, &mut self.reserved_bytes, COVERAGE_TILE_RESERVATION_BYTES)?;
                                     self.tiles.try_reserve(1).map_err(|_| StrokeError::AllocationFailed)?;
                                 }
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
@@ -402,7 +406,7 @@ impl StrokeBuffer {
 
                         if preview_pixels.is_none() {
                             if !self.preview_before.contains_key(&coord) {
-                                self.reserve(PREVIEW_TILE_RESERVATION_BYTES)?;
+                                reserve_memory(self.memory_budget_bytes, &mut self.reserved_bytes, PREVIEW_TILE_RESERVATION_BYTES)?;
                                 self.preview_before.try_reserve(1).map_err(|_| StrokeError::AllocationFailed)?;
                                 self.preview_before.insert(
                                     coord,
