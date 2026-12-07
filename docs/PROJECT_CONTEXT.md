@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `420fcf062a043bda18e7a818d3146528cb7f6df1`  
+**Default branch HEAD checked:** `35b496617896c6a1d8fcb6755a3f262c9444a88a`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
@@ -34,12 +34,15 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - Layer add/remove, active selection, visibility and opacity APIs.
 - Layer rename and bottom-to-top stack reorder are implemented end-to-end; changing order preserves layer IDs and tile stores. A fixed 256-layer cap has been removed; layer metadata collection allocations are fallible and layer IDs are checked for overflow.
 - `LayerMeta` contains a `locked` field, but lock editing and lock enforcement are not wired through Document/Engine/JNI/UI yet.
+- Layer add/remove, rename, stable-ID stack reorder, visibility and opacity APIs are implemented end-to-end. An arbitrary 256-layer cap was removed; metadata/order allocation is fallible.
+- Layer duplicate/lock/merge, clipping, masks and advanced blend modes remain unimplemented.
 
 ### Brush and history
 - Round brush and eraser with hardness, opacity, flow, spacing and pressure interpolation.
 - Rust resamples stroke input; MotionEvent historical points are batched and delivered through an ordered background queue.
 - High-precision sparse u16 coverage buffer per active stroke. RGBA8 preview stays live; release restores the original COW snapshot and composites coverage once. Brush settings are captured at stroke begin.
-- Undo/redo stores tile-level before snapshots; history budget is currently 256 MiB and evicts oldest entries when necessary. This does not yet bound total document or in-progress stroke memory.
+- Undo/redo stores tile-level before snapshots; history budget is currently 256 MiB per session and evicts oldest entries when necessary.
+- Replacement StrokeBegin cancels an older live stroke in Rust; Undo/Redo commands are serialized through the same FIFO input queue as stroke samples.
 
 ### Rendering and input
 - Rust CPU compositor and viewport support pan, zoom, rotation and visible-tile windowing.
@@ -150,3 +153,18 @@ The developer authorizes branches, commits and PR creation but **does not author
 
 
 **Active-stroke budget extension (this branch):** the JNI layer supplies a shared 128 MiB StrokeMemoryBudget to every raster DrawingSession. Every newly touched stroke tile acquires an atomic RAII reservation in addition to the existing 64 MiB per-stroke cap. Commit, cancel, failed allocation and session destruction release those leases. MemoryUsage includes the aggregate active-stroke bytes and configured cap. The feature is covered by cross-document contention, cancellation/commit release and concurrent overbooking tests. CI for this branch is pending; do not mark it accepted until the PR workflow passes.
+
+## Merged follow-ups through PR #114
+
+- **PR #91/#92:** fix premature Compose disposal of the SurfaceView and synchronize PixelCopy screen-coordinate sampling.
+- **PR #99/#101:** repair the instrumentation assertion and add the production navigation → Editor → SurfaceView / PixelCopy / display-capture test.
+- **PR #102/#103/#104:** scope editor ViewModel to document handles, make active-layer selection atomic, and prevent live stroke previews from overwriting Undo/Redo.
+- **PR #105/#106/#107:** remove tracked Python bytecode, serialize Undo/Redo with input, and refresh the source-backed audit.
+- **PR #108/#109/#110:** repair the emulator SurfaceView test path, cancel a previous Rust stroke on replacement, and gate input until the initial layer exists.
+- **PR #111:** implement layer rename and stack reorder in Rust/JNI/Kotlin; remove arbitrary 256-layer ceiling and add a 300-layer test.
+- **PR #112:** add a shared 128 MiB active-stroke reservation budget across JNI raster sessions. Combined with the existing 512 MiB unique tile payload budget, 64 MiB per-stroke cap and 256 MiB per-session history budget, this is still not a total process-RSS limit.
+- **PR #113/#114:** add/refine a compact 48 dp tool rail; only brush and eraser are active tools on it today.
+
+## Current CI and next fix
+
+Actions #242 passed the repaired production SurfaceView/PixelCopy emulator test path. Latest main Actions #258 is red in two compilation steps: Rust E0308 in the rename/reorder regression test (u64 versus LayerId) and Compose padding named arguments in EditorScreen. PR #118 now contains both test/UI compile corrections. Its full Actions result is pending. Do not treat main as green until the combined post-fix workflow passes. Physical Android 15 testing is still outstanding.

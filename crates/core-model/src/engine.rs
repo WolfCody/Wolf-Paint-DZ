@@ -215,7 +215,10 @@ mod tests {
         {
             let document = engine.document(handle).unwrap();
             let document = document.lock().unwrap_or_else(|p| p.into_inner());
-            assert_eq!(document.layer(first).unwrap().name, "Rough sketch");
+            assert_eq!(
+                document.layer(crate::raster_layer::LayerId(first)).unwrap().name,
+                "Rough sketch",
+            );
             assert_eq!(document.layer_ids(), &[
                 crate::raster_layer::LayerId(second),
                 crate::raster_layer::LayerId(first),

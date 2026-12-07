@@ -263,8 +263,10 @@ impl Document {
     /// Returns false for coordinates outside the canvas; invalid layers are errors.
     pub fn set_pixel(&mut self, layer_id: u64, px: u32, py: u32, argb: u32) -> Result<bool> {
         let id = crate::raster_layer::LayerId(layer_id);
-        if !self.layers.contains_key(&id) {
-            return Err(RpxError::InvalidArgument(format!("layer {layer_id} not found")));
+        let layer = self.layers.get(&id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {layer_id} not found")))?;
+        if layer.locked {
+            return Err(RpxError::InvalidArgument(format!("layer {layer_id} is locked")));
         }
         if px >= self.canvas.width() || py >= self.canvas.height() {
             return Ok(false);
@@ -327,6 +329,15 @@ impl Document {
         Ok(())
     }
 
+    /// Prevents painting and direct pixel writes to this layer until it is unlocked.
+    /// Locking is metadata-only and never changes existing pixels.
+    pub fn set_layer_locked(&mut self, id: crate::raster_layer::LayerId, locked: bool) -> Result<()> {
+        let layer = self.layer_mut(id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        layer.locked = locked;
+        Ok(())
+    }
+
     pub fn info(&self) -> DocumentInfo {
         let grid = self.canvas.tile_grid();
         DocumentInfo {
@@ -356,6 +367,33 @@ mod tests {
         let grid = c.tile_grid();
         assert_eq!((grid.tiles_x, grid.tiles_y), (32, 32));
         assert_eq!(grid.total(), 1024);
+    }
+
+    #[test]
+    fn locked_layer_rejects_direct_pixel_writes_without_changing_existing_pixels() {
+        let mut document = Document::new(
+            "locked-layer-test",
+            DocumentMode::Raster,
+            canvas(32, 32),
+        ).unwrap();
+        let layer = document.add_layer("Protected").unwrap();
+
+        document.set_pixel(layer.0, 4, 5, 0xFFFF_0000).unwrap();
+        let before = document.layer_store(layer).unwrap().pixel(4, 5);
+        document.set_layer_locked(layer, true).unwrap();
+
+        assert!(document.layer(layer).unwrap().locked);
+        assert!(matches!(
+            document.set_pixel(layer.0, 6, 7, 0xFF00_FF00),
+            Err(RpxError::InvalidArgument(message)) if message.contains("locked")
+        ));
+        assert_eq!(document.layer_store(layer).unwrap().pixel(4, 5), before);
+        assert_eq!(document.layer_store(layer).unwrap().pixel(6, 7), [0, 0, 0, 0]);
+
+        document.set_layer_locked(layer, false).unwrap();
+        document.set_pixel(layer.0, 6, 7, 0xFF00_FF00).unwrap();
+        assert!(!document.layer(layer).unwrap().locked);
+        assert_eq!(document.layer_store(layer).unwrap().pixel(6, 7)[3], 255);
     }
 
     #[test]

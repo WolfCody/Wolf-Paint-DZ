@@ -132,27 +132,15 @@ The implementation change following main commit `420fcf062a043bda18e7a818d314652
 
 **Limitations preserved:** this is not a total process-RSS cap. It does not cover every allocation in HashMaps/allocators, the 256 MiB per-session history budgets across multiple documents, retained render workspaces, Kotlin Bitmaps/direct buffers or all other native temporaries. Overall auxiliary-memory pressure handling and tile spill/recovery remain future work.
 
-## Verification update — PRs #108–#117 and current main (2026-12-07)
+## Verification update — PRs #108–#118 (2026-12-07)
 
-**Current audited main before pending fixes:** `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114 merge).
+- **PR #108 / Actions #242:** full emulator workflow passed for the repaired production navigation → editor → SurfaceView path, first Rust frame, PixelCopy buffer and composed-display screenshot.
+- **PR #109:** Rust now rolls back an existing in-progress stroke before accepting another StrokeBegin.
+- **PR #110:** editor input is gated until the initial drawing layer is available.
+- **PR #111:** layer rename/reorder end-to-end, a 300-layer Rust regression test, and fallible allocation instead of a fixed 256-layer ceiling.
+- **PR #112:** Engine-wide active-stroke reservation budget; on run #250 the bootstrap, Rust host/Android target and supply-chain jobs passed, while the Android debug/unit job was still running at the last check.
+- **PR #113/#114:** compact tool rail with only two actual drawing tools (brush and eraser), refined to 48 dp touch targets.
+- **Actions #258 on main commit 35b496617896c6a1d8fcb6755a3f262c9444a88a:** bootstrap and supply-chain checks passed. Rust host tests failed at compile time because the new Engine layer test passed u64 to Document::layer, which requires the LayerId newtype. The Android job also failed at Kotlin compile time: EditorScreen.kt used an unsupported mixture of padding(start, vertical) named parameters.
+- **PR #118:** now includes both compile corrections: wrap the layer ID in LayerId in the Rust test and use the valid start/top/bottom Compose padding overload. Full CI is pending on the combined branch.
 
-### Confirmed green evidence
-
-- **Actions #242** on PR #108's PixelCopy repair branch passed the production Android emulator instrumentation suite: 14 tests, 0 failures, 0 skipped. It traverses the real app route and checks the SurfaceView buffer plus the composed display.
-- **Actions #261** on PR #117's one-line Engine test fix: bootstrap and supply-chain passed; Rust host tests and Android target checks passed. The Android debug/release job was still running at this update.
-- **Actions #242** included successful debug/release APK, R8/JNI keep/export, offline manifest/APK permission checks and native 16 KiB alignment.
-
-### Historical red runs and diagnosed causes
-
-- **Actions #254** on main commit `150449ecc2a2f0afb4fa6b1a29f2e12386d72e83` failed at `:app:compileDebugKotlin`. The compiler reported that `Modifier.padding(start = 8.dp, vertical = 8.dp)` is invalid because the overload accepting `vertical` does not accept `start`. PR #116 updates this to explicit `start`, `top`, and `bottom` values.
-- **Actions #257/#258** on main commits `59ce2ecff79d030d73672882fd599b5b78d1a521` and `35b496617896c6a1d8fcb6755a3f262c9444a88a` failed at `cargo test`. The Engine rename/reorder regression test passed raw `u64` to `Document::layer(LayerId)`. PR #117 wraps the value in `LayerId`; its Rust host/Android-target checks passed in run #261.
-- **Actions #258** also failed the Android debug/unit-test job on the same Compose padding call. These are compile/test integration failures, not evidence that the Rust drawing algorithm or the PixelCopy renderer assertion failed.
-
-### Pending at this update
-
-- Actions **#262** for PR #116 after the Compose padding fix.
-- Full Android build, R8/offline/APK checks and emulator instrumentation on PR #117 run **#261**.
-- A fresh main workflow after PR #116/#117 changes are integrated.
-- Physical-device validation on the owner's Android 15 phone (first open, rotation/resize, background/resume, repeated document open/close, sustained drawing and memory behaviour).
-
-Do not mark the current main CI green until a workflow on the post-fix main SHA completes with all mandatory jobs successful.
+No physical-device testing on Android 15 has been carried out in these Actions runs. Device acceptance must still cover first open, rotation/resize, background/resume, repeated editor open/close, pressure input and sustained drawing.

@@ -1,5 +1,6 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -33,7 +34,8 @@ internal fun EditorToolRail(
 ) {
     Surface(
         modifier = modifier.testTag("editor_tool_rail"),
-        color = Color(0xEE20232A),
+        color = EditorChromePalette.toolbar.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, EditorChromePalette.border.copy(alpha = 0.82f)),
         shape = RoundedCornerShape(14.dp),
         shadowElevation = 6.dp,
     ) {
@@ -70,7 +72,7 @@ private fun ToolRailButton(
 ) {
     Surface(
         modifier = Modifier.size(48.dp),
-        color = if (selected) Color(0xFF365F9D) else Color.Transparent,
+        color = if (selected) EditorChromePalette.accentSurface else Color.Transparent,
         shape = RoundedCornerShape(10.dp),
     ) {
         IconButton(
@@ -79,7 +81,7 @@ private fun ToolRailButton(
         ) {
             Text(
                 text = symbol,
-                color = Color.White,
+                color = if (selected) EditorChromePalette.accentText else EditorChromePalette.foreground,
                 style = MaterialTheme.typography.titleLarge,
             )
         }
