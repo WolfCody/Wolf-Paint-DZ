@@ -43,7 +43,8 @@ data class EditorUiState(
     val canRedo: Boolean = false,
     val redrawTick: Long = 0L,
 
-    val inputNotice: EditorNotice? = null,)
+    val inputNotice: EditorNotice? = null,
+)
 
 class EditorViewModel(
     private val engine: NativeEngine,
@@ -185,16 +186,6 @@ class EditorViewModel(
         super.onCleared()
     }
 
-    companion object {
-        fun factory(handle: DocumentHandle): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[APPLICATION_KEY] as WolfPaintApplication
-                val engine = (app.engineState as? EngineState.Ready)?.engine
-                    ?: error("engine not ready")
-                EditorViewModel(engine, handle)
-            }
-        }
-    }
     fun handleInputError(error: Throwable) {
         if (error is RpxNativeException.ResourceLimit) {
             _state.update { it.copy(inputNotice = EditorNotice.StrokeMemoryLimitExceeded) }
@@ -205,4 +196,14 @@ class EditorViewModel(
         _state.update { it.copy(inputNotice = null) }
     }
 
+    companion object {
+        fun factory(handle: DocumentHandle): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app = this[APPLICATION_KEY] as WolfPaintApplication
+                val engine = (app.engineState as? EngineState.Ready)?.engine
+                    ?: error("engine not ready")
+                EditorViewModel(engine, handle)
+            }
+        }
+    }
 }
