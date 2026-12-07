@@ -207,12 +207,39 @@ class CanvasSurfaceViewInstrumentedTest {
         return null
     }
 
+    /**
+     * PixelCopy converts the Surface's dataspace into the destination Bitmap's color space.
+     * Keep this readback check tolerant of the small color-management rounding seen on API 34
+     * (for example #808080 -> #848284). The native Rust/JNI buffer tests remain exact.
+     */
     private fun assertGrayWorkspace(bitmap: Bitmap, x: Int, y: Int, label: String) {
-        assertEquals(label, Color.rgb(128, 128, 128), bitmap.getPixel(x, y))
+        val actual = bitmap.getPixel(x, y)
+        val red = Color.red(actual)
+        val green = Color.green(actual)
+        val blue = Color.blue(actual)
+        val tolerance = 6
+        assertTrue(
+            "$label expected near #808080 (±$tolerance per channel, neutral gray), " +
+                "actual=#${actual.toUInt().toString(16).padStart(8, '0')}",
+            Color.alpha(actual) == 255 &&
+                kotlin.math.abs(red - 128) <= tolerance &&
+                kotlin.math.abs(green - 128) <= tolerance &&
+                kotlin.math.abs(blue - 128) <= tolerance &&
+                maxOf(red, green, blue) - minOf(red, green, blue) <= 4,
+        )
     }
 
     private fun assertWhitePage(bitmap: Bitmap, x: Int, y: Int, label: String) {
-        assertEquals(label, Color.WHITE, bitmap.getPixel(x, y))
+        val actual = bitmap.getPixel(x, y)
+        val tolerance = 6
+        assertTrue(
+            "$label expected near opaque white (±$tolerance per channel), " +
+                "actual=#${actual.toUInt().toString(16).padStart(8, '0')}",
+            Color.alpha(actual) == 255 &&
+                Color.red(actual) >= 255 - tolerance &&
+                Color.green(actual) >= 255 - tolerance &&
+                Color.blue(actual) >= 255 - tolerance,
+        )
     }
 
     private fun copySurface(surface: Surface, bitmap: Bitmap): Int {
