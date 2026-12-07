@@ -147,7 +147,7 @@ class CanvasSurfaceViewInstrumentedTest {
             }
             try {
                 val location = IntArray(2)
-                activity.runOnUiThread { view.getLocationOnScreen(location) }
+                instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
                 val left = location[0]
                 val top = location[1]
                 val centerX = left + view.width / 2
