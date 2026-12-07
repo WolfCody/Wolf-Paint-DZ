@@ -69,6 +69,12 @@ For PR #37, CI had completed Bootstrap, Supply Chain, Rust host tests/Clippy and
 
 See `docs/STAGE2_PLAN.md`, `docs/ARCHITECTURE.md`, `docs/CI.md`, `docs/DEVICES.md` and `docs/VERIFICATION.md`.
 
+
+
+### Editor workspace reference
+
+The editor's visual target is recorded in `docs/EDITOR_UI_REFERENCE.md`. The owner-supplied reference requires a white square document page on a neutral `#808080` workspace, with brush size/opacity controls above the bottom tool row. The white page backing is display-only and must not allocate dense Rust tiles or leak into future transparent exports. The current new-document default is already 2048 × 2048. The implementation branch adds an editor-only Rust presentation pass and reorganizes the functional Compose controls; physical-device acceptance remains pending.
+
 ## Development workflow and Git safety
 
 1. Read the current source, tests, stage plan and ADRs before editing.
