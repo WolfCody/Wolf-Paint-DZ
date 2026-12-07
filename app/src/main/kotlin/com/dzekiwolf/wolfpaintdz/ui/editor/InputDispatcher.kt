@@ -21,8 +21,20 @@ class InputDispatcher(
     private val onCanvasChanged: () -> Unit,
     touchDrawingEnabled: Boolean = true,
     private val onInputError: (Throwable) -> Unit = {},
+    private val imageImportHandleHitRadiusPx: Float = 28f,
 ) {
     var touchDrawingEnabled: Boolean = touchDrawingEnabled
+
+    @Volatile private var imageImportTransformEnabled = false
+    @Volatile private var imageImportScreenQuad: FloatArray? = null
+    private var imagePointerId: Int? = null
+    private var imageSelectedCorner: Int? = null
+    private var imageLastPoint = 0f to 0f
+    private var imageGesturePointerIds: Pair<Int, Int>? = null
+    private var imageGestureStartQuad: FloatArray? = null
+    private var imageGestureStartMid = 0f to 0f
+    private var imageGestureStartDistance = 1f
+    private var imageGestureStartAngle = 0f
 
     /**
      * False while the Rust image-import preview owns the canvas. Finger navigation
@@ -83,9 +95,42 @@ class InputDispatcher(
         return accepted
     }
 
+    /** Load the current Rust-mapped quad before enabling pointer transforms. */
+    fun enableImageImportTransform(onReady: (Throwable?) -> Unit = {}): Boolean {
+        imageImportTransformEnabled = true
+        imageImportScreenQuad = null
+        resetImageTransformPointers()
+        val accepted = commandQueue.submit(
+            CanvasInputCommand.LoadImageImportQuad { points, error ->
+                if (error == null && points?.size == 8) {
+                    imageImportScreenQuad = points.copyOf()
+                    onReady(null)
+                } else {
+                    imageImportTransformEnabled = false
+                    onReady(error ?: IllegalStateException("Invalid image-import quad returned by Rust"))
+                }
+            },
+        )
+        if (!accepted) {
+            imageImportTransformEnabled = false
+            onReady(IllegalStateException("Canvas input queue is closed"))
+        }
+        return accepted
+    }
+
+    fun disableImageImportTransform() {
+        imageImportTransformEnabled = false
+        imageImportScreenQuad = null
+        resetImageTransformPointers()
+    }
+
     /** Cancels the preview in the same command stream as strokes and viewport input. */
-    fun cancelImageImport(onComplete: (Throwable?) -> Unit): Boolean =
-        commandQueue.submit(CanvasInputCommand.CancelImageImport(onComplete))
+    fun cancelImageImport(onComplete: (Throwable?) -> Unit): Boolean {
+        // Stop accepting transform gestures immediately; native Cancel remains an
+        // ordering barrier behind any transform update already accepted by the queue.
+        disableImageImportTransform()
+        return commandQueue.submit(CanvasInputCommand.CancelImageImport(onComplete))
+    }
 
     private fun applyNativeCommand(command: CanvasInputCommand) {
         when (command) {
@@ -107,9 +152,26 @@ class InputDispatcher(
             is CanvasInputCommand.CancelImageImport -> {
                 try {
                     engine.cancelImageImport(handle)
+                    disableImageImportTransform()
                     command.onComplete(null)
                 } catch (error: Exception) {
                     command.onComplete(error)
+                    throw error
+                }
+            }
+            is CanvasInputCommand.LoadImageImportQuad -> {
+                try {
+                    command.onComplete(engine.imageImportQuadScreen(handle), null)
+                } catch (error: Exception) {
+                    command.onComplete(null, error)
+                    throw error
+                }
+            }
+            is CanvasInputCommand.UpdateImageImportQuadFromScreen -> {
+                try {
+                    engine.updateImageImportQuadFromScreen(handle, command.screenPoints)
+                } catch (error: Exception) {
+                    imageImportScreenQuad = runCatching { engine.imageImportQuadScreen(handle) }.getOrNull()
                     throw error
                 }
             }
@@ -136,6 +198,7 @@ class InputDispatcher(
     /** Stops accepting new input and drains already queued commands in order. */
     fun close() {
         if (disposed) return
+        disableImageImportTransform()
         if (drawingPointerId != null) submit(CanvasInputCommand.StrokeCancel)
         drawingPointerId = null
         drawingToolType = null
@@ -160,6 +223,7 @@ class InputDispatcher(
 
     fun dispatch(event: MotionEvent): Boolean {
         if (disposed) return false
+        if (imageImportTransformEnabled) return dispatchImageImportTransform(event)
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> handlePointerDown(event, 0)
             MotionEvent.ACTION_POINTER_DOWN -> handlePointerDown(event, event.actionIndex)
@@ -173,6 +237,154 @@ class InputDispatcher(
             else -> false
         }
     }
+
+    private fun resetImageTransformPointers() {
+        imagePointerId = null
+        imageSelectedCorner = null
+        imageGesturePointerIds = null
+        imageGestureStartQuad = null
+    }
+
+    private fun submitImageQuad(points: FloatArray) {
+        if (points.size != 8) return
+        val snapshot = points.copyOf()
+        imageImportScreenQuad = snapshot
+        if (!commandQueue.submit(CanvasInputCommand.UpdateImageImportQuadFromScreen(snapshot))) {
+            Log.w(TAG, "Ignoring image transform after the native command queue was closed")
+        }
+    }
+
+    private fun nearestImageCorner(x: Float, y: Float, quad: FloatArray): Int? {
+        var nearest: Int? = null
+        var nearestDistanceSquared = imageImportHandleHitRadiusPx * imageImportHandleHitRadiusPx
+        for (corner in 0 until 4) {
+            val dx = x - quad[corner * 2]
+            val dy = y - quad[corner * 2 + 1]
+            val distanceSquared = dx * dx + dy * dy
+            if (distanceSquared <= nearestDistanceSquared) {
+                nearestDistanceSquared = distanceSquared
+                nearest = corner
+            }
+        }
+        return nearest
+    }
+
+    private fun dispatchImageImportTransform(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val quad = imageImportScreenQuad ?: return true
+                val x = event.getX(0)
+                val y = event.getY(0)
+                imagePointerId = event.getPointerId(0)
+                imageSelectedCorner = nearestImageCorner(x, y, quad)
+                imageLastPoint = x to y
+                imageGesturePointerIds = null
+                imageGestureStartQuad = null
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.pointerCount >= 2) {
+                    val firstIndex = 0
+                    val secondIndex = event.actionIndex
+                    val quad = imageImportScreenQuad ?: return true
+                    val first = event.getX(firstIndex) to event.getY(firstIndex)
+                    val second = event.getX(secondIndex) to event.getY(secondIndex)
+                    imagePointerId = null
+                    imageSelectedCorner = null
+                    imageGesturePointerIds =
+                        event.getPointerId(firstIndex) to event.getPointerId(secondIndex)
+                    imageGestureStartQuad = quad.copyOf()
+                    imageGestureStartMid = midpoint(first, second)
+                    imageGestureStartDistance = distance(first, second)
+                    imageGestureStartAngle = angle(first, second)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val gestureIds = imageGesturePointerIds
+                if (gestureIds != null && event.pointerCount >= 2) {
+                    val firstIndex = event.findPointerIndex(gestureIds.first)
+                    val secondIndex = event.findPointerIndex(gestureIds.second)
+                    val startQuad = imageGestureStartQuad
+                    if (firstIndex >= 0 && secondIndex >= 0 && startQuad != null) {
+                        val first = event.getX(firstIndex) to event.getY(firstIndex)
+                        val second = event.getX(secondIndex) to event.getY(secondIndex)
+                        val currentMid = midpoint(first, second)
+                        val scale = (distance(first, second) / imageGestureStartDistance)
+                            .coerceIn(0.05f, 20f)
+                        val deltaAngle = Math.toRadians(
+                            (angle(first, second) - imageGestureStartAngle).toDouble(),
+                        )
+                        val cos = kotlin.math.cos(deltaAngle).toFloat()
+                        val sin = kotlin.math.sin(deltaAngle).toFloat()
+                        val transformed = startQuad.copyOf()
+                        for (corner in 0 until 4) {
+                            val dx = startQuad[corner * 2] - imageGestureStartMid.first
+                            val dy = startQuad[corner * 2 + 1] - imageGestureStartMid.second
+                            transformed[corner * 2] =
+                                currentMid.first + (dx * cos - dy * sin) * scale
+                            transformed[corner * 2 + 1] =
+                                currentMid.second + (dx * sin + dy * cos) * scale
+                        }
+                        submitImageQuad(transformed)
+                    }
+                    return true
+                }
+
+                val pointerId = imagePointerId ?: return true
+                val index = event.findPointerIndex(pointerId)
+                if (index < 0) return true
+                val x = event.getX(index)
+                val y = event.getY(index)
+                val dx = x - imageLastPoint.first
+                val dy = y - imageLastPoint.second
+                if (dx != 0f || dy != 0f) {
+                    val quad = imageImportScreenQuad?.copyOf() ?: return true
+                    val selectedCorner = imageSelectedCorner
+                    if (selectedCorner != null) {
+                        quad[selectedCorner * 2] += dx
+                        quad[selectedCorner * 2 + 1] += dy
+                    } else {
+                        for (corner in 0 until 4) {
+                            quad[corner * 2] += dx
+                            quad[corner * 2 + 1] += dy
+                        }
+                    }
+                    submitImageQuad(quad)
+                }
+                imageLastPoint = x to y
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val ids = imageGesturePointerIds
+                if (ids != null) {
+                    val liftedId = event.getPointerId(event.actionIndex)
+                    val remainingId = if (ids.first == liftedId) ids.second else ids.first
+                    imageGesturePointerIds = null
+                    imageGestureStartQuad = null
+                    val remainingIndex = event.findPointerIndex(remainingId)
+                    if (remainingIndex >= 0) {
+                        imagePointerId = remainingId
+                        imageSelectedCorner = nearestImageCorner(
+                            event.getX(remainingIndex),
+                            event.getY(remainingIndex),
+                            imageImportScreenQuad ?: return true,
+                        )
+                        imageLastPoint = event.getX(remainingIndex) to event.getY(remainingIndex)
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                resetImageTransformPointers()
+                return true
+            }
+            else -> return true
+        }
+    }
+
+    private fun midpoint(first: Pair<Float, Float>, second: Pair<Float, Float>) =
+        ((first.first + second.first) * 0.5f) to ((first.second + second.second) * 0.5f)
 
     private fun isStylus(event: MotionEvent, index: Int): Boolean {
         return when (event.getToolType(index)) {

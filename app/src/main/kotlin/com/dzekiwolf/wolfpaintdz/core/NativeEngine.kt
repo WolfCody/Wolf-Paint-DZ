@@ -31,6 +31,14 @@ interface NativeEngine {
     @Throws(RpxNativeException::class)
     fun beginImageImport(handle: DocumentHandle, width: Int, height: Int, rgba: ByteBuffer)
 
+    /** Returns TL, TR, BR, BL image-import corners in SurfaceView-local pixels. */
+    @Throws(RpxNativeException::class)
+    fun imageImportQuadScreen(handle: DocumentHandle): FloatArray
+
+    /** Updates the temporary image's screen-space corners through the Rust viewport. */
+    @Throws(RpxNativeException::class)
+    fun updateImageImportQuadFromScreen(handle: DocumentHandle, screenPoints: FloatArray)
+
     /** Drops the temporary image preview without modifying document tiles or history. */
     @Throws(RpxNativeException::class)
     fun cancelImageImport(handle: DocumentHandle)

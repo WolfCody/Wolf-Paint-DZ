@@ -222,3 +222,15 @@ The earlier audit sections are historical snapshots. The current main base for t
 **Verification:** CI must confirm Kotlin compilation, Android instrumentation smoke coverage for the tool-picker action, and the existing Rust/JNI preview regression suite. A successful emulator run does not replace physical Android 15 acceptance.
 
 **Still not implemented:** persistent `.rpx` save/open, autosave/recovery, transformed image Apply/new-layer commit, flattened PNG/JPEG/WebP export, editable vector scene graph/SVG, selection masks, layer duplicate/merge/clipping, advanced blend modes, pressure curves/stabilization, a full local brush library, QR/ABR import, production filters/materials, customizable HUD/shortcuts/gesture mappings, animation and layer-filtered timelapse.
+
+
+## Current-source audit addendum — merged performance work and transform slice (2026-12-07)
+
+Current main is `d5ea99c0b049f4a0b1878a165a5131db6cc55fa4`. PRs #152–#159 have merged. The latest main CI run #357 passed Bootstrap, supply-chain, Android debug APK/unit tests, and Rust host/Android-target checks.
+
+- Image import currently includes the local SAF picker, bounded decode, Rust-owned preview/Cancel, and FIFO serialization with canvas input.
+- PR #154 adds the debug R/C/S timings; PR #155 reduces an extra full-frame pass in the editor compositor; PR #157 removes a separate redundant Surface clear; PR #159 bypasses Compose StateFlow recomposition for each high-frequency canvas input update.
+- The current transform branch adds Rust-owned quad screen query/update APIs, Rust-rendered transient corner handles, one-finger move/corner edit and two-finger scale/rotation. These are temporary-preview transformations only, not a document-layer commit. The branch remains subject to CI before merging.
+- Apply/new-layer commit, one-operation undo/redo, `.rpx` persistence, flattened export and physical-device performance acceptance remain unimplemented.
+
+See `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` for the importer boundary and `docs/PERF.md` for the FPS diagnostics and measurement procedure.

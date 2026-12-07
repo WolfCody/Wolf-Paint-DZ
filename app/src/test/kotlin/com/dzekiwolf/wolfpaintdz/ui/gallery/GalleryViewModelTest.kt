@@ -94,6 +94,16 @@ private class FakeEngine : NativeEngine {
         requireOpen(handle)
     }
 
+    override fun imageImportQuadScreen(handle: DocumentHandle): FloatArray {
+        requireOpen(handle)
+        return FloatArray(8)
+    }
+
+    override fun updateImageImportQuadFromScreen(handle: DocumentHandle, screenPoints: FloatArray) {
+        requireOpen(handle)
+        require(screenPoints.size == 8)
+    }
+
     override fun cancelImageImport(handle: DocumentHandle) {
         requireOpen(handle)
     }

@@ -41,6 +41,8 @@ internal object RustBridge {
     @JvmStatic external fun nativeBeginImageImport(
         handle: Long, width: Int, height: Int, rgba: ByteBuffer,
     )
+    @JvmStatic external fun nativeGetImageImportQuadScreen(handle: Long): FloatArray
+    @JvmStatic external fun nativeUpdateImageImportQuadFromScreen(handle: Long, screenPoints: FloatArray)
     @JvmStatic external fun nativeCancelImageImport(handle: Long)
 
     // ── rendering / viewport ─────────────────────────────────────────────────

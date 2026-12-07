@@ -170,3 +170,11 @@ The developer authorizes branches, commits and PR creation but **does not author
 ## Current CI and next fix
 
 Actions #242 passed the repaired production SurfaceView/PixelCopy emulator test path. Latest main Actions #258 is red in two compilation steps: Rust E0308 in the rename/reorder regression test (u64 versus LayerId) and Compose padding named arguments in EditorScreen. PR #118 now contains both test/UI compile corrections. Its full Actions result is pending. Do not treat main as green until the combined post-fix workflow passes. Physical Android 15 testing is still outstanding.
+
+
+## Current editor performance and image-import refresh — 2026-12-07
+
+- PRs #152–#153 connect the local SAF picker and bounded decoder to the Rust-owned temporary image preview/Cancel flow.
+- PR #154 exposes debug-only Rust render / Bitmap copy / Surface present timing (R/C/S); PR #155 reduces redundant frame compositing work; PR #157 removes the redundant full Surface clear; PR #159 bypasses Compose recomposition for each high-frequency native canvas input update.
+- Main Actions #357 passed all four CI job groups. Physical Android 15 performance and stylus acceptance are still required; do not claim a device FPS improvement based only on CI.
+- `docs/PERF.md` defines the R/C/S timings and device measurement procedure. `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` tracks the active image-import work.

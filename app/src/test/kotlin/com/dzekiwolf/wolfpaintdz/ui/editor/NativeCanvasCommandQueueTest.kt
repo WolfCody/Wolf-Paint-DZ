@@ -223,6 +223,48 @@ class NativeCanvasCommandQueueTest {
     }
 
     @Test
+    fun adjacentImageQuadUpdatesCoalesceToTheLatestAbsoluteTransform() = runBlocking {
+        val beginEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseBegin = java.util.concurrent.CountDownLatch(1)
+        val applied = mutableListOf<FloatArray>()
+        val queue = NativeCanvasCommandQueue(
+            apply = { command ->
+                when (command) {
+                    is CanvasInputCommand.StrokeBegin -> {
+                        beginEntered.countDown()
+                        check(releaseBegin.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    is CanvasInputCommand.UpdateImageImportQuadFromScreen -> applied += command.screenPoints
+                    is CanvasInputCommand.StrokePoints -> error("unexpected stroke packet")
+                    CanvasInputCommand.StrokeEnd -> error("unexpected stroke end")
+                    CanvasInputCommand.StrokeCancel -> error("unexpected stroke cancel")
+                    is CanvasInputCommand.BeginImageImport -> error("unexpected import begin")
+                    is CanvasInputCommand.CancelImageImport -> error("unexpected import cancel")
+                    is CanvasInputCommand.LoadImageImportQuad -> error("unexpected quad load")
+                    CanvasInputCommand.Undo -> error("unexpected undo")
+                    CanvasInputCommand.Redo -> error("unexpected redo")
+                    is CanvasInputCommand.SetLayerLocked -> error("unexpected layer lock")
+                    is CanvasInputCommand.ViewportUpdate -> error("unexpected viewport update")
+                }
+            },
+            onApplied = {},
+            onFailure = { throw AssertionError("queue command failed", it) },
+        )
+
+        assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
+        assertTrue(beginEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(queue.submit(CanvasInputCommand.UpdateImageImportQuadFromScreen(FloatArray(8) { 1f })))
+        assertTrue(queue.submit(CanvasInputCommand.UpdateImageImportQuadFromScreen(FloatArray(8) { 2f })))
+        assertTrue(queue.submit(CanvasInputCommand.UpdateImageImportQuadFromScreen(FloatArray(8) { 3f })))
+        releaseBegin.countDown()
+        queue.close()
+        queue.awaitCompletion()
+
+        assertEquals(1, applied.size)
+        assertTrue(applied.single().all { it == 3f })
+    }
+
+    @Test
     fun pointPacketCoalescingNeverCrossesControlCommands() = runBlocking {
         val beginEntered = java.util.concurrent.CountDownLatch(1)
         val releaseBegin = java.util.concurrent.CountDownLatch(1)
