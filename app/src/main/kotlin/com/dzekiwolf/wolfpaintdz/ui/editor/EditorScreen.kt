@@ -261,7 +261,7 @@ private fun QuickBrushBar(
             Text(
                 "${brush.size} px",
                 modifier = Modifier.width(72.dp),
-                color = Color.White,
+                color = EditorChromePalette.foreground,
                 style = MaterialTheme.typography.labelSmall,
             )
             Slider(
@@ -273,11 +273,11 @@ private fun QuickBrushBar(
             IconButton(
                 onClick = { onBrushChanged(brush.copy(size = (brush.size - 1f).coerceAtLeast(1f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("−", color = Color.White) }
+            ) { Text("−", color = EditorChromePalette.foreground) }
             IconButton(
                 onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(1000f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("+", color = Color.White) }
+            ) { Text("+", color = EditorChromePalette.foreground) }
         }
 
         Row(
@@ -289,7 +289,7 @@ private fun QuickBrushBar(
             Text(
                 "${(brush.opacity * 100).toInt()}%",
                 modifier = Modifier.width(72.dp),
-                color = Color.White,
+                color = EditorChromePalette.foreground,
                 style = MaterialTheme.typography.labelSmall,
             )
             Slider(
@@ -301,14 +301,14 @@ private fun QuickBrushBar(
             IconButton(
                 onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity - 0.01f).coerceAtLeast(0f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("−", color = Color.White) }
+            ) { Text("−", color = EditorChromePalette.foreground) }
             IconButton(
                 onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity + 0.01f).coerceAtMost(1f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("+", color = Color.White) }
+            ) { Text("+", color = EditorChromePalette.foreground) }
         }
 
-        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+        HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.72f))
 
         Row(
             Modifier.fillMaxWidth()
@@ -318,10 +318,10 @@ private fun QuickBrushBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
-                Text(if (brush.eraser) "▱" else "✎", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                Text(if (brush.eraser) "▱" else "✎", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
             }
             IconButton(onClick = onOpenTools) {
-                Text("☷", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                Text("☷", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
             }
             IconButton(
                 onClick = onOpenBrushLibrary,
@@ -335,15 +335,15 @@ private fun QuickBrushBar(
                 Modifier.size(30.dp)
                     .clip(CircleShape)
                     .background(brushColor(brush))
-                    .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                    .border(1.dp, EditorChromePalette.foreground.copy(alpha = 0.8f), CircleShape)
                     .clickable(onClick = onOpenSettings),
             )
             IconButton(onClick = onOpenSettings) {
-                Text("◉", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text("◉", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onOpenLayers) {
-                Text("▤", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                Text("▤", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
             }
         }
     }
@@ -360,8 +360,8 @@ private fun ToolSelectionSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF20232A),
-        contentColor = Color.White,
+        containerColor = EditorChromePalette.toolbar,
+        contentColor = EditorChromePalette.foreground,
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -370,7 +370,7 @@ private fun ToolSelectionSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Tools", style = MaterialTheme.typography.titleLarge)
-            Text("Drawing tool", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelMedium)
+            Text("Drawing tool", color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelMedium)
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -386,8 +386,8 @@ private fun ToolSelectionSheet(
                     label = { Text("Eraser") },
                 )
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
-            Text("Finger behavior", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelMedium)
+            HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.72f))
+            Text("Finger behavior", color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelMedium)
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -405,7 +405,7 @@ private fun ToolSelectionSheet(
             }
             Text(
                 "A stylus always draws. Two fingers always pan, zoom and rotate the canvas.",
-                color = Color(0xFFB8C0CC),
+                color = EditorChromePalette.secondary,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -421,8 +421,8 @@ private fun BrushSettingsSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF20232A),
-        contentColor = Color.White,
+        containerColor = EditorChromePalette.toolbar,
+        contentColor = EditorChromePalette.foreground,
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -480,7 +480,7 @@ private fun BrushSettingsSheet(
                 onValueChange = { onBrushChanged(brush.copy(flow = it)) },
             )
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+            HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.72f))
             Text(stringResource(R.string.brush_color), style = MaterialTheme.typography.titleMedium)
             ColorPalette(brush, onBrushChanged)
 
@@ -517,7 +517,7 @@ private fun BrushSlider(
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(valueLabel, color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelMedium)
+            Text(valueLabel, color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelMedium)
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = range)
     }
@@ -533,7 +533,7 @@ private fun RgbSlider(
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            Text(value.toString(), color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelSmall)
+            Text(value.toString(), color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelSmall)
         }
         Slider(
             value = value.toFloat(),
@@ -578,7 +578,7 @@ private fun ColorPalette(brush: BrushState, onBrushChanged: (BrushState) -> Unit
                     .background(Color(swatch.r / 255f, swatch.g / 255f, swatch.b / 255f))
                     .border(
                         width = if (selected) 3.dp else 1.dp,
-                        color = if (selected) Color.White else Color.Gray,
+                        color = if (selected) EditorChromePalette.foreground else EditorChromePalette.secondary,
                         shape = CircleShape,
                     )
                     .clickable {
@@ -606,8 +606,8 @@ private fun LayerPanelSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF20232A),
-        contentColor = Color.White,
+        containerColor = EditorChromePalette.toolbar,
+        contentColor = EditorChromePalette.foreground,
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -625,7 +625,7 @@ private fun LayerPanelSheet(
             }
 
             if (layers.isEmpty()) {
-                Text(stringResource(R.string.layers_empty), color = Color(0xFFB8C0CC))
+                Text(stringResource(R.string.layers_empty), color = EditorChromePalette.secondary)
             }
 
             layers.asReversed().forEach { layer ->
@@ -674,7 +674,7 @@ private fun LayerRow(
     LaunchedEffect(layer.name) { editedName = layer.name }
 
     Surface(
-        color = if (active) Color(0xFF303A4A) else Color(0xFF282C34),
+        color = if (active) EditorChromePalette.accentSurface else EditorChromePalette.actionSurface,
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(10.dp)) {
@@ -684,17 +684,17 @@ private fun LayerRow(
                         layer.name +
                             (if (active) "  ✓" else "") +
                             (if (layer.locked) "  · ${stringResource(R.string.layer_locked_badge)}" else ""),
-                        color = Color.White,
+                        color = EditorChromePalette.foreground,
                     )
                 }
                 IconButton(
                     onClick = { editedName = layer.name; showRename = true },
                     modifier = Modifier.size(40.dp),
                 ) {
-                    Text("✎", color = Color.White)
+                    Text("✎", color = EditorChromePalette.foreground)
                 }
                 IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
-                    Text(if (layer.visible) "◉" else "○", color = Color.White)
+                    Text(if (layer.visible) "◉" else "○", color = EditorChromePalette.foreground)
                 }
                 IconButton(
                     onClick = { onLockChanged(!layer.locked) },
@@ -702,25 +702,25 @@ private fun LayerRow(
                         contentDescription = lockDescription
                     }.testTag("layer_lock_" + layer.id),
                 ) {
-                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) Color(0xFFE7B7C5) else Color.White)
+                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) EditorChromePalette.accentText else EditorChromePalette.foreground)
                 }
                 IconButton(onClick = onRemove, enabled = canRemove) {
-                    Text("×", color = if (canRemove) Color.White else Color.Gray)
+                    Text("×", color = if (canRemove) EditorChromePalette.foreground else EditorChromePalette.secondary)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.layer_order), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
                 IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(36.dp)) {
-                    Text("↑", color = if (canMoveUp) Color.White else Color.Gray)
+                    Text("↑", color = if (canMoveUp) EditorChromePalette.foreground else EditorChromePalette.secondary)
                 }
                 IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(36.dp)) {
-                    Text("↓", color = if (canMoveDown) Color.White else Color.Gray)
+                    Text("↓", color = if (canMoveDown) EditorChromePalette.foreground else EditorChromePalette.secondary)
                 }
                 Spacer(Modifier.weight(1f))
                 Text(stringResource(R.string.layer_opacity), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
-                Text("${(opacity * 100).toInt()}%", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelSmall)
+                Text("${(opacity * 100).toInt()}%", color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelSmall)
             }
             Slider(
                 value = opacity,
