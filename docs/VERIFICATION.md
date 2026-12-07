@@ -131,3 +131,16 @@ The implementation change following main commit `420fcf062a043bda18e7a818d314652
 **CI state at branch preparation:** current main Actions run #239 had passed bootstrap, Rust host tests/Android target checks and supply-chain validation; its emulator instrumentation step was still running. The PR branch must run `cargo test --workspace --locked`, Android target checks, Android APK/R8/offline checks and the existing emulator suite. No claim is made here that those branch checks have passed.
 
 **Limitations preserved:** this is not a total process-RSS cap. It does not cover every allocation in HashMaps/allocators, the 256 MiB per-session history budgets across multiple documents, retained render workspaces, Kotlin Bitmaps/direct buffers or all other native temporaries. Overall auxiliary-memory pressure handling and tile spill/recovery remain future work.
+
+## Verification update — PRs #108–#118 (2026-12-07)
+
+- **PR #108 / Actions #242:** full emulator workflow passed for the repaired production navigation → editor → SurfaceView path, first Rust frame, PixelCopy buffer and composed-display screenshot.
+- **PR #109:** Rust now rolls back an existing in-progress stroke before accepting another StrokeBegin.
+- **PR #110:** editor input is gated until the initial drawing layer is available.
+- **PR #111:** layer rename/reorder end-to-end, a 300-layer Rust regression test, and fallible allocation instead of a fixed 256-layer ceiling.
+- **PR #112:** Engine-wide active-stroke reservation budget; on run #250 the bootstrap, Rust host/Android target and supply-chain jobs passed, while the Android debug/unit job was still running at the last check.
+- **PR #113/#114:** compact tool rail with only two actual drawing tools (brush and eraser), refined to 48 dp touch targets.
+- **Actions #258 on main commit 35b496617896c6a1d8fcb6755a3f262c9444a88a:** bootstrap and supply-chain checks passed. Rust host tests failed at compile time because the new Engine layer test passed u64 to Document::layer, which requires the LayerId newtype. The Android job also failed at Kotlin compile time: EditorScreen.kt used an unsupported mixture of padding(start, vertical) named parameters.
+- **PR #118:** now includes both compile corrections: wrap the layer ID in LayerId in the Rust test and use the valid start/top/bottom Compose padding overload. Full CI is pending on the combined branch.
+
+No physical-device testing on Android 15 has been carried out in these Actions runs. Device acceptance must still cover first open, rotation/resize, background/resume, repeated editor open/close, pressure input and sustained drawing.

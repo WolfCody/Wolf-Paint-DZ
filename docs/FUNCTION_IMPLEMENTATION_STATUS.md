@@ -1,8 +1,8 @@
 # Wolf Paint DZ — function implementation status
 
 **Audit date:** 2026-12-07  
-**Audited base:** `main` at `420fcf062a043bda18e7a818d3146528cb7f6df1` (PR #107 merge)  
-**Latest CI at audit time:** [Actions run #239](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47831565558), associated with this base; bootstrap, Rust host/Android target and supply-chain jobs passed, while Android emulator instrumentation was still running when this audit refresh began.  
+**Audited base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129 merge). The current source includes functional layer locking, a Rust projective-geometry foundation and the adaptive wide-screen layer/colour dock.  
+**Latest main CI at this refresh:** Actions run [#289](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842720912) is still in progress. PR #129 validation run [#288](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842694563) is also in progress. Bootstrap, Rust host tests/Android target checks and supply-chain checks have passed in both runs; the Android debug-APK/unit-test jobs have not completed. Do not label this source snapshot CI-green yet.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
 This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
@@ -22,7 +22,8 @@ This is an implementation audit, not a claim that the full product specification
 | Native graphics engine | Implemented | Rust workspace behind JNI; opaque document handles and typed native errors. |
 | Offline policy | Implemented in CI | Debug/release merged manifests and APK permission checks reject `android.permission.INTERNET`; dependency and supply-chain checks run in CI. This is a build-time verification, not proof that every future dependency remains harmless without re-running CI. |
 | GPU rendering | Not implemented | CPU renderer is the reference. No production `wgpu` presenter is enabled. |
-| Render surface | Implemented; pending device validation | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. PRs #89–#101 add first-frame and PixelCopy regression coverage. PR #91 fixes premature Compose disposal; PR #92 fixes UI-thread coordinate sampling; PR #95/#96 scope colour tolerance to PixelCopy readback. Latest end-to-end CI result remains pending on Actions #233. |
+| Render surface | Implemented; emulator regression passed, physical-device validation pending | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. The production route test passed on PR #108 Actions run #242 (14 instrumentation tests, 0 failures/0 skipped), including first frame, PixelCopy and the composed display. The later main run #258 is red for separate Rust-test and Compose compile issues; that is not a renderer assertion failure. First-open, rotation/resize, resume and sustained drawing on the owner's Android 15 device remain unverified. |
+| Render surface | Implemented; pending device validation | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. PR #108 repairs the production instrumentation source; Actions #242 passed the full SurfaceView/PixelCopy navigation test on the emulator. PR #91 fixes premature Compose disposal; PR #92 fixes UI-thread coordinate sampling; PR #95/#96 scope colour tolerance to PixelCopy readback. Physical Android 15 validation remains open. The latest main run #258 is red for an unrelated Rust test compile mismatch fixed in PR #115. |
 
 ## Raster drawing
 
@@ -34,10 +35,14 @@ This is an implementation audit, not a claim that the full product specification
 | Eraser | Implemented | Uses the same raster stroke pipeline with erase behaviour. |
 | Stroke precision | Implemented | Sparse/dense high-precision u16 coverage with live RGBA8 preview and commit-on-release; stroke cancellation restores the COW snapshot. |
 | Undo/redo | Implemented | Tile-level snapshots and bounded history (256 MiB per session). PR #104 cancels an unfinished live stroke before Undo/Redo; PR #106 routes history actions through the same FIFO queue as pointer samples so undo/redo cannot overtake accepted stroke input. Rust and Kotlin regression tests cover ordering/cancellation. |
-| Raster layers | Partial | Add/remove, active layer, visibility and opacity work. Rename, duplicate, reorder, lock, merge, clipping, masks and advanced blend modes are not yet implemented. |
-| Colour selection | Partial | RGB sliders and a small fixed swatch palette exist. A colour wheel, HSB controls, user palettes and history of recent colours are not implemented. |
+| Raster layers | Partial | Add/remove, active selection, visibility, opacity, rename, reorder and edit locking are implemented across Rust → JNI → Kotlin → Compose. Locking the active layer cancels and rolls back an in-flight preview; direct writes and new strokes are rejected until unlock. Stable IDs, validated names, fallible metadata reservation and tests for 300 layers remain in place. Duplicate, merge, clipping, masks and advanced blend modes remain unimplemented. |
+| Colour selection | Partial | RGB/brush colour settings and fixed swatches exist. PR #129 adds an interactive hue/saturation/value picker, hex readout and swatches in the wide-screen right dock. User-managed palettes and recent-colour history are not implemented. |
 | Input | Partial | Stylus/eraser priority, finger draw toggle, batched MotionEvent samples and two-finger pan/zoom/rotation exist. Physical stylus pressure/tilt/button ranges and latency have not been measured; configurable pressure curves and palm rejection are not complete. |
-| Editor UI | Partial | Current real controls include brush, eraser, finger draw/pan, size, hardness, opacity, flow, RGB colour, fixed swatches, basic layer controls and undo/redo. The screenshots in [EDITOR_UI_REFERENCE.md](EDITOR_UI_REFERENCE.md) are targets for future UX, not evidence that every displayed tool exists. |
+| Editor UI | Partial | Current controls include Back, Undo/Redo, brush settings, touch mode and Layers in the top bar; Brush/Eraser in the tool rail; brush size/hardness/opacity/flow; layer add/remove/visibility/opacity/rename/reorder/lock; and the PR #129 right dock on workspaces ≥560 dp (layers plus colour picker/hex/swatches). Narrow phones keep the panel workflow. Stabilization controls and a full local brush library are not yet implemented. |
+| Raster layers | Partial | Add/remove, active layer, visibility, opacity, rename, reorder and edit lock work end-to-end through Rust → Engine → JNI → Kotlin → Compose (PRs #111, #120, #122, #124, #127). The arbitrary 256-layer cap was removed; allocation failures are reported rather than promising unlimited layers. Duplicate, merge, clipping, masks and advanced blend modes remain unimplemented. |
+| Colour selection | Partial | RGB/brush colour settings and fixed swatches exist. PR #129 adds an interactive hue/saturation/value picker, hex readout and swatches in the wide-screen right dock. User-managed palettes and recent-colour history are not implemented. |
+| Input | Partial | Stylus/eraser priority, finger-draw toggle, batched MotionEvent samples and two-finger pan/zoom/rotation exist. Rust cancels a previous live stroke before accepting a replacement begin (PR #109); editor input is gated until the initial layer is ready (PR #110). Physical stylus pressure/tilt/button ranges and latency have not been measured; configurable pressure curves and palm rejection are not complete. |
+| Editor UI | Partial | A compact canvas-side rail exposes Brush and Eraser with 48 dp targets (PRs #113/#114). Brush settings, layer sheet, top actions and canvas navigation are connected. On wide layouts PR #129 adds a persistent right-side layer/colour dock. The rail does not expose unimplemented fill, smudge, selection, shapes, text or vector commands. |
 
 ### Memory limits
 
@@ -80,7 +85,7 @@ The audited Rust engine has a shared **512 MiB Engine-wide budget for unique liv
 
 | Area | Status | Verified scope / limitation |
 |---|---|---|
-| Fixed quick controls | Partial | Existing editor exposes basic controls, but a configurable quick-action dock is not implemented. |
+| Fixed quick controls | Partial | The brush/eraser rail and editor top-bar actions are real and wired to existing commands; its contents, position and profiles are not user-configurable. |
 | Customizable HUD | Not implemented | No panel drag/drop, docking, profiles, per-mode layouts or persisted layout editor. |
 | Physical keyboard shortcuts | Not implemented | No centralized command registry or configurable shortcut screen. |
 | User-configurable gestures | Not implemented | Basic canvas gestures exist; configurable action mapping and conflict handling do not. |
@@ -91,7 +96,8 @@ The audited Rust engine has a shared **512 MiB Engine-wide budget for unique liv
 
 1. Complete memory-pressure policy and safe handling for auxiliary memory; add measured large-canvas benchmarks.
 2. Implement durable local save/reopen and the versioned `.rpx` format, then autosave/recovery and persistent gallery metadata.
-3. Complete the raster editor incrementally: brush library, layer reorder/locking, selection masks, additional tools and blend modes.
+3. Complete the raster editor incrementally: build on implemented layer locking with duplication/merge/clipping, selection masks, pressure curves, additional tools, blend modes and the local brush library.
+3. Complete the raster editor incrementally: layer duplication/merge/clipping, selection masks, brush library and pressure curves, additional tools and blend modes. Layer rename/reorder/locking are already implemented.
 4. Build the editable vector scene graph and SVG import/export separately from the raster model.
 5. Add brush import only after obtaining and testing genuine ibis Paint QR samples and real ABR fixtures.
 6. Implement the shared command system, configurable HUD/keyboard/gestures, then animation and layer-filtered timelapse.
@@ -134,3 +140,55 @@ No PR in this range implements .rpx persistence, vector editing, selection/masks
 The current raster foundation remains the only usable drawing mode. The major requirements in the owner specification that are still **Not implemented** remain unchanged: persistent .rpx/autosave, editable vector scene graph/SVG, selection and masks, advanced brushes and QR/ABR import, 60+ filters, customizable HUD, configurable keyboard shortcuts, animation and layer-filtered timelapse.
 
 The active-stroke aggregate budget described in this change is not considered accepted until its Rust/Android CI run passes.
+
+## Audit update — PRs #108–#114 (2026-12-07)
+
+The audited source includes the following changes after PR #107:
+
+- **PR #108:** repairs the malformed PixelCopy instrumentation test. Its Actions run #242 passed the production Welcome → Gallery → Editor → SurfaceView route; the emulator suite reported 14 tests with 0 failures and 0 skipped, including PixelCopy and a full-display screenshot. This is emulator evidence only; owner-device acceptance remains open.
+- **PR #109:** cancels an unfinished live Rust stroke before a replacement stroke begins, preventing the previous preview from contaminating the next one.
+- **PR #110:** gates pointer dispatch until the initial active layer is created and selected, avoiding first-touch loss on a newly opened document.
+- **PR #111:** adds layer rename and stack reordering end-to-end. The previous fixed 256-layer ceiling is removed; allocation of layer metadata/order collections uses fallible reservation. Stable IDs and tile data are preserved. The Engine regression test initially contained a Rust type mismatch; PR #117 fixes that test-only error.
+- **PR #112:** adds an Engine-wide 128 MiB active-stroke reservation budget across JNI drawing sessions, in addition to the existing 64 MiB per-stroke cap, 512 MiB unique tile-payload cap and 256 MiB per-session history budget. These are separate accounting categories, not a total RSS limit.
+- **PRs #113/#114:** add a compact canvas tool rail for the implemented Brush and Eraser tools and improve touch-target sizing/visual presentation. This is not a configurable HUD or a complete tool palette.
+- **PR #116:** in progress at this audit snapshot; softens the editor top bar/chrome and fixes a Compose padding overload that caused `:app:compileDebugKotlin` to fail on the earlier main snapshot.
+- **PR #117:** in progress at this audit snapshot; fixes the `LayerId` argument in the Engine rename/reorder regression test.
+
+### Current red CI is not one single product failure
+
+- [Actions #242](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47832473914) passed the PixelCopy emulator suite on the PR #108 repair branch.
+- [Actions #254](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834288909) failed Kotlin compilation because `Modifier.padding(start = 8.dp, vertical = 8.dp)` is not a valid named-argument combination. PR #116 changes this to explicit start/top/bottom padding.
+- [Actions #257/#258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223) failed Rust tests because `Document::layer` takes the `LayerId` newtype, while the new Engine test passed a raw `u64`. PR #117 wraps the value correctly.
+- The reruns for PRs #116/#117 were still in progress when this audit was written. The current `main` snapshot must not be labelled green until a run for the post-fix merge commit passes.
+
+The remaining owner-spec requirements are not silently dropped: `.rpx` persistence/autosave, editable vector objects/SVG, selection/masks, functional lock/duplicate/merge/blend modes, advanced brush library/QR/ABR import, filters, materials/comic tools, customizable HUD/shortcuts/gesture mappings, animation and layer-filtered timelapse remain explicitly **Not implemented**.
+- **PR #108:** repairs the production SurfaceView instrumentation sequence. Actions #242 passed the navigation-to-editor path, first Rust frame, PixelCopy buffer assertion and composed-display capture on the emulator.
+- **PR #109:** Rust cancels/rolls back a prior live stroke if a replacement StrokeBegin arrives, even when input does not come through the normal Kotlin dispatcher.
+- **PR #110:** prevents editor input from reaching Rust until the asynchronous initial layer is ready.
+- **PR #111:** implements layer rename and stack reordering end-to-end, with stable IDs, serialized ViewModel mutations, a 300-layer regression test and allocation-failure handling instead of the former arbitrary 256-layer ceiling.
+- **PR #112:** adds the separate Engine-wide 128 MiB active-stroke reservation budget. Existing budgets remain 512 MiB for unique tile payloads, 64 MiB per stroke and 256 MiB per-session undo history. These are scoped accounting budgets, not an RSS limit.
+- **PRs #113/#114:** add/refine the compact editor tool rail; the only actual tool buttons currently exposed are brush and eraser, with 48 dp targets.
+
+The latest main Actions run #258 is red because a new Rust regression test used the public numeric u64 layer ID where the document model requires LayerId. This is a test compile mismatch, not a renderer failure or lost feature. PR #115 fixes the conversion; its full workflow is still pending. Do not call current main CI-green until a post-fix run passes.
+
+The large remaining requirements are unchanged and remain explicitly not implemented: .rpx save/reopen and autosave; editable vector scene graph/SVG; selection and masks; duplicate/lock/merge layers and advanced blend modes; advanced brushes and QR/ABR import; 60+ filters; configurable HUD/keyboard/gesture mapping; animation and layer-filtered timelapse.
+
+
+## Audit update — PRs #115–#129 (2026-12-07, supersedes earlier rows where they conflict)
+
+The audited source is `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923`.
+
+- **PR #116/#118:** editor top-bar/chrome work and its Compose padding-overload correction are in main. The previous `Modifier.padding(start, vertical)` compile failure is a historical failure on an earlier commit, not a current-source defect.
+- **PR #120:** functional layer locking is implemented in Rust `Document`/`DrawingSession`, the JNI bridge and `NativeEngine`. Locking the currently active layer cancels and rolls back an in-flight preview; subsequent strokes and direct pixel writes are rejected until unlock.
+- **PR #122:** exposes the lock state and toggle through the editor ViewModel and layer sheet.
+- **PR #124/#127:** lock changes are serialized with stroke commands through the FIFO input queue; the exhaustive `when` test dispatcher now handles `SetLayerLocked`. This resolves the Kotlin unit-test compilation failure observed in stale run #282.
+- **PR #125:** updates the Gallery FakeEngine contract for the new NativeEngine method.
+- **PR #126:** adds a dependency-free Rust projective transform/homography foundation with geometry validation and unit tests in `core-render`. This is not yet connected to a user-facing image importer, raster-layer insertion, save/reopen or export path.
+- **PR #128:** merged with no net file changes; it does not represent a new feature by itself.
+- **PR #129:** adds `EditorRightDock` on workspaces at least 560 dp wide: a layer list with select/visibility/lock/opacity/add/manage actions plus a colour picker, hex readout and fixed swatches. Narrow phones retain the existing panel workflow. This is a presentation layer delegating to existing ViewModel/Rust operations; it does not move pixels or drawing into Compose.
+
+The remaining screenshot gaps include a full local brush catalogue, brush import, a complete set of drawing tools and the dedicated stabilization/pressure workflow. Do not display controls for features that are not implemented.
+
+**CI qualification:** Actions #288 (PR #129) and #289 (post-merge main) were still running when this audit update was prepared. Bootstrap, Rust host tests/Android target checks and supply-chain checks had passed; the Android debug-APK/unit-test jobs were still in progress. The current main is therefore not yet declared CI-green. Physical-device acceptance remains a separate requirement.
+
+**Still not implemented:** persistent `.rpx` save/open, autosave/recovery, image import and export, an editable vector scene graph/SVG pipeline, selection masks, layer duplication/merge/clipping, advanced blend modes, pressure curves/stabilization, a full local brush library, ibis Paint QR and Photoshop ABR import, production filters/materials, customizable HUD/keyboard/gesture mappings, animation and layer-filtered timelapse.

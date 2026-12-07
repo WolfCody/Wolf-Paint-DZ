@@ -77,6 +77,17 @@ class CanvasSurfaceViewInstrumentedTest {
             rule.onNodeWithTag("editor_tool_brush").assertExists()
             rule.onNodeWithTag("editor_tool_eraser").assertExists()
 
+            // The built-in preset library changes only BrushState parameters and is
+            // reachable from the production quick bar.
+            rule.onNodeWithTag("editor_brush_library_open").performClick()
+            rule.waitUntil(timeoutMillis = 5_000) {
+                rule.onAllNodesWithTag("editor_brush_preset_library").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onAllNodesWithTag("brush_preset_soft_edge").fetchSemanticsNodes().isNotEmpty().let {
+                assertTrue("Soft-edge preset should be listed", it)
+            }
+            rule.onNodeWithTag("brush_preset_balanced").performClick()
+
             val viewTreeSnapshot = AtomicReference("")
             val surfaceFound = runCatching {
                 rule.waitUntil(timeoutMillis = 10_000) {

@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -25,7 +27,7 @@ import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 
-private enum class EditorPanel { NONE, TOOLS, BRUSH, LAYERS }
+private enum class EditorPanel { NONE, TOOLS, BRUSH, BRUSH_LIBRARY, LAYERS }
 
 @Composable
 fun EditorScreen(
@@ -45,6 +47,18 @@ fun EditorScreen(
     var inputDispatcher by remember { mutableStateOf<InputDispatcher?>(null) }
     var touchDrawingEnabled by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
+    val titleFallback = stringResource(R.string.editor_title)
+    val documentTitle = remember(engine, handle.raw, titleFallback) {
+        runCatching { engine.documentName(handle).trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: titleFallback
+    }
+    val currentBrushColor = Color(
+        red = state.brush.r.coerceIn(0, 255) / 255f,
+        green = state.brush.g.coerceIn(0, 255) / 255f,
+        blue = state.brush.b.coerceIn(0, 255) / 255f,
+    )
 
     LaunchedEffect(state.redrawTick) { canvasView?.requestRedraw() }
     LaunchedEffect(touchDrawingEnabled) {
@@ -56,6 +70,10 @@ fun EditorScreen(
     // first frame can be posted.
     val latestCanvasView by rememberUpdatedState(canvasView)
     val latestInputDispatcher by rememberUpdatedState(inputDispatcher)
+    // EditorViewModel creates the initial raster layer asynchronously. Do not accept
+    // pointer input until it has published a valid active layer, otherwise an immediate
+    // first stroke can reach Rust while DrawingSession.active_layer is still None.
+    val latestInputReady = rememberUpdatedState(state.activeLayerId > 0L)
     DisposableEffect(Unit) {
         onDispose {
             latestInputDispatcher?.close()
@@ -65,13 +83,17 @@ fun EditorScreen(
 
     Column(
         Modifier.fillMaxSize()
-            .background(Color(0xFF14161A))
+            .background(EditorChromePalette.workspace)
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("editor_screen_root"),
     ) {
-        TopToolbar(
+        EditorTopBar(
+            title = documentTitle,
+            brushColor = currentBrushColor,
             touchDrawingEnabled = touchDrawingEnabled,
+            brushPanelOpen = activePanel == EditorPanel.BRUSH || activePanel == EditorPanel.BRUSH_LIBRARY,
+            layersPanelOpen = activePanel == EditorPanel.LAYERS,
             onBack = onBack,
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
             onOpenBrush = { activePanel = EditorPanel.BRUSH },
@@ -86,7 +108,7 @@ fun EditorScreen(
             },
         )
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
                     CanvasSurfaceView(ctx).also { view ->
@@ -102,7 +124,7 @@ fun EditorScreen(
                         )
                         inputDispatcher = dispatcher
                         view.setOnTouchListener { _, event ->
-                            dispatcher.dispatch(event)
+                            if (latestInputReady.value) dispatcher.dispatch(event) else true
                         }
                     }
                 },
@@ -112,11 +134,38 @@ fun EditorScreen(
                 activeEraser = state.brush.eraser,
                 onSelectBrush = { vm.setBrush(state.brush.copy(eraser = false)) },
                 onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, vertical = 8.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             )
+            // The reference layout keeps layer and colour controls visible beside the
+            // canvas on wide screens. Phones retain the existing modal-sheet workflow.
+            if (maxWidth >= 560.dp) {
+                EditorRightDock(
+                    layers = state.layers,
+                    activeLayerId = state.activeLayerId,
+                    brush = state.brush,
+                    onSelectLayer = vm::setActiveLayer,
+                    onVisibilityChanged = vm::setLayerVisible,
+                    onLockChanged = { layerId, locked ->
+                        val dispatcher = inputDispatcher
+                        if (dispatcher != null) {
+                            dispatcher.setLayerLocked(layerId, locked) {
+                                vm.confirmLayerLocked(layerId, locked)
+                            }
+                        } else {
+                            vm.setLayerLocked(layerId, locked)
+                        }
+                    },
+                    onOpacityChanged = vm::setLayerOpacity,
+                    onAddLayer = vm::addLayer,
+                    onOpenLayerManager = { activePanel = EditorPanel.LAYERS },
+                    onBrushChanged = vm::setBrush,
+                    onOpenColorSettings = { activePanel = EditorPanel.BRUSH },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
+            }
         }
 
-        if (state.inputNotice == EditorNotice.StrokeMemoryLimitExceeded) {
+        if (state.inputNotice != null) {
             androidx.compose.material3.Snackbar(
                 action = {
                     androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
@@ -124,7 +173,13 @@ fun EditorScreen(
                     }
                 },
             ) {
-                Text(stringResource(R.string.stroke_memory_limit_notice))
+                Text(
+                    when (state.inputNotice) {
+                        EditorNotice.StrokeMemoryLimitExceeded -> stringResource(R.string.stroke_memory_limit_notice)
+                        EditorNotice.LayerLocked -> stringResource(R.string.layer_locked_input_notice)
+                        null -> ""
+                    },
+                )
             }
         }
 
@@ -133,6 +188,7 @@ fun EditorScreen(
             onBrushChanged = vm::setBrush,
             onOpenTools = { activePanel = EditorPanel.TOOLS },
             onOpenSettings = { activePanel = EditorPanel.BRUSH },
+            onOpenBrushLibrary = { activePanel = EditorPanel.BRUSH_LIBRARY },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
         )
     }
@@ -150,12 +206,27 @@ fun EditorScreen(
             onBrushChanged = vm::setBrush,
             onDismiss = { activePanel = EditorPanel.NONE },
         )
+        EditorPanel.BRUSH_LIBRARY -> BrushPresetLibrarySheet(
+            brush = state.brush,
+            onBrushChanged = vm::setBrush,
+            onDismiss = { activePanel = EditorPanel.NONE },
+        )
         EditorPanel.LAYERS -> LayerPanelSheet(
             layers = state.layers,
             activeLayerId = state.activeLayerId,
             onSelect = vm::setActiveLayer,
             onVisibilityChanged = vm::setLayerVisible,
             onOpacityChanged = vm::setLayerOpacity,
+            onLockChanged = { layerId, locked ->
+                val dispatcher = inputDispatcher
+                if (dispatcher != null) {
+                    dispatcher.setLayerLocked(layerId, locked) {
+                        vm.confirmLayerLocked(layerId, locked)
+                    }
+                } else {
+                    vm.setLayerLocked(layerId, locked)
+                }
+            },
             onRename = vm::renameLayer,
             onMove = vm::moveLayer,
             onAddLayer = vm::addLayer,
@@ -167,46 +238,17 @@ fun EditorScreen(
 }
 
 @Composable
-private fun TopToolbar(
-    touchDrawingEnabled: Boolean,
-    onBack: () -> Unit,
-    onToggleTouchMode: () -> Unit,
-    onOpenBrush: () -> Unit,
-    onOpenLayers: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .height(48.dp)
-            .background(Color(0xFF1C1F25))
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // History stays on the left, while editor-wide actions stay on the right.
-        IconButton(onClick = onUndo) { Text("↶", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-        IconButton(onClick = onRedo) { Text("↷", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenBrush) { Text("☷", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        IconButton(onClick = onToggleTouchMode) {
-            Text(if (touchDrawingEnabled) "✎" else "✋", color = Color.White, style = MaterialTheme.typography.titleMedium)
-        }
-        IconButton(onClick = onOpenLayers) { Text("▤", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        IconButton(onClick = onBack) { Text("←", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-    }
-}
-
-@Composable
 private fun QuickBrushBar(
     brush: BrushState,
     onBrushChanged: (BrushState) -> Unit,
     onOpenTools: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenBrushLibrary: () -> Unit,
     onOpenLayers: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Color(0xFF1C1F25)),
+            .background(EditorChromePalette.toolbar),
     ) {
         // Match the supplied reference: two full-width horizontal slider rows,
         // with their numeric values at the left and +/- controls at the right.
@@ -280,6 +322,14 @@ private fun QuickBrushBar(
             }
             IconButton(onClick = onOpenTools) {
                 Text("☷", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
+            IconButton(
+                onClick = onOpenBrushLibrary,
+                modifier = Modifier.testTag("editor_brush_library_open").semantics {
+                    contentDescription = "Brush profiles"
+                },
+            ) {
+                Text("▥", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
             }
             Box(
                 Modifier.size(30.dp)
@@ -547,6 +597,7 @@ private fun LayerPanelSheet(
     onSelect: (Long) -> Unit,
     onVisibilityChanged: (Long, Boolean) -> Unit,
     onOpacityChanged: (Long, Float) -> Unit,
+    onLockChanged: (Long, Boolean) -> Unit,
     onRename: (Long, String) -> Unit,
     onMove: (Long, Int) -> Unit,
     onAddLayer: () -> Unit,
@@ -588,6 +639,7 @@ private fun LayerPanelSheet(
                     onSelect = { onSelect(layer.id) },
                     onVisibilityChanged = { onVisibilityChanged(layer.id, it) },
                     onOpacityChanged = { onOpacityChanged(layer.id, it) },
+                    onLockChanged = { onLockChanged(layer.id, it) },
                     onRename = { onRename(layer.id, it) },
                     onMoveUp = { onMove(layer.id, 1) },
                     onMoveDown = { onMove(layer.id, -1) },
@@ -608,6 +660,7 @@ private fun LayerRow(
     onSelect: () -> Unit,
     onVisibilityChanged: (Boolean) -> Unit,
     onOpacityChanged: (Float) -> Unit,
+    onLockChanged: (Boolean) -> Unit,
     onRename: (String) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -616,6 +669,7 @@ private fun LayerRow(
     var opacity by remember(layer.id) { mutableFloatStateOf(layer.opacity) }
     var showRename by remember(layer.id) { mutableStateOf(false) }
     var editedName by remember(layer.id) { mutableStateOf(layer.name) }
+    val lockDescription = stringResource(if (layer.locked) R.string.layer_unlock else R.string.layer_lock)
     LaunchedEffect(layer.opacity) { opacity = layer.opacity }
     LaunchedEffect(layer.name) { editedName = layer.name }
 
@@ -627,7 +681,9 @@ private fun LayerRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onSelect, modifier = Modifier.weight(1f)) {
                     Text(
-                        layer.name + if (active) "  ✓" else "",
+                        layer.name +
+                            (if (active) "  ✓" else "") +
+                            (if (layer.locked) "  · ${stringResource(R.string.layer_locked_badge)}" else ""),
                         color = Color.White,
                     )
                 }
@@ -639,6 +695,14 @@ private fun LayerRow(
                 }
                 IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
                     Text(if (layer.visible) "◉" else "○", color = Color.White)
+                }
+                IconButton(
+                    onClick = { onLockChanged(!layer.locked) },
+                    modifier = Modifier.size(40.dp).semantics {
+                        contentDescription = lockDescription
+                    }.testTag("layer_lock_" + layer.id),
+                ) {
+                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) Color(0xFFE7B7C5) else Color.White)
                 }
                 IconButton(onClick = onRemove, enabled = canRemove) {
                     Text("×", color = if (canRemove) Color.White else Color.Gray)

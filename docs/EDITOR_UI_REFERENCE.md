@@ -37,7 +37,7 @@ The target is inspired by the separation of workspace, document canvas and tool 
 
 ## Editor layout
 
-1. **Top action row:** undo and redo at the left; currently implemented editor-wide actions at the right (brush settings, finger draw/pan mode, layers and back).
+1. **Top action row:** back, undo and redo; the document title; the current brush-colour indicator opening brush settings; finger draw/pan mode; and Layers. The app is offline; the bar must not claim autosave or saved-to-disk state while document persistence is absent.
 2. **Central viewport:** takes the remaining height. It shows the full page where possible, with visible gray space around it. It must remain the dominant area and receive stylus/touch input.
 3. **Brush controls:** two stacked, full-width horizontal controls immediately above the bottom tool row:
    - brush diameter in document pixels (1–1000 px, with a 20 px initial brush), with a readable numeric value at the left and decrement/increment buttons at the right;
@@ -83,6 +83,8 @@ These references support the general workspace/page separation and tool organiza
 - [ ] The background presentation allocates no canvas-sized white tile set.
 - [ ] The generic compositor and JNI `renderToBuffer` still return transparent pixels; the separate editor-frame path returns opaque page/workspace pixels.
 - [ ] Brush size and opacity values are readable and directly adjustable from the bottom controls.
+- [ ] The top bar displays the open document's name from the Rust engine, with a safe fallback if the handle is unavailable.
+- [ ] The top-bar brush swatch matches the current BrushState colour and opens the existing brush settings panel.
 - [ ] Undo/redo, brush/eraser, colour/settings, layers and back controls all perform their advertised actions.
 - [ ] Android instrumentation or physical-device testing confirms stylus input reaches the canvas and is not blocked by the surrounding UI.
 - [ ] An Android instrumentation test captures the `SurfaceView` buffer with `PixelCopy` and the final display with `UiAutomation` after a posted Rust frame; both must show a `#808080` workspace pixel and a `#FFFFFF` page pixel.

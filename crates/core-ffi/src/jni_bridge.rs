@@ -205,6 +205,22 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetL
     })
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetLayerLocked<'l>(
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, locked: jboolean) {
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        let locked = locked == JNI_TRUE;
+        with_session_document(h, |session, document| {
+            session.set_layer_locked(
+                document,
+                core_model::raster_layer::LayerId(layer_id as u64),
+                locked,
+            )?;
+            Ok(())
+        })
+    })
+}
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeBrushSet<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>,
     handle: jlong, size: jfloat, hardness: jfloat, opacity: jfloat, flow: jfloat,

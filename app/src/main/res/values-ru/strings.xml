@@ -52,6 +52,19 @@
     <string name="action_brush_settings">Кисть</string>
     <string name="action_layers">Слои</string>
     <string name="brush_settings">Настройки кисти</string>
+    <string name="brush_library_title">Профили кисти</string>
+    <string name="brush_library_note">Выбери встроенный профиль параметров. Текущие размер и цвет сохранятся.</string>
+    <string name="brush_library_supported_note">Профили меняют жёсткость, поток и непрозрачность. Текстуры кистей и пользовательские или онлайн-библиотеки пока недоступны.</string>
+    <string name="brush_preset_soft_title">Мягкий край</string>
+    <string name="brush_preset_soft_description">Более мягкий край и сниженный поток.</string>
+    <string name="brush_preset_balanced_title">Сбалансированный</string>
+    <string name="brush_preset_balanced_description">Универсальный профиль для повседневного рисования.</string>
+    <string name="brush_preset_crisp_title">Чёткий край</string>
+    <string name="brush_preset_crisp_description">Жёсткий край и полный поток.</string>
+    <string name="brush_preset_sketch_title">Эскизный поток</string>
+    <string name="brush_preset_sketch_description">Более лёгкий штрих для набросков и построения формы.</string>
+    <string name="brush_preset_wash_title">Мягкая лессировка</string>
+    <string name="brush_preset_wash_description">Сниженная непрозрачность для полупрозрачных слоёв.</string>
     <string name="brush_tool">Инструмент</string>
     <string name="brush_round">Кисть</string>
     <string name="brush_eraser">Ластик</string>
@@ -66,6 +79,10 @@
     <string name="layers_title">Слои</string>
     <string name="layers_empty">Добавьте слой, чтобы начать рисовать.</string>
     <string name="layer_opacity">Непрозрачность слоя</string>
+    <string name="layer_hide">Скрыть слой</string>
+    <string name="layer_show">Показать слой</string>
+    <string name="editor_active_layer">Активный слой</string>
+    <string name="editor_color_wheel_description">Выбор оттенка, насыщенности и яркости</string>
     <string name="layer_rename_title">Переименовать слой</string>
     <string name="layer_order">Порядок</string>
 
@@ -84,4 +101,8 @@
     <string name="thumbnail_vector">Векторный режим</string>
     <string name="document_local_note">Сейчас документы существуют только в текущем сеансе приложения. Локальное сохранение и открытие проектов появятся позже.</string>
     <string name="stroke_memory_limit_notice">Операция отменена: для временных данных штриха недостаточно памяти. Предыдущий рисунок сохранён.</string>
+    <string name="layer_lock">Заблокировать слой</string>
+    <string name="layer_unlock">Разблокировать слой</string>
+    <string name="layer_locked_badge">Заблокирован</string>
+    <string name="layer_locked_input_notice">Слой заблокирован. Разблокируйте его, чтобы рисовать.</string>
 </resources>
