@@ -10,13 +10,15 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dzekiwolf.wolfpaintdz.MainActivity
 import com.dzekiwolf.wolfpaintdz.WolfPaintApplication
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
-import com.dzekiwolf.wolfpaintdz.core.DocumentMode
 import com.dzekiwolf.wolfpaintdz.core.EngineState
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,9 +31,9 @@ import org.junit.Test
 /**
  * Exercises the real production route: Welcome -> Gallery -> create Raster -> Editor.
  *
- * PixelCopy checks the latest SurfaceView buffer. UiAutomation then captures the actual
- * display (including SurfaceFlinger-composited SurfaceViews) to prove those pixels are
- * visible to the user, rather than only correct inside a native or Java-side buffer.
+ * PixelCopy checks the SurfaceView's own buffer. UiAutomation then captures the actual
+ * display (including SurfaceFlinger-composited SurfaceViews) to prove the frame is
+ * visible on screen, rather than only correct in Rust or in a Kotlin-side Bitmap.
  */
 class CanvasSurfaceViewInstrumentedTest {
     @get:Rule
@@ -46,52 +48,32 @@ class CanvasSurfaceViewInstrumentedTest {
         val previouslyOpen = engine.openDocuments().toSet()
         val newHandle = AtomicReference<DocumentHandle?>(null)
         val canvasReference = AtomicReference<CanvasSurfaceView?>(null)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val documentName = "SurfaceView regression canvas"
 
         try {
-            // Exercise the production Compose navigation; do not replace MainActivity's
-            // already-installed Compose root with a test-only screen.
+            // Use one uniquely named document so an older gallery card cannot be clicked.
             rule.onNodeWithTag("welcome_gallery").performClick()
             rule.onNodeWithTag("engine_status").assertExists()
             rule.onNodeWithTag("new_document_fab").performClick()
-            // NewDocumentDialog defaults to a blank 2048 × 2048 Raster document.
+            rule.onNodeWithTag("field_name").performTextReplacement(documentName)
             rule.onNodeWithTag("dialog_create").performClick()
 
             rule.waitUntil(timeoutMillis = 10_000) {
                 val handle = engine.openDocuments().firstOrNull { it !in previouslyOpen }
                 if (handle != null) newHandle.set(handle)
                 handle != null &&
-                    rule.onAllNodesWithTag("document_card").fetchSemanticsNodes().isNotEmpty()
+                    rule.onAllNodesWithText(documentName).fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithTag("document_card").performClick()
 
-            // Prove the production route switched to EditorScreen before touching
-            // AndroidView internals. This separates navigation from Surface lookup.
+            // The card merges its name and click action into one semantics node.
+            rule.onNodeWithText(documentName).performClick()
+
             rule.waitUntil(timeoutMillis = 10_000) {
-                val handle = engine.openDocuments().firstOrNull { it !in previouslyOpen }
-                if (handle != null) newHandle.set(handle)
-                handle != null &&
-                    rule.onAllNodesWithTag("document_card").fetchSemanticsNodes().isNotEmpty()
-            }
-            rule.onNodeWithTag("document_card").performClick()
-
-            rule.waitUntil(timeoutMillis = 15_000) {
-                activity.runOnUiThread {
-                    canvasReference.set(findCanvasSurfaceView(activity.window.decorView))
-                }
-                val view = canvasReference.get()
-                view != null &&
-                    view.width > 0 &&
-                    view.height > 0 &&
-                    view.holder.surface.isValid &&
-                    view.lastFramePresentedAtNanos > 0L
-            }
-            val view = requireNotNull(canvasReference.get())
-
                 rule.onAllNodesWithTag("editor_screen_root").fetchSemanticsNodes().isNotEmpty() &&
                     rule.onAllNodesWithTag("editor_canvas_host").fetchSemanticsNodes().isNotEmpty()
             }
 
-            val instrumentation = InstrumentationRegistry.getInstrumentation()
             val viewTreeSnapshot = AtomicReference("")
             val surfaceFound = runCatching {
                 rule.waitUntil(timeoutMillis = 10_000) {
@@ -139,7 +121,7 @@ class CanvasSurfaceViewInstrumentedTest {
                 framePosted,
             )
 
-            // First inspect the queued SurfaceView buffer independently of the window.
+            // First inspect the actual SurfaceView buffer independently of the window.
             val surfaceBitmap = Bitmap.createBitmap(
                 view.width,
                 view.height,
@@ -159,16 +141,13 @@ class CanvasSurfaceViewInstrumentedTest {
                 surfaceBitmap.recycle()
             }
 
-            // SurfaceView has its own Surface and bypasses PixelCopy(Window). Capture the
-            // complete display via UiAutomation so the test includes SurfaceFlinger layers.
-            val instrumentation = InstrumentationRegistry.getInstrumentation()
-            // Reuse the instrumentation instance used for the synchronous View lookup.
+            // SurfaceView has its own Surface and bypasses PixelCopy(Window), so capture
+            // the complete display to include the SurfaceFlinger-composited layer.
             val screenBitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
                 "UiAutomation.takeScreenshot returned no frame"
             }
             try {
                 val location = IntArray(2)
-                activity.runOnUiThread { view.getLocationOnScreen(location) }
                 instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
                 val left = location[0]
                 val top = location[1]
@@ -190,10 +169,8 @@ class CanvasSurfaceViewInstrumentedTest {
                 screenBitmap.recycle()
             }
         } finally {
-            canvasReference.get()?.let { view ->
-                activity.runOnUiThread { view.destroy() }
-            }
-            newHandle.get()?.let { handle -> engine.closeDocument(handle) }
+            instrumentation.runOnMainSync { canvasReference.get()?.destroy() }
+            newHandle.get()?.let { handle -> runCatching { engine.closeDocument(handle) } }
         }
     }
 
