@@ -123,4 +123,15 @@
     <string name="settings_drawing_tool">Инструмент рисования</string>
     <string name="settings_finger_behavior">Поведение пальца</string>
     <string name="settings_gesture_note">Стилус всегда рисует. Два пальца перемещают, масштабируют и поворачивают холст.</string>
+
+    <string name="action_import_image">Импортировать изображение</string>
+    <string name="action_cancel_import">Отменить импорт</string>
+    <string name="image_import_loading">Чтение изображения…</string>
+    <string name="image_import_preview_title">Предпросмотр изображения</string>
+    <string name="image_import_dimensions">%1$d × %2$d пикселей</string>
+    <string name="image_import_preview_note">Это временный предпросмотр. Перемещение, масштабирование, перспектива и применение в слой будут добавлены следующим этапом. Сейчас можно отменить импорт.</string>
+    <string name="image_import_error_title">Не удалось импортировать изображение</string>
+    <string name="image_import_generic_error">Не удалось прочитать выбранное изображение.</string>
+    <string name="image_import_cancel_error">Не удалось отменить предпросмотр изображения.</string>
+    <string name="image_import_raster_only">Импорт изображений пока доступен только в растровых документах.</string>
 </resources>

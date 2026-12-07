@@ -4,6 +4,22 @@
 **Audited main:** `6be093b94a70b9dc8ab87ea269fc00e4bb5aaf95` (PR #141 merge).  
 **Purpose:** this document supersedes earlier status snapshots in the hand-off, function audit, stage plan, UI plan and verification log where their current-state statements conflict. Older entries remain as historical verification records.
 
+## Current-source addendum — PRs #144–#151 and SAF picker integration (2026-12-07)
+
+The historical snapshot above was audited through PR #141. The later implementation sequence is:
+
+- **PR #144:** persistent editor display preferences, Rust-side interpolation selection and popup tool-picker placement.
+- **PR #145:** connects the existing Rust image-import source session to JNI and the opaque editor-frame preview with Cancel.
+- **PRs #146/#147:** align JNI symbol and R8 signature tests with the display-settings render parameters.
+- **PR #148:** restores the Rust image preview composition after the display-settings merge.
+- **PR #149:** restores the Boolean Undo/Redo result contract through the Android engine abstraction.
+- **PR #150:** updates the gallery test FakeEngine for the image-import and render contracts.
+- **PR #151:** applies the approved wolf portrait launcher icon.
+- **This SAF picker slice:** adds a system OpenDocument entry in the editor tool picker, reuses the bounded decoder, starts the existing Rust preview, and offers non-destructive Cancel. It does not yet add transform gestures or Apply/layer commit.
+
+**Current base for this slice:** `addb5f073f0ca9c03c877a8efac7ebe7f9d92025` (PR #151 merge). Main Actions run #335 passed on the prior base `083abc62790b0ebe6fe825daa9a1e1b0fc2b5f56`; post-PR #151 run #337 was in progress when this addendum was prepared. Recheck the current run before describing main as CI-green. Physical Android 15 acceptance remains separate.
+
+**Next import step:** reversible move/scale/rotate and perspective-corner controls, using only the Rust viewport mapping. Apply/raster-layer commit remains a later, separately tested step.
 ## Repository and architecture
 
 Wolf Paint DZ is an offline Android painting application. Kotlin/Jetpack Compose owns Android UI and lifecycle; Rust owns document pixels, sparse raster tiles, layers, brush rasterization, compositing, history, viewport geometry and the new image-import source session. Android `SurfaceView` is the presenter, not a second drawing engine. No runtime network access is part of the product.
@@ -25,7 +41,7 @@ Wolf Paint DZ is an offline Android painting application. Kotlin/Jetpack Compose
 
 The five brush profiles set only existing hardness, flow and opacity parameters. They are not texture tips, a custom brush library, QR/ABR import or online brushes.
 
-PR #140 completes only the Android decode primitive, not a user-facing importer. There is still no system picker action, persistable URI-grant flow, JNI transfer into Rust, on-canvas preview, transform gestures, Apply/Cancel, sparse raster-layer insertion or one-step history operation. The decoder rejects non-local URI schemes, but its `content://` entry point can be called once a picker is wired.
+PRs #145 and #148 connect the Rust-owned source to the opaque editor-frame preview with Cancel, and the current SAF picker slice exposes that preview from the editor tool selector. Transform gestures, Apply/Cancel, sparse raster-layer insertion and the one-step history commit are still not implemented. The decoder rejects non-local URI schemes and the UI does not retain a long-lived URI grant.
 
 Native `.rpx` save/open, autosave/recovery, flattened PNG/JPEG/WebP export, editable vector scene graph/SVG, selection masks, layer duplication/merge/clipping, advanced blend modes, stabilization/pressure curves, full texture brush library, filters/materials, customizable HUD/shortcuts/gestures, animation and timelapse remain unimplemented.
 

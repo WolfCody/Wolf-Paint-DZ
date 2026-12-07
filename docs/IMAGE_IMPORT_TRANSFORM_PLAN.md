@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status:** Rust perspective geometry, bounded native image-import source storage, Android bounded decode and a Rust/JNI editor-frame preview with Cancel are implemented. The system SAF picker flow, transform controls, Apply/raster-layer commit, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
+**Status:** Rust perspective geometry, bounded native image-import source storage, Android bounded decode, a Rust/JNI editor-frame preview with Cancel, and a Compose SAF picker that begins the preview in the editor are implemented. Move/scale/rotate/perspective controls, Apply/raster-layer commit, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
 
 ## Product behavior
 
@@ -64,8 +64,20 @@ This source cap is separate from the Engine tile-payload budget. Android decode 
 - Copies one row at a time using Android's non-premultiplied sRGB `getPixels` values into a single direct RGBA8 buffer. The returned buffer is direct, top-to-bottom, straight-alpha and positioned at byte zero.
 - Recycles the temporary bitmap on success and failure. It does not retain the bitmap or allocate a full-canvas secondary pixel array.
 
-This is a decode primitive, not yet a complete SAF feature: there is no picker action, persistable-grant UI flow, JNI method, Rust preview render or editor integration in this milestone. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
+This section defines the decoder primitive only; the picker integration is described in the Current SAF picker integration milestone below. The selected URI is consumed immediately and is not retained, so the UI does not request a persistable URI grant. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
 
+## Current SAF picker integration milestone
+
+The editor's existing tool-selection window now exposes **Import image**:
+
+- Launches Android's single-document ACTION_OPEN_DOCUMENT flow through ActivityResultContracts.OpenDocument() with an image/* MIME filter. It does not request broad storage permissions.
+- Reads the provider display name and decodes the selected URI immediately with the existing ImageImportDecoder on a background dispatcher. The URI is not retained, so the app does not request a persistable grant.
+- Reuses the decoder's bounds-first validation and 64 MiB straight-alpha RGBA8 direct-buffer contract. During the synchronous JNI handoff, the Kotlin direct buffer and Rust-owned source copy coexist; at the full source limit this is up to approximately 128 MiB of image payload before allocator/runtime overhead. The Kotlin buffer becomes eligible for release after the call; Rust retains the bounded source for preview.
+- Calls NativeEngine.beginImageImport; the image is drawn only by the Rust opaque SurfaceView compositor. No Compose image overlay or Kotlin-side viewport transform is introduced.
+- The preview dialog shows the selected name and pixel dimensions. Cancel, dialog dismissal, top-bar Back and system Back call cancelImageImport. Back during decode/native transfer is consumed until that operation completes safely; coroutine cancellation also attempts native preview cleanup.
+- Vector documents are rejected before opening the picker. Provider, decode and JNI errors are surfaced in the editor.
+
+This milestone exposes **preview and Cancel only**. It does not imply that the image can yet be moved, scaled, perspective-adjusted or applied as a layer.
 ## Current Rust/JNI preview milestone
 
 A decoded direct RGBA8 buffer can be passed synchronously into the document's `DrawingSession`:
@@ -78,7 +90,7 @@ A decoded direct RGBA8 buffer can be passed synchronously into the document's `D
 - `MemoryUsage` includes the Rust-owned source capacity in the per-session tracked total; caller-owned Kotlin buffers and other process allocations remain outside that figure.
 - Rust and Android instrumentation tests cover preview display, transparent-render separation, source-memory tracking, tile-count stability, Cancel, unchanged history and invalid direct-buffer/size requests.
 
-This is not yet the full feature. The Compose/SAF picker action, transform handles, move/scale/rotate UI, Apply, new-layer creation and one-step tile/history commit remain unimplemented.
+This is not yet the full feature. Transform handles, move/scale/rotate and perspective UI, Apply, new-layer creation and one-step tile/history commit remain unimplemented.
 
 ## .rpx project format
 
@@ -96,9 +108,9 @@ This is not yet the full feature. The Compose/SAF picker action, transform handl
 
 1. **Native geometry:** tested projective transform math and validation, independent of Android/UI (implemented).
 2. **Native source session:** bounded straight-alpha RGBA ownership, transactional quad updates and bilinear premultiplied sampling (implemented in this change).
-3. **Image decode and native preview:** bounded Android decode and Rust/JNI editor-frame preview with Cancel are implemented; SAF picker action and transform UI remain pending.
-4. **Transform interaction:** SAF picker action, move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
-5. **Commit/history:** sparse-tile rasterization, tile-budget rollback and one-step Undo/Redo for the imported layer.
+3. **Image decode, SAF picker and native preview:** bounded Android decode, a system OpenDocument picker, and Rust/JNI editor-frame preview with Cancel are implemented. The preview is modal and non-destructive.
+4. **Transform interaction (next):** add move/scale/rotate and perspective-corner gestures, with every pointer position mapped through the existing Rust viewport. Handles remain transient presentation and never write to document pixels.
+5. **Commit/history:** add Apply after transform interaction is validated. Rasterize into sparse tiles with complete tile-budget rollback and exactly one new layer / one Undo-Redo unit. Keep Cancel non-destructive.
 6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
 7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
 8. **Recovery and acceptance:** autosave journal/recovery, malformed-file tests, emulator and physical-device tests on Android 15.

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.View
@@ -93,6 +94,13 @@ class CanvasSurfaceViewInstrumentedTest {
             }
             // ModalBottomSheet removes its semantics before its dim scrim has fully faded.
             // Wait for the actual composed display to return to the undimmed workspace.
+            rule.waitForIdle()
+
+            // The image-import action is part of the existing tool picker (not an
+            // overcrowded extra icon in the phone's bottom toolbar).
+            rule.onNodeWithTag("editor_action_tools").performClick()
+            rule.onNodeWithTag("editor_action_import_image").assertExists()
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             rule.waitForIdle()
 
             val viewTreeSnapshot = AtomicReference("")
