@@ -5,7 +5,7 @@ use std::sync::{Arc, Once, OnceLock};
 use core_brush::{StrokeMemoryBudget, DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES};
 use core_model::{Engine, EngineConfig, ErrorKind, Result, RpxError};
 
-pub mod drawing_session;
+pub use core_session as drawing_session;
 pub mod session_registry;
 pub mod jni_bridge;
 
