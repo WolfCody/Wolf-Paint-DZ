@@ -87,6 +87,19 @@ impl Engine {
         Ok(id.0)
     }
 
+    pub fn rename_layer(&self, handle: Handle, layer_id: u64, name: &str) -> Result<()> {
+        let document = self.documents.get(handle)?;
+        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.rename_layer(crate::raster_layer::LayerId(layer_id), name)
+    }
+
+    /// Target index is zero-based, bottom-to-top.
+    pub fn move_layer(&self, handle: Handle, layer_id: u64, target_index: usize) -> Result<()> {
+        let document = self.documents.get(handle)?;
+        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.move_layer(crate::raster_layer::LayerId(layer_id), target_index)
+    }
+
     /// Writes one pixel (Android 0xAARRGGBB format) into a layer.
     /// Returns false for coordinates outside the canvas; invalid handles,
     /// layers and budget exhaustion are returned as typed errors.
@@ -189,4 +202,31 @@ mod tests {
         drop(engine);
         std::fs::remove_dir_all(path).unwrap();
     }
+    #[test]
+    fn layer_rename_and_move_are_serialized_by_the_document_lock() {
+        let (engine, path) = engine_with_budget(4 * 1024 * 1024);
+        let canvas = CanvasSize::new(128, 128).unwrap();
+        let handle = engine.create_document("Layer operations", DocumentMode::Raster, canvas).unwrap();
+        let first = engine.add_layer(handle, "Sketch".into()).unwrap();
+        let second = engine.add_layer(handle, "Ink".into()).unwrap();
+
+        engine.rename_layer(handle, first, "Rough sketch").unwrap();
+        engine.move_layer(handle, first, 1).unwrap();
+        {
+            let document = engine.document(handle).unwrap();
+            let document = document.lock().unwrap_or_else(|p| p.into_inner());
+            assert_eq!(document.layer(first).unwrap().name, "Rough sketch");
+            assert_eq!(document.layer_ids(), &[
+                crate::raster_layer::LayerId(second),
+                crate::raster_layer::LayerId(first),
+            ]);
+        }
+
+        assert!(engine.rename_layer(handle, first, " ").is_err());
+        assert!(engine.move_layer(handle, first, 2).is_err());
+        engine.close_document(handle).unwrap();
+        drop(engine);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
 }
