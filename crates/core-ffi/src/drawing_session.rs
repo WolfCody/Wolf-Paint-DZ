@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn empty_stroke_does_not_create_history() {
         let (mut document, mut session, _) = setup();
-        session.stroke_end(&mut document);
+        session.stroke_end(&mut document.unwrap();
         assert!(!session.undo(&mut document));
     }
     #[test]
@@ -398,7 +398,7 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 5, 5, 0xFFFF_0000).unwrap();
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0.unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.document_tile_bytes, 256 * 1024);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
