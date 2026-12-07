@@ -349,4 +349,76 @@ mod tests {
         let pixel = store.pixel(2, 2);
         assert_eq!(pixel, [64, 0, 0, 64]);
     }
+
+    #[test]
+    fn tile_local_dabs_match_legacy_output_across_tile_boundaries() {
+        let mut brush = Brush::default();
+        brush.size = 29.5;
+        brush.hardness = 0.63;
+        brush.opacity = 0.71;
+        brush.flow = 0.82;
+        brush.color = [31, 177, 229, 193];
+
+        for (center_x, center_y) in [
+            (255.5, 255.5),
+            (256.0, 256.0),
+            (510.25, 300.75),
+            (300.5, 512.25),
+            (1.0, 1.0),
+            (598.0, 598.0),
+        ] {
+            let mut expected = patterned_store(600, 600);
+            let mut actual = expected.clone();
+            legacy_paint_dab(
+                &mut expected, 600, 600, &brush, center_x, center_y, 0.77,
+            );
+            paint_dab(
+                &mut actual, 600, 600, &brush, center_x, center_y, 0.77,
+            );
+
+            assert_eq!(actual.sorted_coords(), expected.sorted_coords());
+            for y in 0..600 {
+                for x in 0..600 {
+                    assert_eq!(
+                        actual.pixel(x, y),
+                        expected.pixel(x, y),
+                        "tile-boundary pixel ({x},{y}) differs for dab center ({center_x},{center_y})",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tile_local_dab_performs_copy_on_write_only_for_touched_tiles() {
+        let mut store = TileStore::new();
+        store.set_pixel(250, 128, [220, 40, 30, 255]);
+        store.set_pixel(260, 128, [30, 80, 220, 255]);
+        store.set_pixel(520, 128, [20, 200, 80, 255]);
+        let before = store.snapshot();
+        assert_eq!(store.shared_tiles(), 3);
+
+        let mut brush = Brush::default();
+        brush.size = 30.0;
+        brush.hardness = 1.0;
+        brush.color = [255, 255, 255, 255];
+        paint_dab(&mut store, 768, 256, &brush, 256.0, 128.0, 1.0);
+
+        // The dab touches tiles (0,0) and (1,0); tile (2,0) remains shared.
+        assert_eq!(store.shared_tiles(), 1);
+        assert_ne!(store.pixel(250, 128), before.pixel(250, 128));
+        assert_ne!(store.pixel(260, 128), before.pixel(260, 128));
+        assert_eq!(store.pixel(520, 128), before.pixel(520, 128));
+    }
+
+    #[test]
+    fn erasing_an_unallocated_region_keeps_the_store_sparse() {
+        let mut store = TileStore::new();
+        let mut brush = Brush::default();
+        brush.kind = BrushKind::Eraser;
+        brush.size = 48.0;
+        brush.hardness = 0.5;
+        paint_dab(&mut store, 768, 768, &brush, 256.0, 256.0, 1.0);
+        assert!(store.is_empty());
+    }
 }
