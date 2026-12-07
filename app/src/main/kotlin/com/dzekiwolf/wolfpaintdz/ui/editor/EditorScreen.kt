@@ -166,61 +166,62 @@ private fun QuickBrushBar(
         Modifier.fillMaxWidth()
             .background(Color(0xFF1C1F25)),
     ) {
-        // Two compact controls sit directly above the bottom tool strip, as in the
-        // supplied reference. Their values remain visible while the user draws.
+        // Match the supplied reference: two full-width horizontal slider rows,
+        // with their numeric values at the left and +/- controls at the right.
         Row(
             Modifier.fillMaxWidth()
-                .height(76.dp)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .height(48.dp)
+                .padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${stringResource(R.string.brush_size)} · ${brush.size.toInt()} px",
-                        modifier = Modifier.weight(1f),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    IconButton(
-                        onClick = { onBrushChanged(brush.copy(size = (brush.size - 1f).coerceAtLeast(1f))) },
-                        modifier = Modifier.size(26.dp),
-                    ) { Text("−", color = Color.White) }
-                    IconButton(
-                        onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(1000f))) },
-                        modifier = Modifier.size(26.dp),
-                    ) { Text("+", color = Color.White) }
-                }
-                Slider(
-                    value = brush.size,
-                    onValueChange = { onBrushChanged(brush.copy(size = it)) },
-                    valueRange = 1f..1000f,
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${stringResource(R.string.brush_opacity)} · ${(brush.opacity * 100).toInt()}%",
-                        modifier = Modifier.weight(1f),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    IconButton(
-                        onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity - 0.05f).coerceAtLeast(0f))) },
-                        modifier = Modifier.size(26.dp),
-                    ) { Text("−", color = Color.White) }
-                    IconButton(
-                        onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity + 0.05f).coerceAtMost(1f))) },
-                        modifier = Modifier.size(26.dp),
-                    ) { Text("+", color = Color.White) }
-                }
-                Slider(
-                    value = brush.opacity,
-                    onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
-                    valueRange = 0f..1f,
-                )
-            }
+            Text(
+                "${brush.size} px",
+                modifier = Modifier.width(72.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Slider(
+                modifier = Modifier.weight(1f),
+                value = brush.size,
+                onValueChange = { onBrushChanged(brush.copy(size = it)) },
+                valueRange = 1f..1000f,
+            )
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(size = (brush.size - 1f).coerceAtLeast(1f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("−", color = Color.White) }
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(1000f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("+", color = Color.White) }
+        }
+
+        Row(
+            Modifier.fillMaxWidth()
+                .height(48.dp)
+                .padding(start = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${(brush.opacity * 100).toInt()}%",
+                modifier = Modifier.width(72.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Slider(
+                modifier = Modifier.weight(1f),
+                value = brush.opacity,
+                onValueChange = { onBrushChanged(brush.copy(opacity = it)) },
+                valueRange = 0f..1f,
+            )
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity - 0.01f).coerceAtLeast(0f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("−", color = Color.White) }
+            IconButton(
+                onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity + 0.01f).coerceAtMost(1f))) },
+                modifier = Modifier.size(36.dp),
+            ) { Text("+", color = Color.White) }
         }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
