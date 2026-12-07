@@ -32,6 +32,9 @@ android_logger = "0.15"
 eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "glow"] }
 winit = { version = "=0.30.13", default-features = false }
 
+[patch.crates-io]
+winit = { path = "target/vendor/winit" }
+
 [profile.dev]
 opt-level = 2
 

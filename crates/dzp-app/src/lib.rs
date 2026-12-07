@@ -97,6 +97,7 @@ struct ActiveDocument {
     stroke_active: bool,
     stroke_bounds: Option<DirtyRect>,
     active_layer: u64,
+    hardware_eraser_restore: Option<BrushKind>,
 }
 
 impl ActiveDocument {
@@ -111,14 +112,45 @@ impl ActiveDocument {
             stroke_active: false,
             stroke_bounds: None,
             active_layer,
+            hardware_eraser_restore: None,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TouchTool {
+    Finger,
+    Stylus(f32),
+    Eraser,
+    Palm,
+}
+
+impl TouchTool {
+    fn from_force(force: Option<f32>) -> Self {
+        match force {
+            Some(value) if value == -2.0 => Self::Palm,
+            Some(value) if value == -1.0 => Self::Eraser,
+            Some(value) if value.is_finite() && (0.0..=1.0).contains(&value) => Self::Stylus(value),
+            _ => Self::Finger,
+        }
+    }
+
+    fn pressure(self) -> f32 {
+        match self {
+            Self::Stylus(value) => value.clamp(0.01, 1.0),
+            Self::Finger | Self::Eraser | Self::Palm => 1.0,
+        }
+    }
+
+    fn is_pen(self) -> bool {
+        matches!(self, Self::Stylus(_) | Self::Eraser)
     }
 }
 
 #[derive(Clone, Copy)]
 struct TouchPoint {
     position: Pos2,
-    pressure: Option<f32>,
+    tool: TouchTool,
 }
 
 #[derive(Default)]
@@ -169,8 +201,8 @@ impl TouchTracker {
         }
     }
 
-    fn has_pressure_contact(&self) -> bool {
-        self.active.iter().any(|(_, point)| point.pressure.is_some())
+    fn has_pen_contact(&self) -> bool {
+        self.active.iter().any(|(_, point)| point.tool.is_pen())
     }
 
     fn reset(&mut self) {
@@ -340,7 +372,7 @@ impl DzpApp {
         }
     }
 
-    fn begin_stroke(&mut self, _ctx: &egui::Context, point: Pos2, pressure: f32) {
+    fn begin_stroke(&mut self, _ctx: &egui::Context, point: Pos2, tool: TouchTool) {
         let mut dirty = None;
         let mut failure = None;
         {
@@ -348,7 +380,12 @@ impl DzpApp {
             let Some(active) = self.active_document.as_mut() else { return; };
             let Ok(document) = engine.document(active.handle) else { return; };
             let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            match active.session.stroke_begin(&mut document, point.x, point.y, pressure) {
+
+            if tool == TouchTool::Eraser {
+                active.hardware_eraser_restore = Some(active.session.brush.kind);
+                active.session.brush.kind = BrushKind::Eraser;
+            }
+            match active.session.stroke_begin(&mut document, point.x, point.y, tool.pressure()) {
                 Ok(()) => {
                     active.stroke_active = true;
                     active.last_pointer = Some(point);
@@ -360,7 +397,12 @@ impl DzpApp {
                     );
                     active.stroke_bounds = dirty;
                 }
-                Err(error) => failure = Some(error.to_string()),
+                Err(error) => {
+                    if let Some(kind) = active.hardware_eraser_restore.take() {
+                        active.session.brush.kind = kind;
+                    }
+                    failure = Some(error.to_string());
+                }
             }
         }
         if let Some(error) = failure {
@@ -400,6 +442,9 @@ impl DzpApp {
                     active.stroke_active = false;
                     active.last_pointer = None;
                     active.stroke_bounds = None;
+                    if let Some(kind) = active.hardware_eraser_restore.take() {
+                        active.session.brush.kind = kind;
+                    }
                     failure = Some(error.to_string());
                 }
             }
@@ -434,6 +479,9 @@ impl DzpApp {
             active.stroke_active = false;
             active.last_pointer = None;
             active.stroke_bounds = None;
+            if let Some(kind) = active.hardware_eraser_restore.take() {
+                active.session.brush.kind = kind;
+            }
         }
         if let Some(error) = failure {
             self.status = Some(error);
@@ -454,12 +502,21 @@ impl DzpApp {
         id: egui::TouchId,
         phase: egui::TouchPhase,
         position: Pos2,
-        pressure: Option<f32>,
+        force: Option<f32>,
     ) {
         if self.touch_tracker.is_ignored(id) {
             if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) {
                 self.touch_tracker.remove(id);
             }
+            return;
+        }
+
+        let tool = TouchTool::from_force(force);
+        if tool == TouchTool::Palm {
+            if self.touch_tracker.stroke_touch == Some(id) {
+                self.finish_stroke(ctx, true);
+            }
+            self.touch_tracker.add_ignored(id);
             return;
         }
 
@@ -469,29 +526,28 @@ impl DzpApp {
                     return;
                 }
 
-                // egui exposes pressure but not Android ToolType. Treat pressure-capable
-                // contacts as stylus candidates; reject a non-pressure contact while one
-                // is active instead of allowing a palm to start a second drawing stream.
-                if self.touch_tracker.has_pressure_contact() && pressure.is_none() {
+                // Pen/eraser contacts take priority. Fingers arriving during
+                // an active pen stroke are ignored until their matching End event.
+                if self.touch_tracker.has_pen_contact() && !tool.is_pen() {
                     self.touch_tracker.add_ignored(id);
                     return;
                 }
-                if pressure.is_some() && !self.touch_tracker.active.is_empty() {
+                if tool.is_pen() && !self.touch_tracker.active.is_empty() {
                     self.finish_stroke(ctx, true);
                     self.touch_tracker.reset();
                 }
 
                 let local = position - canvas_rect.min.to_vec2();
-                let point = TouchPoint { position: local, pressure };
+                let point = TouchPoint { position: local, tool };
                 self.touch_tracker.update_or_insert(id, point);
                 if self.touch_tracker.active.len() >= 2 {
                     self.finish_stroke(ctx, true);
                     self.touch_tracker.stroke_touch = None;
                     self.touch_tracker.pan_touch = None;
                     self.refresh_full_surface(ctx);
-                } else if pressure.is_some() || self.finger_drawing {
+                } else if tool.is_pen() || self.finger_drawing {
                     self.touch_tracker.stroke_touch = Some(id);
-                    self.begin_stroke(ctx, local_pixel(local, ctx.pixels_per_point()), pressure.unwrap_or(1.0));
+                    self.begin_stroke(ctx, local_pixel(local, ctx.pixels_per_point()), tool);
                     self.touch_tracker.stroke_touch = Some(id);
                 } else {
                     self.touch_tracker.pan_touch = Some(id);
@@ -502,7 +558,7 @@ impl DzpApp {
                 let local = position - canvas_rect.min.to_vec2();
                 let previous_pair = self.touch_tracker.positions();
                 let previous_position = self.touch_tracker.active[index].1.position;
-                self.touch_tracker.update_or_insert(id, TouchPoint { position: local, pressure });
+                self.touch_tracker.update_or_insert(id, TouchPoint { position: local, tool });
 
                 if self.touch_tracker.active.len() >= 2 {
                     if let Some(old_pair) = previous_pair {
@@ -511,7 +567,7 @@ impl DzpApp {
                         }
                     }
                 } else if self.touch_tracker.stroke_touch == Some(id) {
-                    self.move_stroke(ctx, local_pixel(local, ctx.pixels_per_point()), pressure.unwrap_or(1.0));
+                    self.move_stroke(ctx, local_pixel(local, ctx.pixels_per_point()), tool.pressure());
                 } else if self.touch_tracker.pan_touch == Some(id) {
                     let delta = (local - previous_position) * ctx.pixels_per_point();
                     self.pan_viewport(ctx, delta);
@@ -584,7 +640,7 @@ impl DzpApp {
             let point = local_pixel(local, ctx.pixels_per_point());
             if response.drag_started() {
                 if self.finger_drawing || ctx.input(|input| input.pointer.any_down()) {
-                    self.begin_stroke(ctx, point, 1.0);
+                    self.begin_stroke(ctx, point, TouchTool::Finger);
                 }
             } else if response.dragged() {
                 self.move_stroke(ctx, point, 1.0);
@@ -1000,6 +1056,29 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_tool_type_sentinels_are_decoded_without_pressure_heuristics() {
+        assert_eq!(TouchTool::from_force(None), TouchTool::Finger);
+        assert_eq!(TouchTool::from_force(Some(0.37)), TouchTool::Stylus(0.37));
+        assert_eq!(TouchTool::from_force(Some(-1.0)), TouchTool::Eraser);
+        assert_eq!(TouchTool::from_force(Some(-2.0)), TouchTool::Palm);
+    }
+
+    #[test]
+    fn finger_contact_is_not_misclassified_as_a_pen_contact() {
+        let mut tracker = TouchTracker::default();
+        tracker.update_or_insert(
+            egui::TouchId(1),
+            TouchPoint { position: Pos2::ZERO, tool: TouchTool::Finger },
+        );
+        assert!(!tracker.has_pen_contact());
+        tracker.update_or_insert(
+            egui::TouchId(2),
+            TouchPoint { position: Pos2::ZERO, tool: TouchTool::Stylus(0.5) },
+        );
+        assert!(tracker.has_pen_contact());
+    }
 
     #[test]
     fn panel_opacity_default_is_supported() {

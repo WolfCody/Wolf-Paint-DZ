@@ -13,6 +13,9 @@ case "$PROFILE" in
     ;;
 esac
 
+# Recreate the exact pinned Winit ToolType patch before Cargo resolves the graph.
+python3 "$ROOT/scripts/prepare_winit_patch.py"
+
 # Ensure the checked-in lockfile fully describes all manifests before apk2 runs.
 cargo metadata --locked --format-version 1 >/dev/null
 "$ROOT/scripts/prepare_game_activity.sh" "$PROFILE"
