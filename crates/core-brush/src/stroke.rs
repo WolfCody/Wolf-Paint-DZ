@@ -163,7 +163,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush);
         stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        let _committed_tiles = stroke.end(&mut store, &before, 64, 64);
 
         assert_eq!(store.pixel(32, 20)[3], 255);
     }
@@ -186,7 +186,7 @@ mod tests {
         // A subsequent pressure sample contributes to the same high-precision buffer.
         let mut stroke = stroke;
         stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        let _committed_tiles = stroke.end(&mut store, &before, 64, 64);
 
         assert!(store.pixel(20, 20)[3] > 0);
         assert!(store.pixel(21, 20)[3] > 0);
@@ -204,7 +204,7 @@ mod tests {
         let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush);
         brush.color = [0, 0, 255, 255];
         stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        let _committed_tiles = stroke.end(&mut store, &before, 64, 64);
 
         let pixel = store.pixel(14, 10);
         assert!(pixel[0] > 0, "the stroke retains its initial red colour");
