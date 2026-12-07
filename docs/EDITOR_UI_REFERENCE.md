@@ -52,7 +52,7 @@ The initial UI does not claim that selection, rulers, shapes, import, export, fi
 The official ibisPaint site documents the canvas-screen background as a way to make the boundary between the artwork and the surrounding workspace easier to see. It also documents a separate canvas background colour setting. These are distinct from the transparent drawing layers.
 
 - [ibisPaint official new-feature notes — canvas screen background colour](https://ibispaint.com/newFeature.jsp?lang=en)
-- [ibisPaint official new-feature notes — canvas background colour](https://ibispaint.com/newFeature.jsp?lang=enEdit%3Alookforthegearandusethattoselectthedifferentpens.)
+- [ibisPaint official new-feature notes — canvas background colour](https://ibispaint.com/newFeature.jsp)
 - [ibisPaint official tutorials — introduction, toolbar and layers](https://ibispaint.com/lecture/index.jsp?lang=en&no=0)
 - [Example editor workspace published on ibisPaint](https://ibispaint.com/art/384626914/)
 
