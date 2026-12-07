@@ -213,6 +213,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush);
         brush.color = [0, 0, 255, 255];
+        assert_eq!(brush.color, [0, 0, 255, 255]);
         stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64);
         stroke.end(&mut store, 64, 64);
 
