@@ -33,7 +33,13 @@ fun EditorScreen(
     engine: NativeEngine,
     onBack: () -> Unit,
 ) {
-    val vm: EditorViewModel = viewModel(factory = EditorViewModel.factory(handle))
+    // AppNav keeps the Activity ViewModelStore while swapping editor screens.
+    // Scope the editor state to the generational Rust document handle so opening a
+    // different document cannot reuse the previous document's ViewModel.
+    val vm: EditorViewModel = viewModel(
+        key = editorViewModelKey(handle),
+        factory = EditorViewModel.factory(handle),
+    )
     val state by vm.state.collectAsStateWithLifecycle()
     var canvasView by remember { mutableStateOf<CanvasSurfaceView?>(null) }
     var inputDispatcher by remember { mutableStateOf<InputDispatcher?>(null) }
