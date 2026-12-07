@@ -22,7 +22,7 @@ class JniSymbolCheckerTests(unittest.TestCase):
         self.assertIn("nativeRenderEditorFrame", rust)
         self.assertEqual(
             rust["nativeRenderEditorFrame"][0],
-            ["jlong", "jint", "jint", "JByteBuffer"],
+            ["jlong", "jint", "jint", "JByteBuffer", "jboolean", "jboolean"],
         )
         self.assertIsNone(rust["nativeRenderEditorFrame"][1])
 
