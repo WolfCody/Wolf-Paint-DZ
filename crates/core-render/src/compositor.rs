@@ -578,15 +578,26 @@ where
     let half_w = vp.screen_w as f32 * 0.5;
     let half_h = vp.screen_h as f32 * 0.5;
 
+    // Reuse the compositor's retained x-axis lookup allocation. Precomputing the
+    // rotated x terms avoids two divisions per output pixel in this display pass.
+    workspace.screen_x_offsets.clear();
+    if workspace.screen_x_offsets.capacity() < sw {
+        workspace.screen_x_offsets.reserve(sw);
+    }
+    for sx in 0..sw {
+        let dx = (sx as f32 + 0.5 - half_w - vp.pan_x) / zoom;
+        workspace.screen_x_offsets.push((dx * cos, dx * sin));
+    }
+
     // The full output frame must have a defined opaque background even when the
-    // document has no allocated tiles. Keep the transform math outside the hot
-    // layer compositor and do not allocate a dense canvas-sized pixel buffer.
+    // document has no allocated tiles. Keep the backing display-only: no white
+    // canvas-sized tile store or second document image is created.
     for sy in 0..sh {
         let dy = (sy as f32 + 0.5 - half_h - vp.pan_y) / zoom;
         for sx in 0..sw {
-            let dx = (sx as f32 + 0.5 - half_w - vp.pan_x) / zoom;
-            let canvas_x = dx * cos - dy * sin;
-            let canvas_y = dx * sin + dy * cos;
+            let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
+            let canvas_x = x_cos - dy * sin;
+            let canvas_y = x_sin + dy * cos;
             let index = (sy * sw + sx) * 4;
 
             if canvas_x >= 0.0
