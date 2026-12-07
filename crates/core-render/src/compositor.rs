@@ -141,6 +141,11 @@ pub struct RenderWorkspace {
     layers: Vec<LayerTileCache>,
     active_layers: usize,
     visible_tiles: Vec<TileCoord>,
+    // Inverse viewport transform terms prepared once per screen axis. Each output
+    // pixel combines one x term and one y term instead of dividing and rebuilding
+    // the full affine transform inside the hot pixel loop.
+    screen_x_offsets: Vec<(f32, f32)>,
+    screen_y_offsets: Vec<f32>,
     last_frame_used_sparse_scan: bool,
 }
 
@@ -166,9 +171,15 @@ impl RenderWorkspace {
             .fold(0usize, usize::saturating_add);
         let visible_tile_slots = self.visible_tiles.capacity()
             .saturating_mul(std::mem::size_of::<TileCoord>());
+        let screen_x_slots = self.screen_x_offsets.capacity()
+            .saturating_mul(std::mem::size_of::<(f32, f32)>());
+        let screen_y_slots = self.screen_y_offsets.capacity()
+            .saturating_mul(std::mem::size_of::<f32>());
         layer_slots
             .saturating_add(tile_slots)
             .saturating_add(visible_tile_slots)
+            .saturating_add(screen_x_slots)
+            .saturating_add(screen_y_slots)
     }
 
     /// Whether the last completed frame used tile-bounded rather than full-screen scanning.
@@ -328,6 +339,29 @@ where
         return;
     };
 
+    // Preserve the exact inverse-transform operation order used by the reference
+    // mapping, but calculate each axis term once. The inner pixel loops now need
+    // only one subtraction, one addition and no division per output pixel.
+    workspace.screen_x_offsets.clear();
+    if workspace.screen_x_offsets.capacity() < sw {
+        workspace.screen_x_offsets.reserve(sw);
+    }
+    for sx in 0..sw {
+        let screen_x = sx as f32 + 0.5;
+        let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
+        workspace.screen_x_offsets.push((dx * cos, dx * sin));
+    }
+
+    workspace.screen_y_offsets.clear();
+    if workspace.screen_y_offsets.capacity() < sh {
+        workspace.screen_y_offsets.reserve(sh);
+    }
+    for sy in 0..sh {
+        let screen_y = sy as f32 + 0.5;
+        let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
+        workspace.screen_y_offsets.push(dy);
+    }
+
     // Filter hidden/zero-opacity layers once and build compact visible-tile lookups.
     // Reuse each layer's allocation from the previous frame rather than collecting new Vecs.
     let mut active_layers = 0usize;
@@ -391,13 +425,11 @@ where
             };
 
             for sy in top..bottom {
-                let screen_y = sy as f32 + 0.5;
-                let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
+                let dy = workspace.screen_y_offsets[sy];
                 for sx in left..right {
-                    let screen_x = sx as f32 + 0.5;
-                    let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
-                    let cx = dx * cos - dy * sin;
-                    let cy = dx * sin + dy * cos;
+                    let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
+                    let cx = x_cos - dy * sin;
+                    let cy = x_sin + dy * cos;
                     let px = cx.floor() as i64;
                     let py = cy.floor() as i64;
                     if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
@@ -421,13 +453,11 @@ where
         }
     } else {
         for sy in 0..sh {
-            let screen_y = sy as f32 + 0.5;
-            let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
+            let dy = workspace.screen_y_offsets[sy];
             for sx in 0..sw {
-                let screen_x = sx as f32 + 0.5;
-                let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
-                let cx = dx * cos - dy * sin;
-                let cy = dx * sin + dy * cos;
+                let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
+                let cx = x_cos - dy * sin;
+                let cy = x_sin + dy * cos;
                 let px = cx.floor() as i64;
                 let py = cy.floor() as i64;
                 if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
