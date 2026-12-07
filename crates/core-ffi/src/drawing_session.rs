@@ -130,6 +130,14 @@ impl DrawingSession {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
+
+        // The session owns at most one live stroke. InputDispatcher normally sends
+        // StrokeCancel before a replacement StrokeBegin, but keep the Rust API safe
+        // even if another caller submits a second begin directly or commands race.
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+
         let Some(layer) = self.active_layer else { return Ok(()); };
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
@@ -407,6 +415,30 @@ mod tests {
         assert!(session.redo(&mut document));
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+    }
+
+    #[test]
+    fn a_new_stroke_begin_cancels_an_unfinished_preview() {
+        let (mut document, mut session, layer) = setup();
+
+        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        assert_eq!(document.layer_store(layer).unwrap().pixel(80, 80)[3], 255);
+
+        // A second begin supersedes the first even if the caller omitted StrokeCancel.
+        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0, "the previous preview must be rolled back");
+        assert_eq!(store.pixel(120, 120)[3], 255, "the replacement preview must be visible");
+
+        session.stroke_end(&mut document).unwrap();
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0, "the replaced stroke must not leave ghost pixels");
+        assert_eq!(store.pixel(120, 120)[3], 255);
+
+        assert!(session.undo(&mut document));
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0);
+        assert_eq!(store.pixel(120, 120)[3], 0);
     }
 
     #[test]
