@@ -2,6 +2,14 @@
 
 DZP is an offline Android painting app. Android UI and platform integration use Kotlin and Jetpack Compose; the raster document and drawing engine are implemented in Rust.
 
+
+
+## Pure Rust migration status
+
+The Pure Rust egui/eframe + GameActivity Android path is being introduced in stages. The current main now connects an egui canvas to the Rust raster session (PR #180), but it is not yet a feature-complete replacement for the legacy editor. Stylus/palm/multitouch handling, gallery and full layers UI, image import/Apply, persistence and dirty-rectangle GL uploads remain pending.
+
+The legacy Kotlin/Compose/Gradle/JNI path is intentionally retained as a fallback. The project owner has approved its eventual removal only after the Pure Rust APK passes the documented feature-parity, offline/supply-chain, 16 KiB alignment, emulator and physical-device acceptance gates. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) before changing or deleting either architecture.
+
 ## Current raster engine
 
 - Sparse 256 × 256 RGBA8 premultiplied-alpha tiles are owned by the Rust document model. Empty canvas areas do not allocate pixel buffers.
