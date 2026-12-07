@@ -843,7 +843,11 @@ mod tests {
 
         assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
         assert!(buffer.reserved_bytes() <= budget);
-        assert!(store.shared_tiles() > 0, "the preview should have taken a rollback snapshot");
+        assert_eq!(
+            buffer.snapshot_tile_count(),
+            1,
+            "the first preview tile must have an original-tile rollback snapshot",
+        );
         buffer.cancel(&mut store);
 
         assert_eq!(store.pixel(250, 128), before.pixel(250, 128));
