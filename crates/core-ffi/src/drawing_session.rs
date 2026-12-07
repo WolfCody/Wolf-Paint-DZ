@@ -20,6 +20,8 @@ pub struct MemoryUsage {
     pub document_tile_bytes: usize,
     /// Tile snapshot bytes attributed to past and future history entries.
     pub history_snapshot_bytes: usize,
+    /// Detached pre-stroke tile payloads retained by an active COW snapshot.
+    pub active_stroke_snapshot_bytes: usize,
     /// u16 coverage-plane bytes allocated by the active stroke, if any.
     pub active_stroke_coverage_bytes: usize,
     /// Retained Vec-capacity bytes in the CPU render workspace.
@@ -31,6 +33,7 @@ impl MemoryUsage {
     pub fn tracked_bytes(self) -> usize {
         self.document_tile_bytes
             .saturating_add(self.history_snapshot_bytes)
+            .saturating_add(self.active_stroke_snapshot_bytes)
             .saturating_add(self.active_stroke_coverage_bytes)
             .saturating_add(self.render_workspace_bytes)
     }
@@ -175,6 +178,13 @@ impl DrawingSession {
         MemoryUsage {
             document_tile_bytes: document.resident_tile_bytes(),
             history_snapshot_bytes: self.history.resident_bytes(),
+            active_stroke_snapshot_bytes: self.stroke.as_ref()
+                .and_then(|stroke| {
+                    document.layer_store(stroke.layer).map(|current| {
+                        stroke.before.detached_snapshot_bytes_against(current)
+                    })
+                })
+                .unwrap_or(0),
             active_stroke_coverage_bytes: self.stroke.as_ref()
                 .map(|stroke| stroke.state.coverage_buffer_bytes())
                 .unwrap_or(0),
@@ -311,6 +321,31 @@ mod tests {
         session.render_to_buffer(&document, &mut output);
         let after_render = session.memory_usage(&document);
         assert!(after_render.render_workspace_bytes > 0);
+    }
+
+    #[test]
+    fn active_stroke_memory_reports_cow_snapshot_tiles_until_commit_or_cancel() {
+        let (mut document, mut session, layer) = setup();
+        document.set_pixel(layer.0, 5, 5, 0xFFFF_0000).unwrap();
+
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        let during = session.memory_usage(&document);
+        assert_eq!(during.document_tile_bytes, 256 * 1024);
+        assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
+        assert!(during.active_stroke_coverage_bytes > 0);
+
+        session.stroke_cancel(&mut document);
+        let cancelled = session.memory_usage(&document);
+        assert_eq!(cancelled.active_stroke_snapshot_bytes, 0);
+        assert_eq!(cancelled.active_stroke_coverage_bytes, 0);
+        assert_eq!(document.layer_store(layer).unwrap().pixel(5, 5), [255, 0, 0, 255]);
+
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_end(&mut document);
+        let committed = session.memory_usage(&document);
+        assert_eq!(committed.active_stroke_snapshot_bytes, 0);
+        assert_eq!(committed.active_stroke_coverage_bytes, 0);
+        assert!(committed.history_snapshot_bytes >= 256 * 1024);
     }
 
 }

@@ -94,6 +94,24 @@ impl TileStore {
         self.tiles.values().filter(|tile| Arc::strong_count(tile) > 1).count()
     }
 
+    /// Logical pixel bytes retained by this snapshot but no longer referenced
+    /// by the corresponding coordinates in `current`.
+    ///
+    /// This estimates the additional tile payload kept alive by copy-on-write
+    /// divergence. It intentionally counts a tile even if another snapshot
+    /// also references it, so it is conservative rather than unique-allocation
+    /// accounting. Map and Arc header overhead is excluded.
+    pub fn detached_snapshot_bytes_against(&self, current: &TileStore) -> usize {
+        let mut detached_tiles = 0usize;
+        for (coord, snapshot_tile) in &self.tiles {
+            match current.tiles.get(coord) {
+                Some(current_tile) if Arc::ptr_eq(snapshot_tile, current_tile) => {}
+                _ => detached_tiles = detached_tiles.saturating_add(1),
+            }
+        }
+        detached_tiles.saturating_mul(TILE_BYTES)
+    }
+
     /// Coordinates in row-major order (top to bottom, left to right): a deterministic order for saving.
     pub fn sorted_coords(&self) -> Vec<TileCoord> {
         let mut coords: Vec<TileCoord> = self.tiles.keys().copied().collect();
@@ -361,4 +379,23 @@ mod tests {
         assert_eq!(handle.join().unwrap(), RED);
         assert_eq!(store.pixel(5, 5), BLUE);
     }
+    #[test]
+    fn detached_snapshot_bytes_count_only_tiles_that_diverged_from_current_store() {
+        let mut original = TileStore::new();
+        original.set_pixel(10, 10, RED); // tile (0, 0)
+        original.set_pixel(300, 10, BLUE); // tile (1, 0)
+        let before = original.snapshot();
+        let mut current = original.snapshot();
+
+        assert_eq!(before.detached_snapshot_bytes_against(&current), 0);
+
+        // First tile becomes a separate COW allocation; second is removed from
+        // the current store but remains retained by the snapshot.
+        current.set_pixel(10, 10, [1, 2, 3, 255]);
+        current.remove(TileCoord::new(1, 0));
+        current.set_pixel(600, 10, RED); // a new tile does not belong to the snapshot
+
+        assert_eq!(before.detached_snapshot_bytes_against(&current), 2 * TILE_BYTES);
+    }
+
 }
