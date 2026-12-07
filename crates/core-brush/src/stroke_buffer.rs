@@ -664,7 +664,7 @@ mod tests {
     fn sparse_coverage_tiles_store_only_touched_pixels() {
         let mut tile = CoverageTile::default();
         for index in [0u16, 255, 256, 4095, 65_535] {
-            tile.accumulate(index, 12_345);
+            tile.try_accumulate(index, 12_345).unwrap().unwrap();
         }
 
         assert!(!tile.is_dense());
@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(tile.get(254), 0);
 
         // Updating an existing pixel must not duplicate its dirty index.
-        tile.accumulate(255, 12_345);
+        tile.try_accumulate(255, 12_345).unwrap().unwrap();
         assert_eq!(tile.dirty_count(), 5);
         assert!(tile.get(255) > 12_345);
     }
@@ -683,7 +683,7 @@ mod tests {
     fn dense_coverage_promotion_preserves_values_and_dirty_indices() {
         let mut tile = CoverageTile::default();
         for index in 0..DENSE_COVERAGE_THRESHOLD {
-            tile.accumulate(index as u16, 20_000);
+            tile.try_accumulate(index as u16, 20_000).unwrap().unwrap();
         }
         assert!(tile.is_dense());
         assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(tile.get(DENSE_COVERAGE_THRESHOLD as u16), 0);
 
         // Dense commits still visit only the pixels recorded in the dirty list.
-        tile.accumulate(0, 20_000);
+        tile.try_accumulate(0, 20_000).unwrap().unwrap();
         assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
         assert!(tile.get(0) > 20_000);
     }
@@ -702,7 +702,7 @@ mod tests {
     fn dense_coverage_uses_compact_dirty_bitset_and_preserves_values() {
         let mut tile = CoverageTile::default();
         for index in 0..DENSE_COVERAGE_THRESHOLD {
-            tile.accumulate(index as u16, 20_000);
+            tile.try_accumulate(index as u16, 20_000).unwrap().unwrap();
         }
 
         assert!(tile.is_dense());
@@ -715,7 +715,7 @@ mod tests {
             "dense dirty bitset should be far smaller than a second u16 index plane",
         );
 
-        tile.accumulate(0, 20_000);
+        tile.try_accumulate(0, 20_000).unwrap().unwrap();
         assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
         assert!(tile.get(0) > 20_000);
     }
@@ -756,12 +756,12 @@ mod tests {
 
         let mut sparse_tile = CoverageTile::default();
         for index in 0..512u16 {
-            sparse_tile.accumulate(index, 30_000);
+            sparse_tile.try_accumulate(index, 30_000).unwrap().unwrap().unwrap();
         }
         assert!(!sparse_tile.is_dense());
 
         let mut dense_tile = sparse_tile.clone();
-        dense_tile.promote_to_dense();
+        dense_tile.try_promote_to_dense().unwrap();
         assert!(dense_tile.is_dense());
 
         let coord = TileCoord::new(0, 0);
@@ -800,7 +800,7 @@ mod tests {
         let mut sparse_buffer = StrokeBuffer::default();
         let mut sparse_tile = CoverageTile::default();
         for index in 0..128u16 {
-            sparse_tile.accumulate(index, 10_000);
+            sparse_tile.try_accumulate(index, 10_000).unwrap().unwrap().unwrap();
         }
         assert!(!sparse_tile.is_dense());
         sparse_buffer.tiles.insert(TileCoord::new(0, 0), sparse_tile);
@@ -809,7 +809,7 @@ mod tests {
         let mut dense_buffer = StrokeBuffer::default();
         let mut dense_tile = CoverageTile::default();
         for index in 0..DENSE_COVERAGE_THRESHOLD as u16 {
-            dense_tile.accumulate(index, 10_000);
+            dense_tile.try_accumulate(index, 10_000).unwrap().unwrap().unwrap();
         }
         assert!(dense_tile.is_dense());
         dense_buffer.tiles.insert(TileCoord::new(0, 0), dense_tile);
@@ -821,33 +821,6 @@ mod tests {
         assert_eq!(dense_buffer.tile_count(), 1);
         assert!(dense_bytes >= TILE_PIXELS * std::mem::size_of::<u16>());
     }
-    #[test]
-    fn memory_budget_rejects_growth_and_cancel_restores_existing_tiles() {
-        let mut store = TileStore::new();
-        store.set_pixel(250, 128, [220, 40, 30, 255]);
-        store.set_pixel(260, 128, [30, 80, 220, 255]);
-        let before = store.snapshot();
-
-        let budget = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
-        let mut buffer = StrokeBuffer::with_budget(budget);
-        let mut brush = Brush::default();
-        brush.size = 400.0;
-        brush.hardness = 1.0;
-
-        let result = buffer.accumulate_dab_and_preview(
-            &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
-        ).unwrap();
-
-        assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
-        assert!(buffer.reserved_bytes() <= budget);
-        assert!(store.shared_tiles() > 0, "the preview should have taken a rollback snapshot");
-        buffer.cancel(&mut store);
-
-        assert_eq!(store.pixel(250, 128), before.pixel(250, 128));
-        assert_eq!(store.pixel(260, 128), before.pixel(260, 128));
-        assert_eq!(store.len(), before.len());
-    }
-
     #[test]
     fn memory_budget_rejects_growth_and_cancel_restores_tiles() {
         let mut store = TileStore::new();
@@ -863,7 +836,7 @@ mod tests {
 
         let result = buffer.accumulate_dab_and_preview(
             &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
-        ).unwrap();
+        );
 
         assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
         assert!(buffer.reserved_bytes() <= budget);
