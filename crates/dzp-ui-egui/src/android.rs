@@ -248,10 +248,7 @@ impl eframe::App for DzpApp {
                         ui.ctx().request_repaint();
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
-                    ui.add(
-                        egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
-                            .text("Panel"),
-                    );
+                    ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
 
