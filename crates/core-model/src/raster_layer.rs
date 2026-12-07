@@ -1,6 +1,5 @@
 use crate::error::{Result, RpxError};
 
-pub const MAX_LAYERS: usize = 256;
 pub const MAX_LAYER_NAME_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
