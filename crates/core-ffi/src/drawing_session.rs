@@ -238,7 +238,6 @@ fn render_document_to_buffer(
         out,
     );
 }
-}
 
 #[cfg(test)]
 mod tests {
