@@ -21,6 +21,16 @@ pub fn active_stroke_memory_budget() -> Arc<StrokeMemoryBudget> {
 }
 
 /// Construct a DrawingSession against the shared 128 MiB process budget.
+/// Aggregate Undo/Redo snapshot bytes retained by every default DrawingSession.
+pub fn history_memory_usage_bytes() -> usize {
+    core_history::shared_history_memory_budget().used_bytes()
+}
+
+/// Process-wide Undo/Redo history reservation limit.
+pub fn history_memory_budget_bytes() -> usize {
+    core_history::shared_history_memory_budget().budget_bytes()
+}
+
 pub fn new_shared_raster_drawing_session(
     canvas_w: u32,
     canvas_h: u32,
