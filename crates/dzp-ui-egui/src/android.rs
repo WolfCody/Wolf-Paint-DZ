@@ -199,8 +199,9 @@ impl DzpApp {
         let Some(position) = position else {
             return;
         };
-        let x = position.x - response.rect.min.x;
-        let y = position.y - response.rect.min.y;
+        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+        let x = (position.x - response.rect.min.x) * pixels_per_point;
+        let y = (position.y - response.rect.min.y) * pixels_per_point;
         let result = if pressed {
             self.runtime.stroke_begin(x, y, 1.0)
         } else if down {
