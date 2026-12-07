@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `97ee032a22f8c7a7898106213751609c7f927ef3`.
+**Status snapshot:** 2026-12-07, `main` at `6aa979d56b3729f3b41c92dee82da999d946dbd7`.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 

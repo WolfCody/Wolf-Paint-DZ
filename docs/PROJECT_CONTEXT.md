@@ -6,6 +6,7 @@
 **Default branch HEAD checked:** `c34309d08941d79bdaa03fe0d7adc2653fa6d5b9`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Wolf Paint DZP function catalogue](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
+**Default branch HEAD checked:** `6aa979d56b3729f3b41c92dee82da999d946dbd7`
 
 This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
@@ -61,6 +62,7 @@ For PR #37, CI had completed Bootstrap, Supply Chain, Rust host tests/Clippy and
 PRs #78–#81 added the opaque editor-frame JNI path, the white document page on a `#808080` workspace, the functional tool selector/FPS HUD, R8 keep expectations and the Rust `TileStore` dependency repair. On 2026-12-07, Actions run #184 on `main` (`c34309d`) passed the bootstrap, Rust tests/Android target checks, debug APK, release/R8 and supply-chain jobs. The emulator instrumentation step was skipped in that run, so the green build did not yet establish device-level JNI rendering.
 
 The current black-screen recovery follow-up makes the SurfaceView paint an explicit preparation/error frame instead of retaining an uninitialized opaque black buffer, triggers redraw when the renderer/document is bound, and retries transient render failures a limited number of times. The Android JNI editor-frame test now verifies alpha initialization for every output pixel. The CI workflow runs instrumented tests on normal pushes and pull requests; a manual workflow dispatch may still skip them using its checkbox.
+The current follow-up branch `fix/white-page-render-and-fps-2026-12-07` gives the editor its own JNI renderer entry point. This is deliberately separate from the transparent renderer so the surface cannot accidentally display transparent pixels as black and future export callers retain alpha. An Android instrumentation test checks the actual JNI frame corners/center for `#808080` / `#FFFFFF`. The bottom tool selector exposes Brush, Eraser and the existing finger draw/pan modes only. FPS/frame-time HUD is shown for `BuildConfig.DEBUG`; release builds omit it. See `docs/EDITOR_UI_REFERENCE.md`.
 
 ## Explicitly unfinished
 
