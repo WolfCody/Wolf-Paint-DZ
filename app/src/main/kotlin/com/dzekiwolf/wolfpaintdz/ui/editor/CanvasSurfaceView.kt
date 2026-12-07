@@ -178,19 +178,22 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         }
     }
 
-    private fun ensureFrameBuffer(width: Int, height: Int): Bitmap {
-        require(width > 0 && height > 0) { "surface dimensions must be positive" }
-        if (frameBitmap == null || frameWidth != width || frameHeight != height) {
-            frameBitmap?.recycle()
-            val pixelCount = Math.multiplyExact(width, height)
-            val byteCount = Math.multiplyExact(pixelCount, 4)
-            frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            frameDirectBuffer = ByteBuffer.allocateDirect(byteCount)
-            frameWidth = width
-            frameHeight = height
-        }
-        return checkNotNull(frameBitmap)
-    }
+    if (directBuffer.capacity() < expectedBytes) {
+    Log.e(TAG, "Render buffer capacity mismatch; expected $expectedBytes bytes, got ${directBuffer.capacity()}")
+    return@synchronized
+}
+
+directBuffer.clear()
+directBuffer.limit(expectedBytes)
+engine.renderToBuffer(document, width, height, directBuffer)
+
+// The Rust compositor writes premultiplied RGBA8, matching Android's
+// ARGB_8888 Bitmap.copyPixelsFromBuffer byte layout on supported ABIs.
+directBuffer.position(0)
+directBuffer.limit(expectedBytes)
+bitmap.copyPixelsFromBuffer(directBuffer)
+targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
+
 
     private fun drawFrame() = synchronized(frameLock) {
         if (destroyed.get() || !surfaceAvailable) return@synchronized
