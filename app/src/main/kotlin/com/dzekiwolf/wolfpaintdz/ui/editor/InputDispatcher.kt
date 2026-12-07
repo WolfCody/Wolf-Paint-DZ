@@ -20,7 +20,6 @@ class InputDispatcher(
     private val handle: DocumentHandle,
     private val onCanvasChanged: () -> Unit,
     touchDrawingEnabled: Boolean = true,
-,
     private val onInputError: (Throwable) -> Unit = {},
 ) {
     var touchDrawingEnabled: Boolean = touchDrawingEnabled
@@ -30,8 +29,10 @@ class InputDispatcher(
     private val commandQueue = NativeCanvasCommandQueue(
         apply = ::applyNativeCommand,
         onApplied = onCanvasChanged,
-        onFailure = { error -> Log.e(TAG, "Native canvas input command failed", error) },
-                onInputError(error)
+        onFailure = { error ->
+            Log.e(TAG, "Native canvas input command failed", error)
+            onInputError(error)
+        }
     )
 
     private fun submit(command: CanvasInputCommand) {
