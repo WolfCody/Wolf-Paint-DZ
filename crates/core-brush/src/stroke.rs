@@ -1,5 +1,6 @@
 use crate::brush::Brush;
 use crate::stroke_buffer::StrokeBuffer;
+use crate::StrokeError;
 use core_raster::tile_store::TileStore;
 use crate::StrokeTileSnapshot;
 
@@ -46,19 +47,22 @@ impl StrokeState {
         canvas_w: u32,
         canvas_h: u32,
         brush: &Brush,
-    ) -> Self {
+    ) -> Result<Self, StrokeError> {
         let brush = brush.clone();
         let pressure = pressure.clamp(0.01, 1.0);
         let mut buffer = StrokeBuffer::default();
-        buffer.accumulate_dab_and_preview(store, canvas_w, canvas_h, &brush, x, y, pressure);
-        Self {
+        if let Err(error) = buffer.accumulate_dab_and_preview(store, canvas_w, canvas_h, &brush, x, y, pressure) {
+            buffer.cancel(store);
+            return Err(error);
+        }
+        Ok(Self {
             last_x: x,
             last_y: y,
             last_pressure: pressure,
             distance_acc: 0.0,
             brush,
             buffer,
-        }
+        })
     }
 
     /// Resamples the pointer path at the brush-spacing interval captured when
@@ -72,9 +76,9 @@ impl StrokeState {
         store: &mut TileStore,
         canvas_w: u32,
         canvas_h: u32,
-    ) {
+    ) -> Result<(), StrokeError> {
         if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
-            return;
+            return Ok(());
         }
 
         let pressure = pressure.clamp(0.01, 1.0);
@@ -86,10 +90,10 @@ impl StrokeState {
             if (pressure - self.last_pressure).abs() >= 0.02 {
                 self.buffer.accumulate_dab_and_preview(
                     store, canvas_w, canvas_h, &self.brush, x, y, pressure,
-                );
+                )?;
             }
             self.last_pressure = pressure;
-            return;
+            return Ok(());
         }
 
         let spacing = (self.brush.size * self.brush.spacing).clamp(0.5, 128.0);
@@ -107,7 +111,7 @@ impl StrokeState {
                 dab_x,
                 dab_y,
                 dab_pressure.clamp(0.01, 1.0),
-            );
+            )?;
             distance_to_next_dab += spacing;
         }
 
@@ -115,6 +119,7 @@ impl StrokeState {
         self.last_x = x;
         self.last_y = y;
         self.last_pressure = pressure;
+        Ok(())
     }
 
     /// Replaces the live RGBA8 preview with one composite from the u16 coverage
@@ -124,9 +129,9 @@ impl StrokeState {
         store: &mut TileStore,
         canvas_w: u32,
         canvas_h: u32,
-    ) -> Vec<StrokeTileSnapshot> {
+    ) -> Result<Vec<StrokeTileSnapshot>, StrokeError> {
         if self.distance_acc > 0.001 {
-            self.buffer.accumulate_dab_and_preview(
+            if let Err(error) = self.buffer.accumulate_dab_and_preview(
                 store,
                 canvas_w,
                 canvas_h,
@@ -134,10 +139,13 @@ impl StrokeState {
                 self.last_x,
                 self.last_y,
                 self.last_pressure,
-            );
+            ) {
+                self.buffer.cancel(store);
+                return Err(error);
+            }
         }
 
-        self.buffer.commit(store, &self.brush)
+        Ok(self.buffer.commit(store, &self.brush))
     }
 }
 
@@ -238,7 +246,7 @@ mod tests {
         assert_eq!(
             changed_tiles.iter().map(|snapshot| snapshot.coord).collect::<Vec<_>>(),
             vec![TileCoord::new(0, 0), TileCoord::new(1, 0)],
-        );
+        ).unwrap();
         assert!(changed_tiles.iter().all(|snapshot| snapshot.before.is_none()));
     }
 
