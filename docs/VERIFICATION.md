@@ -131,3 +131,28 @@ The implementation change following main commit `420fcf062a043bda18e7a818d314652
 **CI state at branch preparation:** current main Actions run #239 had passed bootstrap, Rust host tests/Android target checks and supply-chain validation; its emulator instrumentation step was still running. The PR branch must run `cargo test --workspace --locked`, Android target checks, Android APK/R8/offline checks and the existing emulator suite. No claim is made here that those branch checks have passed.
 
 **Limitations preserved:** this is not a total process-RSS cap. It does not cover every allocation in HashMaps/allocators, the 256 MiB per-session history budgets across multiple documents, retained render workspaces, Kotlin Bitmaps/direct buffers or all other native temporaries. Overall auxiliary-memory pressure handling and tile spill/recovery remain future work.
+
+## Verification update — PRs #108–#117 and current main (2026-12-07)
+
+**Current audited main before pending fixes:** `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114 merge).
+
+### Confirmed green evidence
+
+- **Actions #242** on PR #108's PixelCopy repair branch passed the production Android emulator instrumentation suite: 14 tests, 0 failures, 0 skipped. It traverses the real app route and checks the SurfaceView buffer plus the composed display.
+- **Actions #261** on PR #117's one-line Engine test fix: bootstrap and supply-chain passed; Rust host tests and Android target checks passed. The Android debug/release job was still running at this update.
+- **Actions #242** included successful debug/release APK, R8/JNI keep/export, offline manifest/APK permission checks and native 16 KiB alignment.
+
+### Historical red runs and diagnosed causes
+
+- **Actions #254** on main commit `150449ecc2a2f0afb4fa6b1a29f2e12386d72e83` failed at `:app:compileDebugKotlin`. The compiler reported that `Modifier.padding(start = 8.dp, vertical = 8.dp)` is invalid because the overload accepting `vertical` does not accept `start`. PR #116 updates this to explicit `start`, `top`, and `bottom` values.
+- **Actions #257/#258** on main commits `59ce2ecff79d030d73672882fd599b5b78d1a521` and `35b496617896c6a1d8fcb6755a3f262c9444a88a` failed at `cargo test`. The Engine rename/reorder regression test passed raw `u64` to `Document::layer(LayerId)`. PR #117 wraps the value in `LayerId`; its Rust host/Android-target checks passed in run #261.
+- **Actions #258** also failed the Android debug/unit-test job on the same Compose padding call. These are compile/test integration failures, not evidence that the Rust drawing algorithm or the PixelCopy renderer assertion failed.
+
+### Pending at this update
+
+- Actions **#262** for PR #116 after the Compose padding fix.
+- Full Android build, R8/offline/APK checks and emulator instrumentation on PR #117 run **#261**.
+- A fresh main workflow after PR #116/#117 changes are integrated.
+- Physical-device validation on the owner's Android 15 phone (first open, rotation/resize, background/resume, repeated document open/close, sustained drawing and memory behaviour).
+
+Do not mark the current main CI green until a workflow on the post-fix main SHA completes with all mandatory jobs successful.
