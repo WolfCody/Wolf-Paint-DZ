@@ -279,6 +279,21 @@ impl eframe::App for DzpApp {
                 });
             });
 
+        egui::TopBottomPanel::bottom("dzp-tool-options")
+            .frame(egui::Frame::default().fill(Color32::from_rgb(25, 30, 37)))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Brush");
+                    let mut brush_size = self.runtime.brush_size();
+                    if ui
+                        .add(egui::Slider::new(&mut brush_size, 1.0..=160.0).text("Size"))
+                        .changed()
+                    {
+                        self.runtime.set_brush_size(brush_size);
+                    }
+                });
+            });
+
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show_inside(ui, |ui| {
@@ -294,7 +309,9 @@ impl eframe::App for DzpApp {
 
                 self.route_canvas_pointer(ui, &response);
                 self.update_canvas_texture(ui.ctx(), frame, width, height);
-                let canvas_texture_id = self.gl_texture_id.or_else(|| self.texture.as_ref().map(TextureHandle::id));
+                let canvas_texture_id = self
+                    .gl_texture_id
+                    .or_else(|| self.texture.as_ref().map(TextureHandle::id));
                 if let Some(texture_id) = canvas_texture_id {
                     ui.painter().image(
                         texture_id,
