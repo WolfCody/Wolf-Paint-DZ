@@ -47,6 +47,18 @@ fun EditorScreen(
     var inputDispatcher by remember { mutableStateOf<InputDispatcher?>(null) }
     var touchDrawingEnabled by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
+    val titleFallback = stringResource(R.string.editor_title)
+    val documentTitle = remember(engine, handle.raw, titleFallback) {
+        runCatching { engine.documentName(handle).trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: titleFallback
+    }
+    val currentBrushColor = Color(
+        red = state.brush.r.coerceIn(0, 255) / 255f,
+        green = state.brush.g.coerceIn(0, 255) / 255f,
+        blue = state.brush.b.coerceIn(0, 255) / 255f,
+    )
 
     LaunchedEffect(state.redrawTick) { canvasView?.requestRedraw() }
     LaunchedEffect(touchDrawingEnabled) {
@@ -77,6 +89,8 @@ fun EditorScreen(
             .testTag("editor_screen_root"),
     ) {
         EditorTopBar(
+            title = documentTitle,
+            brushColor = currentBrushColor,
             touchDrawingEnabled = touchDrawingEnabled,
             brushPanelOpen = activePanel == EditorPanel.BRUSH,
             layersPanelOpen = activePanel == EditorPanel.LAYERS,
