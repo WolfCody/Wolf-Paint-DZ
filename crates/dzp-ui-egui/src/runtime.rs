@@ -67,6 +67,16 @@ impl DirtyRect {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerSummary {
+    pub id: u64,
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+    pub opacity: f32,
+    pub active: bool,
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -334,6 +344,132 @@ impl EditorRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
+    }
+
+    pub fn layers(&self) -> Vec<LayerSummary> {
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let active = self.session.active_layer_id();
+        document
+            .layer_ids()
+            .iter()
+            .rev()
+            .filter_map(|id| {
+                document.layer(*id).map(|layer| LayerSummary {
+                    id: id.0,
+                    name: layer.name.clone(),
+                    visible: layer.visible,
+                    locked: layer.locked,
+                    opacity: layer.opacity,
+                    active: active == Some(*id),
+                })
+            })
+            .collect()
+    }
+
+    pub fn add_layer(&mut self, name: &str) -> Result<u64> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = document.add_layer(name)?;
+        self.session.add_layer(id);
+        self.session.set_active_layer(&document, id)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(id.0)
+    }
+
+    pub fn remove_layer(&mut self, id: u64) -> Result<()> {
+        self.stroke_cancel();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if document.layer_ids().len() <= 1 {
+            return Err(RpxError::InvalidArgument(
+                "a document must keep at least one layer".into(),
+            ));
+        }
+        let layer_id = LayerId(id);
+        self.session.remove_layer(layer_id);
+        document.remove_layer(layer_id)?;
+        if self.session.active_layer_id().is_none() {
+            if let Some(fallback) = document.layer_ids().last().copied() {
+                self.session.set_active_layer(&document, fallback)?;
+            }
+        }
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn rename_layer(&mut self, id: u64, name: &str) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.rename_layer(LayerId(id), name)
+    }
+
+    pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
+        let layer_id = LayerId(id);
+        if self.session.active_layer_id() != Some(layer_id) {
+            self.stroke_cancel();
+        }
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.set_active_layer(&document, layer_id)
+    }
+
+    pub fn set_layer_visible(&mut self, id: u64, visible: bool) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.set_layer_visible(LayerId(id), visible)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn set_layer_opacity(&mut self, id: u64, opacity: f32) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.set_layer_opacity(LayerId(id), opacity)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn set_layer_locked(&mut self, id: u64, locked: bool) -> Result<()> {
+        let layer_id = LayerId(id);
+        if locked && self.session.active_layer_id() == Some(layer_id) {
+            self.stroke_cancel();
+        }
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session
+            .set_layer_locked(&mut document, layer_id, locked)
+    }
+
+    pub fn move_layer(&mut self, id: u64, target_index: usize) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.move_layer(LayerId(id), target_index)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
     }
 
     pub fn memory_usage(&self) -> MemoryUsage {

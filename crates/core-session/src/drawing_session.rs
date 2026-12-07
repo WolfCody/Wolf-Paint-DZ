@@ -131,6 +131,10 @@ impl DrawingSession {
         if self.active_layer.is_none() { self.active_layer = Some(id); }
     }
 
+    pub fn active_layer_id(&self) -> Option<LayerId> {
+        self.active_layer
+    }
+
     /// Selects an existing raster layer while the caller holds the document lock.
     ///
     /// Keeping validation and the session update inside the same document critical
