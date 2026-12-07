@@ -53,6 +53,7 @@ pub struct EditorRuntime {
     frame_rgba: Vec<u8>,
     frame_size: [u32; 2],
     dirty_rect: Option<DirtyRect>,
+    stroke_active: bool,
 }
 
 impl EditorRuntime {
@@ -91,6 +92,7 @@ impl EditorRuntime {
             frame_rgba: Vec::new(),
             frame_size: [0, 0],
             dirty_rect: None,
+            stroke_active: false,
         })
     }
 
@@ -191,7 +193,11 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_begin(&mut document, x, y, pressure)
+        let result = self.session.stroke_begin(&mut document, x, y, pressure);
+        if result.is_ok() {
+            self.stroke_active = true;
+        }
+        result
     }
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
@@ -202,7 +208,11 @@ impl EditorRuntime {
 
     pub fn stroke_end(&mut self) -> Result<()> {
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_end(&mut document)
+        let result = self.session.stroke_end(&mut document);
+        if result.is_ok() {
+            self.stroke_active = false;
+        }
+        result
     }
 
     /// Cancels any active stroke and applies a two-or-more-touch camera gesture.
@@ -218,6 +228,7 @@ impl EditorRuntime {
     ) {
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
+        self.stroke_active = false;
         self.session.viewport.apply_pan(pan_x, pan_y);
         self.session
             .viewport
