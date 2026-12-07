@@ -49,6 +49,11 @@ class InputDispatcher(
 
     fun redo() = submit(CanvasInputCommand.Redo)
 
+    /** Preserve FIFO ordering between the current input stream and layer edit locks. */
+    fun setLayerLocked(layerId: Long, locked: Boolean, onApplied: () -> Unit) {
+        submit(CanvasInputCommand.SetLayerLocked(layerId, locked, onApplied))
+    }
+
     private fun applyNativeCommand(command: CanvasInputCommand) {
         when (command) {
             is CanvasInputCommand.StrokeBegin ->
@@ -59,6 +64,10 @@ class InputDispatcher(
             CanvasInputCommand.StrokeCancel -> engine.strokeCancel(handle)
             CanvasInputCommand.Undo -> engine.undo(handle)
             CanvasInputCommand.Redo -> engine.redo(handle)
+            is CanvasInputCommand.SetLayerLocked -> {
+                engine.setLayerLocked(handle, command.layerId, command.locked)
+                command.onApplied()
+            }
             is CanvasInputCommand.ViewportUpdate -> engine.viewportUpdate(
                 handle = handle,
                 panX = command.panX,
