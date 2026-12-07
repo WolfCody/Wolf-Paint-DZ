@@ -183,29 +183,61 @@ impl DzpApp {
     }
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+        let gesture = ui.input(|input| input.multi_touch());
+        if let Some(gesture) = gesture {
+            if response.rect.contains(gesture.center_pos) {
+                let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
+                let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
+                self.runtime.apply_viewport_gesture(
+                    gesture.translation_delta.x * pixels_per_point,
+                    gesture.translation_delta.y * pixels_per_point,
+                    gesture.zoom_delta,
+                    gesture.rotation_delta,
+                    pivot_x,
+                    pivot_y,
+                );
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+
         if !self.finger_drawing || !(response.hovered() || response.dragged()) {
             return;
         }
 
-        let (position, pressed, down, released) = ui.input(|input| {
+        let (position, pressed, down, released, pressure) = ui.input(|input| {
+            let pressure = input
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    egui::Event::Touch {
+                        force: Some(force),
+                        ..
+                    } => Some(*force),
+                    _ => None,
+                })
+                .unwrap_or(1.0)
+                .clamp(0.05, 1.0);
             (
                 input.pointer.interact_pos(),
                 input.pointer.button_pressed(egui::PointerButton::Primary),
                 input.pointer.button_down(egui::PointerButton::Primary),
                 input.pointer.button_released(egui::PointerButton::Primary),
+                pressure,
             )
         });
 
         let Some(position) = position else {
             return;
         };
-        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
         let result = if pressed {
-            self.runtime.stroke_begin(x, y, 1.0)
+            self.runtime.stroke_begin(x, y, pressure)
         } else if down {
-            self.runtime.stroke_move(x, y, 1.0)
+            self.runtime.stroke_move(x, y, pressure)
         } else if released {
             self.runtime.stroke_end()
         } else {
@@ -218,6 +250,7 @@ impl DzpApp {
             ui.ctx().request_repaint();
         }
     }
+
 }
 
 impl eframe::App for DzpApp {
