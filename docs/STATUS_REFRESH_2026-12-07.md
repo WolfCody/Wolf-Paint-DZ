@@ -99,3 +99,15 @@ The earlier addenda above are historical snapshots. The current main is `d5ea99c
 **Performance qualification:** the source now has specific optimizations and the debug HUD splits posted-frame time into R/C/S. The reported 0–20 FPS/stutter still cannot be attributed to one phase without physical-device measurements. `docs/PERF.md` records what each timing means and a repeatable measurement procedure. Physical Android 15 acceptance remains outstanding.
 
 **Next image-import step:** transform interaction is being connected through Rust/JNI/InputDispatcher. Apply to a sparse raster layer, exactly-one history operation, `.rpx` save/open and flattened export remain later stages.
+
+
+## Current-main refresh — PRs #162–#163 and next Rust assertion fix (2026-12-07)
+
+Current main is `2ab98765a943dcc0691326fdc711037905fef783` after PR #163.
+
+- **PR #162:** changed the screen/document quad round-trip test to use a 0.001 document-coordinate tolerance for f64/f32 conversion.
+- **PR #163:** fixed the invalid Compose snackbar padding overload and completed the exhaustive queue-test branches for the new image-quad commands.
+- The next Rust run still found a distinct test-oracle issue: after a successful screen round-trip, the test compared the state after a rejected bow-tie quad to the original pre-round-trip geometry, rather than to the last successfully accepted round-tripped geometry. **PR #165** updates the reference to that last-valid value; native quad validation and update transaction semantics are unchanged.
+- Current-main Actions run [#367](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47880855452) and PR #163 validation are still subject to completion. Do not mark main CI-green until the new Rust and Android jobs pass.
+
+PR #161 retains the new HW/SW Surface backend indication on the debug HUD. This remains unmeasured on the physical device; the user's 0–20 FPS concern still needs R/C/S readings and sustained drawing observations on Android 15.

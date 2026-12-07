@@ -58,3 +58,8 @@ Do not infer a particular target FPS from the emulator. Compare the measured fra
 ## Current verification state
 
 Main Actions run [#357](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47874397109) passed Bootstrap, supply-chain, Android debug APK/unit tests, and Rust host tests/Android-target checks. This verifies CI correctness only. Physical Android 15 FPS/stylus measurements have not been supplied or recorded yet.
+
+
+## Latest verification notes
+
+Main has merged PR #162 (f32/f64 round-trip tolerance) and PR #163 (Compose padding overload plus exhaustive queue-test cases). The next Rust run exposed a separate test setup issue: the rejected-quad assertion referenced the original pre-round-trip Quad instead of the last successfully accepted transformed Quad. PR #165 corrects that test oracle without altering production geometry or renderer behavior. Main Actions #367 and PR #165's own CI must complete before marking the current source green.

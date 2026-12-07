@@ -234,3 +234,8 @@ Current main is `d5ea99c0b049f4a0b1878a165a5131db6cc55fa4`. PRs #152–#159 have
 - Apply/new-layer commit, one-operation undo/redo, `.rpx` persistence, flattened export and physical-device performance acceptance remain unimplemented.
 
 See `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` for the importer boundary and `docs/PERF.md` for the FPS diagnostics and measurement procedure.
+
+
+## Current-source test repair — PR #165 (2026-12-07)
+
+The Rust round-trip test now validates the screen-to-document mapping with a 0.001 tolerance. A follow-on assertion was still comparing after a rejected update against the pre-round-trip `Quad`, even though the successful f32 screen round-trip had already committed a slightly different valid f64 quad. PR #165 records that accepted round-tripped quad as `last_valid`, then confirms the rejected self-intersecting update leaves it exactly unchanged. No runtime code or validation threshold changes.

@@ -178,3 +178,8 @@ Actions #242 passed the repaired production SurfaceView/PixelCopy emulator test 
 - PR #154 exposes debug-only Rust render / Bitmap copy / Surface present timing (R/C/S); PR #155 reduces redundant frame compositing work; PR #157 removes the redundant full Surface clear; PR #159 bypasses Compose recomposition for each high-frequency native canvas input update.
 - Main Actions #357 passed all four CI job groups. Physical Android 15 performance and stylus acceptance are still required; do not claim a device FPS improvement based only on CI.
 - `docs/PERF.md` defines the R/C/S timings and device measurement procedure. `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` tracks the active image-import work.
+
+
+## Image transform verification follow-up — 2026-12-07
+
+PR #162 sets the viewport screen-coordinate round-trip comparison to 0.001 document-coordinate tolerance. PR #163 fixes the snackbar padding overload used after the editor overlays were rearranged, and adds queue test handling for the transform commands. A second test issue remained: the invalid-quad transaction assertion must compare against the most recently accepted quad after the valid f32 round trip, not the earlier pre-round-trip f64 input. PR #165 updates that expected value only. No pixel or transform production logic is changed.

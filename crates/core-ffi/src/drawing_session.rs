@@ -1115,6 +1115,10 @@ mod tests {
                 "screen-space round trip changed corner {corner_index} y: {actual:?} vs {expected:?}",
             );
         }
+        // The screen round-trip itself is a valid update and establishes the latest
+        // accepted f64 quad after f32 coordinate conversion. The invalid update below
+        // must preserve this exact current value.
+        let last_valid = round_tripped;
 
         let invalid_doc_points = [
             TransformPoint::new(20.0, 20.0),
@@ -1131,7 +1135,7 @@ mod tests {
         assert!(session.update_image_import_quad_from_screen(invalid_screen_points).is_err());
         assert_eq!(
             session.image_import_preview.as_ref().unwrap().destination(),
-            previous,
+            last_valid,
             "invalid screen-space quad must not replace the last good transform",
         );
     }
