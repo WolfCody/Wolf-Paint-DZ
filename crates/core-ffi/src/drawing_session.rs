@@ -352,11 +352,16 @@ impl DrawingSession {
     /// Opaque presentation frame for the interactive editor: white page, gray workspace.
     /// The page backing is never inserted into the document's raster layers.
     pub fn render_editor_frame_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
-        render_document_editor_frame(
-            document,
-            &self.viewport,
-            &mut self.render_workspace,
-            out,
+        self.render_editor_frame_to_buffer_with_sampling(document, out, false);
+    }
+
+    pub fn render_editor_frame_to_buffer_with_sampling(
+        &mut self, document: &Document, out: &mut [u8], interpolate: bool,
+    ) {
+        let canvas = document.canvas();
+        core_render::compositor::composite_editor_iter_with_sampling(
+            document_layers(document), canvas.width(), canvas.height(),
+            &self.viewport, &mut self.render_workspace, out, interpolate,
         );
     }
 

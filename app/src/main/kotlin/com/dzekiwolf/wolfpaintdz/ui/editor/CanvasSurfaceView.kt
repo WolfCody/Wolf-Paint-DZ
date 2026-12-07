@@ -47,6 +47,17 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             requestRedraw()
         }
 
+    @Volatile var interpolateWhenZooming: Boolean = false
+        set(value) {
+            field = value
+            requestRedraw()
+        }
+    @Volatile var pixelateSmallCanvas: Boolean = true
+        set(value) {
+            field = value
+            requestRedraw()
+        }
+
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val dirty = AtomicBoolean(false)
     private val renderScheduled = AtomicBoolean(false)
@@ -107,7 +118,8 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         private set
 
     private val density = resources.displayMetrics.density
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    // Rust has already sampled the document to the exact surface dimensions. Filtering a 1:1 blit here would not interpolate canvas pixels.
+    private val bitmapPaint = Paint()
     private var frameBitmap: Bitmap? = null
     private var frameDirectBuffer: ByteBuffer? = null
     private var frameWidth = 0
@@ -307,7 +319,14 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
             directBuffer.clear()
             directBuffer.limit(expectedBytes)
-            engine.renderEditorFrameToBuffer(document, width, height, directBuffer)
+            engine.renderEditorFrameToBuffer(
+                document,
+                width,
+                height,
+                directBuffer,
+                interpolateWhenZooming,
+                pixelateSmallCanvas,
+            )
             lastRenderPhase = "rust-frame-rendered"
 
             directBuffer.position(0)

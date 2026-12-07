@@ -44,7 +44,12 @@ internal object RustBridge {
         handle: Long, screenW: Int, screenH: Int, buffer: ByteBuffer,
     )
     @JvmStatic external fun nativeRenderEditorFrame(
-        handle: Long, screenW: Int, screenH: Int, buffer: ByteBuffer,
+        handle: Long,
+        screenW: Int,
+        screenH: Int,
+        buffer: ByteBuffer,
+        interpolateWhenZooming: Boolean,
+        pixelateSmallCanvas: Boolean,
     )
     @JvmStatic external fun nativeRenderThumbnail(
         handle: Long, width: Int, height: Int, buffer: ByteBuffer,

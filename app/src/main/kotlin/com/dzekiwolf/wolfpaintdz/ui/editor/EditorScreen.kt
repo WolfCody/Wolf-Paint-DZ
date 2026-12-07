@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,13 +22,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 
-private enum class EditorPanel { NONE, TOOLS, BRUSH, BRUSH_LIBRARY, LAYERS }
+private enum class EditorPanel { NONE, TOOLS, BRUSH, BRUSH_LIBRARY, LAYERS, SETTINGS }
 
 @Composable
 fun EditorScreen(
@@ -47,6 +50,13 @@ fun EditorScreen(
     var inputDispatcher by remember { mutableStateOf<InputDispatcher?>(null) }
     var touchDrawingEnabled by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
+    val appContext = LocalContext.current.applicationContext
+    val settingsStore = remember(appContext) { EditorSettingsStore(appContext) }
+    var editorSettings by remember(settingsStore) { mutableStateOf(settingsStore.load()) }
+    val saveEditorSettings: (EditorSettings) -> Unit = { updated ->
+        editorSettings = updated
+        settingsStore.save(updated)
+    }
     val titleFallback = stringResource(R.string.editor_title)
     val documentTitle = remember(engine, handle.raw, titleFallback) {
         runCatching { engine.documentName(handle).trim() }
@@ -63,6 +73,13 @@ fun EditorScreen(
     LaunchedEffect(state.redrawTick) { canvasView?.requestRedraw() }
     LaunchedEffect(touchDrawingEnabled) {
         inputDispatcher?.touchDrawingEnabled = touchDrawingEnabled
+    }
+    LaunchedEffect(canvasView, editorSettings.interpolateWhenZooming, editorSettings.smallCanvasScalingMode) {
+        canvasView?.apply {
+            interpolateWhenZooming = editorSettings.interpolateWhenZooming
+            pixelateSmallCanvas =
+                editorSettings.smallCanvasScalingMode == SmallCanvasScalingMode.PIXELATE_SMALL_CANVAS
+        }
     }
     // AndroidView.factory assigns these after the first composition. Keying cleanup
     // effects on either value would dispose the initial null effect as soon as the View
@@ -98,6 +115,7 @@ fun EditorScreen(
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
             onOpenBrush = { activePanel = EditorPanel.BRUSH },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
+            onOpenSettings = { activePanel = EditorPanel.SETTINGS },
             onUndo = {
                 val dispatcher = inputDispatcher
                 if (dispatcher != null) dispatcher.undo() else vm.undo()
@@ -114,6 +132,9 @@ fun EditorScreen(
                     CanvasSurfaceView(ctx).also { view ->
                         view.engine = engine
                         view.documentHandle = handle
+                        view.interpolateWhenZooming = editorSettings.interpolateWhenZooming
+                        view.pixelateSmallCanvas =
+                            editorSettings.smallCanvasScalingMode == SmallCanvasScalingMode.PIXELATE_SMALL_CANVAS
                         canvasView = view
                         val dispatcher = InputDispatcher(
                             engine = engine,
@@ -193,47 +214,55 @@ fun EditorScreen(
         )
     }
 
-    when (activePanel) {
-        EditorPanel.TOOLS -> ToolSelectionSheet(
-            brush = state.brush,
-            fingerDrawingEnabled = touchDrawingEnabled,
-            onBrushChanged = vm::setBrush,
-            onFingerDrawingChanged = { touchDrawingEnabled = it },
-            onDismiss = { activePanel = EditorPanel.NONE },
-        )
-        EditorPanel.BRUSH -> BrushSettingsSheet(
-            brush = state.brush,
-            onBrushChanged = vm::setBrush,
-            onDismiss = { activePanel = EditorPanel.NONE },
-        )
-        EditorPanel.BRUSH_LIBRARY -> BrushPresetLibrarySheet(
-            brush = state.brush,
-            onBrushChanged = vm::setBrush,
-            onDismiss = { activePanel = EditorPanel.NONE },
-        )
-        EditorPanel.LAYERS -> LayerPanelSheet(
-            layers = state.layers,
-            activeLayerId = state.activeLayerId,
-            onSelect = vm::setActiveLayer,
-            onVisibilityChanged = vm::setLayerVisible,
-            onOpacityChanged = vm::setLayerOpacity,
-            onLockChanged = { layerId, locked ->
-                val dispatcher = inputDispatcher
-                if (dispatcher != null) {
-                    dispatcher.setLayerLocked(layerId, locked) {
-                        vm.confirmLayerLocked(layerId, locked)
+    CompositionLocalProvider(LocalEditorWindowColors provides editorSettings.windowColor.toPalette()) {
+        when (activePanel) {
+            EditorPanel.TOOLS -> ToolSelectionSheet(
+                brush = state.brush,
+                fingerDrawingEnabled = touchDrawingEnabled,
+                pickerPosition = editorSettings.toolPickerPosition,
+                onBrushChanged = vm::setBrush,
+                onFingerDrawingChanged = { touchDrawingEnabled = it },
+                onDismiss = { activePanel = EditorPanel.NONE },
+            )
+            EditorPanel.BRUSH -> BrushSettingsSheet(
+                brush = state.brush,
+                onBrushChanged = vm::setBrush,
+                onDismiss = { activePanel = EditorPanel.NONE },
+            )
+            EditorPanel.BRUSH_LIBRARY -> BrushPresetLibrarySheet(
+                brush = state.brush,
+                onBrushChanged = vm::setBrush,
+                onDismiss = { activePanel = EditorPanel.NONE },
+            )
+            EditorPanel.LAYERS -> LayerPanelSheet(
+                layers = state.layers,
+                activeLayerId = state.activeLayerId,
+                onSelect = vm::setActiveLayer,
+                onVisibilityChanged = vm::setLayerVisible,
+                onOpacityChanged = vm::setLayerOpacity,
+                onLockChanged = { layerId, locked ->
+                    val dispatcher = inputDispatcher
+                    if (dispatcher != null) {
+                        dispatcher.setLayerLocked(layerId, locked) {
+                            vm.confirmLayerLocked(layerId, locked)
+                        }
+                    } else {
+                        vm.setLayerLocked(layerId, locked)
                     }
-                } else {
-                    vm.setLayerLocked(layerId, locked)
-                }
-            },
-            onRename = vm::renameLayer,
-            onMove = vm::moveLayer,
-            onAddLayer = vm::addLayer,
-            onRemoveLayer = vm::removeLayer,
-            onDismiss = { activePanel = EditorPanel.NONE },
-        )
-        EditorPanel.NONE -> Unit
+                },
+                onRename = vm::renameLayer,
+                onMove = vm::moveLayer,
+                onAddLayer = vm::addLayer,
+                onRemoveLayer = vm::removeLayer,
+                onDismiss = { activePanel = EditorPanel.NONE },
+            )
+            EditorPanel.SETTINGS -> EditorSettingsSheet(
+                settings = editorSettings,
+                onSettingsChanged = saveEditorSettings,
+                onDismiss = { activePanel = EditorPanel.NONE },
+            )
+            EditorPanel.NONE -> Unit
+        }
     }
 }
 
@@ -261,7 +290,7 @@ private fun QuickBrushBar(
             Text(
                 "${brush.size} px",
                 modifier = Modifier.width(72.dp),
-                color = EditorChromePalette.foreground,
+                color = LocalEditorWindowColors.current.foreground,
                 style = MaterialTheme.typography.labelSmall,
             )
             Slider(
@@ -273,11 +302,11 @@ private fun QuickBrushBar(
             IconButton(
                 onClick = { onBrushChanged(brush.copy(size = (brush.size - 1f).coerceAtLeast(1f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("−", color = EditorChromePalette.foreground) }
+            ) { Text("−", color = LocalEditorWindowColors.current.foreground) }
             IconButton(
                 onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(1000f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("+", color = EditorChromePalette.foreground) }
+            ) { Text("+", color = LocalEditorWindowColors.current.foreground) }
         }
 
         Row(
@@ -289,7 +318,7 @@ private fun QuickBrushBar(
             Text(
                 "${(brush.opacity * 100).toInt()}%",
                 modifier = Modifier.width(72.dp),
-                color = EditorChromePalette.foreground,
+                color = LocalEditorWindowColors.current.foreground,
                 style = MaterialTheme.typography.labelSmall,
             )
             Slider(
@@ -301,14 +330,14 @@ private fun QuickBrushBar(
             IconButton(
                 onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity - 0.01f).coerceAtLeast(0f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("−", color = EditorChromePalette.foreground) }
+            ) { Text("−", color = LocalEditorWindowColors.current.foreground) }
             IconButton(
                 onClick = { onBrushChanged(brush.copy(opacity = (brush.opacity + 0.01f).coerceAtMost(1f))) },
                 modifier = Modifier.size(36.dp),
-            ) { Text("+", color = EditorChromePalette.foreground) }
+            ) { Text("+", color = LocalEditorWindowColors.current.foreground) }
         }
 
-        HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.72f))
+        HorizontalDivider(color = LocalEditorWindowColors.current.border.copy(alpha = 0.72f))
 
         Row(
             Modifier.fillMaxWidth()
@@ -318,10 +347,10 @@ private fun QuickBrushBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
-                Text(if (brush.eraser) "▱" else "✎", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
+                Text(if (brush.eraser) "▱" else "✎", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleLarge)
             }
             IconButton(onClick = onOpenTools) {
-                Text("☷", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
+                Text("☷", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleLarge)
             }
             IconButton(
                 onClick = onOpenBrushLibrary,
@@ -329,86 +358,135 @@ private fun QuickBrushBar(
                     contentDescription = "Brush profiles"
                 },
             ) {
-                Text("▥", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
+                Text("▥", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleLarge)
             }
             Box(
                 Modifier.size(30.dp)
                     .clip(CircleShape)
                     .background(brushColor(brush))
-                    .border(1.dp, EditorChromePalette.foreground.copy(alpha = 0.8f), CircleShape)
+                    .border(1.dp, LocalEditorWindowColors.current.foreground.copy(alpha = 0.8f), CircleShape)
                     .clickable(onClick = onOpenSettings),
             )
             IconButton(onClick = onOpenSettings) {
-                Text("◉", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleMedium)
+                Text("◉", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onOpenLayers) {
-                Text("▤", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
+                Text("▤", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleLarge)
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ToolSelectionSheet(
+    brush: BrushState,
+    fingerDrawingEnabled: Boolean,
+    pickerPosition: ToolPickerPosition,
+    onBrushChanged: (BrushState) -> Unit,
+    onFingerDrawingChanged: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalEditorWindowColors.current
+    if (pickerPosition == ToolPickerPosition.POPUP) {
+        Dialog(onDismissRequest = onDismiss) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                color = colors.container,
+                contentColor = colors.foreground,
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                shadowElevation = 12.dp,
+            ) {
+                ToolSelectionContent(
+                    brush = brush,
+                    fingerDrawingEnabled = fingerDrawingEnabled,
+                    onBrushChanged = onBrushChanged,
+                    onFingerDrawingChanged = onFingerDrawingChanged,
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            containerColor = colors.container,
+            contentColor = colors.foreground,
+        ) {
+            ToolSelectionContent(
+                brush = brush,
+                fingerDrawingEnabled = fingerDrawingEnabled,
+                onBrushChanged = onBrushChanged,
+                onFingerDrawingChanged = onFingerDrawingChanged,
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolSelectionContent(
     brush: BrushState,
     fingerDrawingEnabled: Boolean,
     onBrushChanged: (BrushState) -> Unit,
     onFingerDrawingChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = EditorChromePalette.toolbar,
-        contentColor = EditorChromePalette.foreground,
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Text(
+            stringResource(R.string.settings_tools_title),
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            stringResource(R.string.settings_drawing_tool),
+            color = LocalEditorWindowColors.current.secondary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Tools", style = MaterialTheme.typography.titleLarge)
-            Text("Drawing tool", color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelMedium)
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = !brush.eraser,
-                    onClick = { onBrushChanged(brush.copy(eraser = false)); onDismiss() },
-                    label = { Text("Brush") },
-                )
-                FilterChip(
-                    selected = brush.eraser,
-                    onClick = { onBrushChanged(brush.copy(eraser = true)); onDismiss() },
-                    label = { Text("Eraser") },
-                )
-            }
-            HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.72f))
-            Text("Finger behavior", color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelMedium)
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = fingerDrawingEnabled,
-                    onClick = { onFingerDrawingChanged(true); onDismiss() },
-                    label = { Text("Draw with finger") },
-                )
-                FilterChip(
-                    selected = !fingerDrawingEnabled,
-                    onClick = { onFingerDrawingChanged(false); onDismiss() },
-                    label = { Text("Pan canvas") },
-                )
-            }
-            Text(
-                "A stylus always draws. Two fingers always pan, zoom and rotate the canvas.",
-                color = EditorChromePalette.secondary,
-                style = MaterialTheme.typography.bodySmall,
+            FilterChip(
+                selected = !brush.eraser,
+                onClick = { onBrushChanged(brush.copy(eraser = false)); onDismiss() },
+                label = { Text(stringResource(R.string.brush_round)) },
+            )
+            FilterChip(
+                selected = brush.eraser,
+                onClick = { onBrushChanged(brush.copy(eraser = true)); onDismiss() },
+                label = { Text(stringResource(R.string.brush_eraser)) },
             )
         }
+        HorizontalDivider(color = LocalEditorWindowColors.current.border.copy(alpha = 0.72f))
+        Text(
+            stringResource(R.string.settings_finger_behavior),
+            color = LocalEditorWindowColors.current.secondary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = fingerDrawingEnabled,
+                onClick = { onFingerDrawingChanged(true); onDismiss() },
+                label = { Text(stringResource(R.string.action_finger_draw)) },
+            )
+            FilterChip(
+                selected = !fingerDrawingEnabled,
+                onClick = { onFingerDrawingChanged(false); onDismiss() },
+                label = { Text(stringResource(R.string.action_finger_pan)) },
+            )
+        }
+        Text(
+            stringResource(R.string.settings_gesture_note),
+            color = LocalEditorWindowColors.current.secondary,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -421,8 +499,8 @@ private fun BrushSettingsSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = EditorChromePalette.toolbar,
-        contentColor = EditorChromePalette.foreground,
+        containerColor = LocalEditorWindowColors.current.container,
+        contentColor = LocalEditorWindowColors.current.foreground,
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -480,7 +558,7 @@ private fun BrushSettingsSheet(
                 onValueChange = { onBrushChanged(brush.copy(flow = it)) },
             )
 
-            HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.72f))
+            HorizontalDivider(color = LocalEditorWindowColors.current.border.copy(alpha = 0.72f))
             Text(stringResource(R.string.brush_color), style = MaterialTheme.typography.titleMedium)
             ColorPalette(brush, onBrushChanged)
 
@@ -517,7 +595,7 @@ private fun BrushSlider(
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(valueLabel, color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelMedium)
+            Text(valueLabel, color = LocalEditorWindowColors.current.secondary, style = MaterialTheme.typography.labelMedium)
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = range)
     }
@@ -533,7 +611,7 @@ private fun RgbSlider(
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            Text(value.toString(), color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelSmall)
+            Text(value.toString(), color = LocalEditorWindowColors.current.secondary, style = MaterialTheme.typography.labelSmall)
         }
         Slider(
             value = value.toFloat(),
@@ -578,7 +656,7 @@ private fun ColorPalette(brush: BrushState, onBrushChanged: (BrushState) -> Unit
                     .background(Color(swatch.r / 255f, swatch.g / 255f, swatch.b / 255f))
                     .border(
                         width = if (selected) 3.dp else 1.dp,
-                        color = if (selected) EditorChromePalette.foreground else EditorChromePalette.secondary,
+                        color = if (selected) LocalEditorWindowColors.current.foreground else LocalEditorWindowColors.current.secondary,
                         shape = CircleShape,
                     )
                     .clickable {
@@ -606,8 +684,8 @@ private fun LayerPanelSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = EditorChromePalette.toolbar,
-        contentColor = EditorChromePalette.foreground,
+        containerColor = LocalEditorWindowColors.current.container,
+        contentColor = LocalEditorWindowColors.current.foreground,
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -625,7 +703,7 @@ private fun LayerPanelSheet(
             }
 
             if (layers.isEmpty()) {
-                Text(stringResource(R.string.layers_empty), color = EditorChromePalette.secondary)
+                Text(stringResource(R.string.layers_empty), color = LocalEditorWindowColors.current.secondary)
             }
 
             layers.asReversed().forEach { layer ->
@@ -674,7 +752,7 @@ private fun LayerRow(
     LaunchedEffect(layer.name) { editedName = layer.name }
 
     Surface(
-        color = if (active) EditorChromePalette.accentSurface else EditorChromePalette.actionSurface,
+        color = if (active) LocalEditorWindowColors.current.accentSurface else LocalEditorWindowColors.current.actionSurface,
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(10.dp)) {
@@ -684,17 +762,17 @@ private fun LayerRow(
                         layer.name +
                             (if (active) "  ✓" else "") +
                             (if (layer.locked) "  · ${stringResource(R.string.layer_locked_badge)}" else ""),
-                        color = EditorChromePalette.foreground,
+                        color = LocalEditorWindowColors.current.foreground,
                     )
                 }
                 IconButton(
                     onClick = { editedName = layer.name; showRename = true },
                     modifier = Modifier.size(40.dp),
                 ) {
-                    Text("✎", color = EditorChromePalette.foreground)
+                    Text("✎", color = LocalEditorWindowColors.current.foreground)
                 }
                 IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
-                    Text(if (layer.visible) "◉" else "○", color = EditorChromePalette.foreground)
+                    Text(if (layer.visible) "◉" else "○", color = LocalEditorWindowColors.current.foreground)
                 }
                 IconButton(
                     onClick = { onLockChanged(!layer.locked) },
@@ -702,25 +780,25 @@ private fun LayerRow(
                         contentDescription = lockDescription
                     }.testTag("layer_lock_" + layer.id),
                 ) {
-                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) EditorChromePalette.accentText else EditorChromePalette.foreground)
+                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) LocalEditorWindowColors.current.accentText else LocalEditorWindowColors.current.foreground)
                 }
                 IconButton(onClick = onRemove, enabled = canRemove) {
-                    Text("×", color = if (canRemove) EditorChromePalette.foreground else EditorChromePalette.secondary)
+                    Text("×", color = if (canRemove) LocalEditorWindowColors.current.foreground else LocalEditorWindowColors.current.secondary)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.layer_order), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
                 IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(36.dp)) {
-                    Text("↑", color = if (canMoveUp) EditorChromePalette.foreground else EditorChromePalette.secondary)
+                    Text("↑", color = if (canMoveUp) LocalEditorWindowColors.current.foreground else LocalEditorWindowColors.current.secondary)
                 }
                 IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(36.dp)) {
-                    Text("↓", color = if (canMoveDown) EditorChromePalette.foreground else EditorChromePalette.secondary)
+                    Text("↓", color = if (canMoveDown) LocalEditorWindowColors.current.foreground else LocalEditorWindowColors.current.secondary)
                 }
                 Spacer(Modifier.weight(1f))
                 Text(stringResource(R.string.layer_opacity), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
-                Text("${(opacity * 100).toInt()}%", color = EditorChromePalette.secondary, style = MaterialTheme.typography.labelSmall)
+                Text("${(opacity * 100).toInt()}%", color = LocalEditorWindowColors.current.secondary, style = MaterialTheme.typography.labelSmall)
             }
             Slider(
                 value = opacity,
