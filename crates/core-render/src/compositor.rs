@@ -550,10 +550,119 @@ pub fn composite(
     composite_iter(layers.iter().copied(), cw, ch, vp, &mut RenderWorkspace::default(), out);
 }
 
+
+/// Editor-only presentation pass: opaque workspace outside the document and a white
+/// backing surface inside it. The backing is never written to document tiles, so a
+/// large blank canvas remains sparse and PNG/export paths can stay transparent.
+pub fn composite_editor_iter<'a, I>(
+    layers: I,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
+    composite_iter(layers, cw, ch, vp, workspace, out);
+
+    let sw = vp.screen_w as usize;
+    let sh = vp.screen_h as usize;
+    if sw == 0 || sh == 0 {
+        return;
+    }
+
+    let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 { vp.zoom } else { 1.0 };
+    let (sin, cos) = (-vp.rotation_deg).to_radians().sin_cos();
+    let half_w = vp.screen_w as f32 * 0.5;
+    let half_h = vp.screen_h as f32 * 0.5;
+
+    // The full output frame must have a defined opaque background even when the
+    // document has no allocated tiles. Keep the transform math outside the hot
+    // layer compositor and do not allocate a dense canvas-sized pixel buffer.
+    for sy in 0..sh {
+        let dy = (sy as f32 + 0.5 - half_h - vp.pan_y) / zoom;
+        for sx in 0..sw {
+            let dx = (sx as f32 + 0.5 - half_w - vp.pan_x) / zoom;
+            let canvas_x = dx * cos - dy * sin;
+            let canvas_y = dx * sin + dy * cos;
+            let index = (sy * sw + sx) * 4;
+
+            if canvas_x >= 0.0
+                && canvas_y >= 0.0
+                && canvas_x < cw as f32
+                && canvas_y < ch as f32
+            {
+                // composite_iter stores premultiplied RGBA. Composite that result
+                // over white and make the display frame opaque.
+                let alpha = out[index + 3] as f32 / 255.0;
+                let backdrop = 255.0 * (1.0 - alpha);
+                out[index] = (out[index] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
+                out[index + 1] = (out[index + 1] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
+                out[index + 2] = (out[index + 2] as f32 + backdrop).round().clamp(0.0, 255.0) as u8;
+                out[index + 3] = 255;
+            } else {
+                // Neutral #808080 editor workspace, outside the document bounds.
+                out[index] = 128;
+                out[index + 1] = 128;
+                out[index + 2] = 128;
+                out[index + 3] = 255;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core_raster::TileStore;
+
+    #[test]
+    fn editor_pass_shows_white_empty_canvas_on_gray_workspace_without_tiles() {
+        let viewport = {
+            let mut value = Viewport::new(4, 4);
+            value.fit_canvas(2, 2);
+            value
+        };
+        let layers: [(LayerId, &TileStore, bool, f32); 0] = [];
+        let mut out = vec![0u8; 4 * 4 * 4];
+
+        composite_editor_iter(
+            layers,
+            2,
+            2,
+            &viewport,
+            &mut RenderWorkspace::default(),
+            &mut out,
+        );
+
+        assert_eq!(&out[0..4], &[128, 128, 128, 255], "outside the canvas is #808080");
+        assert_eq!(&out[(1 * 4 + 1) * 4..(1 * 4 + 1) * 4 + 4],
+            &[255, 255, 255, 255], "an empty canvas is white");
+        assert_eq!(&out[(2 * 4 + 2) * 4..(2 * 4 + 2) * 4 + 4],
+            &[255, 255, 255, 255], "the document remains centred");
+    }
+
+    #[test]
+    fn editor_pass_composites_transparent_paint_over_white_backing() {
+        let mut store = TileStore::new();
+        store.set_pixel(0, 0, [128, 0, 0, 128]);
+        let viewport = Viewport::new(1, 1);
+        let mut out = [0u8; 4];
+
+        composite_editor_iter(
+            [(LayerId(1), &store, true, 1.0)],
+            1,
+            1,
+            &viewport,
+            &mut RenderWorkspace::default(),
+            &mut out,
+        );
+
+        assert_eq!(out, [255, 127, 127, 255]);
+    }
+
 
     #[test]
     fn layer_cache_uses_occupied_iteration_for_sparse_layers_and_lookup_for_dense_layers() {
