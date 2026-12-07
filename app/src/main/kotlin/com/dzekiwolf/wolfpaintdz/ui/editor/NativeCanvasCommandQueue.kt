@@ -101,6 +101,8 @@ internal sealed interface CanvasInputCommand {
     data class StrokePoints(val points: FloatArray) : CanvasInputCommand
     data object StrokeEnd : CanvasInputCommand
     data object StrokeCancel : CanvasInputCommand
+    data object Undo : CanvasInputCommand
+    data object Redo : CanvasInputCommand
     data class ViewportUpdate(
         val panX: Float,
         val panY: Float,
