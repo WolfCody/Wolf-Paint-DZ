@@ -178,6 +178,30 @@ impl EditorRuntime {
         self.session.stroke_end(&mut document)
     }
 
+    /// Cancels any active stroke and applies a two-or-more-touch camera gesture.
+    /// Gesture deltas and pivot are expressed in physical screen pixels.
+    pub fn apply_viewport_gesture(
+        &mut self,
+        pan_x: f32,
+        pan_y: f32,
+        zoom_factor: f32,
+        rotation_radians: f32,
+        pivot_x: f32,
+        pivot_y: f32,
+    ) {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_cancel(&mut document);
+        self.session.viewport.apply_pan(pan_x, pan_y);
+        self.session.viewport.apply_zoom(zoom_factor, pivot_x, pivot_y);
+        self.session.viewport.apply_rotation_at(
+            rotation_radians.to_degrees(),
+            pivot_x,
+            pivot_y,
+        );
+        let [width, height] = self.frame_size;
+        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
+    }
+
     pub fn stroke_cancel(&mut self) {
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
@@ -254,6 +278,26 @@ mod tests {
         assert!(dirty.x + dirty.width > 64);
         assert!(dirty.y + dirty.height > 64);
         runtime.stroke_cancel();
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn second_touch_camera_gesture_cancels_live_stroke_and_marks_full_frame_dirty() {
+        let work_dir = temp_work_dir("gesture");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        runtime.take_dirty_rect();
+
+        runtime.apply_viewport_gesture(8.0, 4.0, 1.1, 0.05, 64.0, 64.0);
+        runtime.stroke_end().unwrap();
+        assert_eq!(
+            runtime.take_dirty_rect(),
+            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+        );
+        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
