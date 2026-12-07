@@ -26,6 +26,8 @@ class NativeCanvasCommandQueueTest {
                     is CanvasInputCommand.StrokePoints -> "points"
                     CanvasInputCommand.StrokeEnd -> "end"
                     CanvasInputCommand.StrokeCancel -> "cancel"
+                    CanvasInputCommand.Undo -> "undo"
+                    CanvasInputCommand.Redo -> "redo"
                     is CanvasInputCommand.ViewportUpdate -> "viewport"
                 }
             },
@@ -36,12 +38,14 @@ class NativeCanvasCommandQueueTest {
         assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(1f, 2f, 0.5f)))
         assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(3f, 4f, 0.7f))))
         assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
+        assertTrue(queue.submit(CanvasInputCommand.Undo))
+        assertTrue(queue.submit(CanvasInputCommand.Redo))
         assertTrue(queue.submit(CanvasInputCommand.ViewportUpdate(2f, 3f, 1.2f, 0f, 4f, 5f)))
         queue.close()
         queue.awaitCompletion()
 
-        assertEquals(listOf("begin", "points", "end", "viewport"), received)
-        assertEquals(4, appliedCount)
+        assertEquals(listOf("begin", "points", "end", "undo", "redo", "viewport"), received)
+        assertEquals(6, appliedCount)
         assertTrue(failures.isEmpty())
         assertNotSame(callerThread, workerThread.get())
         assertFalse(queue.submit(CanvasInputCommand.StrokeCancel))
@@ -65,6 +69,8 @@ class NativeCanvasCommandQueueTest {
                     }
                     CanvasInputCommand.StrokeEnd -> received += "end"
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    CanvasInputCommand.Undo -> received += "undo"
+                    CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
                     else -> error("unexpected command: $command")
                 }
@@ -112,6 +118,8 @@ class NativeCanvasCommandQueueTest {
                     is CanvasInputCommand.StrokePoints -> received += "points"
                     CanvasInputCommand.StrokeEnd -> received += "end"
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    CanvasInputCommand.Undo -> received += "undo"
+                    CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
                 }
             },
@@ -122,7 +130,7 @@ class NativeCanvasCommandQueueTest {
         assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
         assertTrue(beginEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
         assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(1f, 2f, 1f))))
-        assertTrue(queue.submit(CanvasInputCommand.StrokeCancel))
+        assertTrue(queue.submit(CanvasInputCommand.Undo))
         assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(3f, 4f, 1f))))
         assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
 
@@ -130,7 +138,7 @@ class NativeCanvasCommandQueueTest {
         queue.close()
         queue.awaitCompletion()
 
-        assertEquals(listOf("begin", "points", "cancel", "points", "end"), received)
+        assertEquals(listOf("begin", "points", "undo", "points", "end"), received)
     }
 
 }
