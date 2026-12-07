@@ -23,7 +23,7 @@ class ImageImportDecoderInstrumentedTest {
         try {
             bitmap.setPixels(
                 intArrayOf(
-                    Color.argb(128, 200, 100, 50),
+                    Color.argb(128, 128, 100, 50),
                     Color.argb(255, 10, 20, 30),
                     Color.argb(0, 0, 255, 0),
                 ),
@@ -54,9 +54,10 @@ class ImageImportDecoderInstrumentedTest {
             assertEquals(0, decoded.rgba.position())
             assertEquals(12, decoded.rgba.limit())
 
-            // The first source pixel is deliberately half-transparent. These are the
-            // original straight-alpha channels, not premultiplied values.
-            assertEquals(200, decoded.rgba.get(0).toInt() and 0xFF)
+            // The first source pixel is deliberately half-transparent. These source channels are exactly representable through Android's premultiplied
+            // ARGB_8888 storage. That keeps this assertion focused on decoder output,
+            // not on quantization that occurs while the test PNG is being created.
+            assertEquals(128, decoded.rgba.get(0).toInt() and 0xFF)
             assertEquals(100, decoded.rgba.get(1).toInt() and 0xFF)
             assertEquals(50, decoded.rgba.get(2).toInt() and 0xFF)
             assertEquals(128, decoded.rgba.get(3).toInt() and 0xFF)
