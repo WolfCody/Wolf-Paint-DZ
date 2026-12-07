@@ -626,12 +626,13 @@ pub fn composite_editor_iter<'a, I>(
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
-    composite_editor_iter_with_sampling(layers, cw, ch, vp, workspace, out, false);
+    composite_editor_iter_with_sampling(layers, cw, ch, vp, None, workspace, out, false);
 }
 
-/// Opaque editor frame with selectable Rust-side pixel interpolation.
+/// Opaque editor frame with optional temporary image preview and Rust-side pixel interpolation.
 pub fn composite_editor_iter_with_sampling<'a, I>(
     layers: I, cw: u32, ch: u32, vp: &Viewport,
+    image_import: Option<&ImageImportSession>,
     workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
 )
 where

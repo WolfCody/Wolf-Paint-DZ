@@ -450,10 +450,13 @@ impl DrawingSession {
     pub fn render_editor_frame_to_buffer_with_sampling(
         &mut self, document: &Document, out: &mut [u8], interpolate: bool,
     ) {
-        let canvas = document.canvas();
-        core_render::compositor::composite_editor_iter_with_sampling(
-            document_layers(document), canvas.width(), canvas.height(),
-            &self.viewport, &mut self.render_workspace, out, interpolate,
+        render_document_editor_frame(
+            document,
+            &self.viewport,
+            self.image_import_preview.as_ref(),
+            &mut self.render_workspace,
+            out,
+            interpolate,
         );
     }
 
@@ -474,6 +477,7 @@ impl DrawingSession {
             None,
             &mut self.render_workspace,
             out,
+            false,
         );
     }
 }
@@ -511,9 +515,10 @@ fn render_document_editor_frame(
     image_import: Option<&ImageImportSession>,
     workspace: &mut RenderWorkspace,
     out: &mut [u8],
+    interpolate: bool,
 ) {
     let canvas = document.canvas();
-    core_render::compositor::composite_editor_iter_with_image_import(
+    core_render::compositor::composite_editor_iter_with_sampling(
         document_layers(document),
         canvas.width(),
         canvas.height(),
@@ -521,6 +526,7 @@ fn render_document_editor_frame(
         image_import,
         workspace,
         out,
+        interpolate,
     );
 }
 
@@ -959,6 +965,13 @@ mod tests {
         session.render_editor_frame_to_buffer(&document, &mut editor);
         let center = (24 * 64 + 32) * 4;
         assert_eq!(&editor[center..center + 4], &[0, 255, 0, 255]);
+
+        session.render_editor_frame_to_buffer_with_sampling(&document, &mut editor, true);
+        assert_eq!(
+            &editor[center..center + 4],
+            &[0, 255, 0, 255],
+            "the temporary image preview must remain visible with interpolation enabled",
+        );
 
         assert!(matches!(
             session.stroke_begin(&mut document, 32.0, 24.0, 1.0),
