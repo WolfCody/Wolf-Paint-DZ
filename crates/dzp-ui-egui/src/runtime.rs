@@ -53,6 +53,8 @@ pub struct EditorRuntime {
     frame_rgba: Vec<u8>,
     frame_size: [u32; 2],
     dirty_rect: Option<DirtyRect>,
+    active_stroke_rect: Option<DirtyRect>,
+    last_pointer: Option<(f32, f32)>,
 }
 
 impl EditorRuntime {
@@ -91,6 +93,8 @@ impl EditorRuntime {
             frame_rgba: Vec::new(),
             frame_size: [0, 0],
             dirty_rect: None,
+            active_stroke_rect: None,
+            last_pointer: None,
         })
     }
 
@@ -158,51 +162,107 @@ impl EditorRuntime {
         });
     }
 
-    fn mark_dirty_around_screen_point(&mut self, x: f32, y: f32) {
+    fn dirty_rect_around_segment(
+        &self,
+        from: (f32, f32),
+        to: (f32, f32),
+    ) -> Option<DirtyRect> {
         let [width, height] = self.frame_size;
-        if width == 0 || height == 0 || !x.is_finite() || !y.is_finite() {
-            return;
+        if width == 0
+            || height == 0
+            || !from.0.is_finite()
+            || !from.1.is_finite()
+            || !to.0.is_finite()
+            || !to.1.is_finite()
+        {
+            return None;
         }
-        // Brush diameter is in canvas units; viewport zoom converts it to screen pixels.
-        // The extra two pixels cover the antialiasing fringe.
+
+        // Include the full pointer segment: the brush resampler can emit several
+        // dabs between widely spaced input events.
         let radius = (self.session.brush.size * self.session.viewport.zoom * 0.5 + 2.0)
             .ceil()
-            .clamp(2.0, width.max(height) as f32) as u32;
-        let center_x = x.floor().max(0.0) as u32;
-        let center_y = y.floor().max(0.0) as u32;
-        let left = center_x.saturating_sub(radius);
-        let top = center_y.saturating_sub(radius);
-        let right = center_x.saturating_add(radius).saturating_add(1).min(width);
-        let bottom = center_y
-            .saturating_add(radius)
-            .saturating_add(1)
-            .min(height);
-        self.mark_dirty_rect(DirtyRect {
+            .clamp(2.0, width.max(height) as f32);
+        let left = (from.0.min(to.0) - radius)
+            .floor()
+            .clamp(0.0, width as f32) as u32;
+        let top = (from.1.min(to.1) - radius)
+            .floor()
+            .clamp(0.0, height as f32) as u32;
+        let right = (from.0.max(to.0) + radius + 1.0)
+            .ceil()
+            .clamp(0.0, width as f32) as u32;
+        let bottom = (from.1.max(to.1) + radius + 1.0)
+            .ceil()
+            .clamp(0.0, height as f32) as u32;
+
+        (right > left && bottom > top).then_some(DirtyRect {
             x: left,
             y: top,
-            width: right.saturating_sub(left),
-            height: bottom.saturating_sub(top),
-        });
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+
+    fn mark_stroke_segment(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if let Some(rect) = self.dirty_rect_around_segment(from, to) {
+            self.mark_dirty_rect(rect);
+            self.active_stroke_rect = Some(match self.active_stroke_rect {
+                Some(active) => active.union(rect),
+                None => rect,
+            });
+        }
     }
 
     pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
-        self.mark_dirty_around_screen_point(x, y);
+        self.stroke_cancel();
+        self.last_pointer = Some((x, y));
+        self.active_stroke_rect = None;
+        self.mark_stroke_segment((x, y), (x, y));
         let mut document = self
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_begin(&mut document, x, y, pressure)
+        let result = self.session.stroke_begin(&mut document, x, y, pressure);
+        drop(document);
+        if result.is_err() {
+            self.last_pointer = None;
+            self.active_stroke_rect = None;
+        }
+        result
     }
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
-        self.mark_dirty_around_screen_point(x, y);
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_move(&mut document, x, y, pressure)
+        let previous = self.last_pointer.unwrap_or((x, y));
+        self.mark_stroke_segment(previous, (x, y));
+        self.last_pointer = Some((x, y));
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = self.session.stroke_move(&mut document, x, y, pressure);
+        drop(document);
+        if result.is_err() {
+            if let Some(rect) = self.active_stroke_rect.take() {
+                self.mark_dirty_rect(rect);
+            }
+            self.last_pointer = None;
+        }
+        result
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_end(&mut document)
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = self.session.stroke_end(&mut document);
+        drop(document);
+        if let Some(rect) = self.active_stroke_rect.take() {
+            self.mark_dirty_rect(rect);
+        }
+        self.last_pointer = None;
+        result
     }
 
     /// Cancels any active stroke and applies a two-or-more-touch camera gesture.
@@ -216,8 +276,7 @@ impl EditorRuntime {
         pivot_x: f32,
         pivot_y: f32,
     ) {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_cancel(&mut document);
+        self.stroke_cancel();
         self.session.viewport.apply_pan(pan_x, pan_y);
         self.session
             .viewport
@@ -235,8 +294,16 @@ impl EditorRuntime {
     }
 
     pub fn stroke_cancel(&mut self) {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
+        drop(document);
+        if let Some(rect) = self.active_stroke_rect.take() {
+            self.mark_dirty_rect(rect);
+        }
+        self.last_pointer = None;
     }
 
     pub fn undo(&mut self) -> bool {
@@ -310,6 +377,29 @@ mod tests {
         assert!(dirty.x + dirty.width > 64);
         assert!(dirty.y + dirty.height > 64);
         runtime.stroke_cancel();
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn long_pointer_segments_cover_interpolated_dabs_and_cancel_restoration() {
+        let work_dir = temp_work_dir("long-segment");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+
+        runtime.stroke_begin(8.0, 64.0, 1.0).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_move(120.0, 64.0, 1.0).unwrap();
+        let dirty = runtime.take_dirty_rect().unwrap();
+        assert!(dirty.x <= 8);
+        assert!(dirty.x + dirty.width > 120);
+        assert!(dirty.width > 100);
+
+        runtime.stroke_cancel();
+        let restored = runtime.take_dirty_rect().unwrap();
+        assert!(restored.x <= 8);
+        assert!(restored.x + restored.width > 120);
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
