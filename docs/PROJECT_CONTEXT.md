@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `4156a6719f0bd967f8a5015a2968094e3603c214`
+**Default branch HEAD checked:** `6aa979d56b3729f3b41c92dee82da999d946dbd7`
 
 This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
@@ -41,14 +41,22 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - Reusable per-session compositor workspace and sparse tile lookups.
 - Premultiplied RGBA8 render output is written into caller-owned direct ByteBuffer memory.
 - Android `CanvasSurfaceView` reuses a direct frame buffer and Bitmap, calling `Bitmap.copyPixelsFromBuffer`; it does not host drawing logic.
+- Editor presentation is separate from transparent document output: `renderToBuffer` remains transparent, while `renderEditorFrameToBuffer` composites the white page and gray workspace without allocating background tiles. The debug-only FPS/frame-time HUD is gated by `BuildConfig.DEBUG`.
 - Stylus/eraser priority, finger drawing toggle, single-finger pan and two-finger pan/zoom/rotation.
 - Adjacent stroke-sample batches are coalesced before JNI up to the configured per-call limit.
 
 ### Most recent merged work
+- **PR #77:** ibis-style editor workspace baseline; merged to `main` at `6aa979d56b3729f3b41c92dee82da999d946dbd7`. It added a display-only white page and `#808080` workspace pass plus the first brush-control layout revision.
 - **PR #37:** high-precision per-stroke u16 coverage buffer; merged at `65b6d28af08ece1047e99277d6dc971768e2fadc`.
 - **PR #38:** premultiplied Bitmap/direct-buffer presentation path; merged at `4156a6719f0bd967f8a5015a2968094e3603c214`.
 
 For PR #37, CI had completed Bootstrap, Supply Chain, Rust host tests/Clippy and Android-target compilation successfully when this context was refreshed. The Android debug/release APK job was still in progress. PR #38's CI was also still running at refresh time. Do not claim complete APK/R8 or device validation until final workflow results are inspected.
+
+
+
+### White-page renderer follow-up
+
+The current follow-up branch `fix/white-page-render-and-fps-2026-12-07` gives the editor its own JNI renderer entry point. This is deliberately separate from the transparent renderer so the surface cannot accidentally display transparent pixels as black and future export callers retain alpha. An Android instrumentation test checks the actual JNI frame corners/center for `#808080` / `#FFFFFF`. The bottom tool selector exposes Brush, Eraser and the existing finger draw/pan modes only. FPS/frame-time HUD is shown for `BuildConfig.DEBUG`; release builds omit it. See `docs/EDITOR_UI_REFERENCE.md`.
 
 ## Explicitly unfinished
 
