@@ -170,20 +170,34 @@ impl Document {
     pub fn canvas(&self) -> CanvasSize { self.canvas }
 
     pub fn add_layer(&mut self, name: &str) -> Result<crate::raster_layer::LayerId> {
-        use crate::raster_layer::{LayerId, LayerMeta, MAX_LAYERS};
-        if self.layer_order.len() >= MAX_LAYERS {
-            return Err(RpxError::Internal(format!("already at {MAX_LAYERS} layers")));
-        }
+        use crate::raster_layer::{LayerId, LayerMeta};
+
+        // Do not impose an arbitrary document-wide layer count. Reserve the
+        // metadata/order containers explicitly so allocation failure is returned
+        // before semantic document state is mutated.
         let id = LayerId(self.next_layer_id);
+        let next_layer_id = self.next_layer_id.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
         let meta = LayerMeta::new(id, name)?;
-        self.next_layer_id += 1;
-        self.layers.insert(id, meta);
+
+        self.layers.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer metadata: {error}"))
+        })?;
+        self.stores.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer tile store: {error}"))
+        })?;
+        self.layer_order.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer order: {error}"))
+        })?;
+
         let store = match &self.tile_memory_budget {
             Some(budget) => TileStore::with_budget(Arc::clone(budget)),
             None => TileStore::new(),
         };
+        self.layers.insert(id, meta);
         self.stores.insert(id, store);
         self.layer_order.push(id);
+        self.next_layer_id = next_layer_id;
         Ok(id)
     }
 
@@ -499,6 +513,20 @@ mod tests {
         assert_eq!(doc.layer_ids(), &[middle, top, bottom]);
         assert!(doc.move_layer(bottom, 3).is_err());
         assert!(doc.move_layer(crate::raster_layer::LayerId(u64::MAX), 0).is_err());
+    }
+
+    #[test]
+    fn layer_count_is_not_limited_to_an_arbitrary_small_fixed_number() {
+        let mut doc = Document::new("many-layers", DocumentMode::Raster, canvas(8, 8)).unwrap();
+        let mut last = None;
+        for index in 0..300 {
+            last = Some(doc.add_layer(&format!("Layer {index}")).unwrap());
+        }
+
+        assert_eq!(doc.layer_ids().len(), 300);
+        let last = last.unwrap();
+        assert_eq!(doc.layer(last).unwrap().name, "Layer 299");
+        assert_eq!(doc.layer_store(last).unwrap().len(), 0);
     }
 
 }
