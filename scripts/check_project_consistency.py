@@ -397,6 +397,7 @@ def check_hardening():
         if sha not in read("docs/VERSIONS.md") or tag not in read("docs/VERSIONS.md"):
             errors.append(f"docs/VERSIONS.md must list the pinned action {tag} ({sha})")
 
+    lock_errors: list[str] = []
     if (ROOT / "Cargo.lock").is_file():
         # Cargo.lock contains all targets; only cargo-deny and the target-aware CLI
         # decide whether a platform-specific package belongs in the Android app.

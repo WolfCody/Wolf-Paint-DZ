@@ -22,7 +22,7 @@ AAR_URL = (
     "https://dl.google.com/dl/android/maven2/androidx/games/"
     f"games-activity/{VERSION}/games-activity-{VERSION}.aar"
 )
-CHECKSUM_FILE = ROOT / "crates/dzp-app/android/game-activity.sha256"
+CHECKSUM_FILE = ROOT / "crates/dzp-ui-egui/android/game-activity.sha256"
 
 
 def download(url: str, destination: Path) -> None:
@@ -94,7 +94,7 @@ def main() -> int:
         ]
         for name in resource_names:
             relative = Path(name.removeprefix("res/"))
-            destination = ROOT / "crates/dzp-app/android/res" / relative
+            destination = ROOT / "crates/dzp-ui-egui/android/res" / relative
             if destination.exists():
                 raise SystemExit(
                     f"GameActivity resource collision at {destination.relative_to(ROOT)}"

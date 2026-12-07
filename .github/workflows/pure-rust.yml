@@ -102,5 +102,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: dzp-game-activity-sha256
-          path: crates/dzp-app/android/game-activity.sha256
+          path: crates/dzp-ui-egui/android/game-activity.sha256
           if-no-files-found: error
