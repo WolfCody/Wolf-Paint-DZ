@@ -348,7 +348,7 @@ mod tests {
         let one_tile_budget = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
 
         let mut stroke = StrokeState::begin_with_budget(
-            248.0, 128.0, 1.0, &mut store, 512, 256, &brush, one_tile_budget,
+            240.0, 128.0, 1.0, &mut store, 512, 256, &brush, one_tile_budget,
         ).unwrap();
         let result = stroke.move_to(270.0, 128.0, 1.0, &mut store, 512, 256);
 
