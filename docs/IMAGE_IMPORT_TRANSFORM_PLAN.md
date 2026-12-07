@@ -134,3 +134,8 @@ This is not yet the full feature. Transform gestures now update the temporary qu
 - Save/open round-trips layer metadata, ordering and exact premultiplied tile bytes.
 - Exported PNG preserves transparency; JPEG uses an explicit background color.
 - SAF cancellation and provider write failures never crash the editor or destroy the previous internal snapshot.
+
+
+## Transactional assertion clarification — 2026-12-07
+
+The viewport round-trip test now compares the transformed document-space corners with a 0.001 tolerance after f32 screen-coordinate conversion. After that valid update, the test stores the new quad as the last accepted transform. A subsequent invalid/self-intersecting update must leave that exact stored value unchanged. This separates expected float quantization from the atomic rejection guarantee.
