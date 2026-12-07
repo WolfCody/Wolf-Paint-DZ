@@ -18,9 +18,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            WolfPaintTheme {
-                AppNav()
-            }
+            WolfPaintTheme { AppNav() }
         }
     }
 }
@@ -37,16 +35,12 @@ private fun AppNav() {
             val engine = (app.engineState as? EngineState.Ready)?.engine
             if (engine != null) {
                 EditorScreen(handle = handle, engine = engine, onBack = { editorHandle = null })
-            } else {
-                editorHandle = null
-            }
+            } else editorHandle = null
         }
-        galleryVisible -> {
-            GalleryScreen(
-                onOpenEditor = { editorHandle = it },
-                onBackToHome = { galleryVisible = false },
-            )
-        }
+        galleryVisible -> GalleryScreen(
+            onOpenEditor = { editorHandle = it },
+            onBackToHome = { galleryVisible = false },
+        )
         else -> WelcomeScreen(onOpenGallery = { galleryVisible = true })
     }
 }
