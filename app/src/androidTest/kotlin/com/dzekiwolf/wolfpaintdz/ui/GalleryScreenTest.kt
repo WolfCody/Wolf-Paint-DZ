@@ -9,13 +9,14 @@ import com.dzekiwolf.wolfpaintdz.MainActivity
 import org.junit.Rule
 import org.junit.Test
 
-/** Locale-independent UI test (uses test tags): create an 8000x8000 raster document, then close it. */
+/** End-to-end gallery flow: welcome -> create -> select -> close. */
 class GalleryScreenTest {
     @get:Rule
     val rule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun createAndCloseLargeRasterDocument() {
+    fun welcomeGridCreatesAndClosesLargeRasterDocument() {
+        rule.onNodeWithTag("welcome_gallery").performClick()
         rule.onNodeWithTag("engine_status").assertExists()
         rule.onNodeWithTag("new_document_fab").performClick()
         rule.onNodeWithTag("preset_8000").performClick()
@@ -26,6 +27,8 @@ class GalleryScreenTest {
         }
         rule.onAllNodesWithTag("document_card").assertCountEquals(1)
 
+        rule.onNodeWithTag("select_documents").performClick()
+        rule.onNodeWithTag("document_card").performClick()
         rule.onNodeWithTag("close_document").performClick()
         rule.waitUntil(timeoutMillis = 5_000) {
             rule.onAllNodesWithTag("document_card").fetchSemanticsNodes().isEmpty()
