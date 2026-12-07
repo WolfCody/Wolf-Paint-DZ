@@ -77,6 +77,7 @@ impl StrokeState {
 
     /// Test-only constructor for exercising per-stroke reservation failures.
     #[cfg(test)]
+    #[allow(clippy::too_many_arguments)] // Test helper exposes the exact budget/geometry inputs under test.
     pub(crate) fn begin_with_budget(
         x: f32,
         y: f32,
@@ -230,10 +231,12 @@ mod tests {
     #[test]
     fn interpolates_pressure_between_resampled_dabs() {
         let mut store = TileStore::new();
-        let mut brush = Brush::default();
-        brush.size = 20.0;
-        brush.spacing = 0.25;
-        brush.hardness = 1.0;
+        let brush = Brush {
+            size: 20.0,
+            spacing: 0.25,
+            hardness: 1.0,
+            ..Brush::default()
+        };
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush).unwrap();
         stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
@@ -248,10 +251,12 @@ mod tests {
     #[test]
     fn paints_the_last_input_point_even_when_it_is_between_spacing_steps() {
         let mut store = TileStore::new();
-        let mut brush = Brush::default();
-        brush.size = 20.0;
-        brush.spacing = 0.25;
-        brush.hardness = 1.0;
+        let brush = Brush {
+            size: 20.0,
+            spacing: 0.25,
+            hardness: 1.0,
+            ..Brush::default()
+        };
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
@@ -286,10 +291,12 @@ mod tests {
     #[test]
     fn brush_settings_are_snapshotted_when_a_stroke_begins() {
         let mut store = TileStore::new();
-        let mut brush = Brush::default();
-        brush.size = 4.0;
-        brush.hardness = 1.0;
-        brush.color = [255, 0, 0, 255];
+        let mut brush = Brush {
+            size: 4.0,
+            hardness: 1.0,
+            color: [255, 0, 0, 255],
+            ..Brush::default()
+        };
 
         let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         brush.color = [0, 0, 255, 255];
