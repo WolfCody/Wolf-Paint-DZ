@@ -135,6 +135,11 @@ impl DrawingSession {
         self.active_layer
     }
 
+    /// Returns the process-shared stroke budget attached by the session factory.
+    pub(crate) fn stroke_memory_budget(&self) -> Option<&Arc<StrokeMemoryBudget>> {
+        self.active_stroke_memory_budget.as_ref()
+    }
+
     /// Selects an existing raster layer while the caller holds the document lock.
     ///
     /// Keeping validation and the session update inside the same document critical
