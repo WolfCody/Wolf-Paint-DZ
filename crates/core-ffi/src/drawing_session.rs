@@ -268,7 +268,7 @@ impl DrawingSession {
 
 fn document_layers(
     document: &Document,
-) -> impl Iterator<Item = (LayerId, &core_raster::TileStore, bool, f32)> {
+) -> impl Iterator<Item = (LayerId, &core_model::TileStore, bool, f32)> {
     document.layer_ids().iter().filter_map(|id| {
         let meta = document.layer(*id)?;
         let store = document.layer_store(*id)?;
