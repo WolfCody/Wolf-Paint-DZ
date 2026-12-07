@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -56,7 +55,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var frameBitmap: Bitmap? = null
-    private var framePixels = IntArray(0)
     private var frameDirectBuffer: ByteBuffer? = null
     private var frameWidth = 0
     private var frameHeight = 0
@@ -105,7 +103,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         synchronized(frameLock) {
             frameBitmap?.recycle()
             frameBitmap = null
-            framePixels = IntArray(0)
             frameDirectBuffer = null
             frameWidth = 0
             frameHeight = 0
@@ -154,8 +151,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             val pixelCount = Math.multiplyExact(width, height)
             val byteCount = Math.multiplyExact(pixelCount, 4)
             frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            framePixels = IntArray(pixelCount)
-            frameDirectBuffer = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.BIG_ENDIAN)
+            frameDirectBuffer = ByteBuffer.allocateDirect(byteCount)
             frameWidth = width
             frameHeight = height
         }
@@ -181,28 +177,22 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             drawCheckerboard(targetCanvas, width, height)
 
             val bitmap = ensureFrameBuffer(width, height)
-            val expectedBytes = Math.multiplyExact(framePixels.size, 4)
+            val expectedBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4)
             val directBuffer = checkNotNull(frameDirectBuffer)
             directBuffer.clear()
             engine.renderToBuffer(document, width, height, directBuffer)
 
-            // JNI writes into this reusable direct buffer. Copy once into the reusable
-            // heap array because the current Bitmap.setPixels path consumes IntArray.
-            // Neither the Rust frame Vec nor a fresh Java ByteArray is created per frame.
             if (directBuffer.capacity() < expectedBytes) {
                 Log.e(TAG, "Render buffer capacity mismatch; expected $expectedBytes bytes")
                 return@synchronized
             }
 
-            // Rust writes byte-ordered RGBA8 into this BIG_ENDIAN buffer. Read each
-            // pixel as one word and rotate RGBA -> ARGB directly into the reusable array.
-            // This removes the intermediate full-frame ByteArray copy.
+            // The Rust compositor writes premultiplied RGBA8, matching Android's
+            // ARGB_8888 Bitmap.copyPixelsFromBuffer byte layout on supported ABIs.
+            // This is a direct buffer-to-bitmap copy: no per-pixel Kotlin loop,
+            // intermediate IntArray, or setPixels conversion.
             directBuffer.position(0)
-            for (index in framePixels.indices) {
-                val rgba = directBuffer.getInt()
-                framePixels[index] = (rgba ushr 8) or (rgba shl 24)
-            }
-            bitmap.setPixels(framePixels, 0, width, 0, 0, width, height)
+            bitmap.copyPixelsFromBuffer(directBuffer)
             targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
             if (debugHudEnabled) {
