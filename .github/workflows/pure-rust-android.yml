@@ -5,6 +5,14 @@ on:
     branches: [feat/pure-rust-egui-stage1]
   pull_request:
     branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "crates/dzp-ui-egui/**"
+      - "scripts/check_pure_rust_apk.py"
+      - "scripts/verify-apk-permissions.sh"
   workflow_dispatch:
 
 permissions:

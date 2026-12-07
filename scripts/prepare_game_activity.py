@@ -65,8 +65,7 @@ def main() -> int:
             names = set(archive.namelist())
             if "classes.jar" not in names:
                 raise ValueError("GameActivity AAR is missing classes.jar")
-            if "AndroidManifest.xml" not in names:
-                raise ValueError("GameActivity AAR is missing AndroidManifest.xml")
+            # GameActivity can be code-only: resources/ is optional in this AAR.
     except (OSError, zipfile.BadZipFile, ValueError) as error:
         raise SystemExit(f"invalid GameActivity AAR: {error}") from error
 

@@ -399,7 +399,11 @@ def check_hardening():
 
     lock_errors: list[str] = []
     if (ROOT / "Cargo.lock").is_file():
-        # Cargo.lock contains all targets; only cargo-deny and the target-aware CLI\n        # decide whether a platform-specific package belongs in the Android app.\n        lock_errors, _ = check_lock_policy.check(read("Cargo.lock"), read("deny.toml"), set())
+        # Cargo.lock contains all targets; only cargo-deny and the target-aware CLI
+        # decide whether a platform-specific package belongs in the Android app.
+        lock_errors, _ = check_lock_policy.check(
+            read("Cargo.lock"), read("deny.toml"), set()
+        )
         errors.extend(lock_errors)
     ci_doc = read("docs/CI.md") if (ROOT / "docs/CI.md").is_file() else ""
     for phrase in ("A deny-list is not a proof", "What the offline checks do and do not prove", "fixed list of well-known"):
