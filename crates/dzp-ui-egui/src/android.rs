@@ -208,8 +208,7 @@ impl DzpApp {
                 .rev()
                 .find_map(|event| match event {
                     egui::Event::Touch {
-                        force: Some(force),
-                        ..
+                        force: Some(force), ..
                     } => Some(*force),
                     _ => None,
                 })
@@ -245,7 +244,6 @@ impl DzpApp {
             ui.ctx().request_repaint();
         }
     }
-
 }
 
 impl eframe::App for DzpApp {
