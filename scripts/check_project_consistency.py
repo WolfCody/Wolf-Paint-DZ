@@ -235,6 +235,20 @@ def check_workflow_and_versions():
         errors.append("verify-apk-permissions.sh must not ignore aapt2 failures with '|| true'")
 
 
+# Directories that contain generated output or repository metadata, not project source.
+# Prune them before traversal so a local Rust/Gradle build does not make this check crawl
+# thousands of generated files that are excluded from the naming policy anyway.
+SKIP_SCAN_DIRS = {".git", "build", "target", ".gradle", "__pycache__", ".venv", "venv", "node_modules"}
+
+
+def iter_project_files(root: Path = ROOT):
+    """Yield project files in stable order while pruning generated directories in-place."""
+    for current, dirnames, filenames in os.walk(root, topdown=True):
+        dirnames[:] = sorted(name for name in dirnames if name not in SKIP_SCAN_DIRS)
+        for filename in sorted(filenames):
+            yield Path(current) / filename
+
+
 def check_naming():
     """Product name, package and old-name hygiene (the old name may live only in docs/NAMING.md)."""
     gradle = read("app/build.gradle.kts")
@@ -289,10 +303,7 @@ def check_naming():
         errors.append("app/proguard-rules.pro does not reference the namespace")
     # Built from parts so that this file itself does not contain the old name.
     old = re.compile("rpx" + "[ _-]?" + "paint", re.I)
-    skip_dirs = {".git", "build", "target", ".gradle", "__pycache__"}
-    for path in ROOT.rglob("*"):
-        if not path.is_file() or skip_dirs & set(path.relative_to(ROOT).parts):
-            continue
+    for path in iter_project_files():
         rel = path.relative_to(ROOT).as_posix()
         if rel == "docs/NAMING.md":
             continue
