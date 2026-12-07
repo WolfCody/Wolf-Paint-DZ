@@ -290,12 +290,14 @@ mod tests {
     #[test]
     fn hard_and_soft_round_dabs_match_the_legacy_pixel_output() {
         for hardness in [1.0, 0.9, 0.5, 0.0] {
-            let mut brush = Brush::default();
-            brush.size = 17.5;
-            brush.hardness = hardness;
-            brush.opacity = 0.73;
-            brush.flow = 0.64;
-            brush.color = [173, 61, 219, 201];
+            let brush = Brush {
+                size: 17.5,
+                hardness,
+                opacity: 0.73,
+                flow: 0.64,
+                color: [173, 61, 219, 201],
+                ..Brush::default()
+            };
 
             let mut expected = patterned_store(64, 56);
             let mut actual = expected.clone();
@@ -321,12 +323,14 @@ mod tests {
     #[test]
     fn eraser_dabs_match_the_legacy_pixel_output() {
         for hardness in [1.0, 0.7, 0.0] {
-            let mut brush = Brush::default();
-            brush.kind = BrushKind::Eraser;
-            brush.size = 15.0;
-            brush.hardness = hardness;
-            brush.opacity = 0.58;
-            brush.flow = 0.82;
+            let brush = Brush {
+                kind: BrushKind::Eraser,
+                size: 15.0,
+                hardness,
+                opacity: 0.58,
+                flow: 0.82,
+                ..Brush::default()
+            };
 
             let mut expected = patterned_store(48, 48);
             let mut actual = expected.clone();
@@ -348,8 +352,10 @@ mod tests {
     #[test]
     fn zero_opacity_dab_allocates_no_tiles() {
         let mut store = TileStore::new();
-        let mut brush = Brush::default();
-        brush.opacity = 0.0;
+        let brush = Brush {
+            opacity: 0.0,
+            ..Brush::default()
+        };
         paint_dab(&mut store, 64, 64, &brush, 20.0, 20.0, 1.0).unwrap();
         assert!(store.is_empty());
     }
@@ -357,12 +363,14 @@ mod tests {
     #[test]
     fn half_opacity_red_dab_is_stored_as_premultiplied_rgba() {
         let mut store = TileStore::new();
-        let mut brush = Brush::default();
-        brush.size = 2.0;
-        brush.hardness = 1.0;
-        brush.opacity = 0.5;
-        brush.flow = 1.0;
-        brush.color = [255, 0, 0, 255];
+        let brush = Brush {
+            size: 2.0,
+            hardness: 1.0,
+            opacity: 0.5,
+            flow: 1.0,
+            color: [255, 0, 0, 255],
+            ..Brush::default()
+        };
 
         paint_dab(&mut store, 8, 8, &brush, 2.0, 2.0, 1.0).unwrap();
 
@@ -378,11 +386,13 @@ mod tests {
     fn erasing_reduces_premultiplied_channels_with_alpha() {
         let mut store = TileStore::new();
         store.set_pixel(2, 2, [128, 0, 0, 128]);
-        let mut brush = Brush::default();
-        brush.kind = BrushKind::Eraser;
-        brush.size = 2.0;
-        brush.hardness = 1.0;
-        brush.opacity = 0.5;
+        let brush = Brush {
+            kind: BrushKind::Eraser,
+            size: 2.0,
+            hardness: 1.0,
+            opacity: 0.5,
+            ..Brush::default()
+        };
 
         paint_dab(&mut store, 8, 8, &brush, 2.0, 2.0, 1.0).unwrap();
 
@@ -392,12 +402,14 @@ mod tests {
 
     #[test]
     fn tile_local_dabs_match_legacy_output_across_tile_boundaries() {
-        let mut brush = Brush::default();
-        brush.size = 29.5;
-        brush.hardness = 0.63;
-        brush.opacity = 0.71;
-        brush.flow = 0.82;
-        brush.color = [31, 177, 229, 193];
+        let brush = Brush {
+            size: 29.5,
+            hardness: 0.63,
+            opacity: 0.71,
+            flow: 0.82,
+            color: [31, 177, 229, 193],
+            ..Brush::default()
+        };
 
         for (center_x, center_y) in [
             (255.5, 255.5),
@@ -438,10 +450,12 @@ mod tests {
         let before = store.snapshot();
         assert_eq!(store.shared_tiles(), 3);
 
-        let mut brush = Brush::default();
-        brush.size = 30.0;
-        brush.hardness = 1.0;
-        brush.color = [255, 255, 255, 255];
+        let brush = Brush {
+            size: 30.0,
+            hardness: 1.0,
+            color: [255, 255, 255, 255],
+            ..Brush::default()
+        };
         paint_dab(&mut store, 768, 256, &brush, 256.0, 128.0, 1.0).unwrap();
 
         // The dab touches tiles (0,0) and (1,0); tile (2,0) remains shared.
@@ -454,10 +468,12 @@ mod tests {
     #[test]
     fn erasing_an_unallocated_region_keeps_the_store_sparse() {
         let mut store = TileStore::new();
-        let mut brush = Brush::default();
-        brush.kind = BrushKind::Eraser;
-        brush.size = 48.0;
-        brush.hardness = 0.5;
+        let brush = Brush {
+            kind: BrushKind::Eraser,
+            size: 48.0,
+            hardness: 0.5,
+            ..Brush::default()
+        };
         paint_dab(&mut store, 768, 768, &brush, 256.0, 256.0, 1.0).unwrap();
         assert!(store.is_empty());
     }
@@ -467,8 +483,10 @@ mod tests {
         store.set_pixel(20, 20, [180, 40, 90, 255]);
         let before = store.snapshot();
 
-        let mut brush = Brush::default();
-        brush.color = [255, 0, 0, 0];
+        let brush = Brush {
+            color: [255, 0, 0, 0],
+            ..Brush::default()
+        };
         paint_dab(&mut store, 256, 256, &brush, 20.0, 20.0, 1.0).unwrap();
 
         assert_eq!(store.pixel(20, 20), before.pixel(20, 20));
