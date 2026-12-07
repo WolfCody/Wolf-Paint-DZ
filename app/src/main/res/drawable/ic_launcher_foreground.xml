@@ -3,14 +3,54 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Charcoal wolf silhouette with a restrained steel-blue rim. -->
     <path
-        android:pathData="M36,72 C44,54 60,46 74,36"
-        android:strokeColor="#7EA2FF"
-        android:strokeWidth="10"
-        android:strokeLineCap="round" />
+        android:fillColor="#111722"
+        android:strokeColor="#7394B9"
+        android:strokeWidth="1.35"
+        android:strokeLineJoin="round"
+        android:pathData="M24,45 L17,20 L38,30 L47,17 L56,36 L72,19 L76,35 L91,27 L84,48 L91,57 L83,67 L80,77 L68,85 L57,90 L51,98 L43,89 L32,85 L23,76 L18,64 L19,53 Z" />
+
+    <!-- Inner ears and cool graphite planes. -->
+    <path android:fillColor="#303A49" android:pathData="M23,42 L20,25 L35,33 L39,43 L31,40 Z" />
+    <path android:fillColor="#303A49" android:pathData="M70,39 L81,27 L81,44 L75,48 L72,43 Z" />
     <path
-        android:pathData="M40,80 C50,70 62,66 72,64"
-        android:strokeColor="#F6F5F1"
-        android:strokeWidth="5"
-        android:strokeLineCap="round" />
+        android:fillColor="#242D3A"
+        android:pathData="M25,50 C32,39 43,37 52,42 C61,35 74,39 80,50 L84,59 L77,70 L69,78 L57,85 L47,80 L35,79 L26,69 L21,59 Z" />
+
+    <!-- Heavy bangs and cheek tufts keep the silhouette readable at small sizes. -->
+    <path
+        android:fillColor="#151B25"
+        android:pathData="M25,48 L34,36 L43,47 L52,33 L59,49 L69,38 L67,55 L57,62 L47,56 L38,64 L29,59 L23,65 Z" />
+    <path android:fillColor="#343F50" android:pathData="M25,61 L17,56 L25,55 L32,65 L29,73 L22,68 Z" />
+    <path android:fillColor="#343F50" android:pathData="M75,63 L87,58 L82,69 L74,74 L69,69 Z" />
+
+    <!-- Muzzle, nose and a small fang. -->
+    <path
+        android:fillColor="#424D5C"
+        android:pathData="M49,60 C58,55 71,54 84,57 L89,61 L82,69 C73,73 61,72 53,68 Z" />
+    <path android:fillColor="#0A0E14" android:pathData="M81,56 L91,57 L86,64 L79,62 Z" />
+    <path android:fillColor="#D7E1EC" android:pathData="M64,68 L69,75 L72,68 Z" />
+    <path
+        android:strokeColor="#0B1018"
+        android:strokeWidth="1.3"
+        android:strokeLineCap="round"
+        android:pathData="M54,71 C63,78 74,77 82,69" />
+
+    <!-- The red eyes preserve the wolf's signature; blue stays in the UI. -->
+    <path android:fillColor="#090D13" android:pathData="M31,51 L47,49 L44,56 L34,57 Z" />
+    <path android:fillColor="#C94D63" android:pathData="M35,52 L44,51 L41,56 L35,56 Z" />
+    <path android:fillColor="#F1DCE2" android:pathData="M36,52 L39,52 L38,54 L36,54 Z" />
+    <path android:fillColor="#090D13" android:pathData="M57,51 L70,50 L67,57 L59,57 Z" />
+    <path android:fillColor="#C94D63" android:pathData="M60,52 L68,51 L65,56 L60,56 Z" />
+    <path android:fillColor="#F1DCE2" android:pathData="M61,52 L63,52 L62,54 L61,54 Z" />
+
+    <!-- Sparse fur accents, not a bright neon outline. -->
+    <path
+        android:strokeColor="#7189A6"
+        android:strokeWidth="1.1"
+        android:strokeLineCap="round"
+        android:strokeAlpha="0.78"
+        android:pathData="M28,74 L21,80 M35,80 L29,86 M73,76 L82,80 M65,83 L72,88 M46,31 L43,25 M60,34 L67,27" />
 </vector>

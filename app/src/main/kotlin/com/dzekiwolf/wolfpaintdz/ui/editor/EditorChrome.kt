@@ -39,15 +39,17 @@ import com.dzekiwolf.wolfpaintdz.R
  * pure-white labels and saturated neon borders to stay comfortable in long sessions.
  */
 internal object EditorChromePalette {
-    val workspace = Color(0xFF252930)
-    val toolbar = Color(0xFF2B3038)
-    val actionSurface = Color(0xFF353B45)
-    val border = Color(0xFF48505B)
-    val foreground = Color(0xFFE0E2E6)
-    val secondary = Color(0xFFAAB1BB)
-    val accent = Color(0xFFB5747F)
-    val accentSurface = Color(0xFF49343B)
-    val accentText = Color(0xFFE3C1C6)
+    // Cool graphite-blue surfaces, intentionally muted for long drawing sessions.
+    // Blue is an interaction accent, not a bright full-screen glow.
+    val workspace = Color(0xFF252E3B)
+    val toolbar = Color(0xFF2B3645)
+    val actionSurface = Color(0xFF354255)
+    val border = Color(0xFF4B5D73)
+    val foreground = Color(0xFFDCE5EF)
+    val secondary = Color(0xFFAAB9CB)
+    val accent = Color(0xFF83A9D0)
+    val accentSurface = Color(0xFF354B63)
+    val accentText = Color(0xFFD2E2F2)
 }
 
 /**

@@ -7,45 +7,45 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Palette: graphite surfaces like a drawing tablet, cobalt for actions (ink),
-// madder red reserved for errors. Own design; no third-party branding.
-private val Graphite = Color(0xFF14161A)
-private val Slate = Color(0xFF1C1F25)
-private val SlateHigh = Color(0xFF272B33)
-private val Cobalt = Color(0xFF7EA2FF)
-private val CobaltDeep = Color(0xFF2F5BD8)
-private val Paper = Color(0xFFF6F5F1)
+// Cool blue-grey graphite surfaces keep the app calm without using OLED black.
+// Red is reserved for errors and the wolf's eyes, not selected UI controls.
+private val GraphiteBlue = Color(0xFF1B2431)
+private val SlateBlue = Color(0xFF253142)
+private val SlateBlueHigh = Color(0xFF334154)
+private val SoftBlue = Color(0xFF8EAFD2)
+private val DeepBlue = Color(0xFF4D7198)
+private val PaperBlue = Color(0xFFE8EEF5)
 private val Madder = Color(0xFFFFB4AB)
 private val MadderDeep = Color(0xFFB3261E)
 
 private val DarkColors = darkColorScheme(
-    primary = Cobalt,
-    onPrimary = Color(0xFF0A1B4D),
-    primaryContainer = Color(0xFF1F3A8A),
-    onPrimaryContainer = Color(0xFFDCE5FF),
-    background = Graphite,
-    onBackground = Color(0xFFE6E8EC),
-    surface = Slate,
-    onSurface = Color(0xFFE6E8EC),
-    surfaceVariant = SlateHigh,
-    onSurfaceVariant = Color(0xFFB4BAC6),
-    outline = Color(0xFF6B7280),
+    primary = SoftBlue,
+    onPrimary = Color(0xFF172334),
+    primaryContainer = Color(0xFF354D68),
+    onPrimaryContainer = Color(0xFFDCE8F4),
+    background = GraphiteBlue,
+    onBackground = Color(0xFFDDE6F0),
+    surface = SlateBlue,
+    onSurface = Color(0xFFDDE6F0),
+    surfaceVariant = SlateBlueHigh,
+    onSurfaceVariant = Color(0xFFB6C4D5),
+    outline = Color(0xFF687C94),
     error = Madder,
     onError = Color(0xFF690005),
 )
 
 private val LightColors = lightColorScheme(
-    primary = CobaltDeep,
+    primary = DeepBlue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCE5FF),
-    onPrimaryContainer = Color(0xFF0A1B4D),
-    background = Paper,
-    onBackground = Color(0xFF1A1C20),
-    surface = Color.White,
-    onSurface = Color(0xFF1A1C20),
-    surfaceVariant = Color(0xFFE9E7E1),
-    onSurfaceVariant = Color(0xFF454A54),
-    outline = Color(0xFF787E8A),
+    primaryContainer = Color(0xFFD7E4F1),
+    onPrimaryContainer = Color(0xFF243B54),
+    background = PaperBlue,
+    onBackground = Color(0xFF263548),
+    surface = Color(0xFFF1F5FA),
+    onSurface = Color(0xFF263548),
+    surfaceVariant = Color(0xFFDDE6EF),
+    onSurfaceVariant = Color(0xFF52657B),
+    outline = Color(0xFF7B8DA1),
     error = MadderDeep,
     onError = Color.White,
 )

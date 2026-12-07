@@ -37,6 +37,19 @@ The target is inspired by the separation of workspace, document canvas and tool 
 - The canvas is fitted and centred the first time the editor viewport is prepared. Later surface resizes must preserve the user's current pan, zoom and rotation.
 - The workspace colour and document background are separate concepts. Future settings may let users change either independently; the initial target is the fixed default above.
 
+## Visual language and eye comfort
+
+The editor chrome uses a calm, low-glare blue-grey graphite palette. This is separate from the canvas contract above: the document remains white and the canvas workspace remains neutral `#808080`.
+
+- Main chrome surfaces: deep slate-blue graphite, not pure black.
+- Panels and tool buttons: slightly lighter blue-grey surfaces with quiet borders and rounded corners.
+- Selection and active controls: desaturated steel-blue; avoid high-saturation neon blue, red outlines and large glowing areas.
+- Primary text: soft cool off-white; secondary labels: muted blue-grey. Do not use pure-white text for every secondary value.
+- Red is reserved for error states and the wolf artwork's eyes, not normal selected controls.
+- Keep control density compact while preserving 44–48 dp touch targets. Prefer stable contrast over decorative gradients or flashing animations.
+
+The launcher identity is an original stylized charcoal wolf with the owner's red-eye motif and restrained blue rim lighting. It avoids lettering inside the launcher glyph so it remains legible at small sizes.
+
 ## Editor layout
 
 1. **Top action row:** back, undo and redo; the document title; the current brush-colour indicator opening brush settings; finger draw/pan mode; and Layers. The app is offline; the bar must not claim autosave or saved-to-disk state while document persistence is absent.
