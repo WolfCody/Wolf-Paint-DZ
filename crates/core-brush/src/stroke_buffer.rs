@@ -208,24 +208,27 @@ impl StrokeBuffer {
         self.reserved_bytes
     }
 
-    /// Reserves the worst-case memory for a tile before mutating its live preview
-    /// or allocating its coverage map. A tile is charged only once per stroke.
-    fn reserve_tile(&mut self, coord: TileCoord) -> Result<(), StrokeError> {
-        if self.tiles.contains_key(&coord) || self.preview_before.contains_key(&coord) {
-            return Ok(());
-        }
-
+    /// Reserves the worst-case memory for one not-yet-reserved tile.
+    ///
+    /// This helper borrows only the accounting field, not the whole StrokeBuffer,
+    /// so the raster loop can keep a mutable coverage-tile reference alive without
+    /// violating Rust's aliasing rules.
+    #[inline]
+    fn reserve_tile_bytes(
+        reserved_bytes: &mut usize,
+        budget_bytes: usize,
+    ) -> Result<(), StrokeError> {
         let tile_reservation =
             COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
-        let requested_bytes = self.reserved_bytes.saturating_add(tile_reservation);
-        if requested_bytes > self.budget_bytes {
+        let requested_bytes = (*reserved_bytes).saturating_add(tile_reservation);
+        if requested_bytes > budget_bytes {
             return Err(StrokeError::MemoryBudgetExceeded {
                 requested_bytes,
-                budget_bytes: self.budget_bytes,
+                budget_bytes,
             });
         }
 
-        self.reserved_bytes = requested_bytes;
+        *reserved_bytes = requested_bytes;
         Ok(())
     }
 
@@ -353,6 +356,10 @@ impl StrokeBuffer {
                 let x1 = clip_end_x.min(origin_x + TILE_SIZE);
                 let y1 = clip_end_y.min(origin_y + TILE_SIZE);
 
+                // A tile is charged once, even if a dab first produces preview-only
+                // coverage that rounds to zero in the high-precision buffer.
+                let mut tile_reserved =
+                    self.tiles.contains_key(&coord) || self.preview_before.contains_key(&coord);
                 let mut coverage_tile: Option<&mut CoverageTile> = None;
                 let mut preview_pixels: Option<&mut [u8]> = None;
 
@@ -386,10 +393,9 @@ impl StrokeBuffer {
                         // leave half-mutated pixel state behind.
                         let preview_coverage =
                             (edge_alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
-                        if coverage_tile.is_none()
-                            && (sample_u16 > 0 || preview_coverage > 0)
-                        {
-                            self.reserve_tile(coord)?;
+                        if !tile_reserved && (sample_u16 > 0 || preview_coverage > 0) {
+                            Self::reserve_tile_bytes(&mut self.reserved_bytes, self.budget_bytes)?;
+                            tile_reserved = true;
                         }
 
                         if sample_u16 > 0 {

@@ -53,6 +53,8 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         }
     }
     @Volatile private var surfaceAvailable = false
+    @Volatile private var surfaceWidth = 0
+    @Volatile private var surfaceHeight = 0
 
     private val density = resources.displayMetrics.density
     private val checkerBitmap = createCheckerBitmap()
@@ -100,12 +102,16 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        surfaceWidth = width
+        surfaceHeight = height
         surfaceAvailable = true
         requestRedraw()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceAvailable = false
+        surfaceWidth = 0
+        surfaceHeight = 0
     }
 
     fun destroy() {
@@ -196,21 +202,16 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private fun drawFrame() = synchronized(frameLock) {
         if (destroyed.get() || !surfaceAvailable) return@synchronized
         val frameStartedNanos = if (debugHudEnabled) System.nanoTime() else 0L
-        val targetHolder = holder
         val engine = engine ?: return@synchronized
         val document = documentHandle ?: return@synchronized
-        val targetCanvas = try {
-            targetHolder.lockCanvas()
-        } catch (error: Exception) {
-            Log.w(TAG, "Unable to lock the drawing surface", error)
-            null
-        } ?: return@synchronized
+        val width = surfaceWidth
+        val height = surfaceHeight
+        if (width <= 0 || height <= 0) return@synchronized
 
         try {
-            val width = targetCanvas.width
-            val height = targetCanvas.height
-            drawCheckerboard(targetCanvas, width, height)
-
+            // Complete the expensive Rust composition and pixel-buffer copy before
+            // locking the Android surface. Holding lockCanvas() during native raster
+            // work blocks SurfaceFlinger and can turn a slow frame into visible jank.
             val bitmap = ensureFrameBuffer(width, height)
             val expectedBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4)
             val directBuffer = checkNotNull(frameDirectBuffer)
@@ -227,23 +228,39 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             directBuffer.limit(expectedBytes)
             engine.renderToBuffer(document, width, height, directBuffer)
 
-            // The Rust compositor writes premultiplied RGBA8, matching Android's
-            // ARGB_8888 Bitmap.copyPixelsFromBuffer byte layout on supported ABIs.
-            // This is a direct buffer-to-bitmap copy: no per-pixel Kotlin loop,
-            // intermediate IntArray, or setPixels conversion.
             directBuffer.position(0)
             directBuffer.limit(expectedBytes)
             bitmap.copyPixelsFromBuffer(directBuffer)
-            targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
-            if (debugHudEnabled) {
-                recordRenderedFrame(frameStartedNanos)
-                drawFpsHud(targetCanvas)
+            if (destroyed.get() || !surfaceAvailable) return@synchronized
+            val targetHolder = holder
+            val targetCanvas = try {
+                targetHolder.lockCanvas()
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to lock the drawing surface", error)
+                null
+            } ?: return@synchronized
+
+            try {
+                // A resize can race with a frame already being rendered. Drop that
+                // stale-sized frame and request one using the new surface dimensions.
+                if (targetCanvas.width != width || targetCanvas.height != height) {
+                    requestRedraw()
+                    return@synchronized
+                }
+
+                drawCheckerboard(targetCanvas, width, height)
+                targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
+
+                if (debugHudEnabled) {
+                    recordRenderedFrame(frameStartedNanos)
+                    drawFpsHud(targetCanvas)
+                }
+            } finally {
+                targetHolder.unlockCanvasAndPost(targetCanvas)
             }
         } catch (error: Exception) {
             Log.w(TAG, "Unable to render a canvas frame", error)
-        } finally {
-            targetHolder.unlockCanvasAndPost(targetCanvas)
         }
     }
 
