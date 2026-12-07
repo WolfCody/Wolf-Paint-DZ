@@ -73,7 +73,7 @@ impl Tile {
     }
 
     pub fn fill(&mut self, color: Rgba) {
-        for pixel in self.data.chunks_exact_mut(BYTES_PER_PIXEL) {
+        for pixel in self.data.as_chunks_mut::<BYTES_PER_PIXEL>().0 {
             pixel.copy_from_slice(&color);
         }
     }
@@ -99,7 +99,7 @@ impl Tile {
 
     /// True when every pixel has alpha 0 (in premultiplied data that means the pixel is empty).
     pub fn is_transparent(&self) -> bool {
-        self.data.chunks_exact(BYTES_PER_PIXEL).all(|pixel| pixel[3] == 0)
+        self.data.as_chunks::<BYTES_PER_PIXEL>().0.iter().all(|pixel| pixel[3] == 0)
     }
 }
 
