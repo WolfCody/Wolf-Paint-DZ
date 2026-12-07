@@ -160,7 +160,7 @@ jobs:
           test -s Cargo.lock && test -f gradle/wrapper/gradle-wrapper.jar
           python3 scripts/check_jni_symbols.py
           python3 scripts/check_project_consistency.py --strict
-          python3 scripts/check_lock_policy.py
+          python3 scripts/check_lock_policy.py --target aarch64-linux-android
           python3 -m unittest discover -s scripts/tests
           scripts/test_verify_apk_permissions.sh
 
@@ -381,7 +381,7 @@ jobs:
       - name: Offline lock-file policy (banned crates, sources)
         run: |
           test -s Cargo.lock
-          python3 scripts/check_lock_policy.py
+          python3 scripts/check_lock_policy.py --target aarch64-linux-android
 
       - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal

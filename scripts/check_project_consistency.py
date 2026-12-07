@@ -398,7 +398,7 @@ def check_hardening():
             errors.append(f"docs/VERSIONS.md must list the pinned action {tag} ({sha})")
 
     if (ROOT / "Cargo.lock").is_file():
-        lock_errors, _ = check_lock_policy.check(read("Cargo.lock"), read("deny.toml"))
+        # Cargo.lock includes non-Android target packages; cargo-deny applies the actual Android graph.\n        # Here we still verify every source/checksum, but do not misclassify web-only crates such as tokio.\n        lock_errors, _ = check_lock_policy.check(read("Cargo.lock"), read("deny.toml"), set())
         errors.extend(lock_errors)
     ci_doc = read("docs/CI.md") if (ROOT / "docs/CI.md").is_file() else ""
     for phrase in ("A deny-list is not a proof", "What the offline checks do and do not prove", "fixed list of well-known"):

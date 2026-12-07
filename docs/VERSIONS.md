@@ -6,7 +6,7 @@
 | Component | Pin | Reason |
 |---|---:|---|
 | Rust toolchain | 1.99.1 | Exact version in `rust-toolchain.toml`; rustfmt and Clippy installed. |
-| Cargo edition / workspace MSRV | 2024 / 1.85 | Existing workspace contract; compiler pin is newer. |
+| Cargo edition / workspace MSRV | 2024 / 1.95 | Existing workspace contract; compiler pin is newer. |
 | egui / eframe | 0.38.0 | Current stable egui release; `eframe` uses the glow renderer and native winit integration. |
 | winit | 0.30.13 | Android GameActivity backend and modern event-loop API. |
 | android-activity | 0.6.x (via winit) | GameActivity backend; selected by winit's `android-game-activity` feature. |
