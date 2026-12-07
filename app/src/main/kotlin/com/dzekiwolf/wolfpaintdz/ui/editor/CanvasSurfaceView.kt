@@ -10,7 +10,10 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.Choreographer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
@@ -21,7 +24,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -42,6 +44,14 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private val renderScheduled = AtomicBoolean(false)
     private val destroyed = AtomicBoolean(false)
     private val frameLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val frameCallbackPending = AtomicBoolean(false)
+    private val frameCallback = Choreographer.FrameCallback {
+        frameCallbackPending.set(false)
+        if (!destroyed.get() && surfaceAvailable && dirty.get()) {
+            scheduleRender()
+        }
+    }
     @Volatile private var surfaceAvailable = false
 
     private val density = resources.displayMetrics.density
@@ -56,7 +66,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var frameBitmap: Bitmap? = null
-    private var framePixels = IntArray(0)
     private var frameDirectBuffer: ByteBuffer? = null
     private var frameWidth = 0
     private var frameHeight = 0
@@ -102,10 +111,13 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
         scope.cancel()
+        mainHandler.post {
+            Choreographer.getInstance().removeFrameCallback(frameCallback)
+            frameCallbackPending.set(false)
+        }
         synchronized(frameLock) {
             frameBitmap?.recycle()
             frameBitmap = null
-            framePixels = IntArray(0)
             frameDirectBuffer = null
             frameWidth = 0
             frameHeight = 0
@@ -124,7 +136,26 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         if (destroyed.get()) return
         dirty.set(true)
         if (!surfaceAvailable) return
-        scheduleRender()
+        postFrameCallback()
+    }
+
+    /**
+     * Render at most once per display refresh. Input is never dropped: dirty stays set
+     * while a frame is running and schedules the next VSync after the current draw ends.
+     * This prevents rapid MotionEvent bursts from causing multiple redundant full frames
+     * between two screen refreshes.
+     */
+    private fun postFrameCallback() {
+        if (destroyed.get() || !surfaceAvailable) return
+        if (!frameCallbackPending.compareAndSet(false, true)) return
+
+        mainHandler.post {
+            if (destroyed.get() || !surfaceAvailable) {
+                frameCallbackPending.set(false)
+            } else {
+                Choreographer.getInstance().postFrameCallback(frameCallback)
+            }
+        }
     }
 
     private fun scheduleRender() {
@@ -133,34 +164,36 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
         scope.launch {
             try {
-                while (!destroyed.get() && surfaceAvailable && dirty.getAndSet(false)) {
+                if (!destroyed.get() && surfaceAvailable && dirty.getAndSet(false)) {
                     drawFrame()
                 }
             } finally {
                 renderScheduled.set(false)
-                // A request can arrive after the loop's final dirty check but before
-                // renderScheduled is cleared. Re-check after releasing the flag.
+                // Requests arriving during drawFrame remain dirty and are rendered at
+                // the next VSync instead of immediately starting another frame.
                 if (!destroyed.get() && surfaceAvailable && dirty.get()) {
-                    scheduleRender()
+                    postFrameCallback()
                 }
             }
         }
     }
 
-    private fun ensureFrameBuffer(width: Int, height: Int): Bitmap {
-        require(width > 0 && height > 0) { "surface dimensions must be positive" }
-        if (frameBitmap == null || frameWidth != width || frameHeight != height) {
-            frameBitmap?.recycle()
-            val pixelCount = Math.multiplyExact(width, height)
-            val byteCount = Math.multiplyExact(pixelCount, 4)
-            frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            framePixels = IntArray(pixelCount)
-            frameDirectBuffer = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.BIG_ENDIAN)
-            frameWidth = width
-            frameHeight = height
-        }
-        return checkNotNull(frameBitmap)
-    }
+    if (directBuffer.capacity() < expectedBytes) {
+    Log.e(TAG, "Render buffer capacity mismatch; expected $expectedBytes bytes, got ${directBuffer.capacity()}")
+    return@synchronized
+}
+
+directBuffer.clear()
+directBuffer.limit(expectedBytes)
+engine.renderToBuffer(document, width, height, directBuffer)
+
+// The Rust compositor writes premultiplied RGBA8, matching Android's
+// ARGB_8888 Bitmap.copyPixelsFromBuffer byte layout on supported ABIs.
+directBuffer.position(0)
+directBuffer.limit(expectedBytes)
+bitmap.copyPixelsFromBuffer(directBuffer)
+targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
+
 
     private fun drawFrame() = synchronized(frameLock) {
         if (destroyed.get() || !surfaceAvailable) return@synchronized
@@ -181,28 +214,22 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             drawCheckerboard(targetCanvas, width, height)
 
             val bitmap = ensureFrameBuffer(width, height)
-            val expectedBytes = Math.multiplyExact(framePixels.size, 4)
+            val expectedBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4)
             val directBuffer = checkNotNull(frameDirectBuffer)
             directBuffer.clear()
             engine.renderToBuffer(document, width, height, directBuffer)
 
-            // JNI writes RGBA8 straight into this reusable direct buffer. Convert into
-            // the reusable IntArray because Bitmap.setPixels consumes IntArray; no
-            // intermediate full-frame ByteArray is needed.
             if (directBuffer.capacity() < expectedBytes) {
                 Log.e(TAG, "Render buffer capacity mismatch; expected $expectedBytes bytes")
                 return@synchronized
             }
 
-            // Rust writes byte-ordered RGBA8 into this BIG_ENDIAN buffer. Read each
-            // pixel as one word and rotate RGBA -> ARGB directly into the reusable array.
-            // This removes the intermediate full-frame ByteArray copy.
+            // The Rust compositor writes premultiplied RGBA8, matching Android's
+            // ARGB_8888 Bitmap.copyPixelsFromBuffer byte layout on supported ABIs.
+            // This is a direct buffer-to-bitmap copy: no per-pixel Kotlin loop,
+            // intermediate IntArray, or setPixels conversion.
             directBuffer.position(0)
-            for (index in framePixels.indices) {
-                val rgba = directBuffer.getInt()
-                framePixels[index] = (rgba ushr 8) or (rgba shl 24)
-            }
-            bitmap.setPixels(framePixels, 0, width, 0, 0, width, height)
+            bitmap.copyPixelsFromBuffer(directBuffer)
             targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
             if (debugHudEnabled) {

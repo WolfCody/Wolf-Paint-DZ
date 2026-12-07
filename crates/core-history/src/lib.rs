@@ -42,6 +42,17 @@ impl History {
         Self::new(DEFAULT_BUDGET)
     }
 
+    /// Conservative bytes attributed to retained before/after tile snapshots.
+    /// Shared Arc tile allocations may be counted more than once.
+    pub fn resident_bytes(&self) -> usize {
+        self.used
+    }
+
+    /// Configured history budget in bytes.
+    pub fn budget_bytes(&self) -> usize {
+        self.budget
+    }
+
     pub fn push(&mut self, entry: StrokeEntry) -> bool {
         if entry.tiles.is_empty() {
             return false;
@@ -169,4 +180,24 @@ mod tests {
         assert!(!history.push(entry));
         assert!(!history.can_undo());
     }
+    #[test]
+    fn resident_bytes_follow_snapshots_through_undo_and_redo() {
+        let (mut document, layer) = document();
+        let mut history = History::new(DEFAULT_BUDGET);
+        let before = document.layer_store(layer).unwrap().snapshot();
+        document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
+        let coord = TileCoord::new(0, 0);
+
+        assert!(history.push(StrokeEntry {
+            tiles: vec![TileSnapshot { layer, coord, before: before.shared_tile(coord).cloned() }],
+        }));
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+        assert_eq!(history.budget_bytes(), DEFAULT_BUDGET);
+
+        assert!(history.undo(&mut document));
+        assert_eq!(history.resident_bytes(), TILE_BYTES, "redo retains the inverse snapshot");
+        assert!(history.redo(&mut document));
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+    }
+
 }

@@ -1,0 +1,760 @@
+//! High-precision per-stroke coverage accumulation.
+//!
+//! Each dab updates a temporary RGBA8 preview and accumulates its effective
+//! coverage in sparse u16 tiles. At stroke end the preview is discarded and
+//! the high-precision result is composited onto the pre-stroke document once.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
+use core_raster::{Tile, TileCoord, TileStore, TILE_BYTES, TILE_SIZE};
+
+use crate::brush::{Brush, BrushKind};
+use crate::StrokeTileSnapshot;
+
+const COVERAGE_MAX: u32 = u16::MAX as u32;
+const COVERAGE_ROUNDING: u64 = (COVERAGE_MAX as u64) / 2;
+const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
+
+// A tile stays sparse while only a small portion of its pixels receive coverage.
+// Once the number of touched pixels crosses this threshold, random updates are cheaper
+// in a dense u16 array. The dirty-index list is retained in both modes so commit never
+// scans all 65,536 entries for a tiny mark.
+const DENSE_COVERAGE_THRESHOLD: usize = 2048;
+const DIRTY_WORDS: usize = TILE_PIXELS / u64::BITS as usize;
+
+#[derive(Clone)]
+enum CoverageValues {
+    Sparse(HashMap<u16, u16>),
+    Dense {
+        pixels: Box<[u16]>,
+        dirty_bits: Box<[u64]>,
+    },
+}
+
+impl Default for CoverageValues {
+    fn default() -> Self {
+        Self::Sparse(HashMap::new())
+    }
+}
+
+#[derive(Clone, Default)]
+struct CoverageTile {
+    values: CoverageValues,
+}
+
+impl CoverageTile {
+    #[inline]
+    fn accumulate(&mut self, index: u16, sample: u16) {
+        let promote_to_dense = match &mut self.values {
+            CoverageValues::Sparse(values) => match values.get_mut(&index) {
+                Some(previous) => {
+                    *previous = accumulate_coverage(*previous, sample);
+                    false
+                }
+                None => {
+                    values.insert(index, sample);
+                    values.len() >= DENSE_COVERAGE_THRESHOLD
+                }
+            },
+            CoverageValues::Dense { pixels, dirty_bits } => {
+                let index = index as usize;
+                dirty_bits[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
+                pixels[index] = accumulate_coverage(pixels[index], sample);
+                false
+            }
+        };
+
+        if promote_to_dense {
+            self.promote_to_dense();
+        }
+    }
+
+    #[inline]
+    #[cfg(test)]
+    fn get(&self, index: u16) -> u16 {
+        match &self.values {
+            CoverageValues::Sparse(values) => values.get(&index).copied().unwrap_or(0),
+            CoverageValues::Dense { pixels, .. } => pixels[index as usize],
+        }
+    }
+
+    #[cfg(test)]
+    fn is_dense(&self) -> bool {
+        matches!(&self.values, CoverageValues::Dense { .. })
+    }
+
+    #[cfg(test)]
+    fn dirty_count(&self) -> usize {
+        match &self.values {
+            CoverageValues::Sparse(values) => values.len(),
+            CoverageValues::Dense { dirty_bits, .. } => {
+                dirty_bits.iter().map(|word| word.count_ones() as usize).sum()
+            }
+        }
+    }
+
+    /// Allocated payload/capacity estimate for this tile.
+    /// Sparse-map bucket/control metadata and allocator headers are excluded.
+    fn allocated_bytes(&self) -> usize {
+        match &self.values {
+            CoverageValues::Sparse(values) => values.capacity()
+                .saturating_mul(std::mem::size_of::<(u16, u16)>()),
+            CoverageValues::Dense { pixels, dirty_bits } => pixels
+                .len()
+                .saturating_mul(std::mem::size_of::<u16>())
+                .saturating_add(dirty_bits.len().saturating_mul(std::mem::size_of::<u64>())),
+        }
+    }
+
+    fn promote_to_dense(&mut self) {
+        let previous = std::mem::replace(
+            &mut self.values,
+            CoverageValues::Sparse(HashMap::new()),
+        );
+        match previous {
+            CoverageValues::Sparse(sparse) => {
+                let mut pixels = vec![0u16; TILE_PIXELS].into_boxed_slice();
+                let mut dirty_bits = vec![0u64; DIRTY_WORDS].into_boxed_slice();
+                for (index, coverage) in sparse {
+                    let index = index as usize;
+                    pixels[index] = coverage;
+                    dirty_bits[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
+                }
+                self.values = CoverageValues::Dense { pixels, dirty_bits };
+            }
+            dense @ CoverageValues::Dense { .. } => {
+                self.values = dense;
+            }
+        }
+    }
+
+    /// Visit each covered pixel once. Sparse tiles enumerate map entries; dense
+    /// tiles enumerate set bits and never scan their zero-coverage cells.
+    fn for_each_nonzero(&self, mut visit: impl FnMut(usize, u16)) {
+        match &self.values {
+            CoverageValues::Sparse(values) => {
+                for (&index, &coverage) in values {
+                    if coverage > 0 {
+                        visit(index as usize, coverage);
+                    }
+                }
+            }
+            CoverageValues::Dense { pixels, dirty_bits } => {
+                for (word_index, &word) in dirty_bits.iter().enumerate() {
+                    let mut remaining = word;
+                    while remaining != 0 {
+                        let bit = remaining.trailing_zeros() as usize;
+                        let index = word_index * u64::BITS as usize + bit;
+                        visit(index, pixels[index]);
+                        remaining &= remaining - 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
+    let previous = previous as u64;
+    let remaining = COVERAGE_MAX as u64 - previous;
+    let addition = (remaining * sample as u64 + COVERAGE_ROUNDING) / COVERAGE_MAX as u64;
+    (previous + addition).min(COVERAGE_MAX as u64) as u16
+}
+
+#[derive(Default)]
+pub(crate) struct StrokeBuffer {
+    tiles: HashMap<TileCoord, CoverageTile>,
+    // Original tile handles are captured only when the live RGBA8 preview first
+    // writes to a tile. This replaces a full TileStore snapshot for each stroke.
+    preview_before: HashMap<TileCoord, Option<Arc<Tile>>>,
+}
+
+impl StrokeBuffer {
+    /// Capacity-based payload estimate for all coverage tiles.
+    /// Outer/inner hash-table control bytes and allocator metadata are excluded.
+    pub(crate) fn resident_bytes(&self) -> usize {
+        let tile_slots = self.tiles.capacity()
+            .saturating_mul(std::mem::size_of::<(TileCoord, CoverageTile)>());
+        let coverage_bytes = self.tiles.values()
+            .map(CoverageTile::allocated_bytes)
+            .fold(tile_slots, usize::saturating_add);
+        let snapshot_slots = self.preview_before.capacity()
+            .saturating_mul(std::mem::size_of::<(TileCoord, Option<Arc<Tile>>)>() );
+        coverage_bytes.saturating_add(snapshot_slots)
+    }
+
+    /// Number of tiles whose pre-preview values are retained.
+    pub(crate) fn snapshot_tile_count(&self) -> usize {
+        self.preview_before.len()
+    }
+
+    /// Additional tile payload retained by active preview snapshots.
+    pub(crate) fn snapshot_bytes_against(&self, current: &TileStore) -> usize {
+        self.preview_before.iter().filter(|(coord, before)| {
+            let Some(before) = before.as_ref() else { return false; };
+            !current.shared_tile(**coord).is_some_and(|now| Arc::ptr_eq(before, now))
+        }).count().saturating_mul(TILE_BYTES)
+    }
+
+    /// Restores only tiles mutated by the live preview. Untouched document tiles
+    /// are never enumerated or cloned.
+    pub(crate) fn cancel(self, store: &mut TileStore) {
+        for (coord, before) in self.preview_before {
+            match before {
+                Some(tile) => { store.insert(coord, tile); }
+                None => { store.remove(coord); }
+            }
+        }
+    }
+
+    pub(crate) fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+
+    pub(crate) fn accumulate_dab_and_preview(
+        &mut self,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        cx: f32,
+        cy: f32,
+        pressure: f32,
+    ) {
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !pressure.is_finite()
+            || !brush.size.is_finite()
+            || !brush.hardness.is_finite()
+            || !brush.opacity.is_finite()
+            || !brush.flow.is_finite()
+        {
+            return;
+        }
+
+        let pressure = pressure.clamp(0.01, 1.0);
+        let radius = (brush.size * 0.5 * pressure).max(0.5);
+        let radius_ceil = radius.ceil() as i32;
+        let rect = PixelRect {
+            x: (cx - radius).floor() as i32 - 1,
+            y: (cy - radius).floor() as i32 - 1,
+            width: radius_ceil as u32 * 2 + 2,
+            height: radius_ceil as u32 * 2 + 2,
+        };
+        let Some(clip) = clip_to_canvas(rect, canvas_w, canvas_h) else {
+            return;
+        };
+
+        let alpha_base = (brush.flow * brush.opacity * pressure).clamp(0.0, 1.0);
+        if alpha_base <= 0.0 {
+            return;
+        }
+
+        let erase = matches!(brush.kind, BrushKind::Eraser);
+        let source = if erase {
+            None
+        } else {
+            let colour = core_raster::premultiply(brush.color);
+            if colour[3] == 0 {
+                return;
+            }
+            Some(colour)
+        };
+
+        let radius_squared = radius * radius;
+        let hardness = brush.hardness.clamp(0.0, 1.0);
+        let soft_start = radius * hardness;
+        let soft_start_squared = soft_start * soft_start;
+        let soft_edge_width = radius - soft_start;
+        let Some(tile_range) = TileRange::covering(clip) else {
+            return;
+        };
+
+        let clip_end_x = clip.x + clip.width;
+        let clip_end_y = clip.y + clip.height;
+        // Color alpha and eraser mode are constant for the entire dab; do not
+        // branch on the brush kind or divide the color alpha for every pixel.
+        let source_alpha = if erase {
+            1.0
+        } else {
+            brush.color[3] as f32 / 255.0
+        };
+
+        for tile_y in tile_range.y0..tile_range.y1 {
+            for tile_x in tile_range.x0..tile_range.x1 {
+                let coord = TileCoord::new(tile_x, tile_y);
+                if erase && !store.contains(coord) {
+                    continue;
+                }
+
+                let origin_x = tile_x * TILE_SIZE;
+                let origin_y = tile_y * TILE_SIZE;
+                let x0 = clip.x.max(origin_x);
+                let y0 = clip.y.max(origin_y);
+                let x1 = clip_end_x.min(origin_x + TILE_SIZE);
+                let y1 = clip_end_y.min(origin_y + TILE_SIZE);
+
+                let mut coverage_tile: Option<&mut CoverageTile> = None;
+                let mut preview_pixels: Option<&mut [u8]> = None;
+
+                for py in y0..y1 {
+                    for px in x0..x1 {
+                        let dx = px as f32 - cx;
+                        let dy = py as f32 - cy;
+                        let distance_squared = dx * dx + dy * dy;
+                        if distance_squared > radius_squared {
+                            continue;
+                        }
+
+                        let edge_alpha = if distance_squared <= soft_start_squared {
+                            1.0
+                        } else {
+                            let distance = distance_squared.sqrt();
+                            1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                        };
+                        let edge_alpha = edge_alpha.clamp(0.0, 1.0);
+                        if edge_alpha <= 0.0 {
+                            continue;
+                        }
+
+                        let index = ((py - origin_y) as usize * TILE_SIZE as usize)
+                            + (px - origin_x) as usize;
+                        let sample = (edge_alpha * alpha_base * source_alpha).clamp(0.0, 1.0);
+                        let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
+                        if sample_u16 > 0 {
+                            if coverage_tile.is_none() {
+                                coverage_tile = Some(self.tiles.entry(coord).or_default());
+                            }
+                            coverage_tile
+                                .as_deref_mut()
+                                .expect("coverage tile is acquired for non-zero samples")
+                                .accumulate(index as u16, sample_u16);
+                        }
+
+                        // Keep the live preview responsive using the existing
+                        // RGBA8 dab blend. The u16 result replaces this preview
+                        // when the stroke is committed.
+                        let preview_coverage =
+                            (edge_alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
+                        if preview_coverage == 0 {
+                            continue;
+                        }
+
+                        if preview_pixels.is_none() {
+                            if !self.preview_before.contains_key(&coord) {
+                                self.preview_before.insert(
+                                    coord,
+                                    store.shared_tile(coord).cloned(),
+                                );
+                            }
+                            preview_pixels = Some(store.tile_mut(coord).as_bytes_mut());
+                        }
+                        let pixels = preview_pixels
+                            .as_deref_mut()
+                            .expect("preview tile is acquired for visible coverage");
+                        let offset = index * 4;
+                        let destination = [
+                            pixels[offset],
+                            pixels[offset + 1],
+                            pixels[offset + 2],
+                            pixels[offset + 3],
+                        ];
+
+                        let output = if erase {
+                            let remaining = 1.0 - preview_coverage as f32 / 255.0;
+                            let new_alpha = (destination[3] as f32 * remaining)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            let scale = if destination[3] > 0 {
+                                new_alpha as f32 / destination[3] as f32
+                            } else {
+                                0.0
+                            };
+                            [
+                                (destination[0] as f32 * scale).round() as u8,
+                                (destination[1] as f32 * scale).round() as u8,
+                                (destination[2] as f32 * scale).round() as u8,
+                                new_alpha,
+                            ]
+                        } else {
+                            let source = source.expect("paint dab has a premultiplied source");
+                            let coverage = preview_coverage as f32 / 255.0;
+                            let source_alpha = source[3] as f32 / 255.0 * coverage;
+                            let destination_alpha = destination[3] as f32 / 255.0;
+                            let inverse_source_alpha = 1.0 - source_alpha;
+                            let out_alpha = source_alpha + destination_alpha * inverse_source_alpha;
+
+                            let blend_channel = |src: u8, dst: u8| -> u8 {
+                                let premultiplied = src as f32 / 255.0 * coverage
+                                    + dst as f32 / 255.0 * inverse_source_alpha;
+                                (premultiplied * 255.0).round().clamp(0.0, 255.0) as u8
+                            };
+                            [
+                                blend_channel(source[0], destination[0]),
+                                blend_channel(source[1], destination[1]),
+                                blend_channel(source[2], destination[2]),
+                                (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+                            ]
+                        };
+
+                        pixels[offset..offset + 4].copy_from_slice(&output);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies u16 coverage over the original tile bytes and returns one before-snapshot
+    /// for each tile that received committed coverage.
+    pub(crate) fn commit(
+        self,
+        store: &mut TileStore,
+        brush: &Brush,
+    ) -> Vec<StrokeTileSnapshot> {
+        let erase = matches!(brush.kind, BrushKind::Eraser);
+
+        // Roll preview-only tiles back by restoring their original Arc or removing
+        // newly allocated tiles. For tiles that will be committed, restore the pixel
+        // payload in-place so the preview allocation can be reused for the final image.
+        let mut before_tiles = HashMap::with_capacity(self.tiles.len());
+        for (coord, before) in self.preview_before {
+            if !self.tiles.contains_key(&coord) {
+                match before {
+                    Some(tile) => { store.insert(coord, tile); }
+                    None => { store.remove(coord); }
+                }
+                continue;
+            }
+
+            match &before {
+                Some(snapshot) => {
+                    if !store.contains(coord) {
+                        store.insert(coord, Arc::clone(snapshot));
+                    }
+                    store.tile_mut(coord).as_bytes_mut().copy_from_slice(snapshot.as_bytes());
+                }
+                None => {
+                    if store.contains(coord) {
+                        store.tile_mut(coord).as_bytes_mut().fill(0);
+                    }
+                }
+            }
+            before_tiles.insert(coord, before);
+        }
+
+        // Coverage can be non-zero even when the 8-bit preview rounded to zero.
+        // Such tiles were not mutated during input, so capture their current Arc now.
+        for coord in self.tiles.keys().copied() {
+            if !before_tiles.contains_key(&coord) {
+                before_tiles.insert(coord, store.shared_tile(coord).cloned());
+            }
+        }
+
+        let mut committed = Vec::with_capacity(self.tiles.len());
+        for (coord, coverage) in self.tiles {
+            if erase && !store.contains(coord) {
+                continue;
+            }
+
+            let before = before_tiles.remove(&coord).unwrap_or(None);
+
+            // One mutable tile acquisition per affected tile, including COW.
+            let tile = store.tile_mut(coord);
+            let pixels = tile.as_bytes_mut();
+
+            coverage.for_each_nonzero(|index, coverage_value| {
+                let offset = index * 4;
+                let destination = [
+                    pixels[offset],
+                    pixels[offset + 1],
+                    pixels[offset + 2],
+                    pixels[offset + 3],
+                ];
+                let factor = coverage_value as f32 / COVERAGE_MAX as f32;
+                let inverse = 1.0 - factor;
+
+                let output = if erase {
+                    [
+                        (destination[0] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                        (destination[1] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                        (destination[2] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                        (destination[3] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
+                    ]
+                } else {
+                    [
+                        (brush.color[0] as f32 * factor + destination[0] as f32 * inverse)
+                            .round().clamp(0.0, 255.0) as u8,
+                        (brush.color[1] as f32 * factor + destination[1] as f32 * inverse)
+                            .round().clamp(0.0, 255.0) as u8,
+                        (brush.color[2] as f32 * factor + destination[2] as f32 * inverse)
+                            .round().clamp(0.0, 255.0) as u8,
+                        (factor * 255.0 + destination[3] as f32 * inverse)
+                            .round().clamp(0.0, 255.0) as u8,
+                    ]
+                };
+
+                pixels[offset..offset + 4].copy_from_slice(&output);
+            });
+
+            committed.push(StrokeTileSnapshot { coord, before });
+        }
+
+        committed.sort_unstable_by_key(|snapshot| (snapshot.coord.y, snapshot.coord.x));
+        committed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brush::{Brush, BrushKind};
+
+    #[test]
+    fn sub_8_bit_dabs_accumulate_and_commit_once() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            size: 2.0,
+            hardness: 1.0,
+            opacity: 0.01,
+            flow: 0.1,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+
+        for _ in 0..400 {
+            buffer.accumulate_dab_and_preview(
+                &mut store, 64, 64, &brush, 20.0, 20.0, 1.0,
+            );
+        }
+
+        assert_eq!(store.pixel(20, 20)[3], 0);
+        assert_eq!(buffer.tile_count(), 1);
+        assert!(buffer.resident_bytes() > 0);
+        assert!(
+            buffer.resident_bytes() < TILE_PIXELS * std::mem::size_of::<u16>(),
+            "a one-pixel mark should remain below a dense 128 KiB u16 tile",
+        );
+
+        store = TileStore::new();
+        let _committed_tiles = buffer.commit(&mut store, &brush);
+
+        let alpha = store.pixel(20, 20)[3];
+        assert!((80..=90).contains(&alpha), "expected accumulated alpha near 85, got {alpha}");
+    }
+
+    #[test]
+    fn eraser_uses_high_precision_union_without_allocating_missing_tiles() {
+        let mut store = TileStore::new();
+        store.set_pixel(20, 20, [128, 0, 0, 128]);
+        let before = store.snapshot();
+        let brush = Brush {
+            kind: BrushKind::Eraser,
+            size: 2.0,
+            hardness: 1.0,
+            opacity: 0.01,
+            flow: 0.1,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+
+        for _ in 0..400 {
+            buffer.accumulate_dab_and_preview(
+                &mut store, 64, 64, &brush, 20.0, 20.0, 1.0,
+            );
+        }
+        assert_eq!(store.pixel(20, 20), [128, 0, 0, 128]);
+
+        store = before.clone();
+        let _snapshots = buffer.commit(&mut store, &brush);
+        let pixel = store.pixel(20, 20);
+        assert!((84..=87).contains(&pixel[3]), "unexpected high-precision erase result: {pixel:?}");
+        assert!(pixel[0] <= pixel[3]);
+        assert_eq!(pixel[1], 0);
+        assert_eq!(pixel[2], 0);
+    }
+
+    #[test]
+    fn transparent_paint_and_erasing_missing_tiles_allocate_no_coverage() {
+        let mut store = TileStore::new();
+        let mut transparent = Brush::default();
+        transparent.color[3] = 0;
+        let mut buffer = StrokeBuffer::default();
+
+        buffer.accumulate_dab_and_preview(
+            &mut store, 64, 64, &transparent, 20.0, 20.0, 1.0,
+        );
+        let mut eraser = Brush::default();
+        eraser.kind = BrushKind::Eraser;
+        buffer.accumulate_dab_and_preview(
+            &mut store, 64, 64, &eraser, 20.0, 20.0, 1.0,
+        );
+
+        assert!(buffer.tiles.is_empty());
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn sparse_coverage_tiles_store_only_touched_pixels() {
+        let mut tile = CoverageTile::default();
+        for index in [0u16, 255, 256, 4095, 65_535] {
+            tile.accumulate(index, 12_345);
+        }
+
+        assert!(!tile.is_dense());
+        assert_eq!(tile.dirty_count(), 5);
+        assert!(tile.allocated_bytes() < TILE_PIXELS * std::mem::size_of::<u16>());
+        assert_eq!(tile.get(255), 12_345);
+        assert_eq!(tile.get(254), 0);
+
+        // Updating an existing pixel must not duplicate its dirty index.
+        tile.accumulate(255, 12_345);
+        assert_eq!(tile.dirty_count(), 5);
+        assert!(tile.get(255) > 12_345);
+    }
+
+    #[test]
+    fn dense_coverage_promotion_preserves_values_and_dirty_indices() {
+        let mut tile = CoverageTile::default();
+        for index in 0..DENSE_COVERAGE_THRESHOLD {
+            tile.accumulate(index as u16, 20_000);
+        }
+        assert!(tile.is_dense());
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert_eq!(tile.get(0), 20_000);
+        assert_eq!(tile.get((DENSE_COVERAGE_THRESHOLD - 1) as u16), 20_000);
+        assert_eq!(tile.get(DENSE_COVERAGE_THRESHOLD as u16), 0);
+
+        // Dense commits still visit only the pixels recorded in the dirty list.
+        tile.accumulate(0, 20_000);
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert!(tile.get(0) > 20_000);
+    }
+
+
+    #[test]
+    fn dense_coverage_uses_compact_dirty_bitset_and_preserves_values() {
+        let mut tile = CoverageTile::default();
+        for index in 0..DENSE_COVERAGE_THRESHOLD {
+            tile.accumulate(index as u16, 20_000);
+        }
+
+        assert!(tile.is_dense());
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert_eq!(tile.get(0), 20_000);
+        assert_eq!(tile.get((DENSE_COVERAGE_THRESHOLD - 1) as u16), 20_000);
+        assert_eq!(tile.get(DENSE_COVERAGE_THRESHOLD as u16), 0);
+        assert!(
+            tile.allocated_bytes() < TILE_PIXELS * std::mem::size_of::<u16>() * 2,
+            "dense dirty bitset should be far smaller than a second u16 index plane",
+        );
+
+        tile.accumulate(0, 20_000);
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert!(tile.get(0) > 20_000);
+    }
+
+    #[test]
+    fn small_stroke_coverage_stays_sparse_until_a_tile_is_actually_dense() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            size: 12.0,
+            hardness: 0.8,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer.accumulate_dab_and_preview(
+            &mut store, 8000, 8000, &brush, 128.0, 128.0, 1.0,
+        );
+
+        assert_eq!(buffer.tiles.len(), 1);
+        let coverage = buffer.tiles.values().next().unwrap();
+        assert!(!coverage.is_dense());
+        assert!(coverage.dirty_count() < DENSE_COVERAGE_THRESHOLD);
+        assert!(
+            coverage.allocated_bytes() < TILE_PIXELS * std::mem::size_of::<u16>(),
+            "small brush marks should not allocate a dense 128 KiB coverage tile",
+        );
+    }
+
+    #[test]
+    fn sparse_and_dense_coverage_representations_commit_identical_pixels() {
+        let brush = Brush {
+            size: 100.0,
+            hardness: 0.5,
+            opacity: 0.73,
+            flow: 0.82,
+            color: [130, 70, 220, 190],
+            ..Brush::default()
+        };
+
+        let mut sparse_tile = CoverageTile::default();
+        for index in 0..512u16 {
+            sparse_tile.accumulate(index, 30_000);
+        }
+        assert!(!sparse_tile.is_dense());
+
+        let mut dense_tile = sparse_tile.clone();
+        dense_tile.promote_to_dense();
+        assert!(dense_tile.is_dense());
+
+        let coord = TileCoord::new(0, 0);
+        let mut sparse_buffer = StrokeBuffer::default();
+        let mut dense_buffer = StrokeBuffer::default();
+        sparse_buffer.tiles.insert(coord, sparse_tile);
+        dense_buffer.tiles.insert(coord, dense_tile);
+
+        let mut sparse_store = TileStore::new();
+        let mut dense_store = TileStore::new();
+        for y in 0..32 {
+            for x in 0..32 {
+                let colour = [((x * 7) % 255) as u8, ((y * 9) % 255) as u8, 80, 200];
+                let pixel = core_raster::premultiply(colour);
+                sparse_store.set_pixel(x, y, pixel);
+                dense_store.set_pixel(x, y, pixel);
+            }
+        }
+
+        let _sparse_committed = sparse_buffer.commit(&mut sparse_store, &brush);
+        let _dense_committed = dense_buffer.commit(&mut dense_store, &brush);
+
+        for y in 0..256 {
+            for x in 0..256 {
+                assert_eq!(
+                    sparse_store.pixel(x, y),
+                    dense_store.pixel(x, y),
+                    "sparse and dense coverage representations differ at ({x},{y})",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_buffer_memory_accounting_reports_sparse_and_dense_payloads() {
+        let mut sparse_buffer = StrokeBuffer::default();
+        let mut sparse_tile = CoverageTile::default();
+        for index in 0..128u16 {
+            sparse_tile.accumulate(index, 10_000);
+        }
+        assert!(!sparse_tile.is_dense());
+        sparse_buffer.tiles.insert(TileCoord::new(0, 0), sparse_tile);
+        let sparse_bytes = sparse_buffer.resident_bytes();
+
+        let mut dense_buffer = StrokeBuffer::default();
+        let mut dense_tile = CoverageTile::default();
+        for index in 0..DENSE_COVERAGE_THRESHOLD as u16 {
+            dense_tile.accumulate(index, 10_000);
+        }
+        assert!(dense_tile.is_dense());
+        dense_buffer.tiles.insert(TileCoord::new(0, 0), dense_tile);
+        let dense_bytes = dense_buffer.resident_bytes();
+
+        assert!(sparse_bytes > 0);
+        assert!(dense_bytes > sparse_bytes);
+        assert_eq!(sparse_buffer.tile_count(), 1);
+        assert_eq!(dense_buffer.tile_count(), 1);
+        assert!(dense_bytes >= TILE_PIXELS * std::mem::size_of::<u16>());
+    }
+}

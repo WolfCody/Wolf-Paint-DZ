@@ -87,10 +87,18 @@ private class FakeEngine : NativeEngine {
     }
 
     override fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) {
+        render(handle, screenW, screenH, buffer)
+    }
+
+    override fun renderThumbnail(handle: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer) {
+        render(handle, width, height, buffer)
+    }
+
+    private fun render(handle: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer) {
         requireOpen(handle)
-        require(screenW > 0 && screenH > 0) { "render dimensions must be positive" }
+        require(width > 0 && height > 0) { "render dimensions must be positive" }
         require(buffer.isDirect) { "render buffer must be direct" }
-        val byteCount = Math.multiplyExact(Math.multiplyExact(screenW, screenH), 4)
+        val byteCount = Math.multiplyExact(Math.multiplyExact(width, height), 4)
         require(buffer.capacity() >= byteCount) { "render buffer is too small" }
         for (index in 0 until byteCount) buffer.put(index, 0)
     }
@@ -183,4 +191,39 @@ class GalleryViewModelTest {
         assertTrue(vm.state.value.documents.isEmpty())
         assertEquals(null, vm.state.value.createError)
     }
+    @Test
+    fun selectionModeTracksAndClosesSelectedDocuments() = runTest {
+        val vm = viewModel()
+        vm.createDocument("one", DocumentMode.RASTER, 128, 128)
+        vm.createDocument("two", DocumentMode.RASTER, 256, 256)
+        val handles = vm.state.value.documents.map { it.handle }
+
+        vm.toggleSelectionMode()
+        vm.toggleDocumentSelection(handles.first())
+        vm.toggleDocumentSelection(handles.last())
+
+        assertTrue(vm.state.value.isSelectionMode)
+        assertEquals(2, vm.state.value.selectedHandles.size)
+        vm.closeSelectedDocuments()
+
+        assertTrue(vm.state.value.documents.isEmpty())
+        assertTrue(vm.state.value.selectedHandles.isEmpty())
+        assertFalse(vm.state.value.isSelectionMode)
+    }
+
+    @Test
+    fun visibleRasterCardCanRequestAndCacheARustThumbnail() = runTest {
+        val vm = viewModel()
+        vm.createDocument("Preview", DocumentMode.RASTER, 300, 180)
+        val card = vm.state.value.documents.single()
+
+        vm.requestThumbnail(card.handle)
+
+        val updated = vm.state.value.documents.single()
+        assertEquals(ThumbnailStatus.Ready, updated.thumbnailStatus)
+        assertEquals(GalleryViewModel.THUMBNAIL_SIZE, updated.thumbnail?.width)
+        assertEquals(GalleryViewModel.THUMBNAIL_SIZE, updated.thumbnail?.height)
+        assertEquals(GalleryViewModel.THUMBNAIL_SIZE * GalleryViewModel.THUMBNAIL_SIZE * 4, updated.thumbnail?.rgba?.size)
+    }
+
 }

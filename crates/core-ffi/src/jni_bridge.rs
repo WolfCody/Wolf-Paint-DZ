@@ -1,4 +1,12 @@
 #![allow(non_snake_case)]
+
+use std::cell::RefCell;
+
+// JNI stroke batches arrive frequently. Reuse one temporary buffer per calling thread
+// instead of allocating a new Vec<f32> for every MotionEvent batch.
+std::thread_local! {
+    static STROKE_POINT_SCRATCH: RefCell<Vec<f32>> = RefCell::new(Vec::new());
+}
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -205,15 +213,23 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
     run(&mut env, (), |e| {
         let h = hnd(handle)?;
         let len = e.get_array_length(&pts)? as usize;
-        let mut buf = vec![0f32; len];
-        e.get_float_array_region(&pts, 0, &mut buf)?;
-        with_session_document(h, |session, document| {
-            let mut i = 0;
-            while i + 2 < buf.len() {
-                session.stroke_move(document, buf[i], buf[i + 1], buf[i + 2]);
-                i += 3;
+        STROKE_POINT_SCRATCH.with(|scratch| {
+            let mut scratch = scratch.borrow_mut();
+            scratch.resize(len, 0.0);
+            e.get_float_array_region(&pts, 0, scratch.as_mut_slice())?;
+
+            let result = with_session_document(h, |session, document| {
+                for point in scratch.chunks_exact(3) {
+                    session.stroke_move(document, point[0], point[1], point[2]);
+                }
+                Ok(())
+            });
+
+            // Do not retain an unexpectedly huge buffer for the lifetime of a worker thread.
+            if scratch.capacity() > 4096 {
+                *scratch = Vec::new();
             }
-            Ok(())
+            result
         })
     })
 }
@@ -305,6 +321,66 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
         Ok(())
     })
 }
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenderThumbnail<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+    width: jint,
+    height: jint,
+    buffer: JByteBuffer<'l>,
+) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let width = usize::try_from(width)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("thumbnail width must be positive".into())))?;
+        let height = usize::try_from(height)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("thumbnail height must be positive".into())))?;
+        if width == 0 || height == 0 {
+            return Err(BE::Rpx(RpxError::InvalidArgument(
+                "thumbnail dimensions must be positive".into(),
+            )));
+        }
+        let size = width
+            .checked_mul(height)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|bytes| *bytes <= 4 * 1024 * 1024)
+            .ok_or_else(|| BE::Rpx(RpxError::InvalidArgument(
+                "thumbnail buffer exceeds 4 MiB".into(),
+            )))?;
+        let capacity = e.get_direct_buffer_capacity(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("thumbnail buffer must be a direct ByteBuffer".into()))
+        })?;
+        if capacity < size {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!(
+                "thumbnail buffer is too small: {capacity} bytes, need {size}",
+            ))));
+        }
+        let address = e.get_direct_buffer_address(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("thumbnail buffer has no accessible direct memory".into()))
+        })?;
+        if address.is_null() {
+            return Err(BE::Rpx(RpxError::InvalidArgument(
+                "thumbnail buffer has no accessible direct memory".into(),
+            )));
+        }
+
+        // SAFETY: this live local direct-buffer reference is used only for the
+        // synchronous JNI call. Capacity and checked byte length bound the slice.
+        let output = unsafe { std::slice::from_raw_parts_mut(address, size) };
+        with_session_document(h, |session, document| {
+            session.render_thumbnail_to_buffer(
+                document,
+                width as u32,
+                height as u32,
+                output,
+            );
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeViewportUpdate<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>,

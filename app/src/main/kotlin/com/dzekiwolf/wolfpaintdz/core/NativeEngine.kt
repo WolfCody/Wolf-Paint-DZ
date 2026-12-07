@@ -27,11 +27,18 @@ interface NativeEngine {
     @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle): Boolean
 
     /**
-     * Renders RGBA8 pixels into caller-owned direct memory.
+     * Renders premultiplied RGBA8 pixels into caller-owned direct memory.
+     * The byte layout is suitable for Bitmap.Config.ARGB_8888.copyPixelsFromBuffer
+     * on the supported little-endian Android ABIs.
      * The buffer must be direct and have at least screenW * screenH * 4 bytes of capacity.
      */
     @Throws(RpxNativeException::class)
     fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer)
+
+    /** Fit-to-canvas Rust preview into caller-owned direct memory; editor viewport is unchanged. */
+    @Throws(RpxNativeException::class)
+    fun renderThumbnail(handle: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer)
+
     @Throws(RpxNativeException::class) fun viewportUpdate(handle: DocumentHandle,
         panX: Float, panY: Float, zoom: Float, rotDeg: Float,
         pivotX: Float, pivotY: Float, screenW: Int, screenH: Int)

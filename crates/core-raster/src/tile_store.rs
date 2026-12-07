@@ -31,6 +31,12 @@ impl TileStore {
         self.tiles.len()
     }
 
+    /// HashMap capacity used to estimate the cost of iterating its occupied entries.
+    /// This can remain larger than `len()` after many tiles have been removed.
+    pub fn tile_index_capacity(&self) -> usize {
+        self.tiles.capacity()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty()
     }
@@ -51,6 +57,13 @@ impl TileStore {
     /// The shared handle of a tile, for example to put it into a history entry.
     pub fn shared_tile(&self, coord: TileCoord) -> Option<&Arc<Tile>> {
         self.tiles.get(&coord)
+    }
+
+    /// Iterates allocated tiles without sorting or materializing a coordinate list.
+    /// The iteration order is the underlying HashMap order and is intentionally not
+    /// suitable for deterministic serialization.
+    pub fn iter_occupied_tiles(&self) -> impl Iterator<Item = (TileCoord, &Arc<Tile>)> {
+        self.tiles.iter().map(|(coord, tile)| (*coord, tile))
     }
 
     /// Mutable access to a tile. A missing tile is allocated (transparent); a tile that is shared with a snapshot
@@ -92,6 +105,24 @@ impl TileStore {
     /// Number of tiles that are currently shared with another owner (a snapshot or a history entry).
     pub fn shared_tiles(&self) -> usize {
         self.tiles.values().filter(|tile| Arc::strong_count(tile) > 1).count()
+    }
+
+    /// Logical pixel bytes retained by this snapshot but no longer referenced
+    /// by the corresponding coordinates in `current`.
+    ///
+    /// This estimates the additional tile payload kept alive by copy-on-write
+    /// divergence. It intentionally counts a tile even if another snapshot
+    /// also references it, so it is conservative rather than unique-allocation
+    /// accounting. Map and Arc header overhead is excluded.
+    pub fn detached_snapshot_bytes_against(&self, current: &TileStore) -> usize {
+        let mut detached_tiles = 0usize;
+        for (coord, snapshot_tile) in &self.tiles {
+            match current.tiles.get(coord) {
+                Some(current_tile) if Arc::ptr_eq(snapshot_tile, current_tile) => {}
+                _ => detached_tiles = detached_tiles.saturating_add(1),
+            }
+        }
+        detached_tiles.saturating_mul(TILE_BYTES)
     }
 
     /// Coordinates in row-major order (top to bottom, left to right): a deterministic order for saving.
@@ -361,4 +392,23 @@ mod tests {
         assert_eq!(handle.join().unwrap(), RED);
         assert_eq!(store.pixel(5, 5), BLUE);
     }
+    #[test]
+    fn detached_snapshot_bytes_count_only_tiles_that_diverged_from_current_store() {
+        let mut original = TileStore::new();
+        original.set_pixel(10, 10, RED); // tile (0, 0)
+        original.set_pixel(300, 10, BLUE); // tile (1, 0)
+        let before = original.snapshot();
+        let mut current = original.snapshot();
+
+        assert_eq!(before.detached_snapshot_bytes_against(&current), 0);
+
+        // First tile becomes a separate COW allocation; second is removed from
+        // the current store but remains retained by the snapshot.
+        current.set_pixel(10, 10, [1, 2, 3, 255]);
+        current.remove(TileCoord::new(1, 0));
+        current.set_pixel(600, 10, RED); // a new tile does not belong to the snapshot
+
+        assert_eq!(before.detached_snapshot_bytes_against(&current), 2 * TILE_BYTES);
+    }
+
 }
