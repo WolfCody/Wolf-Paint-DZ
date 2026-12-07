@@ -1,11 +1,15 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -16,13 +20,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * SurfaceView that asks the Rust engine to composite the layers and blits the result.
  *
- * Rendering is serialized and redraw requests are coalesced. The bitmap and pixel array
- * are reused while the surface size stays the same, avoiding per-frame bitmap allocation.
+ * Redraw requests are serialized and coalesced. Pixel buffers are reused while the surface
+ * size stays the same. The transparency pattern is a repeated bitmap shader rather than
+ * thousands of individual Canvas rectangles per frame.
  */
 class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
 
@@ -36,12 +42,37 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private val frameLock = Any()
     @Volatile private var surfaceAvailable = false
 
-    private val checkerPaint = Paint()
+    private val density = resources.displayMetrics.density
+    private val checkerBitmap = createCheckerBitmap()
+    private val checkerPaint = Paint().apply {
+        isFilterBitmap = false
+        shader = BitmapShader(
+            checkerBitmap,
+            Shader.TileMode.REPEAT,
+            Shader.TileMode.REPEAT,
+        )
+    }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var frameBitmap: Bitmap? = null
     private var framePixels = IntArray(0)
     private var frameWidth = 0
     private var frameHeight = 0
+
+    // The overlay is absent from non-debuggable builds.
+    private val debugHudEnabled =
+        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val fpsBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(205, 18, 20, 27)
+    }
+    private val fpsTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 12f * density
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+    private var fpsWindowStartNanos = 0L
+    private var fpsWindowFrames = 0
+    private var fpsWindowRenderNanos = 0L
+    private var fpsLabel = "FPS --  ·  -- ms"
 
     init {
         holder.addCallback(this)
@@ -74,6 +105,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             framePixels = IntArray(0)
             frameWidth = 0
             frameHeight = 0
+            if (!checkerBitmap.isRecycled) checkerBitmap.recycle()
         }
     }
 
@@ -126,6 +158,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
     private fun drawFrame() = synchronized(frameLock) {
         if (destroyed.get() || !surfaceAvailable) return@synchronized
+        val frameStartedNanos = if (debugHudEnabled) System.nanoTime() else 0L
         val targetHolder = holder
         val engine = engine ?: return@synchronized
         val document = documentHandle ?: return@synchronized
@@ -160,6 +193,11 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             }
             bitmap.setPixels(framePixels, 0, width, 0, 0, width, height)
             targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
+
+            if (debugHudEnabled) {
+                recordRenderedFrame(frameStartedNanos)
+                drawFpsHud(targetCanvas)
+            }
         } catch (error: Exception) {
             Log.w(TAG, "Unable to render a canvas frame", error)
         } finally {
@@ -168,22 +206,56 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     }
 
     private fun drawCheckerboard(canvas: Canvas, width: Int, height: Int) {
-        val cell = 20
-        for (row in 0..height / cell) {
-            for (column in 0..width / cell) {
-                checkerPaint.color = if ((row + column) % 2 == 0) Color.LTGRAY else Color.WHITE
-                canvas.drawRect(
-                    (column * cell).toFloat(),
-                    (row * cell).toFloat(),
-                    ((column + 1) * cell).toFloat(),
-                    ((row + 1) * cell).toFloat(),
-                    checkerPaint,
-                )
-            }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), checkerPaint)
+    }
+
+    private fun recordRenderedFrame(frameStartedNanos: Long) {
+        val now = System.nanoTime()
+        if (fpsWindowStartNanos == 0L) fpsWindowStartNanos = frameStartedNanos
+        fpsWindowFrames += 1
+        fpsWindowRenderNanos += (now - frameStartedNanos).coerceAtLeast(0L)
+
+        val windowDuration = now - fpsWindowStartNanos
+        if (windowDuration >= FPS_WINDOW_NANOS && fpsWindowFrames > 0) {
+            val fps = fpsWindowFrames * 1_000_000_000.0 / windowDuration
+            val averageFrameMs = fpsWindowRenderNanos / fpsWindowFrames / 1_000_000.0
+            fpsLabel = String.format(Locale.US, "FPS %.0f  ·  %.1f ms", fps, averageFrameMs)
+            fpsWindowStartNanos = now
+            fpsWindowFrames = 0
+            fpsWindowRenderNanos = 0L
         }
+    }
+
+    private fun drawFpsHud(canvas: Canvas) {
+        val padding = 8f * density
+        val textWidth = fpsTextPaint.measureText(fpsLabel)
+        val font = fpsTextPaint.fontMetrics
+        val height = font.descent - font.ascent + padding * 2f
+        val width = textWidth + padding * 2f
+        val right = canvas.width - 12f * density
+        val left = right - width
+        val top = 12f * density
+        canvas.drawRoundRect(left, top, right, top + height, 8f * density, 8f * density, fpsBackgroundPaint)
+        canvas.drawText(fpsLabel, left + padding, top + padding - font.ascent, fpsTextPaint)
     }
 
     private companion object {
         const val TAG = "DZP.CanvasSurface"
+        const val FPS_WINDOW_NANOS = 1_000_000_000L
+    }
+}
+
+private fun createCheckerBitmap(): Bitmap {
+    val cellSize = 20
+    val patternSize = cellSize * 2
+    val pixels = IntArray(patternSize * patternSize) { index ->
+        val x = index % patternSize
+        val y = index / patternSize
+        val cellX = x / cellSize
+        val cellY = y / cellSize
+        if ((cellX + cellY) % 2 == 0) Color.LTGRAY else Color.WHITE
+    }
+    return Bitmap.createBitmap(patternSize, patternSize, Bitmap.Config.ARGB_8888).apply {
+        setPixels(pixels, 0, patternSize, 0, 0, patternSize, patternSize)
     }
 }
