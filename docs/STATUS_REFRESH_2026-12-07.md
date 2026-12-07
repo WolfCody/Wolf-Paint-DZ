@@ -164,3 +164,21 @@ See [`PURE_RUST_MIGRATION.md`](PURE_RUST_MIGRATION.md) for the complete retireme
 - The old Kotlin/Compose/Gradle app, JNI bridge and legacy checks remain in main as the fallback. The owner has approved their eventual removal only after the acceptance gates in `PURE_RUST_MIGRATION.md` pass.
 
 **CI qualification:** post-merge and migration Actions have shown repeated failures during the transition. The current source must be checked against the latest main push and PR checks; this addendum does not declare main CI-green or claim physical Android 15 acceptance.
+
+
+
+## Current-main refresh — PRs #182, #188 and #190 (2026-12-07)
+
+**Reviewed main:** `be7fce59dbf991fcc0d92267461c28890b061a37` after PR #190.
+
+- **PR #182:** connects egui directly to the Rust raster engine and `core-session`. The new path now supports a starter sparse document, brush strokes, Undo/Redo, Touch force where available, canvas two-finger gestures and a persistent Glow texture updated by dirty-rectangle `tex_sub_image_2d` transfers.
+- **PR #188:** expands dirty rectangles over the full pointer segment between samples and invalidates the complete active-stroke region on cancel. This protects resampled brush dabs from disappearing between GPU uploads.
+- **PR #190:** imposes a 64 MiB logical RGBA8 CPU presentation-buffer budget, rejects larger targets before allocation, and skips CPU recompositing when the frame dimensions and dirty state are unchanged.
+- The CPU compositor still renders a full viewport for a dirty frame; only the GPU texture transfer is partial. This is not incremental CPU tile compositing.
+- egui Touch force is forwarded when available and multi-touch deltas pan/zoom/rotate. Android ToolType classification, device-specific stylus pressure/tilt/buttons and palm rejection remain unverified/unimplemented in the Pure Rust path.
+- Gallery/document lifecycle, lazy thumbnails, complete layers UI, brush library/settings parity, SAF import/transform/Apply and persistent `.rpx` save/reopen remain pending.
+- The original Kotlin/Compose/Gradle/JNI app remains in main as a compatibility fallback. The owner approved its eventual removal after the complete feature, CI, offline, 16 KiB and physical-device acceptance gates; no legacy deletion has happened.
+
+**Memory qualification:** the presentation-frame cap is 64 MiB of logical RGBA8 data. It is separate from the existing 512 MiB unique tile-payload, 128 MiB shared active-stroke, 64 MiB per-stroke and 256 MiB history budgets. None of these alone is a total process RSS limit.
+
+**CI qualification:** the main push run immediately after PR #190 was still queued at the time of this refresh. Do not call the current main CI-green until the post-merge workflow completes. Physical Android 15 validation is a separate outstanding gate.
