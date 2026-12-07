@@ -353,7 +353,7 @@ mod tests {
 
         let screen = session.viewport.canvas_to_screen(90.0, 140.0);
         session.stroke_begin(&mut document, screen.0, screen.1, 1.0).unwrap();
-        session.stroke_end(&mut document);
+        session.stroke_end(&mut document).unwrap();
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(90, 140)[3], 255);
     }
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(initial.history_snapshot_bytes, 0);
         assert_eq!(initial.active_stroke_coverage_bytes, 0);
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during_stroke = session.memory_usage(&document);
         assert_eq!(during_stroke.document_tile_bytes, 256 * 1024);
         assert!(during_stroke.active_stroke_coverage_bytes > 0);
