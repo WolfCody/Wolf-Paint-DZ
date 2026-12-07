@@ -812,6 +812,41 @@ mod tests {
     }
 
     #[test]
+    fn brush_profiles_and_settings_are_validated_and_editable() {
+        let work_dir = temp_work_dir("brush");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        for profile in 0..5 {
+            runtime.apply_brush_profile(profile).unwrap();
+            let settings = runtime.brush_settings();
+            assert!((1.0..=512.0).contains(&settings.size));
+            assert!((0.0..=1.0).contains(&settings.hardness));
+            assert!((0.0..=1.0).contains(&settings.opacity));
+            assert!((0.0..=1.0).contains(&settings.flow));
+            assert!(!settings.eraser);
+        }
+        assert!(runtime.apply_brush_profile(5).is_err());
+
+        let mut settings = runtime.brush_settings();
+        settings.size = 42.0;
+        settings.hardness = 0.5;
+        settings.opacity = 0.7;
+        settings.flow = 0.3;
+        settings.color = [20, 40, 60, 255];
+        settings.eraser = true;
+        runtime.set_brush_settings(settings).unwrap();
+        assert_eq!(runtime.brush_settings(), settings);
+
+        settings.hardness = f32::NAN;
+        assert!(runtime.set_brush_settings(settings).is_err());
+        runtime.set_eraser_enabled(false);
+        assert!(!runtime.brush_settings().eraser);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn direct_session_strokes_and_undo_update_the_same_document() {
         let work_dir = temp_work_dir("stroke");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
