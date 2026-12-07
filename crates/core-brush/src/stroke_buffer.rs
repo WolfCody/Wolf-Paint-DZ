@@ -380,9 +380,20 @@ impl StrokeBuffer {
                             + (px - origin_x) as usize;
                         let sample = (edge_alpha * alpha_base * source_alpha).clamp(0.0, 1.0);
                         let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
+
+                        // Preview coverage is calculated before acquiring either
+                        // mutable tile reference, so a failed reservation cannot
+                        // leave half-mutated pixel state behind.
+                        let preview_coverage =
+                            (edge_alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
+                        if coverage_tile.is_none()
+                            && (sample_u16 > 0 || preview_coverage > 0)
+                        {
+                            self.reserve_tile(coord)?;
+                        }
+
                         if sample_u16 > 0 {
                             if coverage_tile.is_none() {
-                                self.reserve_tile(coord)?;
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
                             }
                             coverage_tile
@@ -394,18 +405,11 @@ impl StrokeBuffer {
                         // Keep the live preview responsive using the existing
                         // RGBA8 dab blend. The u16 result replaces this preview
                         // when the stroke is committed.
-                        let preview_coverage =
-                            (edge_alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
                         if preview_coverage == 0 {
                             continue;
                         }
 
                         if preview_pixels.is_none() {
-                            // A non-zero coverage sample may already have reserved
-                            // this tile and hold its mutable coverage entry.
-                            if coverage_tile.is_none() {
-                                self.reserve_tile(coord)?;
-                            }
                             if !self.preview_before.contains_key(&coord) {
                                 self.preview_before.insert(
                                     coord,
