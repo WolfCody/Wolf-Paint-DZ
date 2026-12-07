@@ -335,3 +335,31 @@ This table distinguishes implementation already connected to the new egui path f
 ### Owner-approved legacy retirement
 
 The owner has approved eventual removal of the legacy Android UI/build/JNI path after every acceptance gate in `docs/PURE_RUST_MIGRATION.md` passes. Until that point, keep the old source, tests and CI. Do not equate “preserved in legacy” with “ported to egui”. The Rust raster engine and its memory budgets remain invariants through migration.
+
+
+## Pure Rust port audit — main after PR #208 (2026-12-07)
+
+| Feature | Pure Rust state |
+|---|---|
+| Sparse raster model, brush/eraser algorithms, CPU compositor | Reused from existing Rust core |
+| Platform-independent drawing session | `core-session`; shared across Rust UI and JNI frontends |
+| Basic egui canvas drawing | Implemented: starter sparse document/layer, finger drag, stroke end/cancel |
+| Undo/Redo | Connected to shared session; default histories use the process-wide 256 MiB budget |
+| Shared active-stroke memory | 128 MiB `core-session` budget, plus 64 MiB per stroke |
+| 512 MiB tile memory | Existing Engine-wide unique tile-payload budget retained |
+| 64 MiB presentation frame | Oversized CPU RGBA8 frame is rejected before allocation |
+| Partial GPU transfer | Implemented using Glow/GLES dirty-rect `tex_sub_image_2d`; full viewport CPU composition remains |
+| Two-finger camera | Basic egui multi-touch pan/zoom/rotation implemented |
+| Layer panel | Add/remove/select/rename/reorder/visibility/opacity/lock connected to Rust Document; runtime tests exist |
+| Brush settings | Five parameter profiles, size/hardness/opacity/flow/colour and Brush/Eraser mode |
+| Gallery/multiple documents/lazy thumbnails | Not yet ported |
+| Stylus ToolType, tilt/buttons and palm rejection | Not yet completed/device-validated |
+| Pressure curves and advanced/custom brush tips | Not implemented |
+| SAF image import, transform preview and transactional Apply | Not yet ported to egui |
+| Native `.rpx` persistence/autosave/recovery | Not implemented |
+| Incremental CPU tile rendering | Not implemented |
+| Physical Android 15 acceptance | Pending |
+
+### Legacy retirement
+
+The owner approved eventual removal of the legacy Kotlin/Compose/Gradle/application-JNI path only after all acceptance gates in `docs/PURE_RUST_MIGRATION.md` pass. The legacy application and workflow remain the fallback. Do not treat an existing legacy feature as a Pure Rust port until the new UI path invokes the engine and is covered by meaningful tests.
