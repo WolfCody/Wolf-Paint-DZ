@@ -13,6 +13,36 @@ use core_session::{DrawingSession, MemoryUsage};
 
 const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
+/// Maximum reusable CPU presentation buffer, separate from document/stroke/history budgets.
+const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+fn checked_frame_buffer_len(width: u32, height: u32) -> Result<usize> {
+    if width == 0 || height == 0 {
+        return Err(RpxError::InvalidArgument(
+            "render target dimensions must be positive".into(),
+        ));
+    }
+
+    let byte_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
+    if byte_len > MAX_EDITOR_FRAME_BYTES {
+        return Err(RpxError::ResourceLimit {
+            requested_bytes: byte_len,
+            budget_bytes: MAX_EDITOR_FRAME_BYTES,
+        });
+    }
+    Ok(byte_len)
+}
+
+fn frame_needs_render(
+    current_size: [u32; 2],
+    requested_size: [u32; 2],
+    dirty_rect: Option<DirtyRect>,
+) -> bool {
+    current_size != requested_size || dirty_rect.is_some()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirtyRect {
@@ -101,15 +131,14 @@ impl EditorRuntime {
     /// Renders the current document into a reusable opaque RGBA8 editor buffer.
     /// The CPU compositor remains the pixel-correct reference path.
     pub fn render_frame(&mut self, width: u32, height: u32) -> Result<()> {
-        if width == 0 || height == 0 {
-            return Err(RpxError::InvalidArgument(
-                "render target dimensions must be positive".into(),
-            ));
+        // Validate total frame bytes before marking the frame dirty or allocating memory.
+        let byte_len = checked_frame_buffer_len(width, height)?;
+
+        // eframe can call `ui` while idle. Reuse the CPU buffer and GL texture until
+        // the document has changed or the physical render target has been resized.
+        if !frame_needs_render(self.frame_size, [width, height], self.dirty_rect) {
+            return Ok(());
         }
-        let byte_len = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
 
         if self.frame_size != [width, height] {
             self.mark_dirty_rect(DirtyRect {
@@ -342,6 +371,63 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("dzp-runtime-{label}-{stamp}"))
+    }
+
+    #[test]
+    fn checked_frame_buffer_len_enforces_the_64_mib_presentation_budget() {
+        assert_eq!(
+            checked_frame_buffer_len(4096, 4096),
+            Ok(MAX_EDITOR_FRAME_BYTES)
+        );
+        assert_eq!(
+            checked_frame_buffer_len(4097, 4096),
+            Err(RpxError::ResourceLimit {
+                requested_bytes: 4097 * 4096 * 4,
+                budget_bytes: MAX_EDITOR_FRAME_BYTES,
+            })
+        );
+        assert!(matches!(
+            checked_frame_buffer_len(u32::MAX, u32::MAX),
+            Err(RpxError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn render_frame_rejects_oversized_target_before_allocating_or_marking_dirty() {
+        let work_dir = temp_work_dir("frame-budget");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        let error = runtime.render_frame(8192, 8192).unwrap_err();
+        assert_eq!(
+            error,
+            RpxError::ResourceLimit {
+                requested_bytes: 8192 * 8192 * 4,
+                budget_bytes: MAX_EDITOR_FRAME_BYTES,
+            }
+        );
+        assert!(runtime.frame_rgba().is_empty());
+        assert_eq!(runtime.frame_size(), [0, 0]);
+        assert_eq!(runtime.take_dirty_rect(), None);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn clean_same_size_frame_does_not_need_another_composite() {
+        let size = [128, 128];
+        assert!(!frame_needs_render(size, size, None));
+        assert!(frame_needs_render(
+            size,
+            size,
+            Some(DirtyRect {
+                x: 24,
+                y: 24,
+                width: 32,
+                height: 32,
+            })
+        ));
+        assert!(frame_needs_render(size, [160, 128], None));
     }
 
     #[test]
