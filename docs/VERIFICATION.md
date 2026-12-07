@@ -64,5 +64,5 @@ The existing PR #83 emulator run verified the Rust/JNI output buffer and all of 
 
 - `CanvasSurfaceView.lastFramePresentedAtNanos` becomes non-zero only after `unlockCanvasAndPost` returns, so the test waits for an accepted Surface buffer rather than sampling the initial opaque SurfaceView buffer.
 - PixelCopy captures the SurfaceView surface and checks its top-left workspace pixel (`#808080`) and center page pixel (`#FFFFFF`).
-- PixelCopy also captures the Activity window and checks the same positions relative to the actual SurfaceView bounds. This distinguishes a good native frame from a parent-window/layering/composition problem.
+- `UiAutomation.takeScreenshot()` captures the final display, including SurfaceFlinger-composited SurfaceView layers, and checks the corresponding on-screen pixels relative to `getLocationOnScreen()`. This distinguishes a good native frame from a blank/covered on-screen SurfaceView.
 - CI result is pending. The emulator test does not replace physical validation on the owner's Android 15 phone.

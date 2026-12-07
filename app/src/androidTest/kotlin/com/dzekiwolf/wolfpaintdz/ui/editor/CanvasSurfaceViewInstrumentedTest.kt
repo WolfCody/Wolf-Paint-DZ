@@ -6,73 +6,78 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.Surface
-import android.view.Window
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.platform.app.InstrumentationRegistry
 import com.dzekiwolf.wolfpaintdz.MainActivity
 import com.dzekiwolf.wolfpaintdz.WolfPaintApplication
+import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.DocumentMode
 import com.dzekiwolf.wolfpaintdz.core.EngineState
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * Exercises the real Rust -> JNI -> direct ByteBuffer -> Bitmap -> SurfaceView path
- * while the SurfaceView is hosted by Compose, matching the production editor.
+ * Exercises the real production route: Welcome -> Gallery -> create Raster -> Editor.
  *
- * The raw JNI test proves that Rust produced the right bytes. This test proves that
- * Android actually presents those bytes, and that the surrounding Compose window does
- * not cover the SurfaceView with its own black background.
+ * PixelCopy checks the latest SurfaceView buffer. UiAutomation then captures the actual
+ * display (including SurfaceFlinger-composited SurfaceViews) to prove those pixels are
+ * visible to the user, rather than only correct inside a native or Java-side buffer.
  */
 class CanvasSurfaceViewInstrumentedTest {
     @get:Rule
     val rule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun composeWindowShowsGrayWorkspaceAndWhiteRustCanvasInsteadOfBlackSurface() {
+    fun productionEditorShowsGrayWorkspaceAndWhiteRustCanvasOnTheActualDisplay() {
         val activity = rule.activity
         val application = activity.application as WolfPaintApplication
         val engine = (application.engineState as? EngineState.Ready)?.engine
             ?: error("Rust engine did not initialize for the instrumentation test")
-        val handle = engine.createDocument(
-            "SurfaceView presentation test",
-            DocumentMode.RASTER,
-            2048,
-            2048,
-        )
-        val canvasView = AtomicReference<CanvasSurfaceView?>(null)
+        val previouslyOpen = engine.openDocuments().toSet()
+        val newHandle = AtomicReference<DocumentHandle?>(null)
+        val canvasReference = AtomicReference<CanvasSurfaceView?>(null)
 
         try {
-            rule.setContent {
-                AndroidView(
-                    factory = { context ->
-                        CanvasSurfaceView(context).also { view ->
-                            canvasView.set(view)
-                            view.engine = engine
-                            view.documentHandle = handle
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            // Exercise the production Compose navigation; do not replace MainActivity's
+            // already-installed Compose root with a test-only screen.
+            rule.onNodeWithTag("welcome_gallery").performClick()
+            rule.onNodeWithTag("engine_status").assertExists()
+            rule.onNodeWithTag("new_document_fab").performClick()
+            // NewDocumentDialog defaults to a blank 2048 × 2048 Raster document.
+            rule.onNodeWithTag("dialog_create").performClick()
 
             rule.waitUntil(timeoutMillis = 10_000) {
-                val view = canvasView.get()
+                val handle = engine.openDocuments().firstOrNull { it !in previouslyOpen }
+                if (handle != null) newHandle.set(handle)
+                handle != null &&
+                    rule.onAllNodesWithTag("document_card").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithTag("document_card").performClick()
+
+            rule.waitUntil(timeoutMillis = 15_000) {
+                activity.runOnUiThread {
+                    canvasReference.set(findCanvasSurfaceView(activity.window.decorView))
+                }
+                val view = canvasReference.get()
                 view != null &&
                     view.width > 0 &&
                     view.height > 0 &&
                     view.holder.surface.isValid &&
                     view.lastFramePresentedAtNanos > 0L
             }
-            val view = requireNotNull(canvasView.get())
+            val view = requireNotNull(canvasReference.get())
 
+            // First inspect the queued SurfaceView buffer independently of the window.
             val surfaceBitmap = Bitmap.createBitmap(
                 view.width,
                 view.height,
@@ -81,55 +86,60 @@ class CanvasSurfaceViewInstrumentedTest {
             try {
                 val result = copySurface(view.holder.surface, surfaceBitmap)
                 assertEquals("PixelCopy from SurfaceView failed", PixelCopy.SUCCESS, result)
-
-                assertGrayWorkspace(surfaceBitmap, 0, 0, "SurfaceView surface corner")
+                assertGrayWorkspace(surfaceBitmap, 0, 0, "SurfaceView buffer corner")
                 assertWhitePage(
                     surfaceBitmap,
                     surfaceBitmap.width / 2,
                     surfaceBitmap.height / 2,
-                    "SurfaceView surface center",
+                    "SurfaceView buffer center",
                 )
             } finally {
                 surfaceBitmap.recycle()
             }
 
-            // A Surface buffer can be correct while an opaque parent window covers it.
-            // Also sample the final composed Activity window at the SurfaceView's bounds.
-            val decor = activity.window.decorView
-            val windowBitmap = Bitmap.createBitmap(
-                decor.width.coerceAtLeast(1),
-                decor.height.coerceAtLeast(1),
-                Bitmap.Config.ARGB_8888,
-            )
+            // SurfaceView has its own Surface and bypasses PixelCopy(Window). Capture the
+            // complete display via UiAutomation so the test includes SurfaceFlinger layers.
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val screenBitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
+                "UiAutomation.takeScreenshot returned no frame"
+            }
             try {
-                val result = copyWindow(activity.window, windowBitmap)
-                assertEquals("PixelCopy from Activity window failed", PixelCopy.SUCCESS, result)
-
                 val location = IntArray(2)
-                view.getLocationInWindow(location)
-                val pageLeft = location[0]
-                val pageTop = location[1]
-                val pageCenterX = pageLeft + view.width / 2
-                val pageCenterY = pageTop + view.height / 2
+                activity.runOnUiThread { view.getLocationOnScreen(location) }
+                val left = location[0]
+                val top = location[1]
+                val centerX = left + view.width / 2
+                val centerY = top + view.height / 2
 
                 assertTrue(
-                    "SurfaceView bounds must be inside the copied Activity window: " +
+                    "SurfaceView bounds must be inside the captured display: " +
                         "view=${view.width}x${view.height} at ${location.contentToString()}, " +
-                        "window=${windowBitmap.width}x${windowBitmap.height}",
-                    pageLeft >= 0 &&
-                        pageTop >= 0 &&
-                        pageLeft + view.width <= windowBitmap.width &&
-                        pageTop + view.height <= windowBitmap.height,
+                        "screen=${screenBitmap.width}x${screenBitmap.height}",
+                    left >= 0 &&
+                        top >= 0 &&
+                        left + view.width <= screenBitmap.width &&
+                        top + view.height <= screenBitmap.height,
                 )
-                assertGrayWorkspace(windowBitmap, pageLeft + 1, pageTop + 1, "composed window corner")
-                assertWhitePage(windowBitmap, pageCenterX, pageCenterY, "composed window center")
+                assertGrayWorkspace(screenBitmap, left + 1, top + 1, "composed display corner")
+                assertWhitePage(screenBitmap, centerX, centerY, "composed display center")
             } finally {
-                windowBitmap.recycle()
+                screenBitmap.recycle()
             }
         } finally {
-            canvasView.get()?.let { view -> rule.activity.runOnUiThread { view.destroy() } }
-            engine.closeDocument(handle)
+            canvasReference.get()?.let { view ->
+                activity.runOnUiThread { view.destroy() }
+            }
+            newHandle.get()?.let { handle -> engine.closeDocument(handle) }
         }
+    }
+
+    private fun findCanvasSurfaceView(root: View): CanvasSurfaceView? {
+        if (root is CanvasSurfaceView) return root
+        if (root !is ViewGroup) return null
+        for (index in 0 until root.childCount) {
+            findCanvasSurfaceView(root.getChildAt(index))?.let { return it }
+        }
+        return null
     }
 
     private fun assertGrayWorkspace(bitmap: Bitmap, x: Int, y: Int, label: String) {
@@ -153,22 +163,6 @@ class CanvasSurfaceViewInstrumentedTest {
             Handler(Looper.getMainLooper()),
         )
         assertTrue("PixelCopy(Surface) timed out", latch.await(5, TimeUnit.SECONDS))
-        return result
-    }
-
-    private fun copyWindow(window: Window, bitmap: Bitmap): Int {
-        val latch = CountDownLatch(1)
-        var result = PixelCopy.ERROR_UNKNOWN
-        PixelCopy.request(
-            window,
-            bitmap,
-            { copyResult ->
-                result = copyResult
-                latch.countDown()
-            },
-            Handler(Looper.getMainLooper()),
-        )
-        assertTrue("PixelCopy(Window) timed out", latch.await(5, TimeUnit.SECONDS))
         return result
     }
 }

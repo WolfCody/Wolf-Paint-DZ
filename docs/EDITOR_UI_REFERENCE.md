@@ -69,5 +69,5 @@ These references support the general workspace/page separation and tool organiza
 - [ ] Brush size and opacity values are readable and directly adjustable from the bottom controls.
 - [ ] Undo/redo, brush/eraser, colour/settings, layers and back controls all perform their advertised actions.
 - [ ] Android instrumentation or physical-device testing confirms stylus input reaches the canvas and is not blocked by the surrounding UI.
-- [ ] An Android `PixelCopy` regression test captures both the `SurfaceView` surface and the final Activity window after a posted Rust frame; the surface and composed window must both show a `#808080` workspace pixel and a `#FFFFFF` page pixel.
+- [ ] An Android instrumentation test captures the `SurfaceView` buffer with `PixelCopy` and the final display with `UiAutomation` after a posted Rust frame; both must show a `#808080` workspace pixel and a `#FFFFFF` page pixel.
 - [ ] Verify on the project owner's Android device; emulator or host Rust tests alone do not prove physical-device rendering or input behavior.
