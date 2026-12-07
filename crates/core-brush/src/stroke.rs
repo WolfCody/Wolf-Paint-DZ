@@ -1,6 +1,7 @@
 use crate::brush::Brush;
 use crate::stroke_buffer::StrokeBuffer;
 use core_raster::tile_store::TileStore;
+use core_raster::TileCoord;
 
 pub struct StrokeState {
     last_x: f32,
@@ -109,7 +110,7 @@ impl StrokeState {
         before: &TileStore,
         canvas_w: u32,
         canvas_h: u32,
-    ) {
+    ) -> Vec<TileCoord> {
         if self.distance_acc > 0.001 {
             self.buffer.accumulate_dab_and_preview(
                 store,
@@ -123,7 +124,7 @@ impl StrokeState {
         }
 
         *store = before.clone();
-        self.buffer.commit(store, &self.brush);
+        self.buffer.commit(store, &self.brush)
     }
 }
 
@@ -143,7 +144,7 @@ mod tests {
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush);
         stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64);
-        stroke.end(&mut store, &before, 64, 64);
+        let _changed_tiles = stroke.end(&mut store, &before, 64, 64);
 
         // The interpolated dabs at x=15 and x=20 reach y=23; pressure also
         // changes opacity and neighbouring dabs overlap, so the exact alpha is not 255.
@@ -209,6 +210,25 @@ mod tests {
         assert!(pixel[0] > 0, "the stroke retains its initial red colour");
         assert_eq!(pixel[2], 0, "mid-stroke settings changes affect only the next stroke");
     }
+    #[test]
+    fn stroke_end_returns_sorted_touched_tiles_only() {
+        let mut store = TileStore::new();
+        let before = store.snapshot();
+        let brush = Brush {
+            size: 20.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+
+        let stroke = StrokeState::begin(255.0, 128.0, 1.0, &mut store, 512, 256, &brush);
+        let changed_tiles = stroke.end(&mut store, &before, 512, 256);
+
+        assert_eq!(
+            changed_tiles,
+            vec![TileCoord::new(0, 0), TileCoord::new(1, 0)],
+        );
+    }
+
     #[test]
     fn active_stroke_exposes_coverage_memory_usage() {
         let mut store = TileStore::new();
