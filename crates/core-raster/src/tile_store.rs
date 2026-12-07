@@ -31,6 +31,12 @@ impl TileStore {
         self.tiles.len()
     }
 
+    /// HashMap capacity used to estimate the cost of iterating its occupied entries.
+    /// This can remain larger than `len()` after many tiles have been removed.
+    pub fn tile_index_capacity(&self) -> usize {
+        self.tiles.capacity()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty()
     }
