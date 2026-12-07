@@ -104,7 +104,6 @@ impl DrawingSession {
             store,
             canvas.width(),
             canvas.height(),
-            &self.brush,
         );
     }
 
@@ -112,7 +111,7 @@ impl DrawingSession {
         let Some(stroke) = self.stroke.take() else { return; };
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        stroke.state.end(store, canvas.width(), canvas.height(), &self.brush);
+        stroke.state.end(store, &stroke.before, canvas.width(), canvas.height());
         store.prune_all_transparent();
 
         let mut coords: HashSet<TileCoord> = stroke.before.sorted_coords().into_iter().collect();
