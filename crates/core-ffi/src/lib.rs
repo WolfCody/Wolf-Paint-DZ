@@ -16,7 +16,8 @@ pub mod exception_class {
     pub const UNSUPPORTED:      &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$Unsupported";
     pub const IO:               &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$Io";
     pub const INTERNAL:         &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$Internal";
-    pub const NATIVE_PANIC:     &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$NativePanic";
+        pub const RESOURCE_LIMIT: &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$ResourceLimit";
+pub const NATIVE_PANIC:     &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$NativePanic";
 }
 
 pub fn exception_class_for(kind: ErrorKind) -> &'static str {
@@ -28,6 +29,7 @@ pub fn exception_class_for(kind: ErrorKind) -> &'static str {
         ErrorKind::Unsupported     => exception_class::UNSUPPORTED,
         ErrorKind::Io              => exception_class::IO,
         ErrorKind::Internal        => exception_class::INTERNAL,
+        ErrorKind::ResourceLimit => exception_class::RESOURCE_LIMIT,
     }
 }
 
