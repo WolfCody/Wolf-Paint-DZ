@@ -1,8 +1,8 @@
-name: DZP Pure Rust Android
+name: Pure Rust Android preview
 
 on:
   push:
-    branches: [feat/pure-rust-egui-runtime]
+    branches: [feat/pure-rust-egui-stage1]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -10,80 +10,114 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: dzp-pure-rust-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   RUST_TOOLCHAIN: "1.99.1"
   NDK_VERSION: "28.2.13676358"
-  PLATFORM: "android-37.0"
   BUILD_TOOLS_VERSION: "36.0.0"
-  CARGO_APK2_VERSION: "1.5.0"
+  PLATFORM: "android-36"
+  CARGO_RAPK_VERSION: "0.24.0"
+  CARGO_DENY_VERSION: "0.20.2"
 
 jobs:
-  pure-rust:
-    name: Rust checks and GameActivity APK
+  pure-rust-android:
+    name: Pure Rust egui Android APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install pinned Rust toolchain and Android targets
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c rustfmt -c clippy
-          rustup default "$RUST_TOOLCHAIN"
-          rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c clippy -c rustfmt \
+            -t aarch64-linux-android -t x86_64-linux-android
           rustc --version
           cargo --version
 
-      - name: Generate and persist the workspace lockfile
+      - name: Install Android SDK packages
         run: |
-          cargo generate-lockfile
-          if ! git diff --quiet -- Cargo.lock && [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Cargo.lock
-            git commit -m "build: lock Pure Rust Android dependencies"
-            git push origin "$GITHUB_REF_NAME"
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          set -o pipefail
+          "$SDKMANAGER" "platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}"
+          INSTALLED="$("$SDKMANAGER" --list_installed 2>/dev/null)"
+          for package in "platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}"; do
+            printf '%s\n' "$INSTALLED" | grep -qF "$package" || {
+              echo "::error::Android SDK package not installed: $package"
+              exit 1
+            }
+          done
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
+
+      - name: Refresh Cargo.lock for the added workspace crate
+        run: |
+          set -euo pipefail
+          if cargo metadata --locked --format-version 1 > /dev/null 2> "$RUNNER_TEMP/metadata.err"; then
+            echo "Cargo.lock is already current"
+          else
+            cp Cargo.lock "$RUNNER_TEMP/Cargo.lock.before"
+            cargo update --workspace
+            python3 scripts/check_lock_change.py "$RUNNER_TEMP/Cargo.lock.before" Cargo.lock
+            cargo metadata --locked --format-version 1 > /dev/null
           fi
 
-      - name: Validate formatting, tests and lint
+      - name: Rust formatting, tests and lints
         run: |
-          cargo fmt --all --check
-          cargo metadata --locked --format-version 1 > /dev/null
+          cargo fmt --all -- --check
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked
 
+      - name: Android target compile check
+        run: cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
+
       - name: Supply-chain policy
         run: |
-          cargo install cargo-deny --version 0.20.2 --locked
+          cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
           cargo deny check bans licenses sources
+          python3 scripts/check_lock_policy.py
 
-      - name: Install Android SDK and NDK
+      - name: Install cargo-rapk
+        run: cargo install cargo-rapk --version "$CARGO_RAPK_VERSION" --locked
+
+      - name: Build GameActivity APK (16 KiB page size)
+        env:
+          CARGO_RAPK_PAGE_SIZE_KB: "16"
+        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --locked
+
+      - name: Verify offline manifest, ELF segments and APK alignment
         run: |
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;$PLATFORM" \
-            "build-tools;$BUILD_TOOLS_VERSION" "ndk;$NDK_VERSION"
-          test -d "${ANDROID_HOME}/ndk/$NDK_VERSION"
-          test -x "${ANDROID_HOME}/build-tools/$BUILD_TOOLS_VERSION/aapt2"
+          set -euo pipefail
+          APK="$(find target -type f -name '*.apk' -print -quit)"
+          test -n "$APK" || { echo "::error::cargo-rapk did not produce an APK"; exit 1; }
+          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
+            scripts/verify-apk-permissions.sh "$APK"
+          python3 scripts/check_pure_rust_apk.py "$APK"
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" -c -P 16 -v 4 "$APK"
 
-      - name: Install pinned cargo-apk2
-        run: cargo install cargo-apk2 --version "$CARGO_APK2_VERSION" --locked
-
-      - name: Build GameActivity APK
-        run: scripts/build_apk.sh debug
-
-      - name: Verify offline manifest, 16 KB ELF and packaged ABIs
+      - name: Commit refreshed Cargo.lock to this branch
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         run: |
-          APK="$(find target/debug/apk -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          test -n "$APK"
-          python3 scripts/check_pure_rust_apk.py "$APK" \
-            --aapt2 "${ANDROID_HOME}/build-tools/$BUILD_TOOLS_VERSION/aapt2"
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock did not need updating"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "chore: update Cargo.lock for Pure Rust egui UI"
+          git push origin "HEAD:${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload APK artifact
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
-          name: dzp-pure-rust-debug-apk
-          path: target/debug/apk/*.apk
-          if-no-files-found: error
+          name: dzp-pure-rust-preview-apk
+          path: target/**/*.apk
+          if-no-files-found: warn

@@ -7,7 +7,7 @@ members = [
   "crates/core-history",
   "crates/core-render",
   "crates/core-ffi",
-  "crates/dzp-app",
+  "crates/dzp-ui-egui",
 ]
 
 [workspace.package]

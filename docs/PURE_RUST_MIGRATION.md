@@ -1,73 +1,39 @@
-# DZP — Pure Rust UI migration
+# DZP — Pure Rust Android migration
 
-## Architecture decision
+**Target:** Rust UI with egui/eframe, winit, Android GameActivity and the glow OpenGL ES renderer.  
+**Base snapshot:** main at `d13ec43fd3fc257db2289060d6a41a86d4571a85`.  
+**Status:** Iteration 1 foundation in progress; this document records actual implementation status, not aspirational feature claims.
 
-The native application shell is introduced as crates/dzp-app: eframe owns the
-window and event loop, egui owns every application surface, and glow is the
-selected renderer. The workspace raster engine remains the source of truth for
-pixels and documents:
+## Architecture boundary
 
-- core-model: document model, handles, layers and shared tile-memory budget.
-- core-raster: sparse 256 × 256 RGBA8 premultiplied-alpha tile storage.
-- core-brush: pressure-aware sampling, dab generation and sparse stroke coverage.
-- core-history: bounded copy-on-write undo/redo snapshots.
-- core-render: viewport transforms, image import and CPU compositing.
-- core-ffi: transitional legacy surface; it is intentionally not a dependency
-  of the new dzp-app crate and is removed in the final cleanup iteration.
+- `core-model`, `core-raster`, `core-brush`, `core-history` and `core-render` remain platform-independent.
+- The current `DrawingSession` implementation is still inside `core-ffi`; it must be moved to a new `core-session` crate before the JNI crate can be removed.
+- `dzp-app` is the new egui application entry point. It will own the app state, editor panels and GL texture presentation.
+- Platform Android services (raw input metadata and the Storage Access Framework picker) will be isolated from the raster core.
+- The CPU compositor remains the pixel-correct reference implementation. A GPU presentation path must be parity-tested against it.
 
-The Java source under crates/dzp-app/android/java is a lifecycle/bootstrap shim
-only: it subclasses Android GameActivity and loads libdzp_app.so. It contains no
-UI, document model, drawing tools, Kotlin, or application JNI bridge.
+## Android GameActivity constraint
 
-## Iteration plan
+The Rust `game-activity` backend requires an AndroidX `GameActivity` launcher class. A small Java subclass is therefore retained solely as a platform bootstrap. It loads the Rust shared library and contains no UI or editing logic. The old Kotlin/Compose interface and its application JNI bridge are not part of the target architecture.
 
-1. Native shell and APK: pin eframe/winit, add android_main, configure
-   GameActivity, preserve the wolf icon, disable INTERNET permission and force
-   16 KB ELF load-segment alignment.
-2. Raster bridge: move the reusable drawing-session state out of the JNI
-   surface, connect egui input to the existing Rust engine, and update a retained
-   GL texture by dirty rectangle rather than copying full frames.
-3. Input routing: prioritize egui controls, route stylus pressure, reject
-   palm contacts, cancel a one-finger stroke when a second contact begins, and
-   transform the camera with two fingers.
-4. Editor UI: restore the graphite gallery/editor, brush presets and controls,
-   adaptive layer dock, image-import handles and performance/memory HUD.
-5. Native integration cleanup: add the system document picker from Rust,
-   remove the old app/, Gradle, Kotlin and JNI surfaces, and replace legacy
-   checks/workflows with Cargo-only validation.
+## Iterations
 
-## Event-loop and battery policy
+1. **Application scaffold:** egui/eframe + glow, GameActivity event loop with `ControlFlow::Wait`, offline manifest, 16 KiB native linker alignment and icon migration.
+2. **Engine and presentation:** move session logic out of JNI, connect documents/brush/history directly, upload changed canvas regions to a GL texture.
+3. **Input:** stylus pressure, tool priority, palm rejection and two-finger viewport gestures.
+4. **Editor/gallery:** document lifecycle, lazy thumbnails, brush profiles, layers, adaptive panels and diagnostics.
+5. **Platform integration and cleanup:** SAF image picker, remove obsolete Kotlin/Compose/Gradle/JNI files, and replace legacy checks and workflows.
 
-The new shell uses eframe::run_native; it does not schedule unconditional
-repaints. In eframe 0.38, the Winit integration selects ControlFlow::Wait
-when no repaint is pending, and WaitUntil only when a timed repaint is due.
-This leaves the event thread asleep while the UI is idle.
+## Performance and memory invariants
 
-## GameActivity packaging
+The existing raster engine's sparse 256 × 256 premultiplied RGBA8 tiles and limits are retained: 512 MiB for unique tile payloads, 128 MiB aggregate active-stroke reservations, 64 MiB per stroke, and 256 MiB for Undo/Redo history. These limits are not the process RSS limit. The render workspace and platform buffers continue to be reported separately.
 
-Winit's android-game-activity backend needs the Android GameActivity Java
-classes in addition to the Rust native library. The build script stages the
-versioned androidx.games:games-activity:4.4.2 AAR classes into cargo-apk2's
-classes directory before its Java compilation and DEX packaging step. This
-keeps Gradle out of the build while preserving GameActivity's Android input and
-text-input behavior.
+## Build policy
 
-The APK remains offline-only: no Internet permission or runtime networking
-client is part of the target design. Maven access is a build-time artifact fetch,
-not an application capability. The AAR version is pinned in
-scripts/prepare_game_activity.sh; the downloaded archive is ZIP-validated and
-its expected GameActivity class is checked before packaging.
-
-## Validation gates
-
-- cargo fmt --all --check
-- cargo metadata --locked --format-version 1
-- cargo test --workspace --locked
-- cargo clippy --workspace --all-targets --locked
-- cargo deny check bans licenses sources
-- scripts/check_pure_rust_apk.py checks the packaged native ABIs, 16 KB ELF
-  segment alignment, DEX presence and absence of INTERNET permission.
-
-The repository currently has a Gradle-based workflow and JNI-specific consistency
-checks. They remain untouched during the staged migration so the existing app
-continues to be verifiable until the final replacement iteration.
+- Runtime has no network permission and no network client dependency.
+- Cargo dependencies are exactly pinned and resolved into `Cargo.lock`; all CI builds use `--locked`.
+- Rust version remains pinned through `rust-toolchain.toml`.
+- Android ELF LOAD segments are explicitly aligned to 16 KiB.
+- Build tooling may fetch pinned AndroidX GameActivity artifacts, but no network client or permission is shipped in the app.
+- The AndroidX GameActivity AAR is verified against the committed SHA-256. Its one-time checksum bootstrap must be reviewed and committed before APK packaging.
+- GameActivity packaging and AndroidX classpath must pass an APK/manifest/device gate before the bootstrap is considered complete.

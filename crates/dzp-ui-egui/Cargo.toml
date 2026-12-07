@@ -1,0 +1,52 @@
+[package]
+name = "dzp-ui-egui"
+description = "Pure Rust Android UI shell for DZP, built with egui/eframe"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+publish.workspace = true
+
+[lib]
+# Winit's Android loader expects the native library named "main" by default.
+name = "main"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger.workspace = true
+eframe = { version = "=0.38.0", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "android-game-activity",
+] }
+log.workspace = true
+winit = { version = "=0.30.13", default-features = false, features = [
+    "android-game-activity",
+] }
+
+[package.metadata.android]
+package = "com.dzekiwolf.wolfpaintdz"
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+resources = "android/res"
+android_libs = "androidx.games:games-activity:4.4.0"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 36
+
+[package.metadata.android.application]
+label = "DZP — Dzek Wolf Paint"
+icon = "@drawable/ic_launcher_wolf"
+
+[[package.metadata.android.application.activity]]
+name = "com.google.androidgamesdk.GameActivity"
+exported = true
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|uiMode"
+launch_mode = "singleTop"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "main"
