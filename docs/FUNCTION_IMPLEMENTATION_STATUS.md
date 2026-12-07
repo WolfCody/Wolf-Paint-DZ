@@ -1,5 +1,7 @@
 # Wolf Paint DZ — function implementation status
 
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+
 **Audit date:** 2026-12-07  
 **Audited base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129 merge). The current source includes functional layer locking, a Rust projective-geometry foundation and the adaptive wide-screen layer/colour dock.  
 **Latest main CI at this refresh:** Actions run [#289](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842720912) is still in progress. PR #129 validation run [#288](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842694563) is also in progress. Bootstrap, Rust host tests/Android target checks and supply-chain checks have passed in both runs; the Android debug-APK/unit-test jobs have not completed. Do not label this source snapshot CI-green yet.  

@@ -1,5 +1,7 @@
 # Stage 2 plan: raster editor
 
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+
 **Status snapshot:** 2026-12-07, `main` at `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114). [Actions run #258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223) is red: a Rust test type mismatch and an Android Compose padding compile error were found. PRs #116 and #117 carry the respective fixes; full validation on the updated source is pending.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.

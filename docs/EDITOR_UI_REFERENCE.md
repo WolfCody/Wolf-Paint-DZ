@@ -1,5 +1,7 @@
 # DZP editor workspace — visual reference and acceptance criteria
 
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+
 **Status:** reference contract; the dedicated editor-frame JNI renderer is merged. This follow-up adds the bottom tool selector and debug-only FPS HUD. Android instrumentation and physical-device acceptance are required.  
 **Primary reference:** the two screenshots supplied by the project owner on 2026-12-07.
 

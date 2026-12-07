@@ -1,5 +1,7 @@
 # Wolf Paint DZ — editor UI migration plan
 
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+
 **Base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129).  
 **Visual sources:** owner-supplied workspace and brush-library references in [EDITOR_UI_REFERENCE.md](EDITOR_UI_REFERENCE.md).
 
