@@ -299,8 +299,8 @@ mod tests {
     #[test]
     fn a_stroke_writes_into_the_documents_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap().unwrap();
-        session.stroke_end(&mut document).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
     }
@@ -308,8 +308,8 @@ mod tests {
     #[test]
     fn undo_and_redo_apply_to_the_same_document_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap().unwrap();
-        session.stroke_end(&mut document).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert!(session.undo(&mut document));
         assert_eq!(document.tiles_allocated(), 0);
         assert!(session.redo(&mut document));
@@ -322,8 +322,8 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 100, 100, 0xFFFF_0000).unwrap();
         let before = document.layer_store(layer).unwrap().snapshot();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap().unwrap();
-        session.stroke_move(&mut document, 130.0, 100.0, 1.0).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_move(&mut document, 130.0, 100.0, 1.0).unwrap();
         session.stroke_cancel(&mut document);
         let store = document.layer_store(layer).unwrap();
         assert_eq!(store.pixel(100, 100), before.pixel(100, 100));
@@ -339,8 +339,8 @@ mod tests {
         assert!((center_x - 128.0).abs() < 0.001);
         assert!((center_y - 128.0).abs() < 0.001);
 
-        session.stroke_begin(&mut document, 256.0, 256.0, 1.0).unwrap().unwrap().unwrap();
-        session.stroke_end(&mut document).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, 256.0, 256.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(128, 128)[3], 255);
     }
 
@@ -352,8 +352,8 @@ mod tests {
         session.viewport.apply_zoom(1.75, 300.0, 180.0);
 
         let screen = session.viewport.canvas_to_screen(90.0, 140.0);
-        session.stroke_begin(&mut document, screen.0, screen.1, 1.0).unwrap().unwrap().unwrap();
-        session.stroke_end(&mut document).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, screen.0, screen.1, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(90, 140)[3], 255);
     }
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn empty_stroke_does_not_create_history() {
         let (mut document, mut session, _) = setup();
-        session.stroke_end(&mut document).unwrap().unwrap().unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert!(!session.undo(&mut document));
     }
     #[test]
@@ -374,14 +374,14 @@ mod tests {
         assert_eq!(initial.history_snapshot_bytes, 0);
         assert_eq!(initial.active_stroke_coverage_bytes, 0);
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during_stroke = session.memory_usage(&document);
         assert_eq!(during_stroke.document_tile_bytes, 256 * 1024);
         assert!(during_stroke.active_stroke_coverage_bytes > 0);
         assert!(during_stroke.active_stroke_coverage_bytes < 256 * 256 * 2);
         assert!(during_stroke.tracked_bytes() >= during_stroke.active_stroke_coverage_bytes);
 
-        session.stroke_end(&mut document).unwrap().unwrap();
+        session.stroke_end(&mut document).unwrap();
         let after_stroke = session.memory_usage(&document);
         assert_eq!(after_stroke.active_stroke_coverage_bytes, 0);
         assert!(after_stroke.history_snapshot_bytes >= 256 * 1024);
@@ -398,7 +398,7 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 5, 5, 0xFFFF_0000).unwrap();
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.document_tile_bytes, 256 * 1024);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
@@ -410,8 +410,8 @@ mod tests {
         assert_eq!(cancelled.active_stroke_coverage_bytes, 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(5, 5), [255, 0, 0, 255]);
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap();
-        session.stroke_end(&mut document).unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         let committed = session.memory_usage(&document);
         assert_eq!(committed.active_stroke_snapshot_bytes, 0);
         assert_eq!(committed.active_stroke_coverage_bytes, 0);
@@ -435,7 +435,7 @@ mod tests {
 
         // Default viewport maps screen coordinates 1:1 here. This short stroke
         // touches only tile (0, 0), while two distant tiles remain untouched.
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap().unwrap();
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
         assert_eq!(document.layer_store(layer).unwrap().len(), 3);
