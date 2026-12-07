@@ -53,6 +53,13 @@ impl TileStore {
         self.tiles.get(&coord)
     }
 
+    /// Iterates allocated tiles without sorting or materializing a coordinate list.
+    /// The iteration order is the underlying HashMap order and is intentionally not
+    /// suitable for deterministic serialization.
+    pub fn iter_occupied_tiles(&self) -> impl Iterator<Item = (TileCoord, &Arc<Tile>)> {
+        self.tiles.iter().map(|(coord, tile)| (*coord, tile))
+    }
+
     /// Mutable access to a tile. A missing tile is allocated (transparent); a tile that is shared with a snapshot
     /// is copied first, so the snapshot never changes.
     pub fn tile_mut(&mut self, coord: TileCoord) -> &mut Tile {
