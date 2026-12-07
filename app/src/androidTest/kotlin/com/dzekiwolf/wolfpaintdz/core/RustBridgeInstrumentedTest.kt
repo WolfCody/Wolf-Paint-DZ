@@ -46,6 +46,30 @@ class RustBridgeInstrumentedTest {
     }
 
     @Test
+    fun layersCanBeRenamedAndReorderedThroughJni() {
+        val handle = engine.createDocument("Layer operations", DocumentMode.RASTER, 64, 64)
+        try {
+            val bottom = engine.addLayer(handle, "Sketch")
+            val top = engine.addLayer(handle, "Ink")
+
+            engine.renameLayer(handle, bottom, "Rough sketch")
+            engine.moveLayer(handle, bottom, 1)
+
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.renameLayer(handle, bottom, "   ")
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.moveLayer(handle, top, 2)
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.moveLayer(handle, top, -1)
+            }
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
+    @Test
     fun closedHandleThrowsInvalidHandle() {
         val handle = engine.createDocument("Tmp", DocumentMode.VECTOR, 10, 10)
         engine.closeDocument(handle)

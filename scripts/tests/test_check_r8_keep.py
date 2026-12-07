@@ -330,8 +330,9 @@ class FilesAndUsageTests(unittest.TestCase):
         expected_names = {
             "nativeInit", "nativeVersion", "nativeCreateDocument", "nativeDocumentInfo",
             "nativeDocumentName", "nativeCloseDocument", "nativeOpenDocuments", "nativeDebugPanic",
-            "nativeAddLayer", "nativeRemoveLayer", "nativeSetActiveLayer", "nativeSetLayerVisible",
-            "nativeSetLayerOpacity", "nativeBrushSet", "nativeStrokeBegin", "nativeStrokePoints",
+            "nativeAddLayer", "nativeRemoveLayer", "nativeRenameLayer", "nativeMoveLayer",
+            "nativeSetActiveLayer", "nativeSetLayerVisible", "nativeSetLayerOpacity",
+            "nativeBrushSet", "nativeStrokeBegin", "nativeStrokePoints",
             "nativeStrokeEnd", "nativeStrokeCancel", "nativeUndo", "nativeRedo",
             "nativeRenderToBuffer", "nativeRenderEditorFrame", "nativeRenderThumbnail", "nativeViewportUpdate",
         }

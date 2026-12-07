@@ -66,6 +66,8 @@
     <string name="layers_title">Layers</string>
     <string name="layers_empty">Add a layer to start painting.</string>
     <string name="layer_opacity">Layer opacity</string>
+    <string name="layer_rename_title">Rename layer</string>
+    <string name="layer_order">Order</string>
 
     <string name="welcome_title">DZP wolf Paint</string>
     <string name="welcome_gallery">My gallery</string>

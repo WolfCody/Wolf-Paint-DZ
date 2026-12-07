@@ -161,6 +161,27 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRemo
     })
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenameLayer<'l>(
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, name: JString<'l>) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let name = rs(e, &name)?;
+        engine()?.rename_layer(h, layer_id as u64, &name)?;
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeMoveLayer<'l>(
+    mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong, target_index: jint) {
+    run(&mut env, (), |_| {
+        let h = hnd(handle)?;
+        let target_index = usize::try_from(target_index)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("target layer index must not be negative".into())))?;
+        engine()?.move_layer(h, layer_id as u64, target_index)?;
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetActiveLayer<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong) {
     run(&mut env, (), |_| {

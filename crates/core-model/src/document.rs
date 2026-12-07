@@ -170,20 +170,34 @@ impl Document {
     pub fn canvas(&self) -> CanvasSize { self.canvas }
 
     pub fn add_layer(&mut self, name: &str) -> Result<crate::raster_layer::LayerId> {
-        use crate::raster_layer::{LayerId, LayerMeta, MAX_LAYERS};
-        if self.layer_order.len() >= MAX_LAYERS {
-            return Err(RpxError::Internal(format!("already at {MAX_LAYERS} layers")));
-        }
+        use crate::raster_layer::{LayerId, LayerMeta};
+
+        // Do not impose an arbitrary document-wide layer count. Reserve the
+        // metadata/order containers explicitly so allocation failure is returned
+        // before semantic document state is mutated.
         let id = LayerId(self.next_layer_id);
+        let next_layer_id = self.next_layer_id.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
         let meta = LayerMeta::new(id, name)?;
-        self.next_layer_id += 1;
-        self.layers.insert(id, meta);
+
+        self.layers.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer metadata: {error}"))
+        })?;
+        self.stores.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer tile store: {error}"))
+        })?;
+        self.layer_order.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer order: {error}"))
+        })?;
+
         let store = match &self.tile_memory_budget {
             Some(budget) => TileStore::with_budget(Arc::clone(budget)),
             None => TileStore::new(),
         };
+        self.layers.insert(id, meta);
         self.stores.insert(id, store);
         self.layer_order.push(id);
+        self.next_layer_id = next_layer_id;
         Ok(id)
     }
 
@@ -193,6 +207,37 @@ impl Document {
         }
         self.layer_order.retain(|&layer| layer != id);
         self.stores.remove(&id);
+        Ok(())
+    }
+
+    /// Renames a layer after validating and trimming its new name.
+    pub fn rename_layer(&mut self, id: crate::raster_layer::LayerId, name: &str) -> Result<()> {
+        let layer = self.layers.get_mut(&id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        layer.rename(name)
+    }
+
+    /// Moves a layer to a zero-based index in bottom-to-top document order.
+    ///
+    /// Index 0 is the bottom-most layer; the last index is the top-most layer.
+    /// Pixel storage, metadata and stable layer IDs are unchanged.
+    pub fn move_layer(
+        &mut self,
+        id: crate::raster_layer::LayerId,
+        target_index: usize,
+    ) -> Result<()> {
+        let current_index = self.layer_order.iter().position(|layer| *layer == id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        if target_index >= self.layer_order.len() {
+            return Err(RpxError::InvalidArgument(format!(
+                "target layer index {target_index} is out of range"
+            )));
+        }
+        if current_index == target_index {
+            return Ok(());
+        }
+        let moved = self.layer_order.remove(current_index);
+        self.layer_order.insert(target_index, moved);
         Ok(())
     }
 
@@ -430,6 +475,58 @@ mod tests {
 
         assert_eq!(doc.tiles_allocated(), 3);
         assert_eq!(doc.resident_tile_bytes(), 3 * 256 * 1024);
+    }
+
+    #[test]
+    fn rename_layer_trims_and_rejects_invalid_names_without_losing_the_old_name() {
+        let mut doc = Document::new("layers", DocumentMode::Raster, canvas(64, 64)).unwrap();
+        let id = doc.add_layer("Original").unwrap();
+
+        doc.rename_layer(id, "  Clean line  ").unwrap();
+        assert_eq!(doc.layer(id).unwrap().name, "Clean line");
+
+        assert!(doc.rename_layer(id, "   ").is_err());
+        assert!(doc.rename_layer(id, "bad\nname").is_err());
+        assert!(doc.rename_layer(id, &"x".repeat(crate::raster_layer::MAX_LAYER_NAME_CHARS + 1)).is_err());
+        assert_eq!(doc.layer(id).unwrap().name, "Clean line");
+        assert!(doc.rename_layer(crate::raster_layer::LayerId(u64::MAX), "Missing").is_err());
+    }
+
+    #[test]
+    fn moving_layers_changes_only_the_bottom_to_top_order() {
+        let mut doc = Document::new("layers", DocumentMode::Raster, canvas(64, 64)).unwrap();
+        let bottom = doc.add_layer("Bottom").unwrap();
+        let middle = doc.add_layer("Middle").unwrap();
+        let top = doc.add_layer("Top").unwrap();
+
+        doc.set_pixel(bottom.0, 1, 1, 0xFFFF_0000).unwrap();
+        doc.set_pixel(middle.0, 2, 2, 0xFF00_FF00).unwrap();
+        doc.set_pixel(top.0, 3, 3, 0xFF00_00FF).unwrap();
+
+        doc.move_layer(bottom, 2).unwrap();
+        assert_eq!(doc.layer_ids(), &[middle, top, bottom]);
+        assert_eq!(doc.layer_store(bottom).unwrap().pixel(1, 1), [255, 0, 0, 255]);
+        assert_eq!(doc.layer_store(middle).unwrap().pixel(2, 2), [0, 255, 0, 255]);
+        assert_eq!(doc.layer_store(top).unwrap().pixel(3, 3), [0, 0, 255, 255]);
+
+        doc.move_layer(bottom, 2).unwrap(); // same index is a no-op
+        assert_eq!(doc.layer_ids(), &[middle, top, bottom]);
+        assert!(doc.move_layer(bottom, 3).is_err());
+        assert!(doc.move_layer(crate::raster_layer::LayerId(u64::MAX), 0).is_err());
+    }
+
+    #[test]
+    fn layer_count_is_not_limited_to_an_arbitrary_small_fixed_number() {
+        let mut doc = Document::new("many-layers", DocumentMode::Raster, canvas(8, 8)).unwrap();
+        let mut last = None;
+        for index in 0..300 {
+            last = Some(doc.add_layer(&format!("Layer {index}")).unwrap());
+        }
+
+        assert_eq!(doc.layer_ids().len(), 300);
+        let last = last.unwrap();
+        assert_eq!(doc.layer(last).unwrap().name, "Layer 299");
+        assert_eq!(doc.layer_store(last).unwrap().len(), 0);
     }
 
 }

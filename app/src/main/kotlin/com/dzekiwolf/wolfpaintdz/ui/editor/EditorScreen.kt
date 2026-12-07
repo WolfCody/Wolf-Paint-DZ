@@ -160,6 +160,8 @@ fun EditorScreen(
             onSelect = vm::setActiveLayer,
             onVisibilityChanged = vm::setLayerVisible,
             onOpacityChanged = vm::setLayerOpacity,
+            onRename = vm::renameLayer,
+            onMove = vm::moveLayer,
             onAddLayer = vm::addLayer,
             onRemoveLayer = vm::removeLayer,
             onDismiss = { activePanel = EditorPanel.NONE },
@@ -549,6 +551,8 @@ private fun LayerPanelSheet(
     onSelect: (Long) -> Unit,
     onVisibilityChanged: (Long, Boolean) -> Unit,
     onOpacityChanged: (Long, Float) -> Unit,
+    onRename: (Long, String) -> Unit,
+    onMove: (Long, Int) -> Unit,
     onAddLayer: () -> Unit,
     onRemoveLayer: (Long) -> Unit,
     onDismiss: () -> Unit,
@@ -578,13 +582,19 @@ private fun LayerPanelSheet(
             }
 
             layers.asReversed().forEach { layer ->
+                val stackIndex = layers.indexOfFirst { it.id == layer.id }
                 LayerRow(
                     layer = layer,
                     active = layer.id == activeLayerId,
                     canRemove = layers.size > 1,
+                    canMoveUp = stackIndex < layers.lastIndex,
+                    canMoveDown = stackIndex > 0,
                     onSelect = { onSelect(layer.id) },
                     onVisibilityChanged = { onVisibilityChanged(layer.id, it) },
                     onOpacityChanged = { onOpacityChanged(layer.id, it) },
+                    onRename = { onRename(layer.id, it) },
+                    onMoveUp = { onMove(layer.id, 1) },
+                    onMoveDown = { onMove(layer.id, -1) },
                     onRemove = { onRemoveLayer(layer.id) },
                 )
             }
@@ -597,13 +607,21 @@ private fun LayerRow(
     layer: LayerInfo,
     active: Boolean,
     canRemove: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onSelect: () -> Unit,
     onVisibilityChanged: (Boolean) -> Unit,
     onOpacityChanged: (Float) -> Unit,
+    onRename: (String) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var opacity by remember(layer.id) { mutableFloatStateOf(layer.opacity) }
+    var showRename by remember(layer.id) { mutableStateOf(false) }
+    var editedName by remember(layer.id) { mutableStateOf(layer.name) }
     LaunchedEffect(layer.opacity) { opacity = layer.opacity }
+    LaunchedEffect(layer.name) { editedName = layer.name }
 
     Surface(
         color = if (active) Color(0xFF303A4A) else Color(0xFF282C34),
@@ -617,6 +635,12 @@ private fun LayerRow(
                         color = Color.White,
                     )
                 }
+                IconButton(
+                    onClick = { editedName = layer.name; showRename = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Text("✎", color = Color.White)
+                }
                 IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
                     Text(if (layer.visible) "◉" else "○", color = Color.White)
                 }
@@ -625,6 +649,15 @@ private fun LayerRow(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.layer_order), style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.width(8.dp))
+                IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(36.dp)) {
+                    Text("↑", color = if (canMoveUp) Color.White else Color.Gray)
+                }
+                IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(36.dp)) {
+                    Text("↓", color = if (canMoveDown) Color.White else Color.Gray)
+                }
+                Spacer(Modifier.weight(1f))
                 Text(stringResource(R.string.layer_opacity), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
                 Text("${(opacity * 100).toInt()}%", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelSmall)
@@ -636,6 +669,41 @@ private fun LayerRow(
                 valueRange = 0f..1f,
             )
         }
+    }
+
+    if (showRename) {
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text(stringResource(R.string.layer_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.field_name)) },
+                    isError = editedName.trim().isEmpty() ||
+                        editedName.trim().length > 128 ||
+                        editedName.any { it.isISOControl() },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedName.isNotBlank() &&
+                        editedName.trim().length <= 128 &&
+                        editedName.none { it.isISOControl() } &&
+                        editedName.trim() != layer.name,
+                    onClick = {
+                        onRename(editedName)
+                        showRename = false
+                    },
+                ) { Text(stringResource(R.string.action_done)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 
