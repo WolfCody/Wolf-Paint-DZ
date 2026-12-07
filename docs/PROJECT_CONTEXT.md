@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `4668411c706c48eef042ebee83e6c95cb2456819`  
+**Default branch HEAD checked:** `ba3af7f91f43b3aacb220d2801040cc1d01ab464`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
@@ -62,14 +62,16 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PR #91:** fixes premature disposal in `EditorScreen`: cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState` so the AndroidView-created SurfaceView survives until the editor leaves composition.
 - **PR #92:** fixes a PixelCopy test race by reading `getLocationOnScreen()` via `Instrumentation.runOnMainSync`.
 - **PR #93:** reconciles Stage 2.8 memory-accounting and verification documentation.
-- **PR #94:** adds the owner-supplied editor/brush reference assets and the source-backed function implementation audit.
+- **PR #94:** adds editor-reference documentation and the source-backed function implementation audit. The binary images were not included in that PR's changed-file set; this follow-up adds and verifies the actual WebP assets under `docs/assets/`.
+- **PR #95/#96:** permit small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
+- **PR #97:** refreshes the function catalogue, project hand-off, stage plan and verification log. It was a documentation-only merge.
 - **PR #95:** permits small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
 
 **Memory accounting boundary:** the 512 MiB cap counts only unique live RGBA tile payloads in one Engine. It is not a process-RSS cap: HashMap/allocator/Arc metadata, u16 coverage, render workspaces, JNI direct buffers and Android Bitmaps are separate. Pressure-driven tile eviction/spill and crash-safe recovery remain incomplete. See `docs/STAGE2_PLAN.md`.
 
-**Current main at this refresh:** `4668411c706c48eef042ebee83e6c95cb2456819` (PR #95 merge). [Actions run #217](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47827397687) is running on this commit. At the last status check, bootstrap, supply-chain validation, Rust host tests and Android-target checks passed; the Android build/instrumentation job was still running. Do not claim the production SurfaceView/PixelCopy acceptance has passed until this run completes successfully.
+**Current main at this refresh:** `ba3af7f91f43b3aacb220d2801040cc1d01ab464` (PR #97 merge). [Actions run #221](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47828244587) is running on this commit. Bootstrap passed; at the last check Rust, supply-chain and Android APK jobs had started but had not yet reported final results. Do not claim the production SurfaceView/PixelCopy acceptance has passed until this run completes successfully.
 
-**Earlier failure kept for traceability:** run #210 reached the real PixelCopy readback but failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95 narrows the correction to a ±6/channel PixelCopy readback tolerance plus a neutrality check. JNI/Rust renderer tests continue to assert exact buffer values.
+**Earlier failure kept for traceability:** run #210 reached the real PixelCopy readback but failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95/#96 narrow the correction to a ±6/channel PixelCopy readback tolerance plus a neutrality check. JNI/Rust renderer tests continue to assert exact buffer values.
 
 **Last fully verified Android JNI baseline:** Actions run #190 on commit `31866f10` passed. The API 34 x86_64 emulator report contained **13 tests, 0 failures, 0 skipped** (9.448 s), including 12 `RustBridgeInstrumentedTest` cases and one `GalleryScreenTest`. That baseline verifies the JNI editor-frame buffer, opaque alpha and gallery path; it predates the later production SurfaceView/PixelCopy end-to-end test.
 
@@ -82,7 +84,7 @@ The editor has two native output paths: an opaque white-page/gray-workspace fram
 **Physical-device acceptance still required on the owner's Xiaomi Android 15 / API 35:** first-open rendering, background/resume, rotation/resize, repeated document open/close, sustained drawing, PixelCopy/visible display capture and memory behaviour near the 512 MiB tile cap.
 ### Surface presentation regression test
 
-PRs #89–#95 are merged. The first production PixelCopy run exposed a real lifecycle issue (fixed in PR #91), then a coordinate-read race (PR #92), then API 34 colour-space rounding in PixelCopy readback (PR #95). Run #217 is the current verification on main. The exact renderer/JNI checks remain strict; only the final PixelCopy colour-managed readback uses a small tolerance. Physical Android 15 first-open, rotation/resize, background/resume and sustained drawing checks remain required.
+PRs #89–#97 are merged. The production test first exposed a premature Compose lifecycle disposal (fixed by PR #91), then a main-thread screen-coordinate race (PR #92), then API 34 colour-space rounding in PixelCopy (PR #95/#96). Run #221 is the current CI check on main. The native renderer/JNI assertions remain exact; only colour-managed PixelCopy readback uses the small tolerance. Physical Android 15 first-open, rotation/resize, background/resume and sustained drawing checks remain required.
 
 ## Explicitly unfinished
 
