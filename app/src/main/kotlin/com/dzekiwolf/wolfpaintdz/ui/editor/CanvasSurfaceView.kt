@@ -186,9 +186,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             directBuffer.clear()
             engine.renderToBuffer(document, width, height, directBuffer)
 
-            // JNI writes into this reusable direct buffer. Copy once into the reusable
-            // heap array because the current Bitmap.setPixels path consumes IntArray.
-            // Neither the Rust frame Vec nor a fresh Java ByteArray is created per frame.
+            // JNI writes RGBA8 straight into this reusable direct buffer. Convert into
+            // the reusable IntArray because Bitmap.setPixels consumes IntArray; no
+            // intermediate full-frame ByteArray is needed.
             if (directBuffer.capacity() < expectedBytes) {
                 Log.e(TAG, "Render buffer capacity mismatch; expected $expectedBytes bytes")
                 return@synchronized
