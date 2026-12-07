@@ -27,11 +27,11 @@ winit = { version = "=0.30.13", default-features = false, features = [
 package = "com.dzekiwolf.wolfpaintdz"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "android/res"
-android_libs = "androidx.games:games-activity:4.4.0"
+android_libs = "androidx.games:games-activity:4.4.2"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
-target_sdk_version = 36
+target_sdk_version = 37
 
 [package.metadata.android.application]
 label = "DZP — Dzek Wolf Paint"
