@@ -237,7 +237,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                     return@synchronized
                 }
 
-                drawWorkspaceBackground(targetCanvas)
                 targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
                 if (debugHudEnabled) {
@@ -250,10 +249,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         } catch (error: Exception) {
             Log.w(TAG, "Unable to render a canvas frame", error)
         }
-    }
-
-    private fun drawWorkspaceBackground(canvas: Canvas) {
-        canvas.drawColor(Color.rgb(128, 128, 128))
     }
 
     private fun recordRenderedFrame(frameStartedNanos: Long) {
