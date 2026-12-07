@@ -944,29 +944,39 @@ pub fn run_desktop() -> eframe::Result {
     eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(DzpApp::new(cc)))))
 }
 
-/// Android's GameActivity backend is attached by eframe/winit. The event loop
-/// uses Wait while idle; egui's repaint requests wake it only when interaction
-/// or UI state changes.
+/// Android's GameActivity backend uses an explicit Winit event loop.
+/// ControlFlow::Wait parks the UI thread between input/lifecycle events and
+/// egui repaint requests. The runner changes the flow when a repaint is due.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::event_loop::ControlFlow;
+    use winit::platform::android::EventLoopBuilderExtAndroid as _;
+
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
             .with_tag("DZP"),
     );
+
+    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+        .with_android_app(app.clone())
+        .build()
+        .expect("failed to create Android GameActivity event loop");
+    event_loop.set_control_flow(ControlFlow::Wait);
+
     let options = eframe::NativeOptions {
         android_app: Some(app),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    if let Err(error) = eframe::run_native(
+    let mut runner = eframe::create_native(
         APP_NAME,
         options,
         Box::new(|cc| Ok(Box::new(DzpApp::new(cc)))),
-    ) {
-        log::error!("Pure Rust egui application exited: {error}");
-    }
+        &event_loop,
+    );
+    event_loop.run_app(&mut runner).expect("egui event loop failed");
 }
 
 #[cfg(test)]

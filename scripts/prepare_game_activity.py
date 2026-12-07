@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import sys
-import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -95,13 +93,17 @@ def main() -> int:
         ]
         for name in resource_names:
             relative = Path(name.removeprefix("res/"))
-            destination = ROOT / "crates/dzp-app/android/res" / relative
+            destination = ROOT / "crates/dzp-app/android/resources" / relative
+            payload = archive.read(name)
             if destination.exists():
-                raise SystemExit(
-                    f"GameActivity resource collision at {destination.relative_to(ROOT)}"
-                )
+                if destination.read_bytes() != payload:
+                    raise SystemExit(
+                        f"GameActivity resource changed at {destination.relative_to(ROOT)}; "
+                        "review the AAR update before replacing the committed resource"
+                    )
+                continue
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(archive.read(name))
+            destination.write_bytes(payload)
 
     if args.github_env:
         with args.github_env.open("a", encoding="utf-8") as stream:

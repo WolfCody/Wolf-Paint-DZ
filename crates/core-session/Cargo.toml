@@ -11,3 +11,4 @@ core-model.workspace = true
 core-brush.workspace = true
 core-history.workspace = true
 core-render.workspace = true
+core-raster.workspace = true

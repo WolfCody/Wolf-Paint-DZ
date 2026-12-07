@@ -63,8 +63,8 @@ def check_apk(path: Path):
     try:
         with zipfile.ZipFile(path) as apk:
             names = apk.namelist()
-            if "lib/arm64-v8a/libmain.so" not in names:
-                errors.append("APK does not contain lib/arm64-v8a/libmain.so")
+            if "lib/arm64-v8a/libdzp_app.so" not in names:
+                errors.append("APK does not contain lib/arm64-v8a/libdzp_app.so")
             libraries = [name for name in names if name.startswith("lib/") and name.endswith(".so")]
             if not libraries:
                 errors.append("APK contains no native shared libraries")
