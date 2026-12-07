@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status:** design contract; Rust perspective geometry and a bounded native image-import source session are implemented. SAF decoding, on-canvas preview, transform controls, applying to a raster layer, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
+**Status:** Rust perspective geometry, a bounded native image-import source session and the Android bounded decode primitive are implemented. The system SAF picker flow, JNI preview transfer, on-canvas preview, transform controls, applying to a raster layer, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
 
 ## Product behavior
 
@@ -54,6 +54,18 @@ The first source-session primitive lives in `core-render::image_import`:
 
 This source cap is separate from the Engine tile-payload budget. Android decode code must enforce the same cap before allocating the direct transfer buffer and must provide straight-alpha RGBA8 bytes.
 
+## Current Android decode milestone
+
+`ImageImportDecoder` is the Android-side decode primitive:
+
+- Reads a local `content://` SAF URI (or an app-private `file://` URI) through `ContentResolver`; no broad storage permission is added.
+- Runs `BitmapFactory` in bounds-only mode first. Invalid files, dimensions above **32,768 px** per side and RGBA source payloads above **64 MiB** are rejected before pixel decoding or transfer-buffer allocation.
+- Decodes to an sRGB `ARGB_8888` software bitmap without density scaling or alpha premultiplication.
+- Copies one row at a time using Android's non-premultiplied sRGB `getPixels` values into a single direct RGBA8 buffer. The returned buffer is direct, top-to-bottom, straight-alpha and positioned at byte zero.
+- Recycles the temporary bitmap on success and failure. It does not retain the bitmap or allocate a full-canvas secondary pixel array.
+
+This is a decode primitive, not yet a complete SAF feature: there is no picker action, persistable-grant UI flow, JNI method, Rust preview render or editor integration in this milestone. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
+
 ## .rpx project format
 
 .rpx is the editable project format; PNG/JPEG/WebP are flattened exports.
@@ -70,7 +82,7 @@ This source cap is separate from the Engine tile-payload budget. Android decode 
 
 1. **Native geometry:** tested projective transform math and validation, independent of Android/UI (implemented).
 2. **Native source session:** bounded straight-alpha RGBA ownership, transactional quad updates and bilinear premultiplied sampling (implemented in this change).
-3. **Image decode and native preview:** SAF picker, bounded Android decoding, direct-buffer JNI contract, Rust preview composition and cancel tests.
+3. **Image decode and native preview:** bounded Android decode primitive is implemented; SAF picker action, direct-buffer JNI contract, Rust preview composition and cancel tests remain pending.
 4. **Transform interaction:** move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
 5. **Commit/history:** sparse-tile rasterization, tile-budget rollback and one-step Undo/Redo for the imported layer.
 6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
