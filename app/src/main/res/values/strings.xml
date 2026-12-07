@@ -134,4 +134,5 @@
     <string name="image_import_generic_error">The selected image could not be read.</string>
     <string name="image_import_cancel_error">The image preview could not be cancelled.</string>
     <string name="image_import_raster_only">Image import is currently available only in raster documents.</string>
+    <string name="image_import_cancelling">Cancelling preview…</string>
 </resources>

@@ -134,4 +134,5 @@
     <string name="image_import_generic_error">Не удалось прочитать выбранное изображение.</string>
     <string name="image_import_cancel_error">Не удалось отменить предпросмотр изображения.</string>
     <string name="image_import_raster_only">Импорт изображений пока доступен только в растровых документах.</string>
+    <string name="image_import_cancelling">Отмена предпросмотра…</string>
 </resources>

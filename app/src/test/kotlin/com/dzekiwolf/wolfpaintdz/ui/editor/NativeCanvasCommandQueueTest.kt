@@ -26,6 +26,14 @@ class NativeCanvasCommandQueueTest {
                     is CanvasInputCommand.StrokePoints -> "points"
                     CanvasInputCommand.StrokeEnd -> "end"
                     CanvasInputCommand.StrokeCancel -> "cancel"
+                    is CanvasInputCommand.BeginImageImport -> {
+                        command.onComplete(null)
+                        "begin-import"
+                    }
+                    is CanvasInputCommand.CancelImageImport -> {
+                        command.onComplete(null)
+                        "cancel-import"
+                    }
                     CanvasInputCommand.Undo -> "undo"
                     CanvasInputCommand.Redo -> "redo"
                     is CanvasInputCommand.SetLayerLocked -> "layer-lock"
@@ -52,6 +60,55 @@ class NativeCanvasCommandQueueTest {
         assertFalse(queue.submit(CanvasInputCommand.StrokeCancel))
     }
     @Test
+    fun imageImportBeginAndCancelRemainFifoBarriersBehindAcceptedStrokeInput() = runBlocking {
+        val received = mutableListOf<String>()
+        val callbacks = mutableListOf<String>()
+        val queue = NativeCanvasCommandQueue(
+            apply = { command ->
+                when (command) {
+                    is CanvasInputCommand.StrokeBegin -> received += "begin"
+                    is CanvasInputCommand.StrokePoints -> received += "points"
+                    CanvasInputCommand.StrokeEnd -> received += "stroke-end"
+                    CanvasInputCommand.StrokeCancel -> received += "stroke-cancel"
+                    is CanvasInputCommand.BeginImageImport -> {
+                        received += "image-begin"
+                        command.onComplete(null)
+                    }
+                    is CanvasInputCommand.CancelImageImport -> {
+                        received += "image-cancel"
+                        command.onComplete(null)
+                    }
+                    CanvasInputCommand.Undo -> received += "undo"
+                    CanvasInputCommand.Redo -> received += "redo"
+                    is CanvasInputCommand.SetLayerLocked -> received += "layer-lock"
+                    is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                }
+            },
+            onApplied = {},
+            onFailure = { throw AssertionError("queue command failed", it) },
+        )
+
+        val source = java.nio.ByteBuffer.allocateDirect(4)
+        assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(1f, 2f, 1f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
+        assertTrue(queue.submit(CanvasInputCommand.BeginImageImport(1, 1, source) {
+            callbacks += "begin:${it == null}"
+        }))
+        assertTrue(queue.submit(CanvasInputCommand.CancelImageImport {
+            callbacks += "cancel:${it == null}"
+        }))
+        queue.close()
+        queue.awaitCompletion()
+
+        assertEquals(
+            listOf("begin", "points", "stroke-end", "image-begin", "image-cancel"),
+            received,
+        )
+        assertEquals(listOf("begin:true", "cancel:true"), callbacks)
+    }
+
+    @Test
     fun adjacentStrokePointPacketsAreMergedWithoutDroppingOrReorderingSamples() = runBlocking {
         val beginEntered = java.util.concurrent.CountDownLatch(1)
         val releaseBegin = java.util.concurrent.CountDownLatch(1)
@@ -70,6 +127,14 @@ class NativeCanvasCommandQueueTest {
                     }
                     CanvasInputCommand.StrokeEnd -> received += "end"
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    is CanvasInputCommand.BeginImageImport -> {
+                        received += "begin-import"
+                        command.onComplete(null)
+                    }
+                    is CanvasInputCommand.CancelImageImport -> {
+                        received += "cancel-import"
+                        command.onComplete(null)
+                    }
                     CanvasInputCommand.Undo -> received += "undo"
                     CanvasInputCommand.Redo -> received += "redo"
                     is CanvasInputCommand.SetLayerLocked -> received += "layer-lock"

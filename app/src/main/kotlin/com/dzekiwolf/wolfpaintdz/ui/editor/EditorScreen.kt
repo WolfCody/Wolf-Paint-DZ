@@ -71,6 +71,7 @@ fun EditorScreen(
     var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
     val appContext = LocalContext.current.applicationContext
     val coroutineScope = rememberCoroutineScope()
+    val latestImportDispatcher by rememberUpdatedState(inputDispatcher)
     val imageImportDecoder = remember { ImageImportDecoder() }
     var imageImportInProgress by remember(handle.raw) { mutableStateOf(false) }
     var activeImageImportPreview by remember(handle.raw) { mutableStateOf<ActiveImageImportPreview?>(null) }
@@ -78,10 +79,13 @@ fun EditorScreen(
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { selectedUri: Uri? ->
-        if (selectedUri != null && !imageImportInProgress && activeImageImportPreview == null) {
+        if (selectedUri == null) {
+            latestImportDispatcher?.drawingEnabled = true
+        } else if (!imageImportInProgress && activeImageImportPreview == null) {
             imageImportInProgress = true
             imageImportError = null
             coroutineScope.launch {
+                var nativeCommandPending = false
                 try {
                     // OpenDocument grants access for this selection. The URI is not retained
                     // after decode, so a long-lived persistable URI grant is unnecessary.
@@ -93,20 +97,57 @@ fun EditorScreen(
                         )
                     }
                     val image = decoded.second
-                    withContext(Dispatchers.Default) {
-                        engine.beginImageImport(handle, image.width, image.height, image.rgba)
-                    }
-                    activeImageImportPreview = ActiveImageImportPreview(
+                    val preview = ActiveImageImportPreview(
                         displayName = decoded.first,
                         width = image.width,
                         height = image.height,
                     )
-                    vm.redraw()
+                    val dispatcher = inputDispatcher
+                    if (dispatcher == null) {
+                        withContext(Dispatchers.Default) {
+                            engine.beginImageImport(handle, image.width, image.height, image.rgba)
+                        }
+                        activeImageImportPreview = preview
+                        vm.redraw()
+                    } else {
+                        nativeCommandPending = true
+                        val accepted = dispatcher.beginImageImport(
+                            image.width,
+                            image.height,
+                            image.rgba,
+                        ) { error ->
+                            coroutineScope.launch(Dispatchers.Main.immediate) {
+                                nativeCommandPending = false
+                                imageImportInProgress = false
+                                if (error == null) {
+                                    activeImageImportPreview = preview
+                                    vm.redraw()
+                                } else {
+                                    dispatcher.drawingEnabled = true
+                                    imageImportError = error.message
+                                        ?.takeIf(String::isNotBlank)
+                                        ?: appContext.getString(R.string.image_import_generic_error)
+                                }
+                            }
+                        }
+                        if (!accepted) {
+                            nativeCommandPending = false
+                            dispatcher.drawingEnabled = true
+                            throw IllegalStateException(appContext.getString(R.string.image_import_generic_error))
+                        }
+                    }
                 } catch (cancelled: CancellationException) {
-                    // If the editor closes during the JNI handoff, release any preview
-                    // that may have been created just before coroutine cancellation.
-                    withContext(NonCancellable + Dispatchers.Default) {
-                        runCatching { engine.cancelImageImport(handle) }
+                    // Submit cleanup through the same FIFO queue. DisposableEffect also
+                    // queues a final Cancel before closing the dispatcher.
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        val dispatcher = latestImportDispatcher
+                        if (dispatcher != null) {
+                            dispatcher.cancelImageImport {}
+                        } else {
+                            withContext(NonCancellable + Dispatchers.Default) {
+                                runCatching { engine.cancelImageImport(handle) }
+                            }
+                        }
                     }
                     throw cancelled
                 } catch (error: Exception) {
@@ -114,7 +155,12 @@ fun EditorScreen(
                         ?.takeIf(String::isNotBlank)
                         ?: appContext.getString(R.string.image_import_generic_error)
                 } finally {
-                    imageImportInProgress = false
+                    if (!nativeCommandPending) {
+                        imageImportInProgress = false
+                        if (activeImageImportPreview == null) {
+                            latestImportDispatcher?.drawingEnabled = true
+                        }
+                    }
                 }
             }
         }
@@ -148,21 +194,49 @@ fun EditorScreen(
         }
     }
     val cancelImageImport: () -> Unit = {
-        coroutineScope.launch {
-            try {
-                withContext(Dispatchers.Default) { engine.cancelImageImport(handle) }
-                activeImageImportPreview = null
-                vm.redraw()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                imageImportError = error.message
-                    ?.takeIf(String::isNotBlank)
-                    ?: appContext.getString(R.string.image_import_cancel_error)
+        if (!imageImportInProgress && activeImageImportPreview != null) {
+            imageImportInProgress = true
+            val dispatcher = inputDispatcher
+            if (dispatcher == null) {
+                coroutineScope.launch {
+                    try {
+                        withContext(Dispatchers.Default) { engine.cancelImageImport(handle) }
+                        activeImageImportPreview = null
+                        latestImportDispatcher?.drawingEnabled = true
+                        vm.redraw()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        imageImportError = error.message
+                            ?.takeIf(String::isNotBlank)
+                            ?: appContext.getString(R.string.image_import_cancel_error)
+                    } finally {
+                        imageImportInProgress = false
+                    }
+                }
+            } else {
+                val accepted = dispatcher.cancelImageImport { error ->
+                    coroutineScope.launch(Dispatchers.Main.immediate) {
+                        imageImportInProgress = false
+                        if (error == null) {
+                            activeImageImportPreview = null
+                            dispatcher.drawingEnabled = true
+                            vm.redraw()
+                        } else {
+                            imageImportError = error.message
+                                ?.takeIf(String::isNotBlank)
+                                ?: appContext.getString(R.string.image_import_cancel_error)
+                        }
+                    }
+                }
+                if (!accepted) {
+                    imageImportInProgress = false
+                    imageImportError = appContext.getString(R.string.image_import_cancel_error)
+                }
             }
         }
     }
-    BackHandler(enabled = activeImageImportPreview != null) { cancelImageImport() }
+    BackHandler(enabled = activeImageImportPreview != null && !imageImportInProgress) { cancelImageImport() }
     BackHandler(enabled = imageImportInProgress) {
         // Do not tear down the document during the synchronous native buffer copy.
     }
@@ -197,12 +271,19 @@ fun EditorScreen(
     // first frame can be posted.
     val latestCanvasView by rememberUpdatedState(canvasView)
     val latestInputDispatcher by rememberUpdatedState(inputDispatcher)
+    val latestImageImportCleanupNeeded by rememberUpdatedState(
+        imageImportInProgress || activeImageImportPreview != null,
+    )
     // EditorViewModel creates the initial raster layer asynchronously. Do not accept
     // pointer input until it has published a valid active layer, otherwise an immediate
     // first stroke can reach Rust while DrawingSession.active_layer is still None.
     val latestInputReady = rememberUpdatedState(state.activeLayerId > 0L)
     DisposableEffect(Unit) {
         onDispose {
+            if (latestImageImportCleanupNeeded) {
+                // Queue Cancel after any in-flight Begin command, then close/drain the queue.
+                latestInputDispatcher?.cancelImageImport {}
+            }
             latestInputDispatcher?.close()
             latestCanvasView?.destroy()
         }
@@ -343,7 +424,15 @@ fun EditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     CircularProgressIndicator()
-                    Text(stringResource(R.string.image_import_loading))
+                    Text(
+                        stringResource(
+                            if (activeImageImportPreview != null) {
+                                R.string.image_import_cancelling
+                            } else {
+                                R.string.image_import_loading
+                            },
+                        ),
+                    )
                 }
             }
         }
