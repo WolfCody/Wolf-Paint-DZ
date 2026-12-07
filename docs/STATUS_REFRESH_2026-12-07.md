@@ -118,3 +118,35 @@ PR #161 retains the new HW/SW Surface backend indication on the debug HUD. This 
 Main run [#376](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47882726768) passed Bootstrap, supply-chain, Rust host tests/Clippy/Android-target checks, Kotlin unit tests and R8 validation. One emulator display-capture test failed after the editor layout changed from a vertically stacked top bar/canvas to a full-size SurfaceView with translucent Compose overlays. The test sampled the SurfaceView's top-left display pixel, which is now intentionally covered by the translucent top bar (`#3a4350`); PixelCopy of the SurfaceView itself still verified the gray workspace and white Rust canvas. PR #170 moves the display-level workspace sample to the left edge at mid-height, outside the centered page and away from fixed editor controls. This corrects the test's screen-coordinate assumption; it does not change the renderer or UI.
 
 The PR #170 emulator run must pass before current main is treated as green. The Apply/new-layer work remains uncommitted until this baseline is repaired and verified.
+
+
+## Current-main refresh — Pure Rust migration through PR #178 (2026-12-07)
+
+**Audited main:** `8f7cc57b25e9bb93564aea5f4b172d76e32edfd2`. This section supersedes earlier CI/source-current statements in this file where they conflict.
+
+- PRs **#171–#175** established the Pure Rust egui/GameActivity scaffold and repaired several migration/bootstrap checks.
+- **PR #176** repaired post-merge CI infrastructure, including a malformed project-consistency check, a target-policy workflow loop, stale lock-refresh tests and the assumption that every GameActivity AAR includes resources.
+- **PR #177** made a further migration-bootstrap correction.
+- **PR #178** extracted `DrawingSession` into the new platform-independent `core-session` crate. The old `core-ffi`/JNI adapter and Kotlin/Compose/Gradle app are still present; this extraction does not itself replace them.
+- **PR #179 is open and unmerged at this snapshot.** It proposes the first real egui-to-engine integration: starter raster document/layer, finger-drag brush, brush-size control, Undo/Redo and dirty-triggered full texture upload. Its PR body lists remaining gaps: stylus pressure/tool classification, palm rejection, multi-touch camera gestures, dirty-rectangle GL updates, layer UI, gallery and SAF import.
+
+### Migration status by subsystem
+
+| Subsystem | Current status |
+|---|---|
+| Raster model/tiles/brush/history/compositor | Existing Rust implementation retained |
+| DrawingSession | Extracted to `core-session` in main |
+| JNI bridge | Still present as legacy adapter; not retired |
+| Pure Rust Android shell | Present in `crates/dzp-ui-egui`; physical launch/acceptance not yet established |
+| Live egui drawing integration | Proposed in open PR #179; do not count as merged until accepted |
+| Dirty-rectangle GPU presentation | Not implemented; proposed PR #179 still replaces the full texture when dirty |
+| Stylus pressure/palm rejection/multi-touch | Not yet ported to the new egui path |
+| Full gallery/layer/editor parity | Not yet ported to the new egui path |
+| SAF picker and image Apply | Not yet ported to the new egui path |
+| Gradle/Kotlin/Compose retirement | Not authorized for immediate deletion; conditional on all gates in `PURE_RUST_MIGRATION.md` |
+
+**Owner decision:** the project owner has approved the eventual full Pure Rust transition and removal of the legacy Kotlin/Compose/Gradle/application-JNI implementation after acceptance. The fallback must remain until the replacement passes the documented gates. This is not a waiver for premature source or CI deletion.
+
+**CI qualification:** migration PRs have had repeated red runs. The most recent source must be rechecked against its own Actions run; no physical Android 15 acceptance or final Pure Rust APK parity is claimed here. See the per-run status in GitHub Actions rather than copying historical run states from earlier addenda.
+
+See [`PURE_RUST_MIGRATION.md`](PURE_RUST_MIGRATION.md) for the complete retirement checklist and no-regression policy.
