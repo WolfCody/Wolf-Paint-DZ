@@ -139,13 +139,11 @@ impl EditorRuntime {
     ) -> Result<Self> {
         let canvas = CanvasSize::new(canvas_width, canvas_height)?;
         let engine = Engine::new(work_dir, EngineConfig::default())?;
-        let document_handle =
-            engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
+        let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
         let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
         let document = engine.document(document_handle)?;
 
-        let mut session =
-            new_shared_raster_drawing_session(canvas_width, canvas_height);
+        let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
         session.add_layer(LayerId(layer_id));
         {
             let document_guard = document
@@ -563,9 +561,7 @@ impl EditorRuntime {
             3 => (7.0, 0.84, 0.78, 0.38),
             4 => (36.0, 0.34, 0.52, 0.54),
             _ => {
-                return Err(RpxError::InvalidArgument(
-                    "unknown brush profile".into(),
-                ));
+                return Err(RpxError::InvalidArgument("unknown brush profile".into()));
             }
         };
         let mut settings = self.brush_settings();
@@ -613,12 +609,7 @@ impl EditorRuntime {
     }
 
     /// Creates a new in-memory document and makes it the active editor document.
-    pub fn create_document(
-        &mut self,
-        name: &str,
-        width: u32,
-        height: u32,
-    ) -> Result<Handle> {
+    pub fn create_document(&mut self, name: &str, width: u32, height: u32) -> Result<Handle> {
         let canvas = CanvasSize::new(width, height)?;
         let handle = self
             .engine
@@ -650,8 +641,7 @@ impl EditorRuntime {
         }
 
         let previous_session = std::mem::replace(&mut self.session, session);
-        self.sessions
-            .insert(self.document_handle, previous_session);
+        self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
         self.document = document;
         self.reset_presentation();
@@ -713,12 +703,7 @@ impl EditorRuntime {
 
     /// Renders a bounded thumbnail for a gallery card. The caller should invoke
     /// this only for visible rows; inactive documents reuse their retained session.
-    pub fn thumbnail_rgba(
-        &mut self,
-        handle: Handle,
-        width: u32,
-        height: u32,
-    ) -> Result<Vec<u8>> {
+    pub fn thumbnail_rgba(&mut self, handle: Handle, width: u32, height: u32) -> Result<Vec<u8>> {
         let byte_len = checked_frame_buffer_len(width, height, MAX_THUMBNAIL_BYTES)?;
         let document = self.engine.document(handle)?;
         let document = document
@@ -892,12 +877,23 @@ mod tests {
         assert_eq!(runtime.document_name(), "Second");
         let documents = runtime.documents().unwrap();
         assert_eq!(documents.len(), 2);
-        assert!(documents.iter().any(|document| document.handle == first && !document.active));
-        assert!(documents.iter().any(|document| document.handle == second && document.active));
+        assert!(
+            documents
+                .iter()
+                .any(|document| document.handle == first && !document.active)
+        );
+        assert!(
+            documents
+                .iter()
+                .any(|document| document.handle == second && document.active)
+        );
 
         runtime.select_document(first).unwrap();
         assert_eq!(runtime.document_name(), "Untitled");
-        assert!(runtime.undo(), "the first document keeps its independent history");
+        assert!(
+            runtime.undo(),
+            "the first document keeps its independent history"
+        );
         runtime.select_document(second).unwrap();
         assert_eq!(runtime.document_name(), "Second");
 
@@ -1164,5 +1160,4 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
-
 }
