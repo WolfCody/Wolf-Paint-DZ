@@ -5,7 +5,7 @@ use std::cell::RefCell;
 // JNI stroke batches arrive frequently. Reuse one temporary buffer per calling thread
 // instead of allocating a new Vec<f32> for every MotionEvent batch.
 std::thread_local! {
-    static STROKE_POINT_SCRATCH: RefCell<Vec<f32>> = RefCell::new(Vec::new());
+    static STROKE_POINT_SCRATCH: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JString};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
@@ -52,7 +52,7 @@ fn throw(env: &mut JNIEnv<'_>, cls: &str, msg: &str) {
 }
 fn rs(env: &mut JNIEnv<'_>, s: &JString<'_>) -> BR<String> { Ok(env.get_string(s)?.into()) }
 fn hnd(raw: jlong) -> BR<Handle> {
-    Handle::from_raw(raw as u64).ok_or_else(|| BE::Rpx(RpxError::InvalidHandle(raw as u64)))
+    Handle::from_raw(raw as u64).ok_or(BE::Rpx(RpxError::InvalidHandle(raw as u64)))
 }
 
 // ── existing methods ──────────────────────────────────────────────────────────
@@ -264,7 +264,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
             e.get_float_array_region(&pts, 0, scratch.as_mut_slice())?;
 
             let result = with_session_document(h, |session, document| {
-                for point in scratch.chunks_exact(3) {
+                for point in scratch.as_slice().as_chunks::<3>().0 {
                     session.stroke_move(document, point[0], point[1], point[2])?;
                 }
                 Ok(())
@@ -319,7 +319,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeBegi
         let requested_bytes = u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| BE::Rpx(RpxError::ResourceLimit {
+            .ok_or(BE::Rpx(RpxError::ResourceLimit {
                 requested_bytes: usize::MAX,
                 budget_bytes: core_render::MAX_IMPORT_SOURCE_BYTES,
             }))?;
