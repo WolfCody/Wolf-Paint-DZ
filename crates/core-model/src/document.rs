@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(doc.layer(id).unwrap().name, "Clean line");
 
         assert!(doc.rename_layer(id, "   ").is_err());
-        assert!(doc.rename_layer(id, "bad\\nname").is_err());
+        assert!(doc.rename_layer(id, "bad\nname").is_err());
         assert!(doc.rename_layer(id, &"x".repeat(crate::raster_layer::MAX_LAYER_NAME_CHARS + 1)).is_err());
         assert_eq!(doc.layer(id).unwrap().name, "Clean line");
         assert!(doc.rename_layer(crate::raster_layer::LayerId(u64::MAX), "Missing").is_err());
