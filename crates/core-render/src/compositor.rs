@@ -259,6 +259,7 @@ fn composite_pixel(
     py: u32,
     output_index: usize,
     out: &mut [u8],
+    opaque_backdrop: bool,
 ) {
     // All layers share the same visible tile window. Resolve the tile slot and
     // byte offset once per screen pixel, not once for every composited layer.
@@ -292,10 +293,18 @@ fn composite_pixel(
         // copyPixelsFromBuffer layout is RGBA bytes on our little-endian ABIs.
         // This avoids three divisions here and a full-frame unpremultiply/re-premultiply
         // pass in Kotlin's Bitmap.setPixels path.
-        out[output_index] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+        // In editor mode the target pixel already contains an opaque page/workspace
+        // backdrop. Blend the premultiplied layer result directly into it instead of
+        // writing a transparent frame and traversing the whole screen a second time.
+        let backdrop = if opaque_backdrop { 1.0 - a } else { 0.0 };
+        out[output_index] = ((r + backdrop) * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 1] = ((g + backdrop) * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 2] = ((b + backdrop) * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 3] = if opaque_backdrop {
+            255
+        } else {
+            (a * 255.0).round().clamp(0.0, 255.0) as u8
+        };
     }
 }
 
@@ -303,6 +312,7 @@ fn composite_pixel(
 fn composite_pixel_interpolated(
     layers: &[LayerTileCache], window: TileWindow, cw: u32, ch: u32,
     canvas_x: f32, canvas_y: f32, output_index: usize, out: &mut [u8],
+    opaque_backdrop: bool,
 ) {
     if !canvas_x.is_finite() || !canvas_y.is_finite()
         || canvas_x < 0.0 || canvas_y < 0.0
@@ -341,10 +351,18 @@ fn composite_pixel_interpolated(
         a = alpha + a * inverse;
     }
     if a > 1e-6 {
-        out[output_index] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+        // In editor mode the target pixel already contains an opaque page/workspace
+        // backdrop. Blend the premultiplied layer result directly into it instead of
+        // writing a transparent frame and traversing the whole screen a second time.
+        let backdrop = if opaque_backdrop { 1.0 - a } else { 0.0 };
+        out[output_index] = ((r + backdrop) * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 1] = ((g + backdrop) * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 2] = ((b + backdrop) * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 3] = if opaque_backdrop {
+            255
+        } else {
+            (a * 255.0).round().clamp(0.0, 255.0) as u8
+        };
     }
 }
 
@@ -438,9 +456,22 @@ pub fn composite_iter_with_sampling<'a, I>(
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
+    composite_iter_with_sampling_mode(layers, cw, ch, vp, workspace, out, interpolate, false);
+}
+
+fn composite_iter_with_sampling_mode<'a, I>(
+    layers: I, cw: u32, ch: u32, vp: &Viewport,
+    workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
+    opaque_backdrop: bool,
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
     let (sw, sh) = (vp.screen_w as usize, vp.screen_h as usize);
     assert_eq!(out.len(), sw * sh * 4);
-    out.fill(0);
+    if !opaque_backdrop {
+        out.fill(0);
+    }
 
     // Always drop any Arc references left by an interrupted/early-returned previous
     // frame. This prevents stale render snapshots from causing brush COW copies.
@@ -450,9 +481,6 @@ where
     // Viewport::screen_to_canvas for every output pixel made this a hot-loop cost.
     let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 { vp.zoom } else { 1.0 };
     let (sin, cos) = (-vp.rotation_deg).to_radians().sin_cos();
-    let Some(window) = TileWindow::for_viewport(cw, ch, vp, zoom, sin, cos) else {
-        return;
-    };
 
     // Preserve the exact inverse-transform operation order used by the reference
     // mapping, but calculate each axis term once. The inner pixel loops now need
@@ -476,6 +504,37 @@ where
         let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
         workspace.screen_y_offsets.push(dy);
     }
+
+    if opaque_backdrop {
+        // Initialize the opaque editor backing once. The same inverse-transform lookup
+        // arrays are reused by the layer compositor below, so there is no second
+        // full-screen coordinate pass after compositing.
+        for sy in 0..sh {
+            let dy = workspace.screen_y_offsets[sy];
+            for sx in 0..sw {
+                let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
+                let canvas_x = x_cos - dy * sin;
+                let canvas_y = x_sin + dy * cos;
+                let index = (sy * sw + sx) * 4;
+                let value = if cw > 0 && ch > 0
+                    && canvas_x >= 0.0 && canvas_y >= 0.0
+                    && canvas_x < cw as f32 && canvas_y < ch as f32
+                {
+                    255
+                } else {
+                    128
+                };
+                out[index] = value;
+                out[index + 1] = value;
+                out[index + 2] = value;
+                out[index + 3] = 255;
+            }
+        }
+    }
+
+    let Some(window) = TileWindow::for_viewport(cw, ch, vp, zoom, sin, cos) else {
+        return;
+    };
 
     // Prepare one byte per tile slot for the union of occupied layer tiles.
     // Each LayerTileCache marks its occupied slots while it is being populated;
@@ -569,6 +628,7 @@ where
                         py,
                         (sy * sw + sx) * 4,
                         out,
+                        opaque_backdrop,
                     );
                 }
             }
@@ -589,9 +649,13 @@ where
                 if interpolate {
                     composite_pixel_interpolated(
                         visible_layers, window, cw, ch, cx, cy, output_index, out,
+                        opaque_backdrop,
                     );
                 } else {
-                    composite_pixel(visible_layers, window, px as u32, py as u32, output_index, out);
+                    composite_pixel(
+                        visible_layers, window, px as u32, py as u32,
+                        output_index, out, opaque_backdrop,
+                    );
                 }
             }
         }
@@ -638,6 +702,17 @@ pub fn composite_editor_iter_with_sampling<'a, I>(
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
+    if image_import.is_none() {
+        composite_iter_with_sampling_mode(
+            layers, cw, ch, vp, workspace, out, interpolate, true,
+        );
+        return;
+    }
+
+    // Preserve the preview's existing topmost compositing order. While an image preview
+    // is active, the reference path composites the document first and overlays the source
+    // image afterwards; keep that behavior until preview composition is integrated into
+    // the same per-pixel layer loop.
     composite_iter_with_sampling(layers, cw, ch, vp, workspace, out, interpolate);
 
     let sw = vp.screen_w as usize;
