@@ -37,3 +37,22 @@ Authoring sandbox: Python 3.12, bash, OpenJDK 21 (runtime only), xmllint, PyYAML
 * Stroke start records a copy-on-write tile snapshot. Stroke completion records changed tiles, cancellation restores the pre-stroke snapshot, and undo/redo operate on the document-owned stores.
 * Brush and CPU compositor tests cover premultiplied RGBA blending and layer opacity.
 * Android APK/device validation remains dependent on the CI run for this PR; host tests alone are not evidence of device success.
+
+
+## PR #83 — black-surface recovery and Android JNI runtime gate (2026-12-07)
+
+**Source commit:** `82f96ac4e8e143e0c0f8954e8b296c1fcceca998` (PR branch); **merge on main:** `31866f10f9d0209343e4ef03f462460e2c982188`. PR #83 was merged by the repository owner. The successful main workflow is [Actions run #190](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47814754134).
+
+| Check | Run #190 result |
+|---|---|
+| Bootstrap / Gradle wrapper verification | Passed |
+| Rust host tests and Android target checks | Passed |
+| Supply-chain checks | Passed |
+| Android unit tests and debug APK | Passed |
+| Release APK, no-INTERNET permission check, 16 KB ZIP/ELF alignment and JNI exports | Passed |
+| R8 native keep rules | Passed |
+| Android emulator instrumentation (API 34, x86_64) | **13 tests, 0 failures, 0 skipped; 9.448 s** |
+
+The instrumented suite contains 12 `RustBridgeInstrumentedTest` tests (0 failures, 0 skipped; 0.223 s) and one `GalleryScreenTest` (0 failures, 0 skipped; 9.225 s). Confirmed JNI cases include `editorFrameRendersWhitePageOnGrayWorkspaceThroughJni`, `renderWritesIntoCallerOwnedDirectBufferAndReusesIt`, `renderRejectsHeapAndUndersizedBuffers`, `rustPanicBecomesAnExceptionAndTheProcessSurvives`, and the thumbnail renderer tests. The editor-frame test checks gray workspace, white page and opaque alpha for every output pixel.
+
+**Scope of evidence:** run #190 proves that the merged JNI/render path passed the API 34 x86_64 CI emulator. It does not prove performance or lifecycle behavior on the owner's Xiaomi Android 15 / API 35 device. Physical-device first-open, rotation/resize, background/resume and sustained-stroke acceptance remain open.

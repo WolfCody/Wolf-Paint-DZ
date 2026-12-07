@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `6aa979d56b3729f3b41c92dee82da999d946dbd7`.
+**Status snapshot:** 2026-12-07, `main` at `31866f10f9d0209343e4ef03f462460e2c982188`.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -29,7 +29,7 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 | 2.5 Surface and presenter | **CPU path implemented; GPU pending** | Android `SurfaceView`, serialized/coalesced redraw, reusable direct frame buffer and Bitmap presenter. No `wgpu` backend yet. Gate G1 is still required. |
 | 2.6 Input and gestures | **Core implemented; device verification pending** | Stylus/eraser priority, finger-draw toggle, one-finger pan, two-finger pan/zoom/rotation, MotionEvent history batching and ordered background JNI command queue. Physical stylus axes/ranges and latency have not been measured. |
 | 2.7 Editor UI | **Partial** | Brush controls/colour palette and layer add/remove/visibility/opacity controls exist. Layer reordering, selection, masks, pressure curves and broader tool UX remain future work. |
-| 2.8 Memory budget and spill | **Not complete** | Sparse allocation and bounded history exist. A global/document memory budget, in-progress stroke-buffer budget, tile spill and recovery policy are still needed. |
+| 2.8 Memory budget and spill | **In progress** | Sparse tiles, a 64 MiB default per-stroke reservation budget and a 256 MiB undo-history budget exist. Conservative per-document/per-session accounting exists, but there is no global unique-allocation budget across documents/snapshots, no pressure-driven tile eviction/spill, and no crash-safe tile recovery policy. |
 | 2.9 Basic save/reopen | **Not started** | No native document serialization or `.rpx` save/open implementation is present yet. |
 | 2.10 Acceptance and measurements | **Not complete** | Correctness tests exist, but there is no maintained `docs/PERF.md` benchmark report or verified physical-device performance baseline yet. |
 
@@ -44,11 +44,20 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 
 `core-model::Document` is the single source of truth for raster layer metadata and pixel stores. `DrawingSession` owns transient editor state, history, viewport and the active stroke buffer; it must not become a second persistent document image.
 
+### Memory-accounting boundaries
+
+- `TileStore::resident_bytes()` reports logical RGBA tile payload bytes referenced by a store. Copy-on-write `Arc<Tile>` payloads can be counted by more than one store; this is deliberately conservative, not unique-allocation accounting. Hash-map/control-block/allocator overhead is not fully included.
+- `Document::resident_tile_bytes()` sums the layer stores in one document. It does not create a process-wide budget across documents.
+- `History::resident_bytes()` tracks retained past/future tile snapshots against its separate 256 MiB FIFO budget.
+- `DrawingSession::memory_usage()` reports document tiles, history snapshots, detached active-stroke snapshots, active-stroke coverage and render workspace. Categories can overlap by design and are an estimate, not RSS.
+- Stage 2.8 still needs one explicit ownership model for unique shared allocations, an aggregate budget across documents/sessions/workspaces, a deterministic memory-pressure policy, and only then an on-disk spill/recovery layer with atomic writes and tested cleanup.
+
+
 ### High-precision stroke commit
 
 `core-brush::StrokeState` snapshots brush settings when a stroke begins. It retains a sparse u16 coverage tile for every affected tile and also updates the visible RGBA8 preview. At stroke end it restores the pre-stroke store and applies the u16 coverage once. Stroke cancel restores the original COW snapshot and discards the buffer.
 
-Each u16 coverage tile currently consumes 128 KiB. The buffer is sparse, but there is not yet a global or per-stroke memory cap or spill mechanism. This is a known memory-safety/acceptance task for Stage 2.8, not something the 256 MiB history budget solves.
+A dense u16 coverage plane is 128 KiB per tile; sparse tiles retain only touched-pixel coverage until the dense threshold is reached. `StrokeBuffer` currently applies a **64 MiB default reservation budget per active stroke**. The reservation is a conservative estimate for coverage plus possible RGBA8 copy-on-write preview tiles; it is not a process-RSS guarantee and its payload accounting excludes some allocator/HashMap overhead. The separate undo/redo history has a **256 MiB** budget. Neither budget is a global cap on all open documents, shared Arc allocations, render workspaces and temporary buffers.
 
 ### Rendering
 

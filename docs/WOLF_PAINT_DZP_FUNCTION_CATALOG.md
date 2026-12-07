@@ -1,81 +1,202 @@
-# Wolf Paint DZP — complete function catalogue and roadmap
+# Wolf Paint DZP — полный реестр функций и рекомендуемые дополнения
 
-**Project:** DZP — Dzek Wolf Paint  
-**Repository:** [WolfCody/Wolf-Paint-DZ](https://github.com/WolfCody/Wolf-Paint-DZ)  
-**Source:** 13-page function catalogue PDF supplied by the project owner on 2026-12-07  
-**Owner's mark:** 🐾
+**Проект:** DZP — Dzek Wolf Paint  
+**Репозиторий:** https://github.com/WolfCody/Wolf-Paint-DZ  
+**Исходный документ:** «Свод Функций Wolf Paint DZ.pdf», 13 страниц, получен 2026-12-07  
+**SHA-256 исходного PDF:** `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553`  
+**Подпись владельца проекта:** 🐾
 
-This repository document preserves the source PDF's scope, terminology, implementation-status distinctions and priority roadmap in searchable Markdown. The uploaded PDF itself is not embedded in this commit; this file is a text reference derived from it.
+## Как читать этот документ
 
-## Current foundation
+Этот реестр следует структуре и формулировкам исходного PDF. Статусы в основном каталоге — это снимок, записанный в PDF на 2026-12-07, а не автоматическое утверждение о состоянии каждого файла сегодня. Историческая таблица CI в исходном PDF сохранена как историческая: последующие PR #81–#83 уже изменили состояние репозитория. Текущее проверенное состояние приводится отдельно в конце и в `PROJECT_CONTEXT.md` / `VERIFICATION.md`.
 
-The source catalogue describes a working baseline built with Kotlin, Jetpack Compose and Rust JNI:
+Оригинальный PDF предоставлен как источник этого реестра. В этой версии репозитория сохранены полная текстовая документация, структура, статусы, ограничения, рекомендации и источники; бинарный PDF-файл в Git-дерево пока не вложен. Контрольная сумма выше позволяет сверить исходный файл.
 
-- Sparse 256 × 256 RGBA8 premultiplied raster tiles; 512 × 512 remains experimental.
-- Round brush and eraser with u16 coverage accumulation.
-- Basic raster layers, undo/redo with a 256 MiB history budget.
-- CPU compositor presented through Android SurfaceView.
-- In-memory document gallery and thumbnails.
+## Исходная рабочая основа
 
-Architecture boundary: Kotlin owns Android UI, SurfaceView, SAF, Room and DataStore. Rust owns graphics, tile storage, stroke geometry, filters and project serialization. The app is required to remain offline and must not request `android.permission.INTERNET`.
+В документе описана рабочая основа на Kotlin, Jetpack Compose и Rust JNI:
+- разреженные растровые тайлы 256 × 256 RGBA8;
+- круглая кисть и ластик с накоплением покрытия в `u16`;
+- базовые растровые слои;
+- undo/redo с бюджетом истории 256 MiB;
+- CPU-композитор, выводящий кадр через Android `SurfaceView`;
+- галерея документов в памяти.
 
-## Functional catalogue
+Архитектурное разделение строгое: Kotlin отвечает за Android UI (Jetpack Compose), `SurfaceView`, SAF, Room и DataStore; Rust — за графику, тайловое хранилище, геометрию штрихов, фильтры и сериализацию проектов. Приложение должно оставаться офлайн и не запрашивать `android.permission.INTERNET`.
 
-| Area | Scope recorded in the source | Status recorded in source |
+## Исторический снимок CI из исходного PDF
+
+PDF фиксирует, что на момент его подготовки последние шесть запусков #175–#180 завершались ошибкой после зелёного #174 (коммит `22a5ae7`). В самом документе это осторожно связывается с проверками R8 для нового JNI-метода кадра редактора; подробные логи на момент подготовки PDF недоступны. Приведённая ниже таблица не переписывает эту историю задним числом.
+
+| Запуск | Контекст по исходному PDF | Исторический результат |
 |---|---|---|
-| Document model and tiles | Sparse 256 × 256 RGBA8; optional 512 × 512; canvas up to 32768 px including 8000 × 8000; lazy loading, memory accounting, disk spill and seamless tile edges | Partial: sparse 256 × 256 and lazy allocation work; full memory budget and disk spill planned |
-| Brushes and dynamics | Pencil, pen, special pen, marker, airbrush, watercolor, oil, charcoal, crayons, textured/stamp/pixel/ink brushes and textured erasers; spacing, angle, scatter, size/angle randomness, taper, stabilization and grain | Partial: round brush, eraser and live RGBA8 preview work |
-| Brush import | Photoshop .abr via SAF; ibis Paint X QR-code import; common Brush/BrushMapper model; incompatibility report; searchable categorized local library and test canvas | Not implemented |
-| Stylus and touch | Ordered batched MotionEvent samples; stylus/eraser/finger distinction; button mapping; historical points; configurable pressure curve; tilt/orientation; palm rejection using ACTION_CANCEL and FLAG_CANCELED | Partial: ordered batches and pressure interpolation work; advanced axes/buttons/palm rejection planned |
-| Raster tools and comics | Smudge, blur, eyedropper, fill, gradient, previewable geometry; stamp and local TTF/OTF text; transform/free transform; manga tones, patterns, frames and panel splitting | Not implemented beyond the basic brush, eraser and navigation |
-| Layers, masks and blending | Add/remove, visibility, opacity; rename, duplicate, reorder, lock; clipping masks, merge, flip/rotate, image import; 20+ blend modes and non-destructive adjustment layers | Partial: basic lifecycle, visibility and opacity work; advanced layer features and blend modes planned |
-| Selection and guides | Rectangle/ellipse/freeform/polygon lasso, magic wand, color selection, boolean mask operations, inversion, feather/smoothing, copy/paste/transform; line/circle/ellipse/concentric/radial/symmetry/perspective rulers | Not implemented |
-| Filters and local upscaling | Catalogue of 60+ filters across color/tone, levels/curves, gradient maps, cross-tile blurs, sharpening/edges/relief, artistic/procedural effects and geometric deformation; nearest, bilinear, bicubic and Lanczos scaling | Not implemented |
-| Vector and SVG | Editable stable-ID object tree for paths, Bézier curves/nodes, primitive shapes, text and groups; gradients, strokes, masks, boolean operations, SVG import/export preserving unknown nodes, rasterization and tracing | Partial: a vector-document mode flag exists; editable scene graph is planned |
-| Rendering and GPU | CPU premultiplied RGBA8 compositor; optional wgpu over ANativeWindow/Vulkan with real-adapter verification and ±1-channel parity; correct SurfaceHolder resource recreation | Partial: CPU compositor and SurfaceView work; wgpu presenter not connected |
-| .rpx, autosave and gallery | ZIP .rpx with manifest, preview, binary tiles, vector JSON, resources, animation frames and CRC32; safe paths/size limits; atomic working copy and change journal; delayed/periodic autosave; crash recovery; Room, DataStore, SAF, 30-day trash, search/folders/sort; PNG/JPEG/WebP/SVG export | Partial: in-memory gallery/thumbnails work; local save, .rpx, Room/SAF and exports planned |
-| Animation and timelapse | Frame list/timeline, FPS/duration/onion skin, duplicate/delete; GIF/MP4 without watermark; per-layer "Participates in recording" switch; isolated compositing without changing layer visibility; pause trimming and file-size estimate | Not implemented |
-| HUD, shortcuts and gestures | Existing brush/layer panels and two-finger pan/zoom/rotate; editable dockable/floating/collapsible HUD, presets and profiles; keyboard command bus; customizable quick actions and multitouch gestures | Partial: basic panels and gestures work; HUD editor and keyboard dispatcher planned |
+| #174 | PR #77, `22a5ae7`; рабочее пространство редактора и элементы управления рисованием | Успешно, 5 мин 57 с |
+| #175–#176 | PR #78, `97ee032`; белая страница и FPS | Ошибка, 3 мин 45 с / 2 мин 0 с |
+| #177–#178 | PR #79, `6a2deca`; селектор инструментов и восстановление debug FPS HUD | Ошибка, 3 мин 13 с / 3 мин 57 с |
+| #179–#180 | PR #80, `03f0889`; ожидания R8 для JNI editor-frame метода | Ошибка, 3 мин 58 с / 3 мин 42 с |
 
-## Offline dependencies and Android constraints
+В PDF подчёркивается согласованность `scripts/check_project_consistency.py --strict`, `scripts/check_jni_symbols.py`, `scripts/check_lock_policy.py`, модульных тестов и R8/ProGuard ожиданий при добавлении любого нового JNI-метода.
 
-The source catalogue sets three boundaries for future dependencies:
+## Полный реестр — 13 функциональных направлений
 
-1. Strict offline behavior with no hidden network calls.
-2. License compatibility with `deny.toml`, principally MIT, Apache-2.0, BSD-3-Clause and Unicode-3.0.
-3. Android 15+ 16 KB native LOAD-segment alignment.
+### 1. Модель документа и тайлы
 
-Its suggested implementation building blocks are:
-- Photoshop .abr import: `brushkit-abr` with deferred decoding, after auditing all transitive dependencies and licenses via `cargo deny`.
-- ibis Paint X QR decoding: pure Java `com.google.zxing:core:3.5.3`; diagnose real IPBZ payloads before assuming undocumented binary details.
-- SVG import/rasterization: `usvg`, `resvg` and `tiny-skia`, while retaining the editable scene graph in the project's own vector model.
-- .rpx ZIP streaming: `zip` with bounded memory; enforce path traversal, decompressed-size and CRC32 checks in project I/O.
-- GIF: `gif`; MP4: Android MediaCodec + MediaMuxer with explicit presentation timestamps.
-- wgpu: optional future presenter, only after CPU/GPU image parity and 16 KB native alignment are verified.
+**Цель:** разреженные тайлы 256 × 256 RGBA8 с premultiplied alpha; экспериментальные тайлы 512 × 512; холсты до 32768 px (включая сценарий 8000 × 8000); ленивая загрузка; учёт лимитов ОЗУ; выгрузка редко используемых тайлов на диск; обработка границ без швов.
 
-The catalogue notes NDK r28 as the 16 KB-aligned baseline and specifies explicit linker flags for older NDKs, with `llvm-readelf` and `zipalign` verification.
+**Статус в исходном PDF:** частично — разреженные 256 × 256 тайлы и ленивая аллокация работают; полный учёт бюджета ОЗУ и выгрузка на диск остаются в работе.
 
-## Six recommended additions
+### 2. Кисти и динамика
 
-1. **Render/input diagnostics overlay:** actual renderer backend (CPU/GLES/wgpu AdapterInfo), memory page size, tile-cache footprint and raw MotionEvent fields.
-2. **Stylus button mapper:** automatic detection and remapping to eraser, eyedropper, hand or undo.
-3. **Thermal-aware background throttling:** reduce autosave, preview or timelapse work when Android ThermalStatus rises.
-4. **Reference View:** floating reference image above the canvas with eyedropper sampling and no extra paint layer.
-5. **Recent colors and sRGB/Linear switch:** fast color history; sRGB remains the default until linear blending is implemented and validated.
-6. **Stronger CI regression gate:** strict Clippy, Android Lint, fixed cargo-deny policy and periodic CPU-vs-wgpu parity tests.
+**Работает в исходном снимке:** круглая кисть и ластик с накоплением покрытия в `u16`.
 
-## Priority roadmap
+**Целевой перечень:** карандаш, перо, специальное перо, маркер, аэрограф, акварель, масло, уголь, мелки, текстурные кисти, штампы, пиксельная кисть, чернильное перо и текстурные ластики; настройка интервала, угла, разброса, случайности размера/угла, затухания концов, стабилизации и текстуры зерна.
 
-1. Stabilize CI and keep Rust/JNI/R8 signatures and expected methods synchronized.
-2. Complete memory accounting and disk spill for inactive tiles; measure 8000 × 8000 canvases under real strokes.
-3. Implement .rpx, atomic working copy, journal, autosave, crash recovery, Room and SAF.
-4. Complete the raster editor: blend modes, full layer operations, selection masks, brush library, 60+ filters and PNG/JPEG/WebP export.
-5. Add .abr/ibis brush import, editable HUD, keyboard shortcuts and unified EditorCommand routing.
-6. Add frame animation and layer-selective GIF/MP4 timelapse.
-7. Add editable vector scene graph and optional wgpu renderer after CPU parity is demonstrated.
+**Статус в исходном PDF:** частично — круглая кисть, ластик и live RGBA8-превью работают; остальные типы, текстуры и стабилизация запланированы.
 
-## Status snapshot caveat
+### 3. Импорт кистей
 
-The original PDF includes a historical GitHub Actions snapshot with failures #175–#180. It predates PR #81 and the green main run #184 on 2026-12-07. Historical CI data remains part of the source document; current repository status is tracked in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) and [CI.md](CI.md).
+**Цель:** импорт Photoshop `.abr` через SAF с ленивым чтением наконечников; импорт ibis Paint X из изображений/скриншотов QR-кодов; единая структура `Brush` и `BrushMapper` с отчётом о несовместимых параметрах; локальная библиотека с поиском, категориями, дублированием и тестовым холстом.
+
+**Статус в исходном PDF:** не реализовано.
+
+### 4. Ввод стилусом и пальцем
+
+**Целевой перечень:** пакетная передача сэмплов через упорядоченную фоновую очередь; различение `TOOL_TYPE_STYLUS`, `TOOL_TYPE_ERASER` и пальца; кнопки `BUTTON_STYLUS_PRIMARY` / `BUTTON_STYLUS_SECONDARY`; исторические точки `MotionEvent`; настраиваемая кривая давления; наклон и ориентация; отмена случайных касаний ладонью через `ACTION_CANCEL` и `FLAG_CANCELED` (Android 13+).
+
+**Статус в исходном PDF:** частично — пакетная отправка и интерполяция давления работают; кривые давления, наклон, кнопки и palm rejection остаются в планах.
+
+### 5. Растровые инструменты и комиксы
+
+**Цель:** smudge, размытие, пипетка, заливка, градиент; геометрические фигуры с предпросмотром до растеризации (линия, прямоугольник, эллипс, окружность, многоугольник); штамп; растровый текст из локальных TTF/OTF, горизонтальный и вертикальный; трансформация и свободное преобразование; манга-тоны, паттерны, рамки и разделение комиксных панелей.
+
+**Статус в исходном PDF:** не реализовано, кроме базовой кисти, ластика и навигации.
+
+### 6. Слои, маски и наложение
+
+**Работает в исходном снимке:** создание, удаление, видимость и непрозрачность слоёв.
+
+**Цель:** переименование, дублирование, изменение порядка, блокировка редактирования и прозрачности; обтравочные маски, слияние, отражение/поворот, импорт изображения в слой; минимум 20 математически проверенных режимов смешивания: Normal, Multiply, Screen, Overlay, Darken, Lighten, Add, Subtract, Difference, Exclusion, Color Dodge/Burn, Hard/Soft Light, Linear Burn/Light, Hue, Saturation, Color и Luminosity; неразрушающие корректирующие слои.
+
+**Статус в исходном PDF:** частично — базовые операции работают; перестановка, маски и режимы смешивания запланированы.
+
+### 7. Выделение и направляющие
+
+**Цель:** маски выделения — прямоугольник, эллипс, свободное и многоугольное лассо, волшебная палочка, выделение по цвету, объединение/вычитание/пересечение, инверсия, растушёвка, сглаживание, копирование/вставка/трансформация внутри маски на границах тайлов. Направляющие: прямая, окружность, эллипс, концентрические, радиальные, симметрия и перспектива с привязкой штриха.
+
+**Статус в исходном PDF:** не реализовано.
+
+### 8. Фильтры и локальный апскейл
+
+**Цель:** каталог не менее 60 отдельных фильтров: цвет/тон, уровни/кривые, градиентная карта, размытия с учётом соседних тайлов, резкость/контуры/рельеф, художественные эффекты, процедурные текстуры/облака/бумага и геометрические деформации; локальное повышение разрешения Nearest-Neighbor, Bilinear, Bicubic и Lanczos.
+
+**Статус в исходном PDF:** не реализовано.
+
+### 9. Векторный режим и SVG
+
+**Цель:** редактируемое дерево объектов со стабильными ID — path, кривые Безье и узлы, rect, circle, ellipse, line, polyline, polygon, редактируемый text, group и логические слои; градиенты, обводки и маски; булевы операции union/intersect/subtract/XOR; импорт/экспорт SVG с сохранением нераспознанных элементов; растеризация и трассировка.
+
+**Статус в исходном PDF:** частично — в модели документа предусмотрен только флаг режима, графа сцены нет.
+
+### 10. Рендеринг и GPU (wgpu)
+
+**Работает в исходном снимке:** CPU-композитор premultiplied RGBA8 и вывод на SurfaceView через прямой буфер.
+
+**Цель:** подключение `wgpu` поверх `ANativeWindow` (Vulkan) с проверкой реального адаптера и паритетом ±1 на канал относительно CPU-эталона; корректное пересоздание ресурсов в `SurfaceHolder.Callback`.
+
+**Статус в исходном PDF:** частично — CPU-вывод и SurfaceView работают; GPU-презентер на wgpu не подключён.
+
+### 11. Формат .rpx, автосохранение и галерея
+
+**Работает в исходном снимке:** экран галереи в памяти и генерация миниатюр видимых ячеек.
+
+**Цель:** ZIP-контейнер `.rpx` с `manifest.json`, `preview.webp`, бинарными тайлами, векторным JSON, ресурсами, кадрами анимации и CRC32; защита от выхода за каталог и переполнений; рабочая копия с журналом изменений и отложенным автосохранением (около 3 с после действия, около 30 с периодически); диалог восстановления после сбоя; Room, DataStore, SAF через файловые дескрипторы, корзина на 30 дней, поиск/папки/сортировка; экспорт PNG, JPEG, WebP и SVG.
+
+**Статус в исходном PDF:** частично — галерея в памяти и миниатюры работают; сохранение `.rpx`, Room, SAF-дескрипторы и файловый экспорт запланированы.
+
+### 12. Анимация и таймлапс
+
+**Цель:** покадровая растровая анимация (список кадров, таймлайн, FPS, длительность, onion skin, дублирование/удаление); экспорт GIF и MP4 без водяных знаков; запись процесса рисования с исключением слоёв через независимое свойство «Участвует в записи» и окно «Слои в записи» с шаблонами; пересчёт композиции и масок без изменения видимости оригинала; вырезание пауз и оценка размера ролика.
+
+**Статус в исходном PDF:** не реализовано.
+
+### 13. Настраиваемый HUD, горячие клавиши и жесты
+
+**Работает в исходном снимке:** панель кисти, панель слоёв и двухпальцевые панорамирование/зум/поворот.
+
+**Цель:** редактирование HUD (перетаскивание, закрепление у краёв, плавающие/складные/групповые панели, изменение размеров, готовые раскладки, профили Raster/Vector и ориентации, возврат после полного скрытия); единая шина команд для физических клавиатур (Ctrl/Shift/Alt/Meta, RU/EN), панели быстрых действий и мультитач-жестов.
+
+**Статус в исходном PDF:** частично — базовые панели и жесты работают; редактор HUD и диспетчер клавиатуры не реализованы.
+
+## Офлайн-зависимости и технические ограничения
+
+Исходный документ задаёт три ограничения: строгая офлайн-работа без скрытых сетевых вызовов; допустимые открытые лицензии в `deny.toml` (преимущественно MIT, Apache-2.0, BSD-3-Clause, Unicode-3.0); Android 15+ с выравниванием нативных LOAD-сегментов по границе 16 KiB (`0x4000`).
+
+### Предлагаемые библиотечные направления из PDF
+
+- **Photoshop .abr:** `brushkit-abr` 0.15.2–0.15.3; PDF указывает чтение потоковых v1–v2 и блочных 8BIM v6/v7/v9/v10, отсутствие обращения к `std::fs`, отложенное декодирование `parse_abr_deferred` / `parse_abr_all_deferred_without_patterns`. В PDF отдельно отмечено, что лицензия и полный список зависимостей для части индексированной документации не отображались; перед добавлением в `Cargo.toml` требуется `cargo deny check` по всем транзитивным зависимостям.
+- **QR ibis Paint X:** чистая Java-библиотека `com.google.zxing:core:3.5.3`. По техническим заметкам стороннего конвертера payload начинается с `IPBZ`, затем следует закрытый бинарный формат. Так как официальная спецификация не указана, документ предлагает сначала диагностический импорт (сигнатура, размер и сырой payload), а версии парсера поддерживать по реальным образцам.
+- **SVG:** сочетание `usvg` 0.50.0 (Apache-2.0 OR MIT), `resvg` и `tiny-skia` 0.12.0 (BSD-3-Clause). PDF отмечает, что `usvg` нормализует базовые фигуры в пути и может отбрасывать неподдерживаемые теги, поэтому редактируемую сцену и неизвестные узлы нужно хранить в собственной `vector_document.rs`.
+- **ZIP .rpx:** `zip` 9.9.0 (MIT, MSRV 1.89), с выключенными ненужными форматами сжатия и потоковой записью `ZipWriter::new_stream` через ограниченный канал. `project_io.rs` должна проверять traversal, размер распаковки и CRC32.
+- **GIF/MP4:** `gif` 0.14.2 (MIT OR Apache-2.0); для MP4 — Android `MediaCodec` (`COLOR_FormatSurface`) + `MediaMuxer` с явным `presentationTimeUs` в микросекундах и `eglPresentationTimeANDROID` при EGL/GPU-рендере.
+- **wgpu/16 KiB:** PDF указывает NDK r28 (28.2.13676358) как базу, выравнивающую LOAD-сегменты по `0x4000` по умолчанию. Для NDK r27 или старше документ приводит `-Wl,-z,max-page-size=16384` и `-Wl,-z,common-page-size=16384` для `aarch64-linux-android` и `x86_64-linux-android`; проверка через `llvm-readelf` и `zipalign -v -c -P 16 4`.
+
+Это рекомендации исходного PDF, а не утверждение, что все эти зависимости уже добавлены в проект или прошли текущий аудит.
+
+## Шесть рекомендуемых дополнений
+
+1. **Диагностический оверлей рендера и ввода.** Показывать реальный бэкенд (CPU/GLES/wgpu AdapterInfo), размер страницы ОЗУ (4/16 KiB), объём кэша тайлов и сырые поля MotionEvent (`toolType`, `pressure`, `tilt`, `buttonState`, `FLAG_CANCELED`); встроить в настройки и debug HUD рядом с FPS.
+2. **Гибкий маппер кнопок стилуса.** Автоопределение нажатия и переназначение на ластик, пипетку, руку или отмену. PDF отдельно предупреждает, что некоторые перья могут отправлять `TOOL_TYPE_ERASER`, а не `BUTTON_STYLUS_SECONDARY`.
+3. **Троттлинг фоновых задач по ThermalStatus.** На больших холстах снижать частоту автосохранения, превью и таймлапса при перегреве, чтобы не задерживать активный штрих.
+4. **Плавающее окно Reference View.** Держать референс поверх холста и брать цвет пипеткой, не добавляя лишний растровый слой и не вмешиваясь в таймлапс.
+5. **Быстрая палитра недавних цветов и переключатель sRGB/Linear.** История недавно использованных цветов; sRGB остаётся значением по умолчанию, линейное смешивание — последующее расширение.
+6. **Расширенный регрессионный CI-гейт.** Строгий Clippy (`-D warnings`), Android Lint, зафиксированный cargo-deny 0.20.x с проверкой `deny.toml` и периодические тесты паритета CPU vs wgpu.
+
+## Приоритетная дорожная карта из исходного PDF
+
+1. **Стабилизация CI.** Восстановить зелёные проверки; согласовать `check_r8_keep.py`, `check_jni_symbols.py`, ProGuard/R8 и тесты с актуальными `RustBridge` JNI-методами. Этот пункт отражает исторические #175–#180 и был superseded последующими успешными прогонами и PR #83.
+2. **Учёт памяти и сброс тайлов на диск.** Завершить бюджет ОЗУ для документа, истории и композитора; выгружать неактивные тайлы; зафиксировать профили памяти на 8000 × 8000 с серией штрихов.
+3. **Формат .rpx, Room/SAF и автосохранение.** Атомарная рабочая копия, журнал изменений, потоковая сборка `.rpx`, проверки путей/целостности, SAF-доступ по файловым дескрипторам, индекс галереи в Room и диалог восстановления после сбоя.
+4. **Завершение растрового редактора.** 20+ режимов смешивания, перестановка и блокировка слоёв, обтравочные маски, `selection_mask.rs`, кривые давления с `FLAG_CANCELED`, расширенная библиотека кистей, 60+ фильтров с учётом границ тайлов, экспорт PNG/JPEG/WebP.
+5. **Импорт кистей, HUD и горячие клавиши.** `brushkit-abr` с отложенным декодированием, `zxing:core:3.5.3`, единая модель Brush, единый слой команд `EditorCommand` для HUD, быстрых действий, клавиатуры и жестов.
+6. **Покадровая анимация и таймлапс с исключением слоёв.** Свойство «Участвует в записи», отдельный композитинг/воспроизведение без изменения видимости слоёв холста и локальный экспорт GIF/MP4 через MediaCodec + MediaMuxer.
+7. **Векторное ядро и опциональный wgpu.** Редактируемое дерево `vector_document.rs`; `usvg` для импорта/нормализации, `tiny-skia` для растеризации; затем wgpu поверх `ANativeWindow` только после подтверждения паритета с CPU на эмуляторе и физическом устройстве.
+
+## Обновление после исходного PDF — текущее состояние репозитория
+
+Последующие изменения не переписывают исторический снимок в PDF:
+- PR #81 исправил Rust render build: используется `core_model::TileStore` re-export.
+- PR #82 завершил редакторную белую страницу/селектор инструментов/FPS HUD.
+- PR #83 добавил подготовительный/диагностический SurfaceView frame, ограниченные повторы при сбое, проверку полной непрозрачности кадра и обязательный для обычных PR/push Android emulator instrumentation.
+- На `main` commit `31866f10f9d0209343e4ef03f462460e2c982188` Actions run #190 завершился успешно. Эмуляторный отчёт: **13 тестов, 0 ошибок, 0 пропусков, 9.448 с** (API 34 x86_64). 12 тестов `RustBridgeInstrumentedTest` и один `GalleryScreenTest`.
+- Это доказывает успешность CI-эмулятора, но не заменяет проверку на Xiaomi Android 15 / API 35. Реальное устройство, стилус, задержки, поведение после поворота и возврата из background остаются пунктами acceptance.
+
+Текущий статус этапов и подтверждённые реализации ведутся отдельно в [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md), [STAGE2_PLAN.md](STAGE2_PLAN.md) и [VERIFICATION.md](VERIFICATION.md).
+
+## Источники, приведённые в исходном PDF
+
+1. Lib.rs — Images / Rust libraries: https://lib.rs/multimedia/images
+2. brushkit-abr — Docs.rs: https://docs.rs/brushkit-abr
+3. brushkit-abr — Reader for Adobe Photoshop .abr brush files: https://registry.bitbison.io/cargo/brushkit-abr
+4. Didomi Android SDK versions: https://developers.didomi.io/cmp/mobile-sdk/android/versions
+5. Google's official ZXing library: https://medium.com/techzenith/googles-official-zxing-library-360bb1ed17d1
+6. pdf_barcode_decoder: https://pub.dev/documentation/pdf_barcode_decoder/latest/
+7. Android Trust SDK Release Notes: https://docs.trustx.com/trust/android-trust-sdk-release-notes
+8. brush_converter notes: https://github.com/VarunVF/brush_converter/blob/main/notes.md
+9. usvg source: https://crates.io/crates/usvg/0.45.1/code
+10. usvg package mirror: https://crates.xuanwu.openatom.cn/crate/usvg
+11. resvg: https://crates.io/crates/resvg
+12. tiny-skia versions: https://crates.io/crates/tiny-skia/versions
+13. tiny_skia docs: https://docs.rs/tiny-skia/
+14. tiny-skia 0.12.0: https://docs.rs/crate/tiny-skia/latest
+15. zip crate: https://crates.io/crates/zip
+16. gif crate: https://crates.io/crates/gif
+17. Android MediaCodec / MP4 discussion: https://stackoverflow.com/questions/79140242/android-mediacodec-decode-data-to-surface-and-save-to-mp4
+18. Create Video From Images — Time-lapse on Android: https://sisik.eu/blog/android/media/images-to-video
+19. Android MediaCodec reference: https://bigflake.com/mediacodec/
+20. ProGPU Android notes: https://github.com/wieslawsoltes/ProGPU/blob/main/docs/android.md
+21. wgpu-example README: https://github.com/matthewjberger/wgpu-example/blob/main/README.md
+22. wgpu-hal 27.0.4: https://crates.io/crates/wgpu-hal/27.0.4
+23. Wacom One Pen buttons on Android: https://www.mindboardapps.com/posts/using-wacom-one-pen-on-android/
+24. Android stylus palm rejection: https://developer.android.com/develop/adaptive-apps/cookbook/stylus-palm-rejection
 
 🐾
