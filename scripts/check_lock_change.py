@@ -7,11 +7,17 @@ registry-source switch, checksum mutation for an unchanged package version,
 non-crates.io sources, missing checksums, and lock-format changes. Every
 resulting dependency graph is then checked by check_lock_policy.py and cargo-deny.
 """
+import re
 import sys
 import tomllib
 from pathlib import Path
 
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+VERSION_RE = re.compile(
+    r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
+)
 
 
 def load(path: Path):

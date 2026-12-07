@@ -17,6 +17,11 @@
 | kotlinx-coroutines | 1.11.0 | Latest stable (May 2026). |
 | androidx.test ext-junit / runner | 1.3.0 / 1.7.0 | AndroidX test release page. |
 | JUnit | 4.13.2 | |
+| eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-game-activity. |
+| winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and GameActivity glue; matches egui-winit 0.38.0. |
+| android-activity | 0.6.x (resolved by winit) | Do not add directly: use Winit's re-export so only one Android entry-point glue implementation is linked. |
+| AndroidX GameActivity | 4.4.0 | Pinned Maven AAR required by the android-activity game-activity backend; resolved without a Gradle project or project Kotlin source. |
+| cargo-rapk | 0.24.0 | Pinned build-time APK packager with Maven AAR resolution and 16 KiB alignment support; not shipped in the APK. MSRV 1.88. |
 | Rust | 1.99.1 (edition 2024, MSRV 1.85) | 1.99.0 had a C-ABI return-value bug on some x86-64 targets, fixed in 1.99.1. |
 | cargo-ndk | 4.1.2 | MSRV 1.86 (fine with 1.99.1). Flags used: `-t`, `-P`, `-o`; passes `--locked` through to cargo. |
 | jni crate | 0.21.1 | 0.22.x is current but is a breaking redesign (`EnvUnowned`/`Env`, new class-loading rules on Android). I verified the 0.21 API (`throw_new` signature) and the 0.22 migration is a planned task, not a hidden assumption. |

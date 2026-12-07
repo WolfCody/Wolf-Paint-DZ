@@ -1,0 +1,8 @@
+//! Android entry point and UI shell for the Pure Rust DZP application.
+//!
+//! Android-only dependencies are target-gated so the existing host-side
+//! raster-engine test suite remains lightweight while Android CI checks this
+//! crate for the pinned Android targets.
+
+#[cfg(target_os = "android")]
+mod android;
