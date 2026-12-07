@@ -138,7 +138,7 @@ impl EditorRuntime {
         canvas_height: u32,
     ) -> Result<Self> {
         let canvas = CanvasSize::new(canvas_width, canvas_height)?;
-        let engine = Engine::new(work_dir, EngineConfig::default())?;
+        let engine = Engine::new(EngineConfig::new(work_dir.as_ref().to_path_buf()))?;
         let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
         let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
         let document = engine.document(document_handle)?;
@@ -183,7 +183,14 @@ impl EditorRuntime {
         }
 
         if self.frame_size != [width, height] {
-            self.mark_full_frame_dirty();
+            // Use the new dimensions: frame_size still describes the old
+            // surface until the buffer has been resized and composited.
+            self.mark_dirty_rect(DirtyRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            });
         }
         if self.frame_rgba.len() != byte_len {
             self.frame_rgba
@@ -226,6 +233,20 @@ impl EditorRuntime {
             Some(current) => current.union(rect),
             None => rect,
         });
+    }
+
+    /// Invalidates the complete current presentation surface. This is used for
+    /// document-wide changes (Undo/Redo, layer metadata, viewport transforms).
+    fn mark_full_frame_dirty(&mut self) {
+        let [width, height] = self.frame_size;
+        if width > 0 && height > 0 {
+            self.mark_dirty_rect(DirtyRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            });
+        }
     }
 
     fn dirty_rect_around_segment(&self, from: (f32, f32), to: (f32, f32)) -> Option<DirtyRect> {
@@ -344,7 +365,7 @@ impl EditorRuntime {
         self.session
             .viewport
             .apply_rotation_at(rotation_radians.to_degrees(), pivot_x, pivot_y);
-        self.active_stroke_dirty_rect = None;
+        self.active_stroke_rect = None;
         self.mark_full_frame_dirty();
     }
 
