@@ -181,6 +181,14 @@ impl DzpApp {
         }
     }
 
+    fn record_result(&mut self, result: core_model::Result<()>) {
+        if let Err(error) = result {
+            self.last_error = Some(error.to_string());
+        } else {
+            self.last_error = None;
+        }
+    }
+
     fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
         let layers = self.runtime.layers();
         let mut add_layer = false;
@@ -190,6 +198,8 @@ impl DzpApp {
         let mut lock_change = None;
         let mut opacity_change = None;
         let mut rename_start = None;
+        let mut rename_commit = None;
+        let mut finish_rename = false;
         let mut reorder = None;
 
         ui.horizontal(|ui| {
@@ -271,54 +281,48 @@ impl DzpApp {
                 ui.label("Rename");
                 ui.text_edit_singleline(name);
                 if ui.button("Save").clicked() {
-                    rename_start = Some((*layer_id, name.clone()));
-                    self.rename_layer = None;
+                    rename_commit = Some((*layer_id, name.clone()));
+                    finish_rename = true;
                 }
                 if ui.button("Cancel").clicked() {
-                    self.rename_layer = None;
+                    finish_rename = true;
                 }
             });
         }
-
-        let mut apply = |result: core_model::Result<()>| {
-            if let Err(error) = result {
-                self.last_error = Some(error.to_string());
-            } else {
-                self.last_error = None;
-            }
-        };
+        if finish_rename {
+            self.rename_layer = None;
+        }
 
         if add_layer {
             let name = format!("Layer {}", layers.len() + 1);
-            if let Err(error) = self.runtime.add_layer(&name) {
-                self.last_error = Some(error.to_string());
+            match self.runtime.add_layer(&name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
             }
         }
         if let Some(id) = activate_layer {
-            apply(self.runtime.set_active_layer(id));
+            self.record_result(self.runtime.set_active_layer(id));
         }
         if let Some((id, visible)) = visibility_change {
-            apply(self.runtime.set_layer_visible(id, visible));
+            self.record_result(self.runtime.set_layer_visible(id, visible));
         }
         if let Some((id, locked)) = lock_change {
-            apply(self.runtime.set_layer_locked(id, locked));
+            self.record_result(self.runtime.set_layer_locked(id, locked));
         }
         if let Some((id, opacity)) = opacity_change {
-            apply(self.runtime.set_layer_opacity(id, opacity));
+            self.record_result(self.runtime.set_layer_opacity(id, opacity));
+        }
+        if let Some((id, name)) = rename_commit {
+            self.record_result(self.runtime.rename_layer(id, &name));
         }
         if let Some((id, name)) = rename_start {
-            if self.rename_layer.is_some() {
-                apply(self.runtime.rename_layer(id, &name));
-                self.rename_layer = None;
-            } else {
-                self.rename_layer = Some((id, name));
-            }
+            self.rename_layer = Some((id, name));
         }
         if let Some(id) = remove_layer {
-            apply(self.runtime.remove_layer(id));
+            self.record_result(self.runtime.remove_layer(id));
         }
         if let Some((id, target_index)) = reorder {
-            apply(self.runtime.move_layer(id, target_index));
+            self.record_result(self.runtime.move_layer(id, target_index));
         }
     }
 
