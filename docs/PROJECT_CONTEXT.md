@@ -3,10 +3,10 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `31866f10f9d0209343e4ef03f462460e2c982188`  
+**Default branch HEAD checked:** `870089a8354b8f7a459dee1d74cd7591811430f9`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
-**Source PDF SHA-256:** `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553`
+**Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
 
 This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
@@ -50,29 +50,31 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 
 ### Merged follow-ups and verified runtime status
 
-- **PR #77:** initial ibis-style editor workspace and white-page presentation baseline.
-- **PRs #78–#80:** renderer/UI/R8 follow-ups. Their early CI failures are retained in the original function-catalog PDF as a historical snapshot.
+- **PR #77:** initial editor workspace, white-page presentation and brush controls.
+- **PRs #78–#80:** renderer/UI/R8 follow-ups. The original PDF retains their early CI failures as a historical snapshot.
 - **PR #81:** fixes the Rust render build by using the `core_model::TileStore` re-export.
 - **PR #82:** completes the white-page/editor tool-selector/FPS follow-up.
-- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage, and routine Android emulator instrumentation. PR #83 was merged into `main` by the repository owner at merge commit `31866f10f9d0209343e4ef03f462460e2c982188`.
+- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage and routine Android emulator instrumentation.
+- **PR #87:** Engine-wide default **512 MiB budget for unique live RGBA8 tile payload allocations**, shared by all open documents and COW/history snapshots through Arc/RAII allocation leases. Tile writes and active-stroke commit are fallible; failed reservations restore the preview. Existing 64 MiB active-stroke reservation and 256 MiB history limits remain separate.
+- **PR #88:** adds render-phase diagnostics to `CanvasSurfaceView` (surface lifecycle timestamps, draw attempts, phase and last failure).
+- **PR #89:** separates production Compose navigation, SurfaceView lookup, Surface readiness and first-frame publication, with Activity view-tree diagnostics.
+- **PR #90:** fixes a duplicate local `instrumentation` declaration in the PixelCopy Android test.
+- **PR #91:** fixes premature disposal in `EditorScreen`: the previous keyed `DisposableEffect(canvasView)` / `DisposableEffect(inputDispatcher)` effects ran their `onDispose` when `AndroidView.factory` changed the initial values from null, destroying the newly created SurfaceView before its first frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState` to act on the latest instances when the editor actually leaves composition.
+- **PR #92:** fixes a PixelCopy test race by reading `getLocationOnScreen()` via `Instrumentation.runOnMainSync`.
 
-**Current main CI:** Actions run #190 for commit `31866f10` completed successfully. Bootstrap, Rust host tests/Android-target checks, supply-chain checks, Android debug/release APK, APK permission/native alignment/JNI checks, R8 and emulator instrumentation all passed. See [run #190](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47814754134).
+**Memory accounting boundary:** the 512 MiB cap counts only unique live RGBA tile payloads in one Engine. It is not a process-RSS cap: HashMap/allocator/Arc metadata, u16 coverage, render workspaces, JNI direct buffers and Android Bitmaps are separate. Pressure-driven tile eviction/spill and crash-safe recovery remain incomplete. See `docs/STAGE2_PLAN.md`.
 
-**Android runtime regression report:** the API 34 x86_64 emulator run contains **13 tests, 0 failures, 0 skipped** (9.448 s). This includes 12 `RustBridgeInstrumentedTest` tests and one `GalleryScreenTest`. The JNI editor-frame test verifies the white page and `#808080` workspace, while every output pixel is checked for opaque alpha. This confirms the tested JNI/presentation data path on the CI emulator; it does **not** replace acceptance on the owner's Xiaomi Android 15 / API 35 device.
+**Current main at this refresh:** `870089a8` (PR #92 merge). Actions runs #207 and #208 for PRs #91/#92 were still executing at the time this context was updated. Both had passed bootstrap and supply-chain checks; Rust host tests and Android-target checks had passed on each branch. The Android emulator PixelCopy tests had not yet reported a final result. Do not claim end-to-end acceptance until the Surface buffer and actual-display assertions pass. See [PR #91](https://github.com/WolfCody/Wolf-Paint-DZ/pull/91), [PR #92](https://github.com/WolfCody/Wolf-Paint-DZ/pull/92), [run #207](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825335722) and [run #208](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825376909).
+
+**Last fully verified Android JNI baseline:** Actions run #190 on commit `31866f10` passed. The API 34 x86_64 emulator report contained **13 tests, 0 failures, 0 skipped** (9.448 s), including 12 `RustBridgeInstrumentedTest` cases and one `GalleryScreenTest`. That baseline verifies the JNI editor-frame buffer, opaque alpha and gallery path; it predates the later production SurfaceView/PixelCopy end-to-end test.
 
 ### White-page renderer and black-screen recovery
 
-The editor has two distinct native output paths: the interactive editor receives an opaque white-page/gray-workspace frame, while transparent document output remains transparent for future export. The page backing is presentation-only and does not allocate document raster tiles.
+The editor has two native output paths: an opaque white-page/gray-workspace frame for interactive presentation and a transparent renderer for future export. The page backing is presentation-only and does not allocate document raster tiles.
 
-`CanvasSurfaceView` now requests a redraw when the engine or document is attached, displays a preparation/error state instead of silently leaving an uninitialized opaque surface black, and retries transient rendering/surface failures a bounded number of times. The retry budget resets only after `unlockCanvasAndPost` succeeds. The debug FPS/frame-time HUD is excluded from release builds. See `docs/EDITOR_UI_REFERENCE.md`.
+`CanvasSurfaceView` requests redraw when the engine or document is attached, draws an explicit preparation/error state instead of leaving an uninitialized opaque buffer black, and retries transient failures a bounded number of times. Its debug state records surface creation/change, render phase, failure, retry count and the last frame-posted timestamp. Release builds omit the FPS/frame-time HUD.
 
-The Android 15 physical-device check is still outstanding: verify first-open rendering, background/resume, rotation/resize, repeated document open/close and long drawing sessions on the real device. Capture Logcat if the diagnostic error frame appears.
-
-
-
-### Surface presentation regression test in progress
-
-PR work on branch `test/surfaceview-pixelcopy-render-path-2026-12-07` adds an Android presentation test beyond the JNI buffer assertions. It waits until `CanvasSurfaceView` has successfully posted a frame, captures the actual SurfaceView buffer with PixelCopy, then captures the actual display with `UiAutomation.takeScreenshot()` (including SurfaceFlinger layers) and verifies `#808080` around the white `#FFFFFF` document. This is intended to isolate any failure between native frame generation and the Android window compositor. CI and physical-device results are pending; do not treat this test as passed until the Actions run reports it.
+**Physical-device acceptance still required on the owner's Xiaomi Android 15 / API 35:** first-open rendering, background/resume, rotation/resize, repeated document open/close, sustained drawing, PixelCopy/visible display capture and memory behaviour near the 512 MiB tile cap.
 
 ## Explicitly unfinished
 

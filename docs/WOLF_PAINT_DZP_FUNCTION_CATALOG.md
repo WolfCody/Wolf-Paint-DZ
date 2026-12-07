@@ -200,3 +200,32 @@ PDF фиксирует, что на момент его подготовки п�
 24. Android stylus palm rejection: https://developer.android.com/develop/adaptive-apps/cookbook/stylus-palm-rejection
 
 🐾
+
+
+## Дополнение к реестру — проверенное состояние после PR #87–#92 (2026-12-07)
+
+### Общий бюджет тайлов
+
+PR #87 добавил общий Engine-owned лимит **512 MiB уникальных живых RGBA8 tile payloads** для всех документов/слоёв одного Engine. Каждый физический тайл учитывается один раз через RAII lease у `Arc<TileAllocation>`; shared COW/history snapshots удерживают ту же резервацию. Новая аллокация или COW-копия резервирует место до изменения пикселей; при отказе операция возвращает typed `ResourceLimit`, а активный preview откатывается.
+
+Три разных лимита нельзя складывать в один «общий размер памяти»:
+
+- **512 MiB** — уникальные RGBA8 tile payloads Engine-wide.
+- **64 MiB** — резерв активного штриха (coverage/preview) на один stroke.
+- **256 MiB** — undo/redo history budget с FIFO eviction.
+
+Это не полный RSS cap. Вне 512 MiB остаются HashMap/Arc и allocator overhead, часть метаданных истории, render workspaces/cache, JNI direct buffers и Android Bitmaps. Глобальный auxiliary-memory manager, давление памяти, eviction/spill тайлов и crash-safe восстановление остаются незавершёнными задачами Stage 2.8.
+
+### Реальный путь SurfaceView и PixelCopy
+
+PR #91 устраняет lifecycle race: `DisposableEffect` не должен зависеть от nullable значений, присваиваемых внутри `AndroidView.factory`. При смене `canvasView`/`inputDispatcher` с null на реальные экземпляры старый keyed effect мог немедленно вызвать `onDispose` и уничтожить новый SurfaceView до первого кадра. Стабильный cleanup effect + `rememberUpdatedState` выполняет освобождение только при уходе с EditorScreen.
+
+PR #92 использует `Instrumentation.runOnMainSync` для `getLocationOnScreen()`, чтобы PixelCopy не читал координаты до завершения UI callback.
+
+Критерий приёмки остаётся неизменным: тест проходит Welcome → Gallery → Editor, дожидается опубликованного Rust кадра, проверяет Surface буфер через PixelCopy и фактический экран через UiAutomation/SurfaceFlinger. Результат компиляции теста или успешный JNI буфер отдельно не доказывают, что пользователь увидит изображение.
+
+На момент обновления документации Actions #207 (PR #91) и #208 (PR #92) ещё выполнялись. Rust host tests / Android-target checks и bootstrap/supply-chain были зелёными; Android PixelCopy outcome оставался ожидаемым. Physical-device acceptance на Xiaomi Android 15/API 35 также остаётся обязательной.
+
+### Статус оригинального PDF
+
+Исходный файл: `Свод Функций Wolf Paint DZ.pdf`, 219 002 байта, 13 страниц, SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553`. В репозитории находится эта полная поисковая Markdown-версия; бинарный PDF пока не включён в Git tree. Markdown не является заменой оригинальному PDF.

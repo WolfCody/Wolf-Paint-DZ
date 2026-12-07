@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `11645f793dbd91a92f8d0b0f1f512c91b96da965` (updated in the follow-up branch after PR #90).
+**Status snapshot:** 2026-12-07, `main` at `870089a8354b8f7a459dee1d74cd7591811430f9` (PR #92).
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -57,7 +57,7 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 
 `core-brush::StrokeState` snapshots brush settings when a stroke begins. It retains a sparse u16 coverage tile for every affected tile and also updates the visible RGBA8 preview. At stroke end it restores the pre-stroke store and applies the u16 coverage once. Stroke cancel restores the original COW snapshot and discards the buffer.
 
-A dense u16 coverage plane is 128 KiB per tile; sparse tiles retain only touched-pixel coverage until the dense threshold is reached. `StrokeBuffer` currently applies a **64 MiB default reservation budget per active stroke**. The reservation is a conservative estimate for coverage plus possible RGBA8 copy-on-write preview tiles; it is not a process-RSS guarantee and its payload accounting excludes some allocator/HashMap overhead. The separate undo/redo history has a **256 MiB** budget. Neither budget is a global cap on all open documents, shared Arc allocations, render workspaces and temporary buffers.
+A dense u16 coverage plane is 128 KiB per tile; sparse tiles retain only touched-pixel coverage until the dense threshold is reached. `StrokeBuffer` currently applies a **64 MiB default reservation budget per active stroke** for coverage plus possible RGBA8 copy-on-write preview tiles. The Engine separately caps unique live RGBA8 tile payloads at **512 MiB by default** across all documents and shared snapshots. Undo/redo history has its independent **256 MiB** budget. These are separate budgets and are not a total RSS guarantee: allocator/map overhead, render workspaces, JNI buffers and Android Bitmaps remain outside the tile-payload cap.
 
 ### Rendering
 

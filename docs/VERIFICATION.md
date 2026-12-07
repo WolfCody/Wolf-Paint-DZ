@@ -66,3 +66,25 @@ The existing PR #83 emulator run verified the Rust/JNI output buffer and all of 
 - PixelCopy captures the SurfaceView surface and checks its top-left workspace pixel (`#808080`) and center page pixel (`#FFFFFF`).
 - `UiAutomation.takeScreenshot()` captures the final display, including SurfaceFlinger-composited SurfaceView layers, and checks the corresponding on-screen pixels relative to `getLocationOnScreen()`. This distinguishes a good native frame from a blank/covered on-screen SurfaceView.
 - CI result is pending. The emulator test does not replace physical validation on the owner's Android 15 phone.
+
+
+## PR #87 — Engine-wide unique tile-payload budget (2026-12-07)
+
+PR #87 was merged into `main` by the repository owner.
+
+- Default Engine-wide cap: **512 MiB** of unique live RGBA8 tile payloads across all documents/layers in one Engine.
+- Every unique allocation is an `Arc<TileAllocation>` with one RAII reservation. COW/history references share the lease; it is released only when the final Arc drops.
+- New tile and COW writes use fallible APIs. A failed reservation leaves the existing store/pixels unchanged.
+- Active-stroke commit preflights all tiles and restores the preview if a shared tile allocation cannot be reserved. Errors map to the typed `ResourceLimit` JNI exception.
+- Separate existing limits remain: **64 MiB** active-stroke reservation and **256 MiB** undo/redo history.
+- The 512 MiB cap is not total RSS: it excludes HashMap capacity, Arc/allocator metadata, u16 coverage, render workspace, JNI buffers and Android Bitmaps. Pressure-driven spill/eviction and crash-safe recovery remain incomplete.
+
+## PRs #88–#92 — production first-frame PixelCopy investigation (2026-12-07)
+
+- **PR #88** adds renderer lifecycle diagnostics to `CanvasSurfaceView`: surface timestamps, draw attempts, render phase, last failure, retry count and last posted-frame timestamp.
+- **PR #89** adds stable Editor Compose/AndroidView test tags, separate waits for navigation, View lookup, Surface readiness and frame posting, plus an Activity View-tree diagnostic.
+- **PR #90** fixes a duplicate local `instrumentation` declaration in the Android test.
+- **PR #91** fixes a lifecycle race in `EditorScreen`: the prior `DisposableEffect(canvasView)` / `DisposableEffect(inputDispatcher)` cleanup keys changed from null when `AndroidView.factory` assigned the objects. Their `onDispose` lambdas then destroyed the newly created view and closed the queue before the first frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState`.
+- **PR #92** synchronizes `getLocationOnScreen()` with `Instrumentation.runOnMainSync` to avoid a PixelCopy screen-coordinate race.
+
+**CI scope:** at the time of this documentation refresh, Actions runs #207 and #208 were still executing. Bootstrap, supply-chain, Rust host tests and Android-target checks had passed on both branches; Android APK and production emulator PixelCopy results were not yet final. The PixelCopy acceptance requires both the Surface buffer capture and the UiAutomation actual-display check to show a gray workspace and white document.
