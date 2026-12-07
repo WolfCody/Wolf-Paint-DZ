@@ -31,7 +31,9 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - Sparse 256 × 256 RGBA8 premultiplied tiles.
 - Copy-on-write tile snapshots and transparent-tile pruning.
 - Rust `Document` owns layer metadata and pixel stores.
-- Layer add/remove, visibility and opacity APIs.
+- Layer add/remove, active selection, visibility and opacity APIs.
+- Layer rename and bottom-to-top stack reorder are implemented end-to-end; changing order preserves layer IDs and tile stores. A fixed 256-layer cap has been removed; layer metadata collection allocations are fallible and layer IDs are checked for overflow.
+- `LayerMeta` contains a `locked` field, but lock editing and lock enforcement are not wired through Document/Engine/JNI/UI yet.
 
 ### Brush and history
 - Round brush and eraser with hardness, opacity, flow, spacing and pressure interpolation.
@@ -47,6 +49,8 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - Editor presentation is separate from transparent document output: `renderToBuffer` remains transparent, while `renderEditorFrameToBuffer` composites the white page and gray workspace without allocating background tiles. The debug-only FPS/frame-time HUD is gated by `BuildConfig.DEBUG`.
 - Stylus/eraser priority, finger drawing toggle, single-finger pan and two-finger pan/zoom/rotation.
 - Adjacent stroke-sample batches are coalesced before JNI up to the configured per-call limit.
+- Starting a replacement stroke cancels any unfinished Rust preview first; touch dispatch is gated until the initial document layer is ready.
+- The editor now has a compact, functional Brush/Eraser rail plus an editor top-bar redesign under review. The rail does not yet expose shapes, fill, selection or other unimplemented tools.
 
 ### Merged follow-ups and verified runtime status
 
@@ -74,11 +78,20 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PR #105:** removes tracked Python bytecode and ignores interpreter cache files.
 - **PR #106:** routes Undo/Redo through the same FIFO queue as stylus samples, preserving command order.
 - **PR #107:** refreshes the source-backed implementation audit and hand-off docs through the preceding work.
+- **PR #108:** repairs the malformed production PixelCopy instrumentation test; Actions #242 passes the 14-test emulator suite, 0 failures/0 skipped.
+- **PR #109:** cancels an unfinished Rust stroke before a replacement stroke begins.
+- **PR #110:** gates editor input until the initial layer is created and selected.
+- **PR #111:** implements layer rename/reorder and removes the fixed 256-layer count cap with fallible metadata reservation.
+- **PR #112:** adds a shared 128 MiB active-stroke reservation budget across JNI raster sessions, in addition to the 64 MiB per-stroke, 512 MiB tile-payload and 256 MiB per-session history limits.
+- **PRs #113/#114:** add the compact Brush/Eraser canvas tool rail and improve touch targets.
+- **PR #116:** editor top-bar/chrome redesign; adds a Compose padding compile fix after Actions #254 exposed incompatible named arguments.
+- **PR #117:** fixes an Engine regression test that passed `u64` instead of `LayerId`; Rust host and Android-target checks passed in Actions #261, full Android build still in progress at this refresh.
+
 - **PR #95:** permits small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
 
 **Memory accounting boundary:** the Engine has a 512 MiB cap for unique live RGBA tile payloads and a separate 128 MiB atomic reservation cap for active strokes across JNI-created raster documents; each stroke retains a 64 MiB local limit. History is still 256 MiB per session. These are not process-RSS caps: map/allocator metadata, history metadata, render workspaces, JNI buffers and Android Bitmaps are not all covered. Tile spill/eviction, crash-safe recovery and an overall auxiliary-memory pressure policy remain incomplete. See `docs/STAGE2_PLAN.md`.
 
-**Current main at this refresh:** `420fcf062a043bda18e7a818d3146528cb7f6df1` (PR #107 merge). [Actions run #239](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47831565558) passed bootstrap, Rust host/Android target checks and supply-chain checks; Android emulator instrumentation was still running at the time of this refresh. Do not claim the production SurfaceView/PixelCopy acceptance has passed until that run completes successfully.
+**Current main at this refresh:** `35b496617896c6a1d8fcb6755a3f262c9444a88a` (PR #114 merge). [Actions run #258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47834449223) is red due a Rust test type mismatch and a Compose padding overload error. PR #117's Rust/Android target checks passed in Actions #261; full Android build is still running. PR #116 contains the Compose fix and its updated run #262 is pending. PR #108 Actions #242 passed the production emulator PixelCopy test, but current-main CI must pass after these fixes are integrated, and physical Android 15 acceptance remains separate.
 
 **Earlier failure kept for traceability:** run #210 reached the real PixelCopy readback but failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95/#96 narrow the correction to a ±6/channel PixelCopy readback tolerance plus a neutrality check. JNI/Rust renderer tests continue to assert exact buffer values.
 
@@ -102,7 +115,7 @@ PRs #89–#97 are merged. The production test first exposed a premature Compose 
 - Local document save/reopen and native `.rpx` format.
 - Maintained benchmark report and verified physical-device performance measurements.
 - Physical stylus model, supported pressure/tilt axes, ranges and input latency measurements.
-- Full editor tools: more brush tips, pressure curves, layer reordering, selection and masks.
+- Full editor tools: more brush tips, pressure curves, functional layer locking, duplication/merge/clipping, selection and masks.
 - Editable vector scene graph; vector mode is currently a mode flag, not an implemented vector canvas.
 - GPU/`wgpu` presenter; retain CPU reference until gate G1 passes.
 
