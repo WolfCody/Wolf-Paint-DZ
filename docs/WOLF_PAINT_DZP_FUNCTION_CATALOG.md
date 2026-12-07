@@ -229,3 +229,26 @@ PR #92 использует `Instrumentation.runOnMainSync` для `getLocationO
 ### Статус оригинального PDF
 
 Исходный файл: `Свод Функций Wolf Paint DZ.pdf`, 219 002 байта, 13 страниц, SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553`. В репозитории находится эта полная поисковая Markdown-версия; бинарный PDF пока не включён в Git tree. Markdown не является заменой оригинальному PDF.
+
+## Проверенное обновление текущей реализации после PR #108–#114 (2026-12-07)
+
+Этот раздел дополняет исторический снимок исходного PDF. Он показывает функции, реально находящиеся в main на commit 35b496617896c6a1d8fcb6755a3f262c9444a88a; исторические статусы исходного документа не переписываются.
+
+### Что теперь реализовано поверх исходного снимка
+
+- **Надёжность рендера:** PR #108 исправил Android instrumentation; Actions #242 прошёл полный эмуляторный маршрут Welcome → Gallery → Editor, дождался первого Rust-кадра и проверил PixelCopy буфер и фактический display capture. Проверка на физическом Android 15 остаётся обязательной.
+- **Ввод:** PR #109 заставляет Rust отменить незавершённый предыдущий штрих перед новым StrokeBegin. PR #110 не принимает ввод до создания стартового слоя.
+- **Слои:** PR #111 добавляет переименование и изменение порядка слоёв на всех уровнях Rust → Engine → JNI → Kotlin → Compose. IDs остаются стабильными. Произвольный лимит 256 слоёв удалён; контейнеры резервируют память через fallible API. Есть Rust-тест для 300 слоёв. Дублирование, блокировка, слияние, clipping, masks и blending modes ещё не реализованы.
+- **Память:** PR #112 добавляет Engine-wide 128 MiB reservation budget для временных данных активных штрихов. Это отдельная категория наряду с 512 MiB для уникальных RGBA8 tile payloads, 64 MiB на один штрих и 256 MiB истории на сессию. Ни один из этих лимитов не равен полному RSS процесса.
+- **Интерфейс:** PR #113/#114 добавляют компактную панель инструментов вдоль холста с 48 dp touch targets. Сейчас на ней только два подключённых действия: Brush и Eraser. Заливка, smudge, eyedropper, selection, shapes, text и vector mode не должны считаться доступными инструментами.
+
+### CI: актуальное состояние при аудите
+
+- Actions #242 — успешно: production SurfaceView/PixelCopy emulator route после PR #108.
+- Actions #258 на текущем main завершился ошибкой в двух компиляторах: Rust E0308 в новом тесте слоёв (u64 вместо LayerId) и Kotlin padding(start, vertical) в EditorScreen.kt.
+- PR #118 содержит оба исправления. Его полный CI ещё должен завершиться, прежде чем main можно считать зелёным.
+- Физический Android 15 acceptance остаётся отдельной проверкой.
+
+### Что по-прежнему не реализовано из ТЗ владельца
+
+Сохранение .rpx, autosave/recovery, файловый экспорт, editable vector graph/SVG, selection masks, layer lock/duplicate/merge, 20+ blend modes, 60+ filters, полный brush library, реальные ibis Paint QR и Photoshop ABR parsers, customizable HUD/profiles, configurable keyboard shortcuts, gesture remapping, animation, таймлапс с независимым recording participation property и MP4/GIF export. Наличие этих пунктов в каталоге — это сохранение требований, а не заявление о готовности.
