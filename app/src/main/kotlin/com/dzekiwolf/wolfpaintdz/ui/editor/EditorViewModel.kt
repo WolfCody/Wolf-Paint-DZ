@@ -11,12 +11,12 @@ import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.EngineState
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class LayerInfo(val id: Long, val name: String, val visible: Boolean, val opacity: Float)
 
@@ -25,7 +25,9 @@ data class BrushState(
     val hardness: Float = 0.9f,
     val opacity: Float = 1f,
     val flow: Float = 1f,
-    val r: Int = 0, val g: Int = 0, val b: Int = 0,
+    val r: Int = 0,
+    val g: Int = 0,
+    val b: Int = 0,
     val eraser: Boolean = false,
 )
 
@@ -46,62 +48,137 @@ class EditorViewModel(
     private val _state = MutableStateFlow(EditorUiState())
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
 
+    // Fast slider drags may produce dozens of values per second. Keep only the newest
+    // pending brush state so slow JNI calls can never replay a queue of stale settings.
+    private val brushUpdates = Channel<BrushState>(capacity = Channel.CONFLATED)
+    private var nextLayerNumber = 2
+
     init {
-        // add a default raster layer
+        viewModelScope.launch(Dispatchers.Default) {
+            for (brush in brushUpdates) {
+                engine.brushSet(
+                    handle,
+                    brush.size,
+                    brush.hardness,
+                    brush.opacity,
+                    brush.flow,
+                    brush.r,
+                    brush.g,
+                    brush.b,
+                    brush.eraser,
+                )
+            }
+        }
+
         viewModelScope.launch(Dispatchers.Default) {
             val id = engine.addLayer(handle, "Layer 1")
-            _state.update { it.copy(layers = listOf(LayerInfo(id, "Layer 1", true, 1f)), activeLayerId = id) }
-            pushBrush()
+            _state.update {
+                it.copy(
+                    layers = listOf(LayerInfo(id, "Layer 1", visible = true, opacity = 1f)),
+                    activeLayerId = id,
+                )
+            }
+            brushUpdates.trySend(_state.value.brush)
             redraw()
         }
     }
 
-    // ── brush ──────────────────────────────────────────────────────────────────
+    // ── Brush ──────────────────────────────────────────────────────────────────
+
     fun setBrush(brush: BrushState) {
-        _state.update { it.copy(brush = brush) }
-        viewModelScope.launch(Dispatchers.Default) { pushBrush() }
+        val safe = brush.copy(
+            size = brush.size.coerceIn(1f, 200f),
+            hardness = brush.hardness.coerceIn(0f, 1f),
+            opacity = brush.opacity.coerceIn(0f, 1f),
+            flow = brush.flow.coerceIn(0f, 1f),
+            r = brush.r.coerceIn(0, 255),
+            g = brush.g.coerceIn(0, 255),
+            b = brush.b.coerceIn(0, 255),
+        )
+        _state.update { it.copy(brush = safe) }
+        brushUpdates.trySend(safe)
     }
 
-    private fun pushBrush() {
-        val b = _state.value.brush
-        engine.brushSet(handle, b.size, b.hardness, b.opacity, b.flow, b.r, b.g, b.b, b.eraser)
-    }
+    // ── History ────────────────────────────────────────────────────────────────
 
-    // ── history ────────────────────────────────────────────────────────────────
     fun undo() = viewModelScope.launch(Dispatchers.Default) {
-        val ok = engine.undo(handle)
-        if (ok) redraw()
+        if (engine.undo(handle)) redraw()
     }
 
     fun redo() = viewModelScope.launch(Dispatchers.Default) {
-        val ok = engine.redo(handle)
-        if (ok) redraw()
+        if (engine.redo(handle)) redraw()
     }
 
-    // ── layers ─────────────────────────────────────────────────────────────────
+    // ── Layers ─────────────────────────────────────────────────────────────────
+
     fun addLayer() = viewModelScope.launch(Dispatchers.Default) {
-        val idx = _state.value.layers.size + 1
-        val id = engine.addLayer(handle, "Layer $idx")
+        val name = "Layer ${nextLayerNumber++}"
+        val id = engine.addLayer(handle, name)
         _state.update { s ->
-            s.copy(layers = s.layers + LayerInfo(id, "Layer $idx", true, 1f), activeLayerId = id)
+            s.copy(
+                layers = s.layers + LayerInfo(id, name, visible = true, opacity = 1f),
+                activeLayerId = id,
+            )
         }
         engine.setActiveLayer(handle, id)
         redraw()
     }
 
+    fun removeLayer(id: Long) = viewModelScope.launch(Dispatchers.Default) {
+        val current = _state.value
+        if (current.layers.size <= 1 || current.layers.none { it.id == id }) return@launch
+
+        engine.removeLayer(handle, id)
+        val remaining = current.layers.filterNot { it.id == id }
+        val nextActive = if (current.activeLayerId == id) remaining.last().id else current.activeLayerId
+        _state.update { it.copy(layers = remaining, activeLayerId = nextActive) }
+        if (current.activeLayerId == id) engine.setActiveLayer(handle, nextActive)
+        redraw()
+    }
+
     fun setActiveLayer(id: Long) {
+        if (_state.value.layers.none { it.id == id }) return
         _state.update { it.copy(activeLayerId = id) }
         viewModelScope.launch(Dispatchers.Default) { engine.setActiveLayer(handle, id) }
     }
 
-    fun setLayerVisible(id: Long, v: Boolean) {
-        _state.update { s -> s.copy(layers = s.layers.map { if (it.id == id) it.copy(visible = v) else it }) }
-        viewModelScope.launch(Dispatchers.Default) { engine.setLayerVisible(handle, id, v); redraw() }
+    fun setLayerVisible(id: Long, visible: Boolean) {
+        _state.update { current ->
+            current.copy(layers = current.layers.map {
+                if (it.id == id) it.copy(visible = visible) else it
+            })
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            engine.setLayerVisible(handle, id, visible)
+            redraw()
+        }
     }
 
-    // ── redraw trigger ─────────────────────────────────────────────────────────
-    fun redraw() { _state.update { it.copy(redrawTick = it.redrawTick + 1) } }
-    fun onViewportChanged() { redraw() }
+    fun setLayerOpacity(id: Long, opacity: Float) {
+        val safeOpacity = opacity.coerceIn(0f, 1f)
+        _state.update { current ->
+            current.copy(layers = current.layers.map {
+                if (it.id == id) it.copy(opacity = safeOpacity) else it
+            })
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            engine.setLayerOpacity(handle, id, safeOpacity)
+            redraw()
+        }
+    }
+
+    // ── Redraw trigger ─────────────────────────────────────────────────────────
+
+    fun redraw() {
+        _state.update { it.copy(redrawTick = it.redrawTick + 1) }
+    }
+
+    fun onViewportChanged() = redraw()
+
+    override fun onCleared() {
+        brushUpdates.close()
+        super.onCleared()
+    }
 
     companion object {
         fun factory(handle: DocumentHandle): ViewModelProvider.Factory = viewModelFactory {
