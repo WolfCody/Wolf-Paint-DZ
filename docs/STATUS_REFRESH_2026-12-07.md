@@ -1,7 +1,7 @@
 # Wolf Paint DZ — verified project status snapshot
 
 **Snapshot date:** 2026-12-07  
-**Audited main:** `6be093b94a70b9dc8ab87ea269fc00e4bb5aaf95` (PR #141 merge).  
+**Audited main:** `efafac41199b04f44bcb511a425daddb45f8710e` (PR #142 merge).  
 **Purpose:** this document supersedes earlier status snapshots in the hand-off, function audit, stage plan, UI plan and verification log where their current-state statements conflict. Older entries remain as historical verification records.
 
 ## Repository and architecture
@@ -40,16 +40,17 @@ Native `.rpx` save/open, autosave/recovery, flattened PNG/JPEG/WebP export, edit
 - **#138:** authoritative current project-status snapshot and links from the historical hand-off/audit docs.
 - **#139:** merged with zero changed files; no additional implementation claim.
 - **#140:** bounded Android image decode primitive. It checks MIME/dimensions/64 MiB before pixel decode or transfer-buffer allocation, then produces direct straight-alpha RGBA8 row by row and recycles the temporary Bitmap.
-- **#141:** calm blue-grey editor chrome, matching theme colours, a charcoal wolf launcher icon with restrained blue edge and the owner's red-eye motif; visual reference updated.
+- **#141:** calm blue-grey editor chrome and matching Material 3 theme; its initial launcher pass uses a vector wolf mark.
+- **#143:** replaces the temporary launcher mark with the owner's approved generated wolf portrait as a 256 px WebP adaptive foreground, and makes the decoder instrumentation fixture deterministic without weakening byte assertions.
 
 ## CI status at snapshot time
 
-- PR #140 Actions [#312](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47851383261): bootstrap, Rust host tests, Clippy, Android-target checks and supply-chain validation have passed. The Android job has reached APK verification; release/R8 and the later emulator instrumentation step have not yet completed at this refresh.
-- Main Actions [#314](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47851910358), after PR #140: bootstrap and supply-chain passed; Rust Android-target checks and Android build were still running.
-- Main Actions [#315](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47851991213), after PR #141: bootstrap and supply-chain passed; Rust tests and Android SDK/build were still running.
-- Earlier main Actions [#307](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47847812121) passed every job, but it validates the previous main before PRs #140/#141. Earlier #306's Compose plugin marker-resolution issue is historical and does not describe the current #312 source.
+- Main Actions [#317](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47852583555) failed only in the emulator instrumentation phase. The Gradle report has 21 tests, 1 failure and 0 skipped. The only failure is `ImageImportDecoderInstrumentedTest.pngDecodesToDirectTopDownStraightAlphaRgba`: the fixture expected red=200 but Android read red=199 after premultiplied ARGB_8888 storage and PNG encoding. This quantization happened before the production decoder; the decoder's direct straight-alpha output contract is unchanged.
+- The remaining 20 tests passed, including 14 RustBridge tests, the Gallery test, the production SurfaceView/PixelCopy path and four other image-decoder tests.
+- Main Actions #314 and #315 share the same one-test failure; neither showed a Rust, Kotlin compile, resource-linking or launcher-resource error.
+- PR #143 corrects the test fixture with exactly representable half-alpha channels and preserves exact RGBA byte assertions. It also installs the approved generated wolf portrait as the adaptive launcher foreground. Its post-fix CI must pass before main can be labelled green.
 
-Do not label the current main CI-green until the post-merge run #315 completes. Physical Android 15 acceptance remains separate.
+Physical Android 15 acceptance remains separate.
 
 ## Next implementation slice
 

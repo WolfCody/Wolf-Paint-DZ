@@ -54,9 +54,9 @@ class ImageImportDecoderInstrumentedTest {
             assertEquals(0, decoded.rgba.position())
             assertEquals(12, decoded.rgba.limit())
 
-            // The first source pixel is deliberately half-transparent. These source channels are exactly representable through Android's premultiplied
-            // ARGB_8888 storage. That keeps this assertion focused on decoder output,
-            // not on quantization that occurs while the test PNG is being created.
+            // The first source pixel is deliberately half-transparent. These channels
+            // are exactly representable through Android's premultiplied ARGB_8888 storage.
+            // This keeps the assertion focused on decoder output, not PNG fixture quantization.
             assertEquals(128, decoded.rgba.get(0).toInt() and 0xFF)
             assertEquals(100, decoded.rgba.get(1).toInt() and 0xFF)
             assertEquals(50, decoded.rgba.get(2).toInt() and 0xFF)
