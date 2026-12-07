@@ -155,7 +155,7 @@ mod tests {
         brush.spacing = 0.25;
         brush.hardness = 1.0;
 
-        let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush);
+        let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush).unwrap();
         stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64);
         let _committed_tiles = stroke.end(&mut store, 64, 64);
 
@@ -173,7 +173,7 @@ mod tests {
         brush.spacing = 0.25;
         brush.hardness = 1.0;
 
-        let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush);
+        let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64);
         stroke.end(&mut store, 64, 64);
 
@@ -191,7 +191,7 @@ mod tests {
             ..Brush::default()
         };
 
-        let stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush);
+        let stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         assert!(store.pixel(20, 20)[3] > 0, "live preview must remain responsive");
 
         // A subsequent pressure sample contributes to the same high-precision buffer.
@@ -211,7 +211,7 @@ mod tests {
         brush.hardness = 1.0;
         brush.color = [255, 0, 0, 255];
 
-        let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush);
+        let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         brush.color = [0, 0, 255, 255];
         assert_eq!(brush.color, [0, 0, 255, 255]);
         stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64);
@@ -232,7 +232,7 @@ mod tests {
         };
 
         // This dab straddles the x=256 tile boundary.
-        let stroke = StrokeState::begin(255.0, 128.0, 1.0, &mut store, 512, 256, &brush);
+        let stroke = StrokeState::begin(255.0, 128.0, 1.0, &mut store, 512, 256, &brush).unwrap();
         let changed_tiles = stroke.end(&mut store, 512, 256);
 
         assert_eq!(
@@ -248,7 +248,7 @@ mod tests {
         store.set_pixel(10, 10, [255, 0, 0, 255]);
         let brush = Brush::default();
 
-        let stroke = StrokeState::begin(300.0, 100.0, 1.0, &mut store, 512, 256, &brush);
+        let stroke = StrokeState::begin(300.0, 100.0, 1.0, &mut store, 512, 256, &brush).unwrap();
         assert!(store.contains(TileCoord::new(1, 0)));
         stroke.cancel(&mut store);
 
@@ -261,7 +261,7 @@ mod tests {
     fn active_stroke_exposes_coverage_memory_usage() {
         let mut store = TileStore::new();
         let brush = Brush::default();
-        let stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush);
+        let stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
 
         assert_eq!(stroke.coverage_tile_count(), 1);
         assert!(stroke.coverage_buffer_bytes() > 0);
