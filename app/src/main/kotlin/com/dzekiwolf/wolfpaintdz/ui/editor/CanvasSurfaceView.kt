@@ -70,6 +70,32 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     @Volatile private var surfaceAvailable = false
     @Volatile private var surfaceWidth = 0
     @Volatile private var surfaceHeight = 0
+    @Volatile private var surfaceCreatedAtNanos = 0L
+    @Volatile private var surfaceChangedAtNanos = 0L
+    @Volatile private var lastFrameAttemptAtNanos = 0L
+    @Volatile private var lastRenderFailure: String? = null
+    @Volatile private var lastRenderPhase: String = "not-started"
+
+    /** Diagnostic state for the first-frame regression test and debug HUD/log capture. */
+    internal fun debugRenderState(): String = buildString {
+        append("surfaceAvailable=$surfaceAvailable")
+        append(", surfaceValid=${holder.surface.isValid}")
+        append(", size=${surfaceWidth}x$surfaceHeight")
+        append(", view=${width}x$height")
+        append(", surfaceCreatedAt=$surfaceCreatedAtNanos")
+        append(", surfaceChangedAt=$surfaceChangedAtNanos")
+        append(", engineAttached=${engine != null}")
+        append(", documentAttached=${documentHandle != null}")
+        append(", dirty=${dirty.get()}")
+        append(", renderScheduled=${renderScheduled.get()}")
+        append(", frameCallbackPending=${frameCallbackPending.get()}")
+        append(", destroyed=${destroyed.get()}")
+        append(", lastFrameAttemptAt=$lastFrameAttemptAtNanos")
+        append(", lastFramePresentedAt=$lastFramePresentedAtNanos")
+        append(", retryCount=${renderRetryCount.get()}")
+        append(", phase=$lastRenderPhase")
+        append(", failure=$lastRenderFailure")
+    }
 
     /**
      * Monotonic timestamp of the last complete Rust frame posted to SurfaceFlinger.
@@ -127,7 +153,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
     override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceCreatedAtNanos = System.nanoTime()
         surfaceAvailable = true
+        lastRenderPhase = "surface-created"
         requestRedraw()
     }
 
@@ -135,6 +163,8 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceWidth = width
         surfaceHeight = height
         surfaceAvailable = true
+        surfaceChangedAtNanos = System.nanoTime()
+        lastRenderPhase = "surface-changed"
         lastFramePresentedAtNanos = 0L
         renderRetryCount.set(0)
         mainHandler.removeCallbacks(renderRetry)
@@ -146,6 +176,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceAvailable = false
         surfaceWidth = 0
         surfaceHeight = 0
+        lastRenderPhase = "surface-destroyed"
         lastFramePresentedAtNanos = 0L
         mainHandler.removeCallbacks(renderRetry)
         renderRetryCount.set(0)
@@ -237,19 +268,30 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
 
     private fun drawFrame() = synchronized(frameLock) {
-        if (destroyed.get() || !surfaceAvailable) return@synchronized
+        lastFrameAttemptAtNanos = System.nanoTime()
+        lastRenderPhase = "draw-entered"
+        if (destroyed.get() || !surfaceAvailable) {
+            lastRenderPhase = "draw-skipped-no-surface"
+            return@synchronized
+        }
         val frameStartedNanos = if (debugHudEnabled) System.nanoTime() else 0L
         val engine = this.engine
         val document = this.documentHandle
         val width = surfaceWidth
         val height = surfaceHeight
-        if (width <= 0 || height <= 0) return@synchronized
+        if (width <= 0 || height <= 0) {
+            lastRenderPhase = "draw-skipped-zero-size"
+            return@synchronized
+        }
         if (engine == null || document == null) {
+            lastRenderPhase = "draw-waiting-for-native-attachments"
             drawStatusFrame("Preparing canvas", "Waiting for the native engine and document")
             return@synchronized
         }
 
         try {
+            lastRenderFailure = null
+            lastRenderPhase = "rendering-rust-frame"
             // Complete the expensive Rust composition and pixel-buffer copy before
             // locking the Android surface. Holding lockCanvas() during native raster
             // work blocks SurfaceFlinger and can turn a slow frame into visible jank.
@@ -266,16 +308,23 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             directBuffer.clear()
             directBuffer.limit(expectedBytes)
             engine.renderEditorFrameToBuffer(document, width, height, directBuffer)
+            lastRenderPhase = "rust-frame-rendered"
 
             directBuffer.position(0)
             directBuffer.limit(expectedBytes)
             bitmap.copyPixelsFromBuffer(directBuffer)
+            lastRenderPhase = "bitmap-copied"
 
-            if (destroyed.get() || !surfaceAvailable) return@synchronized
+            if (destroyed.get() || !surfaceAvailable) {
+                lastRenderPhase = "frame-discarded-surface-unavailable"
+                return@synchronized
+            }
             val targetHolder = holder
             val targetCanvas = try {
                 targetHolder.lockCanvas()
             } catch (error: Exception) {
+                lastRenderFailure = "lockCanvas: ${error.javaClass.simpleName}: ${error.message}"
+                lastRenderPhase = "lock-canvas-failed"
                 Log.e(TAG, "Unable to lock the drawing surface", error)
                 scheduleRenderRetry()
                 null
@@ -285,6 +334,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             }
 
             try {
+                lastRenderPhase = "drawing-to-surface"
                 // A resize can race with a frame already being rendered. Drop that
                 // stale-sized frame and request one using the new surface dimensions.
                 if (targetCanvas.width != width || targetCanvas.height != height) {
@@ -306,9 +356,12 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             // intentionally after unlockCanvasAndPost: a rendered Bitmap alone is not
             // proof that the opaque SurfaceView actually presented anything.
             lastFramePresentedAtNanos = System.nanoTime()
+            lastRenderPhase = "frame-posted"
             renderRetryCount.set(0)
             mainHandler.removeCallbacks(renderRetry)
         } catch (error: Exception) {
+            lastRenderFailure = "${error.javaClass.simpleName}: ${error.message}"
+            lastRenderPhase = "render-failed"
             Log.e(TAG, "Unable to render a canvas frame", error)
             drawStatusFrame(
                 "Canvas render failed",
