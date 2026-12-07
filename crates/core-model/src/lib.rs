@@ -14,10 +14,10 @@ pub use document::{
     CanvasSize, Document, DocumentInfo, DocumentMode, TileGrid, BYTES_PER_PIXEL,
     MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_NAME_CHARS, TILE_SIZE,
 };
-pub use engine::{Engine, EngineConfig};
+pub use engine::{Engine, EngineConfig, DEFAULT_TILE_MEMORY_BUDGET_BYTES};
 pub use error::{ErrorKind, Result, RpxError};
 pub use handle::{Handle, Registry};
-pub use core_raster::{Tile, TileCoord, TileStore};
+pub use core_raster::{Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileMemoryBudget, TileStore};
 
 /// Crate version, reported to the UI through `nativeVersion`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

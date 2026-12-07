@@ -25,10 +25,16 @@ pub struct MemoryUsage {
     pub active_stroke_coverage_bytes: usize,
     /// Retained Vec-capacity bytes in the CPU render workspace.
     pub render_workspace_bytes: usize,
+    /// Unique RGBA tile payload bytes retained across all documents and snapshots
+    /// in the owning Engine. Separate because other categories may overlap.
+    pub engine_tile_payload_bytes: usize,
+    /// Configured Engine-wide cap for unique RGBA tile payload allocations.
+    pub engine_tile_payload_budget_bytes: usize,
 }
 
 impl MemoryUsage {
-    /// Sum of the tracked categories; conservative and not a process-RSS value.
+    /// Sum of per-session categories. Engine-wide tile payload fields are intentionally excluded
+    /// because they overlap the document/history/COW categories above; this is not process RSS.
     pub fn tracked_bytes(self) -> usize {
         self.document_tile_bytes
             .saturating_add(self.history_snapshot_bytes)
@@ -45,7 +51,8 @@ struct ActiveStroke {
 
 fn map_stroke_error(error: StrokeError) -> RpxError {
     match error {
-        StrokeError::MemoryBudgetExceeded { requested_bytes, budget_bytes } => {
+        StrokeError::MemoryBudgetExceeded { requested_bytes, budget_bytes }
+        | StrokeError::TileMemoryBudgetExceeded { requested_bytes, budget_bytes } => {
             RpxError::ResourceLimit { requested_bytes, budget_bytes }
         }
     }
@@ -219,6 +226,14 @@ impl DrawingSession {
                 .map(|stroke| stroke.state.coverage_buffer_bytes())
                 .unwrap_or(0),
             render_workspace_bytes: self.render_workspace.scratch_bytes(),
+            engine_tile_payload_bytes: document
+                .tile_memory_usage()
+                .map(|(used, _)| used)
+                .unwrap_or(0),
+            engine_tile_payload_budget_bytes: document
+                .tile_memory_usage()
+                .map(|(_, budget)| budget)
+                .unwrap_or(0),
         }
     }
 
@@ -416,6 +431,46 @@ mod tests {
         session.stroke_end(&mut document).unwrap();
         assert!(!session.undo(&mut document));
     }
+    #[test]
+    fn global_tile_budget_errors_map_to_the_existing_typed_resource_limit() {
+        let error = map_stroke_error(StrokeError::TileMemoryBudgetExceeded {
+            requested_bytes: 512 * 1024,
+            budget_bytes: 256 * 1024,
+        });
+        assert_eq!(
+            error,
+            RpxError::ResourceLimit {
+                requested_bytes: 512 * 1024,
+                budget_bytes: 256 * 1024,
+            },
+        );
+    }
+
+    #[test]
+    fn memory_usage_reports_engine_unique_tile_payload_without_double_counting() {
+        use core_raster::{TileMemoryBudget, TILE_BYTES};
+
+        let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES * 2));
+        let canvas = CanvasSize::new(128, 128).unwrap();
+        let mut document = Document::new_with_tile_memory_budget(
+            "engine-budget-memory-usage",
+            DocumentMode::Raster,
+            canvas,
+            budget,
+        ).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
+
+        let mut session = DrawingSession::new(128, 128);
+        session.add_layer(layer);
+        let usage = session.memory_usage(&document);
+
+        assert_eq!(usage.engine_tile_payload_bytes, TILE_BYTES);
+        assert_eq!(usage.engine_tile_payload_budget_bytes, TILE_BYTES * 2);
+        assert_eq!(usage.document_tile_bytes, TILE_BYTES);
+        assert_eq!(usage.tracked_bytes(), TILE_BYTES);
+    }
+
     #[test]
     fn memory_usage_tracks_tiles_active_stroke_history_and_render_workspace() {
         let (mut document, mut session, layer) = setup();

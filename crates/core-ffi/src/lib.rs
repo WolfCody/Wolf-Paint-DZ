@@ -40,7 +40,7 @@ static PANIC_HOOK: Once = Once::new();
 pub fn init_engine(work_dir: &str) -> Result<()> {
     init_logging(); install_panic_hook();
     if ENGINE.get().is_some() { return Ok(()); }
-    let engine = Engine::new(EngineConfig { work_dir: PathBuf::from(work_dir) })?;
+    let engine = Engine::new(EngineConfig::new(PathBuf::from(work_dir)))?;
     let _ = ENGINE.set(engine);
     log::info!("engine initialized");
     Ok(())

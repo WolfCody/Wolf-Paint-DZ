@@ -1,7 +1,8 @@
 //! Document model: canvas geometry, sparse raster layers and document metadata.
 
 use crate::error::{Result, RpxError};
-use core_raster::TileStore;
+use core_raster::{TileMemoryBudget, TileStore};
+use std::sync::Arc;
 
 pub const TILE_SIZE: u32 = 256;
 pub const MAX_CANVAS_DIMENSION: u32 = 32_768;
@@ -112,10 +113,32 @@ pub struct Document {
     pub layer_order: Vec<crate::raster_layer::LayerId>,
     pub layers: std::collections::HashMap<crate::raster_layer::LayerId, crate::raster_layer::LayerMeta>,
     stores: std::collections::HashMap<crate::raster_layer::LayerId, TileStore>,
+    tile_memory_budget: Option<Arc<TileMemoryBudget>>,
 }
 
 impl Document {
+    /// Creates an unbudgeted document for model-only callers and tests.
     pub fn new(name: &str, mode: DocumentMode, canvas: CanvasSize) -> Result<Self> {
+        Self::new_internal(name, mode, canvas, None)
+    }
+
+    /// Creates a document whose unique raster-tile payloads are charged to a
+    /// shared Engine budget. COW snapshots keep their original allocation lease.
+    pub fn new_with_tile_memory_budget(
+        name: &str,
+        mode: DocumentMode,
+        canvas: CanvasSize,
+        budget: Arc<TileMemoryBudget>,
+    ) -> Result<Self> {
+        Self::new_internal(name, mode, canvas, Some(budget))
+    }
+
+    fn new_internal(
+        name: &str,
+        mode: DocumentMode,
+        canvas: CanvasSize,
+        tile_memory_budget: Option<Arc<TileMemoryBudget>>,
+    ) -> Result<Self> {
         let name = name.trim();
         if name.is_empty() {
             return Err(RpxError::InvalidArgument("document name must not be empty".into()));
@@ -138,6 +161,7 @@ impl Document {
             layer_order: Vec::new(),
             layers: std::collections::HashMap::new(),
             stores: std::collections::HashMap::new(),
+            tile_memory_budget,
         })
     }
 
@@ -154,7 +178,11 @@ impl Document {
         let meta = LayerMeta::new(id, name)?;
         self.next_layer_id += 1;
         self.layers.insert(id, meta);
-        self.stores.insert(id, TileStore::new());
+        let store = match &self.tile_memory_budget {
+            Some(budget) => TileStore::with_budget(Arc::clone(budget)),
+            None => TileStore::new(),
+        };
+        self.stores.insert(id, store);
         self.layer_order.push(id);
         Ok(id)
     }
@@ -202,9 +230,14 @@ impl Document {
             (argb & 0xFF) as u8,
             ((argb >> 24) & 0xFF) as u8,
         ];
-        self.stores.get_mut(&id)
+        self.stores
+            .get_mut(&id)
             .expect("every layer has a tile store")
-            .set_pixel(px, py, core_raster::premultiply(straight));
+            .try_set_pixel(px, py, core_raster::premultiply(straight))
+            .map_err(|error| RpxError::ResourceLimit {
+                requested_bytes: error.requested_bytes,
+                budget_bytes: error.budget_bytes,
+            })?;
         Ok(true)
     }
 
@@ -221,6 +254,15 @@ impl Document {
         self.stores.values()
             .map(TileStore::resident_bytes)
             .fold(0usize, usize::saturating_add)
+    }
+
+    /// Engine-wide unique tile-payload usage and limit, when this document is
+    /// attached to a budgeted Engine. Unlike resident_tile_bytes, shared Arc
+    /// allocations are counted exactly once across documents and snapshots.
+    pub fn tile_memory_usage(&self) -> Option<(usize, usize)> {
+        self.tile_memory_budget
+            .as_ref()
+            .map(|budget| (budget.used_bytes(), budget.limit_bytes()))
     }
 
     pub fn set_layer_visible(&mut self, id: crate::raster_layer::LayerId, visible: bool) -> Result<()> {
