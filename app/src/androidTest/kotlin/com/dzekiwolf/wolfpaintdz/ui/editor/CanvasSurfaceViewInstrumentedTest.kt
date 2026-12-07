@@ -64,26 +64,59 @@ class CanvasSurfaceViewInstrumentedTest {
             }
             rule.onNodeWithTag("document_card").performClick()
 
-            // Separate navigation/view attachment from Surface lifecycle and first Rust
-            // frame publication. A single compound timeout would hide which condition
-            // failed and make an actual black-screen regression hard to diagnose.
-            rule.waitUntil(timeoutMillis = 15_000) {
-                activity.runOnUiThread {
-                    canvasReference.set(findCanvasSurfaceView(activity.window.decorView))
-                }
-                canvasReference.get() != null
+            // Prove the production route switched to EditorScreen before touching
+            // AndroidView internals. This separates navigation from Surface lookup.
+            rule.waitUntil(timeoutMillis = 10_000) {
+                rule.onAllNodesWithTag("editor_screen_root").fetchSemanticsNodes().isNotEmpty() &&
+                    rule.onAllNodesWithTag("editor_canvas_host").fetchSemanticsNodes().isNotEmpty()
             }
+
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val viewTreeSnapshot = AtomicReference("")
+            val surfaceFound = runCatching {
+                rule.waitUntil(timeoutMillis = 10_000) {
+                    instrumentation.runOnMainSync {
+                        val root = activity.window.decorView
+                        canvasReference.set(findCanvasSurfaceView(root))
+                        viewTreeSnapshot.set(describeViewTree(root))
+                    }
+                    canvasReference.get() != null
+                }
+            }.isSuccess
+            assertTrue(
+                "Editor Compose route is visible, but CanvasSurfaceView is absent from the " +
+                    "Activity View hierarchy. View tree:\n${viewTreeSnapshot.get()}",
+                surfaceFound,
+            )
             val view = requireNotNull(canvasReference.get())
 
-            rule.waitUntil(timeoutMillis = 15_000) {
-                view.width > 0 &&
-                    view.height > 0 &&
-                    view.holder.surface.isValid &&
-                    view.lastFramePresentedAtNanos > 0L
-            }
+            val surfaceReady = runCatching {
+                rule.waitUntil(timeoutMillis = 10_000) {
+                    val ready = AtomicReference(false)
+                    instrumentation.runOnMainSync {
+                        ready.set(
+                            view.isAttachedToWindow &&
+                                view.width > 0 &&
+                                view.height > 0 &&
+                                view.holder.surface.isValid,
+                        )
+                    }
+                    ready.get()
+                }
+            }.isSuccess
             assertTrue(
-                "CanvasSurfaceView never presented its first Rust frame: ${view.debugRenderState()}",
-                view.lastFramePresentedAtNanos > 0L,
+                "CanvasSurfaceView was found but Surface never became ready: ${view.debugRenderState()}",
+                surfaceReady,
+            )
+
+            val framePosted = runCatching {
+                rule.waitUntil(timeoutMillis = 20_000) {
+                    view.lastFramePresentedAtNanos > 0L
+                }
+            }.isSuccess
+            assertTrue(
+                "Surface was ready but no complete Rust frame was posted: ${view.debugRenderState()}",
+                framePosted,
             )
 
             // First inspect the queued SurfaceView buffer independently of the window.
@@ -140,6 +173,29 @@ class CanvasSurfaceViewInstrumentedTest {
             }
             newHandle.get()?.let { handle -> engine.closeDocument(handle) }
         }
+    }
+
+    private fun describeViewTree(root: View): String {
+        val result = StringBuilder()
+        var visited = 0
+
+        fun visit(view: View, depth: Int) {
+            if (visited++ >= 180) return
+            result.append("  ".repeat(depth))
+                .append(view.javaClass.simpleName)
+                .append(" id=").append(view.id)
+                .append(" tag=").append(view.tag)
+                .append(" size=").append(view.width).append('x').append(view.height)
+                .append(" attached=").append(view.isAttachedToWindow)
+                .append('\n')
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+            }
+        }
+
+        visit(root, 0)
+        if (visited >= 180) result.append("… view tree truncated at 180 nodes")
+        return result.toString()
     }
 
     private fun findCanvasSurfaceView(root: View): CanvasSurfaceView? {
