@@ -86,8 +86,16 @@ impl DrawingSession {
         if self.active_layer.is_none() { self.active_layer = Some(id); }
     }
 
-    pub fn set_active_layer(&mut self, id: LayerId) {
+    /// Selects an existing raster layer while the caller holds the document lock.
+    ///
+    /// Keeping validation and the session update inside the same document critical
+    /// section prevents a concurrent layer removal from leaving a stale active ID.
+    pub fn set_active_layer(&mut self, document: &Document, id: LayerId) -> Result<()> {
+        if document.layer_store(id).is_none() {
+            return Err(RpxError::InvalidArgument(format!("layer {} not found", id.0)));
+        }
         self.active_layer = Some(id);
+        Ok(())
     }
 
     pub fn remove_layer(&mut self, id: LayerId) {
@@ -395,6 +403,21 @@ mod tests {
         let store = document.layer_store(layer).unwrap();
         assert_eq!(store.pixel(100, 100), before.pixel(100, 100));
         assert_eq!(store.pixel(130, 100), before.pixel(130, 100));
+    }
+
+    #[test]
+    fn selecting_a_layer_that_was_removed_is_rejected_without_staling_the_active_layer() {
+        let (mut document, mut session, active_layer) = setup();
+        let removed_layer = document.add_layer("Layer 2").unwrap();
+
+        session.set_active_layer(&document, active_layer).unwrap();
+        document.remove_layer(removed_layer).unwrap();
+
+        assert!(matches!(
+            session.set_active_layer(&document, removed_layer),
+            Err(RpxError::InvalidArgument(_)),
+        ));
+        assert_eq!(session.active_layer, Some(active_layer));
     }
 
     #[test]
