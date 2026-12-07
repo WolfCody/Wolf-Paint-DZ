@@ -1,72 +1,70 @@
-# Stage 2 plan: raster core
+# Stage 2 plan: raster editor
 
-Status: **Stage 2.0 (hardening) DONE** (green CI run #7, commit 8e7ce0b, 2026-11-02). **Stage 2.1a (core-raster primitives) DONE** (host-only Rust, not wired into the app yet). Stages 2.1b and later are planned but not started.
+**Status snapshot:** 2026-12-07, `main` at `4156a6719f0bd967f8a5015a2968094e3603c214`.
 
-Goal: on a phone, open a raster document (up to 8000 x 8000), draw and erase with a **stylus (primary)** or a finger (secondary), pan/zoom, undo/redo, use a few layers, save and reopen. Architecture stays Kotlin + Compose + Rust over JNI; `applicationId` stays `com.dzekiwolf.wolfpaintdz`; minSdk stays 26; no INTERNET permission, cloud, ads, analytics, telemetry or network dependencies. How that is enforced, and what the checks can and cannot prove: `docs/CI.md` ("What the offline checks do and do not prove").
+The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
-Primary test device and its caveats (software-GLES property): `docs/DEVICES.md`.
+Goal: on a phone, create and edit a raster document (up to the current canvas limits), draw and erase with a stylus (primary) or finger (secondary), pan/zoom, undo/redo, work with layers, and eventually save and reopen the document. Architecture stays Kotlin + Compose + Rust over JNI; `applicationId` stays `com.dzekiwolf.wolfpaintdz`; minSdk stays 26; no INTERNET permission, cloud, ads, analytics, telemetry or network dependencies.
 
-## ADRs (decisions logged before they affect code)
+Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not proof of hardware rendering because `persist.sys.force_sw_gles=1` is reported for the device.
+
+## Architecture decisions (ADRs)
+
 1. **Pixel format:** RGBA8, premultiplied alpha, sRGB-encoded, blending in that space (stage 2: Normal only).
-2. **Stroke buffer:** a stroke accumulates in a per-stroke coverage buffer with more than 8 bits (u16 or f32), committed to the layer with the stroke opacity on release. Prevents banding from soft dabs.
-3. **Viewport:** Rust owns the view transform; Kotlin sends gesture deltas.
-4. **Presenter:** CPU presenter first (`ANativeWindow` lock + blit); `wgpu` added behind a cargo feature and becomes default only after gate G1.
-5. **Working copy:** a directory (tile files + change journal), temp-dir + rename. Stage 6 wraps it into the `.rpx` ZIP.
-6. **Kotlin side:** no new Kotlin library until stage 2.7; two screens are routed by state.
+2. **Stroke buffer:** each stroke accumulates coverage above 8-bit precision in sparse u16 tiles. The editor may show an RGBA8 preview while drawing; on release the preview is discarded and the high-precision mask is composited once onto the pre-stroke layer. This avoids repeated 8-bit rounding in the committed result.
+3. **Viewport:** Rust owns the view transform; Kotlin sends gesture deltas and pointer samples.
+4. **Presenter:** the current CPU presenter is Android `SurfaceView` + `lockCanvas`, with a reusable `Bitmap` and direct `ByteBuffer`. Rust outputs premultiplied RGBA8; Kotlin copies it with `Bitmap.copyPixelsFromBuffer`. `wgpu` is a future optional presenter and may become the default only after gate G1.
+5. **Working copy:** intended design is a local working directory (tile files + change journal), temp-dir + rename. The `.rpx` archive is a later exported snapshot. This storage design is not implemented yet.
+6. **Kotlin side:** UI, lifecycle, SAF and Android services only. Raster operations and document truth stay in Rust.
 
-## 2.0 Hardening (DONE)
-Completed items listed in `docs/VERIFICATION.md`. CI run #7 (commit 8e7ce0b) is green: bootstrap, rust, android (debug + release), supply-chain. 16 Kotlin unit tests 0 failures.
+## Stage status
 
-Remaining items for the next commit:
-* Run the emulator job once (`run_instrumented`) and record the result.
-* Fill "to measure" cells in `docs/DEVICES.md` (Termux `getprop` list).
-* Decide on blocking clippy (`-D warnings`) and add Android lint.
-* Pin GitHub-owned actions by SHA if desired.
+| Stage | Status | Implemented scope / remaining work |
+|---|---|---|
+| 2.0 Hardening | **Done** | Offline build checks, JNI/R8 checks, native library alignment, supply-chain and lockfile validation. See `docs/CI.md` and `docs/VERIFICATION.md`. |
+| 2.1 Raster document core | **Done** | `core-raster` tiles/geometry/sparse store; Rust `Document` owns raster layer stores; JNI bridge exposes layers and document info. |
+| 2.2 Brush and stroke v0 | **Implemented** | Round brush, eraser, dab coverage/hardness, spacing, pressure resampling, u16 per-stroke coverage with RGBA8 live preview and commit-on-release. Seeded randomness and additional brush tips remain future work. |
+| 2.3 History v0 | **Implemented** | Tile-level before snapshots, undo/redo, stroke cancellation, layer cleanup and a 256 MiB history budget. Eviction currently removes oldest past entries; this is not an LRU/global memory manager. |
+| 2.4 CPU compositor and viewport | **Implemented baseline** | Rust CPU compositor, premultiplied RGBA8 output, visible tile window, sparse layer cache, reusable render workspace, pan/zoom/rotation and viewport coordinate mapping. Incremental dirty-rectangle rendering remains future work. |
+| 2.5 Surface and presenter | **CPU path implemented; GPU pending** | Android `SurfaceView`, serialized/coalesced redraw, reusable direct frame buffer and Bitmap presenter. No `wgpu` backend yet. Gate G1 is still required. |
+| 2.6 Input and gestures | **Core implemented; device verification pending** | Stylus/eraser priority, finger-draw toggle, one-finger pan, two-finger pan/zoom/rotation, MotionEvent history batching and ordered background JNI command queue. Physical stylus axes/ranges and latency have not been measured. |
+| 2.7 Editor UI | **Partial** | Brush controls/colour palette and layer add/remove/visibility/opacity controls exist. Layer reordering, selection, masks, pressure curves and broader tool UX remain future work. |
+| 2.8 Memory budget and spill | **Not complete** | Sparse allocation and bounded history exist. A global/document memory budget, in-progress stroke-buffer budget, tile spill and recovery policy are still needed. |
+| 2.9 Basic save/reopen | **Not started** | No native document serialization or `.rpx` save/open implementation is present yet. |
+| 2.10 Acceptance and measurements | **Not complete** | Correctness tests exist, but there is no maintained `docs/PERF.md` benchmark report or verified physical-device performance baseline yet. |
 
-## 2.1a core-raster tile primitives (DONE in this commit — host-only, not wired into the app)
-`crates/core-raster`:
-* `Tile` (256 × 256 RGBA8 premultiplied, heap-allocated): `transparent`, `get`, `set`, `fill`, `row`, `is_transparent`, `from_bytes`, `premultiply`. 11 host tests.
-* `TileStore` (sparse copy-on-write map): `pixel`, `set_pixel`, `tile_mut` (COW), `snapshot`, `prune_transparent`, `prune_all_transparent`, `insert`/`remove` (undo), `sorted_coords`, `resident_bytes`, `shared_tiles`. 17 host tests covering COW, transparency rules, 8000×8000 memory accounting (100 tiles = ~26 MB not 256 MB), thread-safety.
-* geometry (`TileCoord`, `PixelRect`, `ClippedRect`, `TileRange`): `locate`, `origin`, `clip_to_canvas`, `covering`, `whole_canvas`, `coords`. 11 host tests including brute-force and 2000 random rectangles near tile edges.
-Crate: no dependencies, `unsafe_code = "forbid"`, not yet in `core-ffi` or the JNI bridge.
+## Important implementation notes
 
-CI additions in this commit:
-* `check_apk_native.py` now checks all third-party native libs of 64-bit ABIs (8 new tests).
-* `check_lock_change.py` + `test_check_lock_change.py` (10 tests).
-* Bootstrap step `Cargo.lock matches the workspace crates` + `test_workflow_lock_step.py` (5 tests).
-* SDK install step retries transient "Error on ZipFile" + `test_workflow_sdk_step.py` (9 tests). Previously this error aborted CI run #6.
-* Real R8 artifacts used as test fixtures; 11 `RealArtifactTests`.
-* Consistency script: TILE_SIZE parity between core-model and core-raster, crate hygiene, lock-step and SDK-retry guards.
+### Sparse raster storage
 
-## 2.1b Wire core-raster into the engine and JNI bridge (next)
-Extend `core-model::Document` to own a list of `RasterLayer` (name, id, visible, opacity), each wrapping a `TileStore`. Expose through JNI: add/remove/reorder layers, `tilesAllocated` count in `DocumentInfo::to_wire`, `nativeSetPixel(handle, layer, x, y, r, g, b, a)` as a first drawing primitive. No GPU, no brush engine yet.
-Gate: `cargo test --workspace` passes, the app compiles, the gallery can create a document and the debug-info row shows the correct tile count.
+`core-raster` provides:
+- `Tile`: 256 × 256 RGBA8 premultiplied pixel storage, allocated on the heap.
+- `TileStore`: sparse `HashMap<TileCoord, Arc<Tile>>`, copy-on-write mutation, snapshots, transparent-tile pruning and memory accounting.
+- Geometry helpers for pixel-to-tile mapping, clipping and tile ranges.
 
-## 2.2 core-brush v0: dab, stroke, eraser
-Round dab with hardness falloff, spacing, size/opacity/flow, linear pressure mapping, per-stroke buffer (ADR 2), eraser as destination-out, deterministic (seeded) randomness hook for later.
+`core-model::Document` is the single source of truth for raster layer metadata and pixel stores. `DrawingSession` owns transient editor state, history, viewport and the active stroke buffer; it must not become a second persistent document image.
 
-## 2.3 core-history v0: undo/redo
-Per-stroke entry: the previous `Arc<Tile>` of every touched tile. Byte budget with LRU eviction.
+### High-precision stroke commit
 
-## 2.4 CPU compositor and viewport
-View transform, visible tile query, dirty-rect tracking, output to an RGBA8 buffer.
+`core-brush::StrokeState` snapshots brush settings when a stroke begins. It retains a sparse u16 coverage tile for every affected tile and also updates the visible RGBA8 preview. At stroke end it restores the pre-stroke store and applies the u16 coverage once. Stroke cancel restores the original COW snapshot and discards the buffer.
 
-## 2.5 Surface and presenter (then GPU)
-Step A: CPU presenter on `SurfaceView` / `ANativeWindow`. Step B: `wgpu` behind a cargo feature (gate G1: GPU output equals the CPU oracle ± 1 per channel on the emulator and the test device, plus rotation and background cycles).
+Each u16 coverage tile currently consumes 128 KiB. The buffer is sparse, but there is not yet a global or per-stroke memory cap or spill mechanism. This is a known memory-safety/acceptance task for Stage 2.8, not something the 256 MiB history budget solves.
 
-## 2.6 Input and gestures (stylus first)
-See input design in `docs/DEVICES.md`.
+### Rendering
 
-## 2.7 Editor UI
+The Rust CPU compositor outputs premultiplied RGBA8. Android's `CanvasSurfaceView` uses a reusable direct `ByteBuffer`, copies the pixels into a reusable `Bitmap.Config.ARGB_8888` with `copyPixelsFromBuffer`, and draws it to the `SurfaceView`. The Bitmap is a presentation buffer only; it is not the document model or drawing engine.
 
-## 2.8 Memory budget and spill
+### Offline and verification
 
-## 2.9 Basic save/reopen
+The offline promise is enforced by several checks described in `docs/CI.md`. A successful host Rust run does not prove Android runtime behavior; Android target checks, APK/R8 checks, emulator tests and physical-device tests must be reported separately.
 
-## 2.10 Acceptance and measurements (`docs/PERF.md`)
+## Recommended next sequence
 
-## Decisions needed from the maintainer
-Answered: test device (`docs/DEVICES.md`), stylus primary, finger secondary, sRGB blending is acceptable for stage 2, wgpu deferred to gate G1.
-Still open:
-* Stylus model and whether it reports pressure/tilt (see input diagnostics in 2.6).
-* Branch strategy (feature branch + PR per sub-stage).
+1. Complete Stage 2.8 memory accounting and define a predictable policy for strokes that exceed the temporary coverage budget. Consider spill only after the ownership, cleanup and crash-recovery rules are tested.
+2. Implement Stage 2.9 local save/reopen and the `.rpx` format with atomic/crash-safe writes.
+3. Add Stage 2.10 benchmark fixtures and report measured results on the supported device; measure physical stylus pressure/range/latency.
+4. Continue Editor UI quality work and only then begin the editable vector scene graph.
+
+## GPU gate G1
+
+A GPU presenter remains optional until the same test scenes match the CPU oracle within ±1 per channel on the emulator and the physical test device, including rotation and background/resume cycles. Software-rendered results must not be used as evidence of hardware GPU performance.
