@@ -378,6 +378,7 @@ private fun QuickBrushBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ToolSelectionSheet(
     brush: BrushState,
