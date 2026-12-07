@@ -583,7 +583,7 @@ mod tests {
         let layers = [(LayerId(1), &store, true, 1.0)];
         let mut workspace = RenderWorkspace::default();
 
-        for rotation in [0.0, 31.0, 89.0, 179.0, 271.0] {
+        for rotation in [0.0_f32, 31.0, 89.0, 179.0, 271.0] {
             let zoom = 0.12;
             let canvas_center_x = (target.x as f32 + 0.5) * TILE_SIZE as f32;
             let canvas_center_y = (target.y as f32 + 0.5) * TILE_SIZE as f32;
