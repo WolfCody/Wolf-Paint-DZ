@@ -1,4 +1,12 @@
 #![allow(non_snake_case)]
+
+use std::cell::RefCell;
+
+// JNI stroke batches arrive frequently. Reuse one temporary buffer per calling thread
+// instead of allocating a new Vec<f32> for every MotionEvent batch.
+std::thread_local! {
+    static STROKE_POINT_SCRATCH: RefCell<Vec<f32>> = RefCell::new(Vec::new());
+}
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -205,15 +213,23 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
     run(&mut env, (), |e| {
         let h = hnd(handle)?;
         let len = e.get_array_length(&pts)? as usize;
-        let mut buf = vec![0f32; len];
-        e.get_float_array_region(&pts, 0, &mut buf)?;
-        with_session_document(h, |session, document| {
-            let mut i = 0;
-            while i + 2 < buf.len() {
-                session.stroke_move(document, buf[i], buf[i + 1], buf[i + 2]);
-                i += 3;
+        STROKE_POINT_SCRATCH.with(|scratch| {
+            let mut scratch = scratch.borrow_mut();
+            scratch.resize(len, 0.0);
+            e.get_float_array_region(&pts, 0, scratch.as_mut_slice())?;
+
+            let result = with_session_document(h, |session, document| {
+                for point in scratch.chunks_exact(3) {
+                    session.stroke_move(document, point[0], point[1], point[2]);
+                }
+                Ok(())
+            });
+
+            // Do not retain an unexpectedly huge buffer for the lifetime of a worker thread.
+            if scratch.capacity() > 4096 {
+                *scratch = Vec::new();
             }
-            Ok(())
+            result
         })
     })
 }
