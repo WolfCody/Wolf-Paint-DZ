@@ -3,10 +3,10 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `c34309d08941d79bdaa03fe0d7adc2653fa6d5b9`  
+**Default branch HEAD checked:** `31866f10f9d0209343e4ef03f462460e2c982188`  
 **Project owner's mark:** 🐾  
-**Function catalogue:** [Wolf Paint DZP function catalogue](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
-**Default branch HEAD checked:** `6aa979d56b3729f3b41c92dee82da999d946dbd7`
+**Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
+**Source PDF SHA-256:** `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553`
 
 This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
@@ -48,21 +48,25 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - Stylus/eraser priority, finger drawing toggle, single-finger pan and two-finger pan/zoom/rotation.
 - Adjacent stroke-sample batches are coalesced before JNI up to the configured per-call limit.
 
-### Most recent merged work
-- **PR #77:** ibis-style editor workspace baseline; merged to `main` at `6aa979d56b3729f3b41c92dee82da999d946dbd7`. It added a display-only white page and `#808080` workspace pass plus the first brush-control layout revision.
-- **PR #37:** high-precision per-stroke u16 coverage buffer; merged at `65b6d28af08ece1047e99277d6dc971768e2fadc`.
-- **PR #38:** premultiplied Bitmap/direct-buffer presentation path; merged at `4156a6719f0bd967f8a5015a2968094e3603c214`.
+### Merged follow-ups and verified runtime status
 
-For PR #37, CI had completed Bootstrap, Supply Chain, Rust host tests/Clippy and Android-target compilation successfully when this context was refreshed. The Android debug/release APK job was still in progress. PR #38's CI was also still running at refresh time. Do not claim complete APK/R8 or device validation until final workflow results are inspected.
+- **PR #77:** initial ibis-style editor workspace and white-page presentation baseline.
+- **PRs #78–#80:** renderer/UI/R8 follow-ups. Their early CI failures are retained in the original function-catalog PDF as a historical snapshot.
+- **PR #81:** fixes the Rust render build by using the `core_model::TileStore` re-export.
+- **PR #82:** completes the white-page/editor tool-selector/FPS follow-up.
+- **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage, and routine Android emulator instrumentation. PR #83 was merged into `main` by the repository owner at merge commit `31866f10f9d0209343e4ef03f462460e2c982188`.
 
+**Current main CI:** Actions run #190 for commit `31866f10` completed successfully. Bootstrap, Rust host tests/Android-target checks, supply-chain checks, Android debug/release APK, APK permission/native alignment/JNI checks, R8 and emulator instrumentation all passed. See [run #190](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47814754134).
 
+**Android runtime regression report:** the API 34 x86_64 emulator run contains **13 tests, 0 failures, 0 skipped** (9.448 s). This includes 12 `RustBridgeInstrumentedTest` tests and one `GalleryScreenTest`. The JNI editor-frame test verifies the white page and `#808080` workspace, while every output pixel is checked for opaque alpha. This confirms the tested JNI/presentation data path on the CI emulator; it does **not** replace acceptance on the owner's Xiaomi Android 15 / API 35 device.
 
 ### White-page renderer and black-screen recovery
 
-PRs #78–#81 added the opaque editor-frame JNI path, the white document page on a `#808080` workspace, the functional tool selector/FPS HUD, R8 keep expectations and the Rust `TileStore` dependency repair. On 2026-12-07, Actions run #184 on `main` (`c34309d`) passed the bootstrap, Rust tests/Android target checks, debug APK, release/R8 and supply-chain jobs. The emulator instrumentation step was skipped in that run, so the green build did not yet establish device-level JNI rendering.
+The editor has two distinct native output paths: the interactive editor receives an opaque white-page/gray-workspace frame, while transparent document output remains transparent for future export. The page backing is presentation-only and does not allocate document raster tiles.
 
-The current black-screen recovery follow-up makes the SurfaceView paint an explicit preparation/error frame instead of retaining an uninitialized opaque black buffer, triggers redraw when the renderer/document is bound, and retries transient render failures a limited number of times. The Android JNI editor-frame test now verifies alpha initialization for every output pixel. The CI workflow runs instrumented tests on normal pushes and pull requests; a manual workflow dispatch may still skip them using its checkbox.
-The current follow-up branch `fix/white-page-render-and-fps-2026-12-07` gives the editor its own JNI renderer entry point. This is deliberately separate from the transparent renderer so the surface cannot accidentally display transparent pixels as black and future export callers retain alpha. An Android instrumentation test checks the actual JNI frame corners/center for `#808080` / `#FFFFFF`. The bottom tool selector exposes Brush, Eraser and the existing finger draw/pan modes only. FPS/frame-time HUD is shown for `BuildConfig.DEBUG`; release builds omit it. See `docs/EDITOR_UI_REFERENCE.md`.
+`CanvasSurfaceView` now requests a redraw when the engine or document is attached, displays a preparation/error state instead of silently leaving an uninitialized opaque surface black, and retries transient rendering/surface failures a bounded number of times. The retry budget resets only after `unlockCanvasAndPost` succeeds. The debug FPS/frame-time HUD is excluded from release builds. See `docs/EDITOR_UI_REFERENCE.md`.
+
+The Android 15 physical-device check is still outstanding: verify first-open rendering, background/resume, rotation/resize, repeated document open/close and long drawing sessions on the real device. Capture Logcat if the diagnostic error frame appears.
 
 ## Explicitly unfinished
 
