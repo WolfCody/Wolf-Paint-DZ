@@ -336,7 +336,10 @@ fun EditorScreen(
                         val dispatcher = InputDispatcher(
                             engine = engine,
                             handle = handle,
-                            onCanvasChanged = vm::redraw,
+                            // Pointer/viewport updates change only pixels. Request a coalesced
+                            // SurfaceView frame directly instead of updating StateFlow and
+                            // recomposing the entire editor for every native input batch.
+                            onCanvasChanged = view::requestRedraw,
                             touchDrawingEnabled = touchDrawingEnabled,
                             onInputError = vm::handleInputError,
                         )
