@@ -119,12 +119,6 @@ internal fun EditorSettingsSheet(
                 onSettingsChanged(settings.copy(smallCanvasScalingMode = mode))
             }
             HorizontalDivider(color = colors.border)
-            SettingsSwitchRow(
-                stringResource(R.string.settings_suggest_processing_after_import),
-                settings.suggestProcessingAfterImport, "settings_suggest_processing_after_import",
-            ) { onSettingsChanged(settings.copy(suggestProcessingAfterImport = it)) }
-            Text(stringResource(R.string.settings_import_processing_note), color = colors.secondary,
-                style = MaterialTheme.typography.bodySmall)
             SettingsDropdownRow(
                 title = stringResource(R.string.settings_tool_picker_position),
                 selected = when (settings.toolPickerPosition) {
