@@ -12,6 +12,16 @@
 - Platform Android services (raw input metadata and the Storage Access Framework picker) will be isolated from the raster core.
 - The CPU compositor remains the pixel-correct reference implementation. A GPU presentation path must be parity-tested against it.
 
+## Android input metadata
+
+Winit 0.30.13 currently maps every Android pointer to a normalized force value,
+which is not sufficient to distinguish a finger from a stylus or palm. The pinned
+Winit patch preserves Android `ToolType` without extending egui's generic event
+API: stylus pressure remains 0..1, eraser uses -1, palm uses -2, and finger/mouse
+uses `None`. DZP rejects palm contacts and prevents finger contacts from taking
+priority over an active stylus. The sentinel encoding is tested in the Rust UI
+crate and the Winit source patch has its own Python regression test.
+
 ## Android GameActivity constraint
 
 The Rust `game-activity` backend requires an AndroidX `GameActivity` launcher class. A small Java subclass is therefore retained solely as a platform bootstrap. It loads the Rust shared library and contains no UI or editing logic. The old Kotlin/Compose interface and its application JNI bridge are not part of the target architecture.

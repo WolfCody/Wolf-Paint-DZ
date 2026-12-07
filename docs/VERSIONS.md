@@ -75,3 +75,13 @@ These versions have **not been proven to build together** by a command run in th
 The GameActivity artifact is fetched from Google Maven at build time by
 scripts/prepare_game_activity.sh. It is a build-time Java/DEX input only;
 the installed application remains offline and declares no INTERNET permission.
+
+
+## Android input adapter patch
+
+Winit 0.30.13 is pinned to upstream commit `e9809ef54b18499bb4f2cac945719ecc2a61061b`.
+`scripts/prepare_winit_patch.py` downloads this immutable source snapshot and patches
+only its Android MotionEvent adapter to forward `ToolType` through reserved normalized
+force values. It does not add an application JNI layer or runtime network permission.
+The patch is reconstructed before Cargo metadata/build steps and validated by
+`scripts/tests/test_prepare_winit_patch.py`.

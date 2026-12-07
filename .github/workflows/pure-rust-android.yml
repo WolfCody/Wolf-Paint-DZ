@@ -66,6 +66,9 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "${ANDROID_HOME}/build-tools/$BUILD_TOOLS_VERSION" >> "$GITHUB_PATH"
 
+      - name: Prepare the pinned Winit Android ToolType patch
+        run: python3 scripts/prepare_winit_patch.py
+
       - name: Refresh Cargo.lock for the deliberate workspace migration
         shell: bash
         run: |

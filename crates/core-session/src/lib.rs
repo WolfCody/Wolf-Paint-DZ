@@ -1047,22 +1047,33 @@ mod tests {
     }
 
     #[test]
-    fn native_raster_session_factory_reuses_the_process_wide_stroke_budget() {
-        let first = crate::new_native_raster_drawing_session(256, 256);
-        let second = crate::new_native_raster_drawing_session(256, 256);
+    fn sessions_share_an_explicit_engine_stroke_budget() {
+        let budget = Arc::new(StrokeMemoryBudget::new(
+            DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES,
+        ));
+        let first = DrawingSession::new_with_shared_stroke_budget(
+            256,
+            256,
+            Arc::clone(&budget),
+        );
+        let second = DrawingSession::new_with_shared_stroke_budget(
+            256,
+            256,
+            Arc::clone(&budget),
+        );
 
         let first_budget = first
             .active_stroke_memory_budget
             .as_ref()
-            .expect("native raster sessions must have a shared budget");
+            .expect("shared-budget session must retain its reservation budget");
         let second_budget = second
             .active_stroke_memory_budget
             .as_ref()
-            .expect("every native raster session must have the shared budget");
+            .expect("second session must retain its shared reservation budget");
 
         assert!(
-            std::sync::Arc::ptr_eq(first_budget, second_budget),
-            "all JNI raster documents must reserve against the same process-wide budget",
+            Arc::ptr_eq(first_budget, second_budget),
+            "sessions owned by one Engine must reserve against the same budget",
         );
     }
 
