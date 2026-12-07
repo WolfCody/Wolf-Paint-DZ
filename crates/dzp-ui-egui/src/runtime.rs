@@ -131,34 +131,21 @@ impl EditorRuntime {
         Self::with_canvas_size(work_dir, DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)
     }
 
-    /// Testable standalone constructor. Apps with multiple documents should
-    /// create one DocumentStore and open every runtime through that store.
+    /// Creates a standalone in-memory document with one editable raster layer.
     pub fn with_canvas_size(
         work_dir: impl AsRef<Path>,
         canvas_width: u32,
         canvas_height: u32,
     ) -> Result<Self> {
-        let store = DocumentStore::new(work_dir)?;
-        let handle = store.create_document("Untitled", canvas_width, canvas_height)?;
-        store.open_runtime(handle)
-    }
+        let canvas = CanvasSize::new(canvas_width, canvas_height)?;
+        let engine = Engine::new(work_dir, EngineConfig::default())?;
+        let document_handle =
+            engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
+        let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
+        let document = engine.document(document_handle)?;
 
-    fn from_shared_engine(engine: Arc<Engine>, handle: Handle) -> Result<Self> {
-        let document = engine.document(handle)?;
-        let (canvas_width, canvas_height, layer_ids) = {
-            let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let canvas = guard.canvas();
-            (canvas.width(), canvas.height(), guard.layer_ids().to_vec())
-        };
-
-        let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
-        for layer_id in layer_ids {
-            session.add_layer(layer_id);
-        }
-
-        Ok(Self {
-            _engine: engine,
-            _document_handle: handle,
+        let mut session =
+            new_shared_raster_drawing_session(canvas_width, canvas_height);
         session.add_layer(LayerId(layer_id));
         {
             let document_guard = document
@@ -182,7 +169,7 @@ impl EditorRuntime {
     }
 
     pub fn document_handle(&self) -> Handle {
-        self._document_handle
+        self.document_handle
     }
 
     /// Renders the current document into a reusable opaque RGBA8 editor buffer.
