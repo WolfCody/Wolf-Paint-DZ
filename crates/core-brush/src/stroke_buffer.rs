@@ -5,7 +5,7 @@
 //! the high-precision result is composited onto the pre-stroke document once.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
 use core_raster::{TileAllocation, TileCoord, TileStore, TILE_BYTES, TILE_SIZE};
@@ -35,6 +35,62 @@ pub(crate) const COVERAGE_TILE_RESERVATION_BYTES: usize =
 
 /// One preview tile may require a new RGBA8 allocation due to copy-on-write.
 pub(crate) const PREVIEW_TILE_RESERVATION_BYTES: usize = TILE_BYTES;
+
+/// Default aggregate reservation limit for active strokes across the Rust Android engine.
+pub const DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+
+/// A rejected request against the engine-wide active-stroke memory budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrokeMemoryBudgetExceeded {
+    pub requested_bytes: usize,
+    pub budget_bytes: usize,
+}
+
+/// Shared reservation budget for temporary stroke coverage and preview bookkeeping.
+///
+/// This is a conservative reservation budget, not a process-RSS limit.
+pub struct StrokeMemoryBudget {
+    limit_bytes: usize,
+    used_bytes: AtomicUsize,
+}
+
+impl StrokeMemoryBudget {
+    pub fn new(limit_bytes: usize) -> Self {
+        Self { limit_bytes, used_bytes: AtomicUsize::new(0) }
+    }
+
+    pub fn limit_bytes(&self) -> usize { self.limit_bytes }
+
+    pub fn used_bytes(&self) -> usize { self.used_bytes.load(Ordering::Acquire) }
+
+    fn reserve(self: &Arc<Self>, bytes: usize) -> Result<StrokeMemoryReservation, StrokeMemoryBudgetExceeded> {
+        let previous = self.used_bytes.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |used| used.checked_add(bytes).filter(|requested| *requested <= self.limit_bytes),
+        );
+        match previous {
+            Ok(_) => Ok(StrokeMemoryReservation { budget: Arc::clone(self), bytes }),
+            Err(used) => Err(StrokeMemoryBudgetExceeded {
+                requested_bytes: used.checked_add(bytes).unwrap_or(usize::MAX),
+                budget_bytes: self.limit_bytes,
+            }),
+        }
+    }
+}
+
+struct StrokeMemoryReservation {
+    budget: Arc<StrokeMemoryBudget>,
+    bytes: usize,
+}
+
+impl Drop for StrokeMemoryReservation {
+    fn drop(&mut self) {
+        let previous = self.budget.used_bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+        debug_assert!(previous >= self.bytes, "stroke memory reservation accounting underflow");
+    }
+}
+
 const DIRTY_WORDS: usize = TILE_PIXELS / u64::BITS as usize;
 
 #[derive(Clone)]
@@ -191,6 +247,8 @@ pub(crate) struct StrokeBuffer {
     preview_before: HashMap<TileCoord, Option<Arc<TileAllocation>>>,
     budget_bytes: usize,
     reserved_bytes: usize,
+    shared_budget: Option<Arc<StrokeMemoryBudget>>,
+    shared_reservations: Vec<StrokeMemoryReservation>,
 }
 
 impl Default for StrokeBuffer {
@@ -200,13 +258,30 @@ impl Default for StrokeBuffer {
 }
 
 impl StrokeBuffer {
-    /// Creates a stroke buffer with an explicit reservation budget.
+    /// Creates a stroke buffer with a per-stroke reservation budget only.
     pub(crate) fn with_budget(budget_bytes: usize) -> Self {
+        Self::with_budgets(budget_bytes, None)
+    }
+
+    /// Creates a stroke buffer subject to both per-stroke and engine-wide budgets.
+    pub(crate) fn with_shared_budget(
+        budget_bytes: usize,
+        shared_budget: Arc<StrokeMemoryBudget>,
+    ) -> Self {
+        Self::with_budgets(budget_bytes, Some(shared_budget))
+    }
+
+    fn with_budgets(
+        budget_bytes: usize,
+        shared_budget: Option<Arc<StrokeMemoryBudget>>,
+    ) -> Self {
         Self {
             tiles: HashMap::new(),
             preview_before: HashMap::new(),
             budget_bytes,
             reserved_bytes: 0,
+            shared_budget,
+            shared_reservations: Vec::new(),
         }
     }
 
@@ -225,6 +300,8 @@ impl StrokeBuffer {
     fn reserve_tile_bytes(
         reserved_bytes: &mut usize,
         budget_bytes: usize,
+        shared_budget: Option<&Arc<StrokeMemoryBudget>>,
+        shared_reservations: &mut Vec<StrokeMemoryReservation>,
     ) -> Result<(), StrokeError> {
         let tile_reservation =
             COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
@@ -236,7 +313,23 @@ impl StrokeBuffer {
             });
         }
 
+        // Acquire the aggregate lease before mutating the local counter. On rejection,
+        // this tile is not mutated and the caller can roll back the entire live preview.
+        let reservation = shared_budget
+            .map(|budget| {
+                budget.reserve(tile_reservation).map_err(|error| {
+                    StrokeError::EngineMemoryBudgetExceeded {
+                        requested_bytes: error.requested_bytes,
+                        budget_bytes: error.budget_bytes,
+                    }
+                })
+            })
+            .transpose()?;
+
         *reserved_bytes = requested_bytes;
+        if let Some(reservation) = reservation {
+            shared_reservations.push(reservation);
+        }
         Ok(())
     }
 
@@ -402,7 +495,12 @@ impl StrokeBuffer {
                         let preview_coverage =
                             (edge_alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
                         if !tile_reserved && (sample_u16 > 0 || preview_coverage > 0) {
-                            Self::reserve_tile_bytes(&mut self.reserved_bytes, self.budget_bytes)?;
+                            Self::reserve_tile_bytes(
+                                &mut self.reserved_bytes,
+                                self.budget_bytes,
+                                self.shared_budget.as_ref(),
+                                &mut self.shared_reservations,
+                            )?;
                             tile_reserved = true;
                         }
 
