@@ -24,6 +24,8 @@ struct DzpApp {
     last_error: Option<String>,
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
+    show_brush: bool,
+    brush_profile: usize,
 }
 
 impl DzpApp {
@@ -58,6 +60,8 @@ impl DzpApp {
             last_error: None,
             show_layers: false,
             rename_layer: None,
+            show_brush: false,
+            brush_profile: 1,
         })
     }
 
@@ -186,6 +190,65 @@ impl DzpApp {
             self.last_error = Some(error.to_string());
         } else {
             self.last_error = None;
+        }
+    }
+
+    fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
+        const PROFILES: [&str; 6] = ["Soft", "Balanced", "Crisp", "Sketch", "Wash", "Custom"];
+
+        ui.heading("Brush");
+        let mut selected = self.brush_profile.min(PROFILES.len() - 1);
+        egui::ComboBox::from_id_salt("dzp-brush-profile")
+            .selected_text(PROFILES[selected])
+            .show_ui(ui, |ui| {
+                for (index, name) in PROFILES.iter().enumerate() {
+                    ui.selectable_value(&mut selected, index, *name);
+                }
+            });
+        if selected != self.brush_profile {
+            self.brush_profile = selected;
+            if selected < 5 {
+                if let Err(error) = self.runtime.apply_brush_profile(selected) {
+                    self.last_error = Some(error.to_string());
+                }
+            }
+        }
+
+        let mut settings = self.runtime.brush_settings();
+        ui.label(if settings.eraser { "Eraser mode" } else { "Brush mode" });
+        let mut changed = false;
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.size, 1.0..=512.0).text("Size"))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.hardness, 0.0..=1.0).text("Hardness"))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.opacity, 0.0..=1.0).text("Opacity"))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.flow, 0.0..=1.0).text("Flow"))
+            .changed();
+
+        let mut color = Color32::from_rgba_unmultiplied(
+            settings.color[0],
+            settings.color[1],
+            settings.color[2],
+            settings.color[3],
+        );
+        ui.horizontal(|ui| {
+            ui.label("Color");
+            if ui.color_edit_button_srgba(&mut color).changed() {
+                settings.color = color.to_array();
+                changed = true;
+            }
+        });
+
+        if changed {
+            self.brush_profile = 5;
+            if let Err(error) = self.runtime.set_brush_settings(settings) {
+                self.last_error = Some(error.to_string());
+            }
         }
     }
 
@@ -445,12 +508,45 @@ impl eframe::App for DzpApp {
                         ui.ctx().request_repaint();
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    if ui.button("Brush").clicked() {
+                        self.runtime.set_eraser_enabled(false);
+                        self.show_brush = true;
+                    }
+                    if ui.button("Eraser").clicked() {
+                        self.runtime.set_eraser_enabled(true);
+                        self.show_brush = true;
+                    }
+                    if ui.button("Brush settings").clicked() {
+                        self.show_brush = !self.show_brush;
+                    }
                     if ui.button("Layers").clicked() {
                         self.show_layers = !self.show_layers;
                     }
                     ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
+
+        if self.show_brush && ui.available_width() >= 560.0 {
+            egui::SidePanel::left("dzp-brush-settings")
+                .default_width(230.0)
+                .min_width(190.0)
+                .resizable(true)
+                .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(
+                    25,
+                    30,
+                    37,
+                    (self.panel_opacity * 255.0).round() as u8,
+                )))
+                .show_inside(ui, |ui| self.show_brush_panel(ui));
+        } else if self.show_brush {
+            let mut open = self.show_brush;
+            egui::Window::new("Brush")
+                .open(&mut open)
+                .default_width(250.0)
+                .resizable(true)
+                .show(ui.ctx(), |ui| self.show_brush_panel(ui));
+            self.show_brush = open;
+        }
 
         if self.show_layers && ui.available_width() >= 560.0 {
             egui::SidePanel::right("dzp-layers")
