@@ -6,7 +6,6 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use core_brush::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
@@ -109,14 +108,8 @@ impl EditorRuntime {
         let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
         let document = engine.document(document_handle)?;
 
-        let stroke_budget = Arc::new(StrokeMemoryBudget::new(
-            DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES,
-        ));
-        let mut session = DrawingSession::new_with_shared_stroke_budget(
-            canvas_width,
-            canvas_height,
-            stroke_budget,
-        );
+        let mut session =
+            core_session::new_shared_raster_drawing_session(canvas_width, canvas_height);
         session.add_layer(LayerId(layer_id));
 
         Ok(Self {
