@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `4156a6719f0bd967f8a5015a2968094e3603c214`.
+**Status snapshot:** 2026-12-07, `main` at `6aa979d56b3729f3b41c92dee82da999d946dbd7`.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -58,7 +58,7 @@ The Rust CPU compositor outputs premultiplied RGBA8. Android's `CanvasSurfaceVie
 
 ### Editor presentation baseline
 
-See [`EDITOR_UI_REFERENCE.md`](EDITOR_UI_REFERENCE.md) for the owner-supplied reference and acceptance checklist. The editor display pass uses a white backing inside the document bounds and a `#808080` workspace outside them. This backing is presentation-only: it does not allocate white raster tiles, alter the transparent document model or replace the generic transparent compositor needed by export. The Compose layout keeps undo/redo in the top row, brush size/opacity directly above the bottom tool row, and the canvas in the central viewport.
+See [`EDITOR_UI_REFERENCE.md`](EDITOR_UI_REFERENCE.md) for the owner-supplied reference and acceptance checklist. The editor uses a dedicated opaque frame path with a white backing inside document bounds and a `#808080` workspace outside them. The separate transparent renderer remains unchanged for document/export output. Android JNI instrumentation checks the real frame's page and workspace colours. The Compose tool selector exposes only implemented brush, eraser and finger draw/pan behavior; debug builds show an FPS/frame-time HUD.
 
 ### Offline and verification
 
