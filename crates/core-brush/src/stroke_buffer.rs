@@ -760,7 +760,7 @@ mod tests {
 
         let mut sparse_tile = CoverageTile::default();
         for index in 0..512u16 {
-            sparse_tile.try_accumulate(index, 30_000).unwrap().unwrap();
+            sparse_tile.try_accumulate(index, 30_000).unwrap();
         }
         assert!(!sparse_tile.is_dense());
 
@@ -804,7 +804,7 @@ mod tests {
         let mut sparse_buffer = StrokeBuffer::default();
         let mut sparse_tile = CoverageTile::default();
         for index in 0..128u16 {
-            sparse_tile.try_accumulate(index, 10_000).unwrap().unwrap();
+            sparse_tile.try_accumulate(index, 10_000).unwrap();
         }
         assert!(!sparse_tile.is_dense());
         sparse_buffer.tiles.insert(TileCoord::new(0, 0), sparse_tile);
@@ -813,7 +813,7 @@ mod tests {
         let mut dense_buffer = StrokeBuffer::default();
         let mut dense_tile = CoverageTile::default();
         for index in 0..DENSE_COVERAGE_THRESHOLD as u16 {
-            dense_tile.try_accumulate(index, 10_000).unwrap().unwrap();
+            dense_tile.try_accumulate(index, 10_000).unwrap();
         }
         assert!(dense_tile.is_dense());
         dense_buffer.tiles.insert(TileCoord::new(0, 0), dense_tile);
