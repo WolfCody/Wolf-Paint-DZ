@@ -73,6 +73,9 @@ class CanvasSurfaceViewInstrumentedTest {
                 rule.onAllNodesWithTag("editor_screen_root").fetchSemanticsNodes().isNotEmpty() &&
                     rule.onAllNodesWithTag("editor_canvas_host").fetchSemanticsNodes().isNotEmpty()
             }
+            rule.onNodeWithTag("editor_tool_rail").assertExists()
+            rule.onNodeWithTag("editor_tool_brush").assertExists()
+            rule.onNodeWithTag("editor_tool_eraser").assertExists()
 
             val viewTreeSnapshot = AtomicReference("")
             val surfaceFound = runCatching {
