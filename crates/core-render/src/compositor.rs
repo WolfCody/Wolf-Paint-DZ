@@ -693,7 +693,7 @@ mod tests {
     fn scratch_bytes_include_retained_layer_and_tile_lookup_capacity() {
         let store = TileStore::new();
         let layers = [(LayerId(1), &store, true, 1.0)];
-        let mut viewport = Viewport::new(32, 32);
+        let viewport = Viewport::new(32, 32);
         let mut workspace = RenderWorkspace::default();
         let mut out = vec![0u8; 32 * 32 * 4];
 
