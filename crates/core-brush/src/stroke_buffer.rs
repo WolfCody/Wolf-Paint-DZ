@@ -5,11 +5,13 @@
 //! the high-precision result is composited onto the pre-stroke document once.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
-use core_raster::{TileCoord, TileStore, TILE_SIZE};
+use core_raster::{Tile, TileCoord, TileStore, TILE_BYTES, TILE_SIZE};
 
 use crate::brush::{Brush, BrushKind};
+use crate::StrokeTileSnapshot;
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
 const COVERAGE_ROUNDING: u64 = (COVERAGE_MAX as u64) / 2;
@@ -165,6 +167,9 @@ fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
 #[derive(Default)]
 pub(crate) struct StrokeBuffer {
     tiles: HashMap<TileCoord, CoverageTile>,
+    // Original tile handles are captured only when the live RGBA8 preview first
+    // writes to a tile. This replaces a full TileStore snapshot for each stroke.
+    preview_before: HashMap<TileCoord, Option<Arc<Tile>>>,
 }
 
 impl StrokeBuffer {
@@ -173,9 +178,36 @@ impl StrokeBuffer {
     pub(crate) fn resident_bytes(&self) -> usize {
         let tile_slots = self.tiles.capacity()
             .saturating_mul(std::mem::size_of::<(TileCoord, CoverageTile)>());
-        self.tiles.values()
+        let coverage_bytes = self.tiles.values()
             .map(CoverageTile::allocated_bytes)
-            .fold(tile_slots, usize::saturating_add)
+            .fold(tile_slots, usize::saturating_add);
+        let snapshot_slots = self.preview_before.capacity()
+            .saturating_mul(std::mem::size_of::<(TileCoord, Option<Arc<Tile>>)>() );
+        coverage_bytes.saturating_add(snapshot_slots)
+    }
+
+    /// Number of tiles whose pre-preview values are retained.
+    pub(crate) fn snapshot_tile_count(&self) -> usize {
+        self.preview_before.len()
+    }
+
+    /// Additional tile payload retained by active preview snapshots.
+    pub(crate) fn snapshot_bytes_against(&self, current: &TileStore) -> usize {
+        self.preview_before.iter().filter(|(coord, before)| {
+            let Some(before) = before.as_ref() else { return false; };
+            !current.shared_tile(**coord).is_some_and(|now| Arc::ptr_eq(before, now))
+        }).count().saturating_mul(TILE_BYTES)
+    }
+
+    /// Restores only tiles mutated by the live preview. Untouched document tiles
+    /// are never enumerated or cloned.
+    pub(crate) fn cancel(self, store: &mut TileStore) {
+        for (coord, before) in self.preview_before {
+            match before {
+                Some(tile) => { store.insert(coord, tile); }
+                None => { store.remove(coord); }
+            }
+        }
     }
 
     pub(crate) fn tile_count(&self) -> usize {
@@ -310,6 +342,12 @@ impl StrokeBuffer {
                         }
 
                         if preview_pixels.is_none() {
+                            if !self.preview_before.contains_key(&coord) {
+                                self.preview_before.insert(
+                                    coord,
+                                    store.shared_tile(coord).cloned(),
+                                );
+                            }
                             preview_pixels = Some(store.tile_mut(coord).as_bytes_mut());
                         }
                         let pixels = preview_pixels
@@ -367,16 +405,59 @@ impl StrokeBuffer {
         }
     }
 
-    /// Applies the accumulated u16 mask once and returns tiles with committed coverage.
-    /// The returned coordinates are sorted row-major for deterministic history entries.
-    pub(crate) fn commit(self, store: &mut TileStore, brush: &Brush) -> Vec<TileCoord> {
+    /// Applies u16 coverage over the original tile bytes and returns one before-snapshot
+    /// for each tile that received committed coverage.
+    pub(crate) fn commit(
+        mut self,
+        store: &mut TileStore,
+        brush: &Brush,
+    ) -> Vec<StrokeTileSnapshot> {
         let erase = matches!(brush.kind, BrushKind::Eraser);
-        let mut committed_coords = Vec::with_capacity(self.tiles.len());
 
+        // Roll preview-only tiles back by restoring their original Arc or removing
+        // newly allocated tiles. For tiles that will be committed, restore the pixel
+        // payload in-place so the preview allocation can be reused for the final image.
+        let mut before_tiles = HashMap::with_capacity(self.tiles.len());
+        for (coord, before) in self.preview_before {
+            if !self.tiles.contains_key(&coord) {
+                match before {
+                    Some(tile) => { store.insert(coord, tile); }
+                    None => { store.remove(coord); }
+                }
+                continue;
+            }
+
+            match &before {
+                Some(snapshot) => {
+                    if !store.contains(coord) {
+                        store.insert(coord, Arc::clone(snapshot));
+                    }
+                    store.tile_mut(coord).as_bytes_mut().copy_from_slice(snapshot.as_bytes());
+                }
+                None => {
+                    if store.contains(coord) {
+                        store.tile_mut(coord).as_bytes_mut().fill(0);
+                    }
+                }
+            }
+            before_tiles.insert(coord, before);
+        }
+
+        // Coverage can be non-zero even when the 8-bit preview rounded to zero.
+        // Such tiles were not mutated during input, so capture their current Arc now.
+        for coord in self.tiles.keys().copied() {
+            if !before_tiles.contains_key(&coord) {
+                before_tiles.insert(coord, store.shared_tile(coord).cloned());
+            }
+        }
+
+        let mut committed = Vec::with_capacity(self.tiles.len());
         for (coord, coverage) in self.tiles {
             if erase && !store.contains(coord) {
                 continue;
             }
+
+            let before = before_tiles.remove(&coord).unwrap_or(None);
 
             // One mutable tile acquisition per affected tile, including COW.
             let tile = store.tile_mut(coord);
@@ -416,11 +497,11 @@ impl StrokeBuffer {
                 pixels[offset..offset + 4].copy_from_slice(&output);
             });
 
-            committed_coords.push(coord);
+            committed.push(StrokeTileSnapshot { coord, before });
         }
 
-        committed_coords.sort_unstable_by_key(|coord| (coord.y, coord.x));
-        committed_coords
+        committed.sort_unstable_by_key(|snapshot| (snapshot.coord.y, snapshot.coord.x));
+        committed
     }
 }
 
@@ -485,7 +566,7 @@ mod tests {
         assert_eq!(store.pixel(20, 20), [128, 0, 0, 128]);
 
         store = before.clone();
-        buffer.commit(&mut store, &brush);
+        let _snapshots = buffer.commit(&mut store, &brush);
         let pixel = store.pixel(20, 20);
         assert!((84..=87).contains(&pixel[3]), "unexpected high-precision erase result: {pixel:?}");
         assert!(pixel[0] <= pixel[3]);
