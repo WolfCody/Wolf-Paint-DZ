@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use core_brush::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 use core_model::raster_layer::LayerId;
-use core_model::{CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError};
+use core_model::{
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
+};
 use core_session::{DrawingSession, MemoryUsage};
 
 const DEFAULT_CANVAS_WIDTH: u32 = 2048;
@@ -202,12 +204,18 @@ impl EditorRuntime {
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
         self.mark_dirty_around_screen_point(x, y);
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_move(&mut document, x, y, pressure)
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let result = self.session.stroke_end(&mut document);
         if result.is_ok() {
             self.stroke_active = false;
@@ -226,7 +234,10 @@ impl EditorRuntime {
         pivot_x: f32,
         pivot_y: f32,
     ) {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
         self.stroke_active = false;
         self.session.viewport.apply_pan(pan_x, pan_y);
@@ -246,7 +257,10 @@ impl EditorRuntime {
     }
 
     pub fn stroke_cancel(&mut self) {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
         self.stroke_active = false;
     }
@@ -257,25 +271,47 @@ impl EditorRuntime {
 
     pub fn undo(&mut self) -> bool {
         let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.mark_dirty_rect(DirtyRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.undo(&mut document)
     }
 
     pub fn redo(&mut self) -> bool {
         let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.mark_dirty_rect(DirtyRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
     }
 
     pub fn memory_usage(&self) -> MemoryUsage {
-        let document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.memory_usage(&document)
     }
 
     pub fn document_name(&self) -> String {
-        let document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         document.name().to_owned()
     }
 }
@@ -316,7 +352,12 @@ mod tests {
         runtime.render_frame(128, 128).unwrap();
         assert_eq!(
             runtime.take_dirty_rect(),
-            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+            Some(DirtyRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128
+            }),
         );
 
         runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
@@ -345,7 +386,12 @@ mod tests {
         runtime.stroke_end().unwrap();
         assert_eq!(
             runtime.take_dirty_rect(),
-            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+            Some(DirtyRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128
+            }),
         );
         assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
         drop(runtime);
