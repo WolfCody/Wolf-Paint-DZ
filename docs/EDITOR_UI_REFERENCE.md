@@ -3,6 +3,22 @@
 **Status:** reference contract; the dedicated editor-frame JNI renderer is merged. This follow-up adds the bottom tool selector and debug-only FPS HUD. Android instrumentation and physical-device acceptance are required.  
 **Primary reference:** the two screenshots supplied by the project owner on 2026-12-07.
 
+## Owner-supplied visual references
+
+The following files are kept in this repository so the layout target is available to contributors and remains versioned with the editor documentation. The first upload was supplied as WebP (the user referred to it as PNG). The second upload carried a `.jpg` filename but its bytes are WebP-encoded. Both are preserved as optimized WebP reference assets.
+
+### Main drawing workspace
+
+![Owner-supplied mobile drawing workspace reference](assets/editor-workspace-reference.webp)
+
+Use this image as the primary functional reference for the editor's mobile workspace: compact tool access, floating panels, layer controls, colour selection, brush stabilisation, size/opacity controls and a persistent canvas area. It is a UX reference, not a requirement to copy third-party branding or proprietary artwork.
+
+### Brush library and import reference
+
+![Owner-supplied brush library reference](assets/brush-library-reference.webp)
+
+Use this supplementary image when designing a local brush catalogue, brush previews, parameter controls and future import flows. It does not imply that ibis Paint QR or Photoshop ABR import is already implemented.
+
 ## Product intent
 
 The editor should feel like a practical mobile drawing workspace, not a black fullscreen page with controls detached from the document. Use the first supplied screenshot as the layout reference and the second supplied screenshot as the regression example.

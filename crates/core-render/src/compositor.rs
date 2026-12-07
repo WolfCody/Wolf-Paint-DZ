@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
-use core_raster::{Tile, TileCoord, TileStore, TILE_SIZE};
+use core_raster::{TileAllocation, TileCoord, TileStore, TILE_SIZE};
 use crate::viewport::Viewport;
 
 /// The small tile window that can contribute pixels to the current viewport.
@@ -102,7 +102,7 @@ impl TileWindow {
 #[derive(Default)]
 struct LayerTileCache {
     opacity: f32,
-    tiles: Vec<Option<Arc<Tile>>>,
+    tiles: Vec<Option<Arc<TileAllocation>>>,
     #[cfg(test)]
     last_prepare_used_occupied_scan: bool,
 }
@@ -218,7 +218,7 @@ impl RenderWorkspace {
             .saturating_mul(std::mem::size_of::<LayerTileCache>());
         let tile_slots = self.layers.iter()
             .map(|layer| layer.tiles.capacity()
-                .saturating_mul(std::mem::size_of::<Option<Arc<Tile>>>()))
+                .saturating_mul(std::mem::size_of::<Option<Arc<TileAllocation>>>()))
             .fold(0usize, usize::saturating_add);
         let visible_tile_slots = self.visible_tiles.capacity()
             .saturating_mul(std::mem::size_of::<TileCoord>());

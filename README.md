@@ -28,7 +28,7 @@ This is an early raster foundation, not yet a full Ibis Paint replacement. The c
 - Native document save/reopen and the `.rpx` project format are not implemented yet.
 - Vector mode is currently a document-mode flag; there is no editable vector scene graph.
 - Selection, masks, pressure curves, additional brush tips, filters and layer reordering remain future work.
-- There is no global resident-memory budget or tile spill system yet. The history limit does not substitute for a complete document/stroke memory budget.
+- The engine enforces a shared 512 MiB budget for unique live RGBA8 tile payload allocations across open documents. This is not a process-RSS cap: it excludes stroke coverage/workspaces, render caches, allocator overhead, Kotlin bitmaps/direct frame buffers and other native allocations. Active-stroke reservation (64 MiB) and undo history (256 MiB) are separate per-session limits; there is no global auxiliary-memory budget or pressure-driven tile spill/recovery yet.
 - The GPU/`wgpu` presenter is not implemented. The CPU path remains the reference and the required parity gate must be passed before a GPU path becomes the default.
 - Stylus pressure is forwarded when Android reports it. Tilt, orientation, buttons and the exact capabilities of the developer's physical stylus have not yet been measured on the target device.
 

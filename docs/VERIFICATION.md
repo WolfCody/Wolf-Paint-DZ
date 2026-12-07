@@ -66,3 +66,38 @@ The existing PR #83 emulator run verified the Rust/JNI output buffer and all of 
 - PixelCopy captures the SurfaceView surface and checks its top-left workspace pixel (`#808080`) and center page pixel (`#FFFFFF`).
 - `UiAutomation.takeScreenshot()` captures the final display, including SurfaceFlinger-composited SurfaceView layers, and checks the corresponding on-screen pixels relative to `getLocationOnScreen()`. This distinguishes a good native frame from a blank/covered on-screen SurfaceView.
 - CI result is pending. The emulator test does not replace physical validation on the owner's Android 15 phone.
+
+
+## PR #87 — Engine-wide unique tile-payload budget (2026-12-07)
+
+PR #87 was merged into `main` by the repository owner.
+
+- Default Engine-wide cap: **512 MiB** of unique live RGBA8 tile payloads across all documents/layers in one Engine.
+- Every unique allocation is an `Arc<TileAllocation>` with one RAII reservation. COW/history references share the lease; it is released only when the final Arc drops.
+- New tile and COW writes use fallible APIs. A failed reservation leaves the existing store/pixels unchanged.
+- Active-stroke commit preflights all tiles and restores the preview if a shared tile allocation cannot be reserved. Errors map to the typed `ResourceLimit` JNI exception.
+- Separate existing limits remain: **64 MiB** active-stroke reservation and **256 MiB** undo/redo history.
+- The 512 MiB cap is not total RSS: it excludes HashMap capacity, Arc/allocator metadata, u16 coverage, render workspace, JNI buffers and Android Bitmaps. Pressure-driven spill/eviction and crash-safe recovery remain incomplete.
+
+## PRs #88–#97 — production first-frame PixelCopy investigation (2026-12-07)
+
+- **PR #88** adds renderer lifecycle diagnostics to `CanvasSurfaceView`: surface timestamps, draw attempts, render phase, last failure, retry count and last posted-frame timestamp.
+- **PR #89** adds production navigation and separate waits for Editor Compose visibility, View lookup, Surface readiness and first-frame publication, with Activity View-tree diagnostics.
+- **PR #90** fixes a duplicate local `instrumentation` declaration in the Android test.
+- **PR #91** fixes premature `CanvasSurfaceView` disposal. Effects keyed by `canvasView` / `inputDispatcher` were disposed when `AndroidView.factory` assigned the initial null values, destroying the newly created SurfaceView before its first posted frame. Cleanup now uses a stable `DisposableEffect(Unit)` and `rememberUpdatedState`.
+- **PR #92** reads `getLocationOnScreen()` via `Instrumentation.runOnMainSync`, avoiding an asynchronous UI-thread callback race in the display capture.
+- **PR #93** reconciles the Stage 2.8 memory-budget documentation with the Engine-wide unique tile-payload budget.
+- **PR #94** adds the owner-supplied UI reference documentation and source-backed function implementation audit. The merged PR file list did not include the binary image objects; this follow-up adds those two files under `docs/assets/`.
+- **PR #95/#96** add a narrowly scoped PixelCopy colour-management tolerance: neutral workspace readback may differ from `#808080` by at most 6 per RGB channel and must remain neutral (channel spread ≤4). Exact Rust/JNI buffer tests are unchanged.
+- **PR #97** refreshes the function audit, project context, stage snapshot and verification log.
+
+### CI evidence
+
+| Run | Commit / scope | Result |
+|---|---|---|
+| #210 | Main commit `870089a`; bootstrap, Rust, debug/release APK, offline manifest, JNI exports, R8 and native alignment | All these checks passed; emulator PixelCopy failed because API 34 read back `#848284` for a nominal `#808080` workspace pixel. |
+| #217 | Main commit `4668411c706c48eef042ebee83e6c95cb2456819` after PR #95 | Follow-up run started; it is not evidence for the later PR #96/#97 main state. |
+| #219 | Main commit `fb21727e401a2b83aa31eb7cb475095e15e62f19` after PR #96 | Follow-up run started; it is not evidence for the later PR #97 main state. |
+| #221 | Main commit `ba3af7f91f43b3aacb220d2801040cc1d01ab464` after PR #97 | Bootstrap passed; Rust, supply-chain and Android jobs had not completed when this log was refreshed. |
+
+The PixelCopy tolerance applies only to colour-managed Android readback. It is not a workaround for the Rust renderer, and must not be copied into exact native/JNI tests. A successful emulator run still does not replace physical acceptance on the owner's Android 15 phone.

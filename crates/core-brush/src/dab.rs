@@ -1,6 +1,6 @@
 use crate::brush::{Brush, BrushKind};
 use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
-use core_raster::{TileCoord, TileStore, TILE_SIZE};
+use core_raster::{TileBudgetExceeded, TileCoord, TileStore, TILE_SIZE};
 
 #[inline]
 pub fn paint_dab(
@@ -11,7 +11,7 @@ pub fn paint_dab(
     cx: f32,
     cy: f32,
     pressure: f32,
-) {
+) -> Result<(), TileBudgetExceeded> {
     let radius = (brush.size * 0.5 * pressure.max(0.01)).max(0.5);
     let rc = radius.ceil() as i32;
     let rect = PixelRect {
@@ -22,12 +22,12 @@ pub fn paint_dab(
     };
     let clip = match clip_to_canvas(rect, cw, ch) {
         Some(clip) => clip,
-        None => return,
+        None => return Ok(()),
     };
 
     let alpha_base = (brush.flow * brush.opacity * pressure).clamp(0.0, 1.0);
     if alpha_base <= 0.0 {
-        return;
+        return Ok(());
     }
 
     let erase = matches!(brush.kind, BrushKind::Eraser);
@@ -38,7 +38,7 @@ pub fn paint_dab(
         // A transparent source cannot change the destination. Avoid allocating
         // tiles for a brush color that has no visible contribution.
         if color[3] == 0 {
-            return;
+            return Ok(());
         }
         Some([
             color[0] as f32 / 255.0,
@@ -55,7 +55,7 @@ pub fn paint_dab(
     let soft_edge_width = radius - soft_start;
 
     let Some(tile_range) = TileRange::covering(clip) else {
-        return;
+        return Ok(());
     };
     let clip_end_x = clip.x + clip.width;
     let clip_end_y = clip.y + clip.height;
@@ -107,7 +107,7 @@ pub fn paint_dab(
                     }
 
                     if tile.is_none() {
-                        tile = Some(store.tile_mut(coord));
+                        tile = Some(store.try_tile_mut(coord)?);
                     }
                     let tile = tile
                         .as_deref_mut()
@@ -164,6 +164,7 @@ pub fn paint_dab(
             }
         }
     }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -299,7 +300,7 @@ mod tests {
             let mut expected = patterned_store(64, 56);
             let mut actual = expected.clone();
             legacy_paint_dab(&mut expected, 64, 56, &brush, 31.25, 27.75, 0.83);
-            paint_dab(&mut actual, 64, 56, &brush, 31.25, 27.75, 0.83);
+            paint_dab(&mut actual, 64, 56, &brush, 31.25, 27.75, 0.83).unwrap();
             assert_eq!(
                 actual.sorted_coords(),
                 expected.sorted_coords(),
@@ -330,7 +331,7 @@ mod tests {
             let mut expected = patterned_store(48, 48);
             let mut actual = expected.clone();
             legacy_paint_dab(&mut expected, 48, 48, &brush, 24.5, 22.25, 0.91);
-            paint_dab(&mut actual, 48, 48, &brush, 24.5, 22.25, 0.91);
+            paint_dab(&mut actual, 48, 48, &brush, 24.5, 22.25, 0.91).unwrap();
 
             for y in 0..48 {
                 for x in 0..48 {
@@ -349,7 +350,7 @@ mod tests {
         let mut store = TileStore::new();
         let mut brush = Brush::default();
         brush.opacity = 0.0;
-        paint_dab(&mut store, 64, 64, &brush, 20.0, 20.0, 1.0);
+        paint_dab(&mut store, 64, 64, &brush, 20.0, 20.0, 1.0).unwrap();
         assert!(store.is_empty());
     }
 
@@ -363,7 +364,7 @@ mod tests {
         brush.flow = 1.0;
         brush.color = [255, 0, 0, 255];
 
-        paint_dab(&mut store, 8, 8, &brush, 2.0, 2.0, 1.0);
+        paint_dab(&mut store, 8, 8, &brush, 2.0, 2.0, 1.0).unwrap();
 
         let pixel = store.pixel(2, 2);
         assert_eq!(pixel, [128, 0, 0, 128]);
@@ -383,7 +384,7 @@ mod tests {
         brush.hardness = 1.0;
         brush.opacity = 0.5;
 
-        paint_dab(&mut store, 8, 8, &brush, 2.0, 2.0, 1.0);
+        paint_dab(&mut store, 8, 8, &brush, 2.0, 2.0, 1.0).unwrap();
 
         let pixel = store.pixel(2, 2);
         assert_eq!(pixel, [64, 0, 0, 64]);
@@ -413,7 +414,7 @@ mod tests {
             );
             paint_dab(
                 &mut actual, 600, 600, &brush, center_x, center_y, 0.77,
-            );
+            ).unwrap();
 
             assert_eq!(actual.sorted_coords(), expected.sorted_coords());
             for y in 0..600 {
@@ -441,7 +442,7 @@ mod tests {
         brush.size = 30.0;
         brush.hardness = 1.0;
         brush.color = [255, 255, 255, 255];
-        paint_dab(&mut store, 768, 256, &brush, 256.0, 128.0, 1.0);
+        paint_dab(&mut store, 768, 256, &brush, 256.0, 128.0, 1.0).unwrap();
 
         // The dab touches tiles (0,0) and (1,0); tile (2,0) remains shared.
         assert_eq!(store.shared_tiles(), 1);
@@ -457,7 +458,7 @@ mod tests {
         brush.kind = BrushKind::Eraser;
         brush.size = 48.0;
         brush.hardness = 0.5;
-        paint_dab(&mut store, 768, 768, &brush, 256.0, 256.0, 1.0);
+        paint_dab(&mut store, 768, 768, &brush, 256.0, 256.0, 1.0).unwrap();
         assert!(store.is_empty());
     }
     #[test]
@@ -468,7 +469,7 @@ mod tests {
 
         let mut brush = Brush::default();
         brush.color = [255, 0, 0, 0];
-        paint_dab(&mut store, 256, 256, &brush, 20.0, 20.0, 1.0);
+        paint_dab(&mut store, 256, 256, &brush, 20.0, 20.0, 1.0).unwrap();
 
         assert_eq!(store.pixel(20, 20), before.pixel(20, 20));
         assert_eq!(store.shared_tiles(), 1, "transparent paint must not trigger COW");

@@ -53,7 +53,7 @@ impl fmt::Display for RpxError {
             RpxError::NotInitialized => write!(f, "engine not initialized"),
             RpxError::ResourceLimit { requested_bytes, budget_bytes } => write!(
                 f,
-                "active stroke requires {requested_bytes} bytes, exceeding its {budget_bytes}-byte memory budget"
+                "memory allocation requires {requested_bytes} bytes, exceeding the configured {budget_bytes}-byte budget"
             ),
             RpxError::Unsupported(m) => write!(f, "unsupported: {m}"),
             RpxError::Io(m) => write!(f, "io error: {m}"),

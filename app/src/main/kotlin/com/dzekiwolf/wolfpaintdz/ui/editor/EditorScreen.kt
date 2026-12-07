@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -43,18 +44,25 @@ fun EditorScreen(
     LaunchedEffect(touchDrawingEnabled) {
         inputDispatcher?.touchDrawingEnabled = touchDrawingEnabled
     }
-    DisposableEffect(canvasView) {
-        onDispose { canvasView?.destroy() }
-    }
-    DisposableEffect(inputDispatcher) {
-        onDispose { inputDispatcher?.close() }
+    // AndroidView.factory assigns these after the first composition. Keying cleanup
+    // effects on either value would dispose the initial null effect as soon as the View
+    // is created, closing the dispatcher and destroying the new SurfaceView before its
+    // first frame can be posted.
+    val latestCanvasView by rememberUpdatedState(canvasView)
+    val latestInputDispatcher by rememberUpdatedState(inputDispatcher)
+    DisposableEffect(Unit) {
+        onDispose {
+            latestInputDispatcher?.close()
+            latestCanvasView?.destroy()
+        }
     }
 
     Column(
         Modifier.fillMaxSize()
             .background(Color(0xFF14161A))
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .testTag("editor_screen_root"),
     ) {
         TopToolbar(
             touchDrawingEnabled = touchDrawingEnabled,
@@ -86,7 +94,7 @@ fun EditorScreen(
                         }
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("editor_canvas_host"),
             )
         }
 
