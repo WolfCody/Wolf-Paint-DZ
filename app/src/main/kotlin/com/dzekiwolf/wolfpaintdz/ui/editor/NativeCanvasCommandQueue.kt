@@ -22,7 +22,53 @@ internal class NativeCanvasCommandQueue(
     private val channel = Channel<CanvasInputCommand>(Channel.UNLIMITED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val worker: Job = scope.launch {
-        for (command in channel) {
+        var pending: CanvasInputCommand? = null
+        while (true) {
+            val next = pending ?: channel.receiveCatching().getOrNull() ?: break
+            pending = null
+
+            // MotionEvent history often arrives as several adjacent point packets.
+            // Combine only consecutive StrokePoints commands; every control command
+            // remains an ordering barrier (begin/end/cancel/viewport are never crossed).
+            val command = if (next is CanvasInputCommand.StrokePoints) {
+                val parts = ArrayList<FloatArray>()
+                var totalFloats = next.points.size
+                var merged: CanvasInputCommand = next
+
+                while (totalFloats < MAX_COALESCED_STROKE_FLOATS) {
+                    val queued = channel.tryReceive().getOrNull() ?: break
+                    if (queued !is CanvasInputCommand.StrokePoints) {
+                        pending = queued
+                        break
+                    }
+
+                    // Keep a single unusually large packet intact, and cap only the
+                    // amount combined into one JNI call. The remainder stays queued.
+                    if (queued.points.size > MAX_COALESCED_STROKE_FLOATS - totalFloats) {
+                        pending = queued
+                        break
+                    }
+
+                    if (parts.isEmpty()) parts.add(next.points)
+                    parts.add(queued.points)
+                    totalFloats += queued.points.size
+                }
+
+                if (parts.isEmpty()) {
+                    next
+                } else {
+                    val combined = FloatArray(totalFloats)
+                    var offset = 0
+                    for (part in parts) {
+                        part.copyInto(combined, destinationOffset = offset)
+                        offset += part.size
+                    }
+                    CanvasInputCommand.StrokePoints(combined)
+                }
+            } else {
+                next
+            }
+
             try {
                 apply(command)
                 onApplied()
@@ -42,6 +88,11 @@ internal class NativeCanvasCommandQueue(
     suspend fun awaitCompletion() {
         worker.join()
         scope.cancel()
+    }
+
+    private companion object {
+        // 4096 floats ≈ 1,365 (x, y, pressure) samples per JNI call.
+        const val MAX_COALESCED_STROKE_FLOATS = 4096
     }
 }
 
