@@ -164,6 +164,9 @@ impl DrawingSession {
         }
 
         let Some(layer) = self.active_layer else { return Ok(()); };
+        if document.layer(layer).is_some_and(|metadata| metadata.locked) {
+            return Err(RpxError::InvalidArgument(format!("layer {} is locked", layer.0)));
+        }
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(layer) else { return Ok(()); };
@@ -261,6 +264,24 @@ impl DrawingSession {
         if let Some(store) = document.layer_store_mut(stroke.layer) {
             stroke.state.cancel(store);
         }
+    }
+
+    /// Sets the edit lock on a layer. Locking the layer currently being painted
+    /// first cancels and rolls back its live preview so no in-flight stroke can
+    /// commit after the lock is enabled.
+    pub fn set_layer_locked(
+        &mut self,
+        document: &mut Document,
+        id: LayerId,
+        locked: bool,
+    ) -> Result<()> {
+        if document.layer(id).is_none() {
+            return Err(RpxError::InvalidArgument(format!("layer {} not found", id.0)));
+        }
+        if locked && self.stroke.as_ref().is_some_and(|stroke| stroke.layer == id) {
+            self.stroke_cancel(document);
+        }
+        document.set_layer_locked(id, locked)
     }
 
     /// Returns conservative tracked memory categories for this session and document.
@@ -448,6 +469,34 @@ mod tests {
         session.stroke_end(&mut document).unwrap();
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+    }
+
+    #[test]
+    fn locking_active_layer_cancels_preview_and_rejects_new_strokes_until_unlocked() {
+        let (mut document, mut session, layer) = setup();
+
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+
+        session.set_layer_locked(&mut document, layer, true).unwrap();
+        assert!(document.layer(layer).unwrap().locked);
+        assert_eq!(
+            document.layer_store(layer).unwrap().pixel(100, 100)[3],
+            0,
+            "locking an active layer must roll back its uncommitted preview",
+        );
+
+        let error = session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap_err();
+        assert!(matches!(error, RpxError::InvalidArgument(message) if message.contains("locked")));
+        assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 0);
+        session.stroke_end(&mut document).unwrap();
+        assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 0);
+
+        session.set_layer_locked(&mut document, layer, false).unwrap();
+        assert!(!document.layer(layer).unwrap().locked);
+        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
+        assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
     }
 
     #[test]
