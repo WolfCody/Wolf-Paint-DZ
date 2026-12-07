@@ -8,7 +8,7 @@
 
 - `core-model`, `core-raster`, `core-brush`, `core-history` and `core-render` remain platform-independent.
 - The current `DrawingSession` implementation is still inside `core-ffi`; it must be moved to a new `core-session` crate before the JNI crate can be removed.
-- `dzp-app` is the new egui application entry point. It will own the app state, editor panels and GL texture presentation.
+- `dzp-ui-egui` is the active egui application entry point. It will own the app state, editor panels and GL texture presentation.
 - Platform Android services (raw input metadata and the Storage Access Framework picker) will be isolated from the raster core.
 - The CPU compositor remains the pixel-correct reference implementation. A GPU presentation path must be parity-tested against it.
 
@@ -34,6 +34,5 @@ The existing raster engine's sparse 256 × 256 premultiplied RGBA8 tiles and lim
 - Cargo dependencies are exactly pinned and resolved into `Cargo.lock`; all CI builds use `--locked`.
 - Rust version remains pinned through `rust-toolchain.toml`.
 - Android ELF LOAD segments are explicitly aligned to 16 KiB.
-- Build tooling may fetch pinned AndroidX GameActivity artifacts, but no network client or permission is shipped in the app.
-- The AndroidX GameActivity AAR is verified against the committed SHA-256. Its one-time checksum bootstrap must be reviewed and committed before APK packaging.
+- The build fetches the exactly pinned AndroidX GameActivity 4.4.2 artifact through the APK packager. Build-time retrieval does not add a runtime network permission or network client to the APK.
 - GameActivity packaging and AndroidX classpath must pass an APK/manifest/device gate before the bootstrap is considered complete.
