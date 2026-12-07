@@ -1,6 +1,9 @@
 #![cfg(target_os = "android")]
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+
+use core_model::Handle;
 
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
@@ -8,7 +11,7 @@ use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
-use crate::runtime::EditorRuntime;
+use crate::runtime::{DocumentSummary, EditorRuntime};
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 
@@ -26,6 +29,12 @@ struct DzpApp {
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
     brush_profile: usize,
+    show_gallery: bool,
+    show_new_document: bool,
+    new_document_name: String,
+    new_canvas_width: String,
+    new_canvas_height: String,
+    thumbnail_cache: HashMap<Handle, TextureHandle>,
 }
 
 impl DzpApp {
@@ -62,6 +71,12 @@ impl DzpApp {
             rename_layer: None,
             show_brush: false,
             brush_profile: 1,
+            show_gallery: true,
+            show_new_document: false,
+            new_document_name: "Untitled".to_owned(),
+            new_canvas_width: "2048".to_owned(),
+            new_canvas_height: "2048".to_owned(),
+            thumbnail_cache: HashMap::new(),
         })
     }
 
@@ -393,6 +408,288 @@ impl DzpApp {
         }
     }
 
+    fn show_document_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        document: &DocumentSummary,
+    ) -> (bool, bool) {
+        const THUMBNAIL_WIDTH: u32 = 160;
+        const THUMBNAIL_HEIGHT: u32 = 120;
+        let handle = document.handle;
+
+        // Only visible rows reach this method. Cache each rendered thumbnail
+        // until the editor returns to the gallery after a document edit.
+        if !self.thumbnail_cache.contains_key(&handle) {
+            match self
+                .runtime
+                .thumbnail_rgba(handle, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT)
+            {
+                Ok(pixels) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [THUMBNAIL_WIDTH as usize, THUMBNAIL_HEIGHT as usize],
+                        &pixels,
+                    );
+                    let texture = ui.ctx().load_texture(
+                        format!("dzp-gallery-{}", handle.raw()),
+                        image,
+                        TextureOptions::LINEAR,
+                    );
+                    self.thumbnail_cache.insert(handle, texture);
+                }
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+
+        let mut open = false;
+        let mut close = false;
+        egui::Frame::default()
+            .fill(Color32::from_rgba_unmultiplied(
+                38,
+                47,
+                59,
+                (self.panel_opacity * 255.0).round() as u8,
+            ))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (thumbnail_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(128.0, 96.0), Sense::hover());
+                    if let Some(texture) = self.thumbnail_cache.get(&handle) {
+                        ui.painter().image(
+                            texture.id(),
+                            thumbnail_rect,
+                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().rect_filled(
+                            thumbnail_rect,
+                            2.0,
+                            Color32::from_rgb(19, 24, 31),
+                        );
+                        ui.painter().text(
+                            thumbnail_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "No preview",
+                            egui::FontId::proportional(12.0),
+                            Color32::from_rgb(132, 146, 160),
+                        );
+                    }
+
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&document.name).strong());
+                        ui.label(format!("{} × {}", document.width, document.height));
+                        ui.label(format!("{} layers", document.layer_count));
+                        if document.active {
+                            ui.label(
+                                RichText::new("ACTIVE")
+                                    .small()
+                                    .color(Color32::from_rgb(140, 184, 214)),
+                            );
+                        }
+                        if ui
+                            .button(if document.active { "Continue" } else { "Open" })
+                            .clicked()
+                        {
+                            open = true;
+                        }
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        (open, close)
+    }
+
+    fn show_gallery_screen(&mut self, ui: &mut egui::Ui) {
+        let documents = match self.runtime.documents() {
+            Ok(documents) => documents,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                Vec::new()
+            }
+        };
+        self.thumbnail_cache.retain(|handle, _| {
+            documents.iter().any(|document| document.handle == *handle)
+        });
+
+        let mut open_document = None;
+        let mut close_document = None;
+        let mut create_document = None;
+
+        egui::TopBottomPanel::top("dzp-gallery-top")
+            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(
+                        RichText::new("DZP")
+                            .strong()
+                            .color(Color32::from_rgb(205, 216, 225)),
+                    );
+                    ui.label(
+                        RichText::new("Dzek Wolf Paint")
+                            .color(Color32::from_rgb(151, 168, 183)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("OFFLINE")
+                                .small()
+                                .color(Color32::from_rgb(132, 157, 176)),
+                        );
+                        if ui.button("＋ New canvas").clicked() {
+                            self.show_new_document = true;
+                        }
+                    });
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
+            .show_inside(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.add_space(12.0);
+                    ui.heading("Your documents");
+                    ui.label(
+                        RichText::new("In-memory canvases · thumbnails generated only when visible")
+                            .color(Color32::from_rgb(139, 157, 176)),
+                    );
+                    ui.add_space(12.0);
+
+                    if documents.is_empty() {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(48.0);
+                            ui.heading("Welcome to DZP");
+                            ui.label("Create a canvas to begin drawing.");
+                            if ui.button("Create canvas").clicked() {
+                                self.show_new_document = true;
+                            }
+                        });
+                    } else {
+                        let columns = if ui.available_width() >= 560.0 { 2 } else { 1 };
+                        let row_count = (documents.len() + columns - 1) / columns;
+                        let cell_width = ((ui.available_width() - 12.0) / columns as f32).max(180.0);
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show_rows(ui, 168.0, row_count, |ui, rows| {
+                                for row in rows {
+                                    ui.horizontal(|ui| {
+                                        for column in 0..columns {
+                                            let index = row * columns + column;
+                                            if let Some(document) = documents.get(index) {
+                                                let (open, close) = ui
+                                                    .allocate_ui(
+                                                        egui::vec2(cell_width, 156.0),
+                                                        |ui| self.show_document_card(ui, document),
+                                                    )
+                                                    .inner;
+                                                if open {
+                                                    open_document = Some(document.handle);
+                                                }
+                                                if close {
+                                                    close_document = Some(document.handle);
+                                                }
+                                            } else {
+                                                ui.allocate_space(egui::vec2(cell_width, 156.0));
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                    }
+
+                    if let Some(error) = &self.last_error {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(error).color(Color32::from_rgb(255, 130, 130)));
+                    }
+                });
+            });
+
+        if self.show_new_document {
+            let mut dialog_open = self.show_new_document;
+            egui::Window::new("New canvas")
+                .open(&mut dialog_open)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Document name");
+                    ui.text_edit_singleline(&mut self.new_document_name);
+                    ui.horizontal(|ui| {
+                        ui.label("Width");
+                        ui.text_edit_singleline(&mut self.new_canvas_width);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Height");
+                        ui.text_edit_singleline(&mut self.new_canvas_height);
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Create").clicked() {
+                            let width = self.new_canvas_width.trim().parse::<u32>();
+                            let height = self.new_canvas_height.trim().parse::<u32>();
+                            match (width, height) {
+                                (Ok(width), Ok(height)) => {
+                                    create_document = Some((
+                                        self.new_document_name.trim().to_owned(),
+                                        width,
+                                        height,
+                                    ));
+                                    dialog_open = false;
+                                }
+                                _ => {
+                                    self.last_error =
+                                        Some("Width and height must be positive integers.".into());
+                                }
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            dialog_open = false;
+                        }
+                    });
+                });
+            self.show_new_document = dialog_open;
+        }
+
+        if let Some(handle) = open_document {
+            match self.runtime.select_document(handle) {
+                Ok(()) => {
+                    self.thumbnail_cache.clear();
+                    self.show_gallery = false;
+                    self.show_brush = false;
+                    self.show_layers = false;
+                    self.rename_layer = None;
+                    self.last_error = None;
+                }
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+
+        if let Some(handle) = close_document {
+            match self.runtime.close_document(handle) {
+                Ok(()) => {
+                    self.thumbnail_cache.remove(&handle);
+                    self.last_error = None;
+                }
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+
+        if let Some((name, width, height)) = create_document {
+            let name = if name.is_empty() { "Untitled" } else { &name };
+            match self.runtime.create_document(name, width, height) {
+                Ok(_) => {
+                    self.thumbnail_cache.clear();
+                    self.show_gallery = false;
+                    self.show_new_document = false;
+                    self.show_brush = false;
+                    self.show_layers = false;
+                    self.rename_layer = None;
+                    self.last_error = None;
+                }
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+    }
+
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
         let gesture = ui.input(|input| input.multi_touch());
@@ -483,6 +780,11 @@ impl eframe::App for DzpApp {
             self.fps = 1.0 / dt;
         }
 
+        if self.show_gallery {
+            self.show_gallery_screen(ui);
+            return;
+        }
+
         egui::TopBottomPanel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show_inside(ui, |ui| {
@@ -496,6 +798,10 @@ impl eframe::App for DzpApp {
                         RichText::new(self.runtime.document_name())
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
+                    if ui.button("Gallery").clicked() {
+                        self.thumbnail_cache.clear();
+                        self.show_gallery = true;
+                    }
                     if ui.button("Undo").clicked() {
                         self.runtime.undo();
                         ui.ctx().request_repaint();
