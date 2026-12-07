@@ -69,7 +69,7 @@ private fun ToolRailButton(
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.size(44.dp),
+        modifier = Modifier.size(48.dp),
         color = if (selected) Color(0xFF365F9D) else Color.Transparent,
         shape = RoundedCornerShape(10.dp),
     ) {
