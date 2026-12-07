@@ -27,7 +27,9 @@ interface NativeEngine {
     @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle): Boolean
 
     /**
-     * Renders RGBA8 pixels into caller-owned direct memory.
+     * Renders premultiplied RGBA8 pixels into caller-owned direct memory.
+     * The byte layout is suitable for Bitmap.Config.ARGB_8888.copyPixelsFromBuffer
+     * on the supported little-endian Android ABIs.
      * The buffer must be direct and have at least screenW * screenH * 4 bytes of capacity.
      */
     @Throws(RpxNativeException::class)
