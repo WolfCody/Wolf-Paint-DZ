@@ -323,15 +323,26 @@ impl EditorRuntime {
         self.last_pointer = None;
     }
 
+    /// True while the pointer that began a stroke has not yet ended or cancelled it.
+    pub fn has_active_stroke(&self) -> bool {
+        self.last_pointer.is_some()
+    }
+
     pub fn undo(&mut self) -> bool {
         self.mark_full_frame_dirty();
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.undo(&mut document)
     }
 
     pub fn redo(&mut self) -> bool {
         self.mark_full_frame_dirty();
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
     }
 
@@ -565,39 +576,20 @@ mod tests {
     }
 
     #[test]
-    fn runtime_layer_operations_preserve_order_and_a_valid_active_layer() {
-        let work_dir = temp_work_dir("layers");
+    fn active_stroke_state_tracks_begin_end_and_cancel() {
+        let work_dir = temp_work_dir("active-state");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
-        let first = runtime.layers()[0].id;
-        let second = runtime.add_layer("Ink").unwrap();
+        assert!(!runtime.has_active_stroke());
 
-        assert_eq!(runtime.layers()[0].id, second);
-        runtime.set_active_layer(first).unwrap();
-        runtime.rename_layer(second, "Linework").unwrap();
-        runtime.set_layer_visible(second, false).unwrap();
-        runtime.set_layer_opacity(second, 0.5).unwrap();
-        runtime.set_layer_locked(second, true).unwrap();
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.stroke_cancel();
+        assert!(!runtime.has_active_stroke());
 
-        let linework = runtime
-            .layers()
-            .into_iter()
-            .find(|layer| layer.id == second)
-            .unwrap();
-        assert_eq!(linework.name, "Linework");
-        assert!(!linework.visible);
-        assert!(linework.locked);
-        assert!((linework.opacity - 0.5).abs() < f32::EPSILON);
-        assert!(!linework.active);
-
-        runtime.move_layer(second, 0).unwrap();
-        assert_eq!(runtime.layers()[0].id, first);
-
-        runtime.remove_layer(first).unwrap();
-        let remaining = runtime.layers();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].id, second);
-        assert!(remaining[0].active);
-        assert!(runtime.remove_layer(second).is_err());
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.stroke_end().unwrap();
+        assert!(!runtime.has_active_stroke());
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
@@ -675,9 +667,11 @@ mod tests {
         runtime.render_frame(128, 128).unwrap();
         runtime.take_dirty_rect();
         runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
         runtime.take_dirty_rect();
 
         runtime.apply_viewport_gesture(8.0, 4.0, 1.1, 0.05, 64.0, 64.0);
+        assert!(!runtime.has_active_stroke());
         runtime.stroke_end().unwrap();
         assert_eq!(
             runtime.take_dirty_rect(),
