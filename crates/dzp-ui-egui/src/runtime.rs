@@ -1171,7 +1171,14 @@ mod tests {
 
         let pixels = runtime.thumbnail_rgba(handle, 96, 48).unwrap();
         assert_eq!(pixels.len(), 96 * 48 * 4);
-        assert!(pixels.as_slice().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
+        assert!(
+            pixels
+                .as_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
         assert!(runtime.thumbnail_rgba(handle, 8192, 8192).is_err());
 
         drop(runtime);
