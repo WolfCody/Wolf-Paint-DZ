@@ -116,8 +116,6 @@
     <string name="settings_scaling_default">Значение по умолчанию для отображения при масштабировании</string>
     <string name="settings_pixelate_small_canvas">Пикселизация небольшого холста</string>
     <string name="settings_follow_interpolation">Использовать настройку интерполяции</string>
-    <string name="settings_suggest_processing_after_import">Предлагать обработку после импорта</string>
-    <string name="settings_import_processing_note">Параметр сохраняется. Предложение обработки появится после подключения полноценного импорта изображений.</string>
     <string name="settings_tool_picker_position">Позиция окна выбора инструмента</string>
     <string name="settings_popup">Всплывающее</string>
     <string name="settings_bottom_sheet">Нижняя панель</string>
