@@ -212,13 +212,18 @@ class EditorViewModel(
         }
     }
 
-    /** Target index is zero-based in the backing bottom-to-top layer order. */
-    fun moveLayer(id: Long, targetIndex: Int) = viewModelScope.launch(Dispatchers.Default) {
+    /**
+     * Moves one stack position: +1 raises the layer, -1 lowers it.
+     * The current index is read under the mutation lock, so rapid taps do not
+     * reuse stale indices from an earlier Compose frame.
+     */
+    fun moveLayer(id: Long, delta: Int) = viewModelScope.launch(Dispatchers.Default) {
         layerMutationMutex.withLock {
             val current = _state.value
             val fromIndex = current.layers.indexOfFirst { it.id == id }
-            if (fromIndex < 0 || targetIndex !in current.layers.indices) return@withLock
-            if (fromIndex == targetIndex) return@withLock
+            if (fromIndex < 0 || delta !in -1..1 || delta == 0) return@withLock
+            val targetIndex = fromIndex + delta
+            if (targetIndex !in current.layers.indices) return@withLock
 
             engine.moveLayer(handle, id, targetIndex)
             val reordered = current.layers.toMutableList()
