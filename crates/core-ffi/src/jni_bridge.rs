@@ -155,11 +155,13 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeSetA
     mut env: JNIEnv<'l>, _: JClass<'l>, handle: jlong, layer_id: jlong) {
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
-        if !engine()?.has_layer(h, layer_id as u64)? {
-            return Err(BE::Rpx(RpxError::InvalidArgument(format!("layer {layer_id} not found"))));
-        }
-        sessions::with(h, |s| s.set_active_layer(core_model::raster_layer::LayerId(layer_id as u64)));
-        Ok(())
+        with_session_document(h, |session, document| {
+            session.set_active_layer(
+                document,
+                core_model::raster_layer::LayerId(layer_id as u64),
+            )?;
+            Ok(())
+        })
     })
 }
 #[unsafe(no_mangle)]
