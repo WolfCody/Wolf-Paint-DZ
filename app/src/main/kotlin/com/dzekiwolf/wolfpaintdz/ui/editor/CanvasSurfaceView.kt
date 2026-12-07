@@ -10,7 +10,10 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.Choreographer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
@@ -41,6 +44,14 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private val renderScheduled = AtomicBoolean(false)
     private val destroyed = AtomicBoolean(false)
     private val frameLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val frameCallbackPending = AtomicBoolean(false)
+    private val frameCallback = Choreographer.FrameCallback {
+        frameCallbackPending.set(false)
+        if (!destroyed.get() && surfaceAvailable && dirty.get()) {
+            scheduleRender()
+        }
+    }
     @Volatile private var surfaceAvailable = false
 
     private val density = resources.displayMetrics.density
@@ -100,6 +111,10 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
         scope.cancel()
+        mainHandler.post {
+            Choreographer.getInstance().removeFrameCallback(frameCallback)
+            frameCallbackPending.set(false)
+        }
         synchronized(frameLock) {
             frameBitmap?.recycle()
             frameBitmap = null
@@ -121,7 +136,26 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         if (destroyed.get()) return
         dirty.set(true)
         if (!surfaceAvailable) return
-        scheduleRender()
+        postFrameCallback()
+    }
+
+    /**
+     * Render at most once per display refresh. Input is never dropped: dirty stays set
+     * while a frame is running and schedules the next VSync after the current draw ends.
+     * This prevents rapid MotionEvent bursts from causing multiple redundant full frames
+     * between two screen refreshes.
+     */
+    private fun postFrameCallback() {
+        if (destroyed.get() || !surfaceAvailable) return
+        if (!frameCallbackPending.compareAndSet(false, true)) return
+
+        mainHandler.post {
+            if (destroyed.get() || !surfaceAvailable) {
+                frameCallbackPending.set(false)
+            } else {
+                Choreographer.getInstance().postFrameCallback(frameCallback)
+            }
+        }
     }
 
     private fun scheduleRender() {
@@ -130,15 +164,15 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
         scope.launch {
             try {
-                while (!destroyed.get() && surfaceAvailable && dirty.getAndSet(false)) {
+                if (!destroyed.get() && surfaceAvailable && dirty.getAndSet(false)) {
                     drawFrame()
                 }
             } finally {
                 renderScheduled.set(false)
-                // A request can arrive after the loop's final dirty check but before
-                // renderScheduled is cleared. Re-check after releasing the flag.
+                // Requests arriving during drawFrame remain dirty and are rendered at
+                // the next VSync instead of immediately starting another frame.
                 if (!destroyed.get() && surfaceAvailable && dirty.get()) {
-                    scheduleRender()
+                    postFrameCallback()
                 }
             }
         }
