@@ -319,13 +319,19 @@ impl EditorRuntime {
 
     pub fn undo(&mut self) -> bool {
         self.mark_full_frame_dirty();
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.undo(&mut document)
     }
 
     pub fn redo(&mut self) -> bool {
         self.mark_full_frame_dirty();
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
     }
 
