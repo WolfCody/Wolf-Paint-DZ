@@ -250,6 +250,7 @@ impl DzpApp {
         }
     }
 
+    #[rustfmt::skip]
     fn show_gallery(&mut self, ui: &mut egui::Ui) {
         let documents = match self.runtime.documents() {
             Ok(documents) => documents,
@@ -465,7 +466,11 @@ impl DzpApp {
         }
 
         let mut settings = self.runtime.brush_settings();
-        ui.label(if settings.eraser { "Eraser mode" } else { "Brush mode" });
+        ui.label(if settings.eraser {
+            "Eraser mode"
+        } else {
+            "Brush mode"
+        });
         let mut changed = false;
         changed |= ui
             .add(egui::Slider::new(&mut settings.size, 1.0..=512.0).text("Size"))
