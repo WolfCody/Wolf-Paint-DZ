@@ -11,7 +11,7 @@ use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
 use core_raster::{Tile, TileCoord, TileStore, TILE_BYTES, TILE_SIZE};
 
 use crate::brush::{Brush, BrushKind};
-use crate::StrokeTileSnapshot;
+use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
 const COVERAGE_ROUNDING: u64 = (COVERAGE_MAX as u64) / 2;
@@ -22,6 +22,19 @@ const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 // in a dense u16 array. The dirty-index list is retained in both modes so commit never
 // scans all 65,536 entries for a tiny mark.
 const DENSE_COVERAGE_THRESHOLD: usize = 2048;
+
+/// Default per-stroke reservation budget: 64 MiB.
+pub(crate) const DEFAULT_ACTIVE_STROKE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
+/// Conservative worst-case reservation for one touched coverage tile.
+/// Includes a dense u16 plane, the compact dirty bitset and sparse-map overhead.
+pub(crate) const COVERAGE_TILE_RESERVATION_BYTES: usize =
+    TILE_PIXELS * std::mem::size_of::<u16>()
+        + (TILE_PIXELS.div_ceil(64) * std::mem::size_of::<u64>())
+        + 16 * 1024;
+
+/// One preview tile may require a new RGBA8 allocation due to copy-on-write.
+pub(crate) const PREVIEW_TILE_RESERVATION_BYTES: usize = TILE_BYTES;
 const DIRTY_WORDS: usize = TILE_PIXELS / u64::BITS as usize;
 
 #[derive(Clone)]
@@ -164,15 +177,58 @@ fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
     (previous + addition).min(COVERAGE_MAX as u64) as u16
 }
 
-#[derive(Default)]
 pub(crate) struct StrokeBuffer {
     tiles: HashMap<TileCoord, CoverageTile>,
     // Original tile handles are captured only when the live RGBA8 preview first
     // writes to a tile. This replaces a full TileStore snapshot for each stroke.
     preview_before: HashMap<TileCoord, Option<Arc<Tile>>>,
+    budget_bytes: usize,
+    reserved_bytes: usize,
+}
+
+impl Default for StrokeBuffer {
+    fn default() -> Self {
+        Self::with_budget(DEFAULT_ACTIVE_STROKE_BUDGET_BYTES)
+    }
 }
 
 impl StrokeBuffer {
+    /// Creates a stroke buffer with an explicit reservation budget.
+    pub(crate) fn with_budget(budget_bytes: usize) -> Self {
+        Self {
+            tiles: HashMap::new(),
+            preview_before: HashMap::new(),
+            budget_bytes,
+            reserved_bytes: 0,
+        }
+    }
+
+    /// Returns the conservative reservation already committed by this stroke.
+    pub(crate) fn reserved_bytes(&self) -> usize {
+        self.reserved_bytes
+    }
+
+    /// Reserves the worst-case memory for a tile before mutating its live preview
+    /// or allocating its coverage map. A tile is charged only once per stroke.
+    fn reserve_tile(&mut self, coord: TileCoord) -> Result<(), StrokeError> {
+        if self.tiles.contains_key(&coord) || self.preview_before.contains_key(&coord) {
+            return Ok(());
+        }
+
+        let tile_reservation =
+            COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
+        let requested_bytes = self.reserved_bytes.saturating_add(tile_reservation);
+        if requested_bytes > self.budget_bytes {
+            return Err(StrokeError::MemoryBudgetExceeded {
+                requested_bytes,
+                budget_bytes: self.budget_bytes,
+            });
+        }
+
+        self.reserved_bytes = requested_bytes;
+        Ok(())
+    }
+
     /// Capacity-based payload estimate for all coverage tiles.
     /// Outer/inner hash-table control bytes and allocator metadata are excluded.
     pub(crate) fn resident_bytes(&self) -> usize {
@@ -223,7 +279,7 @@ impl StrokeBuffer {
         cx: f32,
         cy: f32,
         pressure: f32,
-    ) {
+    ) -> Result<(), StrokeError> {
         if !cx.is_finite()
             || !cy.is_finite()
             || !pressure.is_finite()
@@ -232,7 +288,7 @@ impl StrokeBuffer {
             || !brush.opacity.is_finite()
             || !brush.flow.is_finite()
         {
-            return;
+            return Ok(());
         }
 
         let pressure = pressure.clamp(0.01, 1.0);
@@ -245,12 +301,12 @@ impl StrokeBuffer {
             height: radius_ceil as u32 * 2 + 2,
         };
         let Some(clip) = clip_to_canvas(rect, canvas_w, canvas_h) else {
-            return;
+            return Ok(());
         };
 
         let alpha_base = (brush.flow * brush.opacity * pressure).clamp(0.0, 1.0);
         if alpha_base <= 0.0 {
-            return;
+            return Ok(());
         }
 
         let erase = matches!(brush.kind, BrushKind::Eraser);
@@ -259,7 +315,7 @@ impl StrokeBuffer {
         } else {
             let colour = core_raster::premultiply(brush.color);
             if colour[3] == 0 {
-                return;
+                return Ok(());
             }
             Some(colour)
         };
@@ -270,7 +326,7 @@ impl StrokeBuffer {
         let soft_start_squared = soft_start * soft_start;
         let soft_edge_width = radius - soft_start;
         let Some(tile_range) = TileRange::covering(clip) else {
-            return;
+            return Ok(());
         };
 
         let clip_end_x = clip.x + clip.width;
@@ -326,6 +382,7 @@ impl StrokeBuffer {
                         let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
                         if sample_u16 > 0 {
                             if coverage_tile.is_none() {
+                                self.reserve_tile(coord)?;
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
                             }
                             coverage_tile
@@ -344,6 +401,7 @@ impl StrokeBuffer {
                         }
 
                         if preview_pixels.is_none() {
+                            self.reserve_tile(coord)?;
                             if !self.preview_before.contains_key(&coord) {
                                 self.preview_before.insert(
                                     coord,
@@ -405,6 +463,7 @@ impl StrokeBuffer {
                 }
             }
         }
+        Ok(())
     }
 
     /// Applies u16 coverage over the original tile bytes and returns one before-snapshot
