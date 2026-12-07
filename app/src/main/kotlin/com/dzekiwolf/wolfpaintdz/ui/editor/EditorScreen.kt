@@ -376,7 +376,7 @@ fun EditorScreen(
                         .widthIn(max = 340.dp)
                         .testTag("image_import_preview_controls"),
                     shape = RoundedCornerShape(16.dp),
-                    color = EditorChromePalette.toolbar,
+                    color = EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current),
                     contentColor = EditorChromePalette.foreground,
                     tonalElevation = 8.dp,
                     shadowElevation = 6.dp,
