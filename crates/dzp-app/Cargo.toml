@@ -1,0 +1,39 @@
+[package]
+name = "dzp-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+build = "build.rs"
+
+[lib]
+name = "dzp_app"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "dzp-app"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+winit.workspace = true
+log.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger.workspace = true
+
+[package.metadata.android]
+package = "com.dzekiwolf.wolfpaintdz"
+build_targets = [
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+  "armv7-linux-androideabi",
+]
+use_aapt2 = true
+resources = "android/res"
+manifest_override = "android/AndroidManifest.xml"
+include_cplusplus_shared = true
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 37

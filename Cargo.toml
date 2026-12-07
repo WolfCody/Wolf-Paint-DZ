@@ -7,6 +7,7 @@ members = [
   "crates/core-history",
   "crates/core-render",
   "crates/core-ffi",
+  "crates/dzp-app",
 ]
 
 [workspace.package]
@@ -16,21 +17,26 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
-core-model   = { path = "crates/core-model" }
-core-raster  = { path = "crates/core-raster" }
-core-brush   = { path = "crates/core-brush" }
+core-model = { path = "crates/core-model" }
+core-raster = { path = "crates/core-raster" }
+core-brush = { path = "crates/core-brush" }
 core-history = { path = "crates/core-history" }
-core-render  = { path = "crates/core-render" }
-jni          = "0.21.1"
-log          = "0.4"
-android_logger = "0.15"
+core-render = { path = "crates/core-render" }
 
-# Debug APKs keep assertions and debug symbols, but the native painting engine
-# must not run with Rust's default opt-level=0 during interactive drawing.
+eframe = { version = "=0.38.0", default-features = false, features = [
+  "default_fonts",
+  "glow",
+  "android-game-activity",
+  "x11",
+  "wayland",
+] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
+log = "=0.4.35"
+android_logger = "=0.15.1"
+
 [profile.dev]
 opt-level = 2
 
-# Keep native dependencies optimized as well in debug builds.
 [profile.dev.package."*"]
 opt-level = 2
 
