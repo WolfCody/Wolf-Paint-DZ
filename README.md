@@ -21,11 +21,12 @@ The gallery currently lists documents held by the running Rust engine. Documents
 
 ## Current editor scope
 
-The editor includes a compact canvas tool rail with two working tools (brush and eraser), a brush-settings panel with size, hardness, opacity, flow and colour controls, and layer management with add/remove, rename, stack reordering, visibility, opacity and locking. On wide workspaces (at least 560 dp), an adaptive right dock shows layers and a colour wheel with fixed swatches; narrow phones retain the layer/brush panel workflow. The top bar provides back, undo/redo, brush settings, finger draw/pan and layers. Undo/redo, stylus/finger input, canvas panning, and two-finger pan/zoom/rotation are connected to the Rust engine.
+The editor includes a compact canvas tool rail with two working tools (brush and eraser), five built-in parameter-only brush profiles, a brush-settings panel with size, hardness, opacity, flow and colour controls, and layer management with add/remove, rename, stack reordering, visibility, opacity and locking. On wide workspaces (at least 560 dp), an adaptive right dock shows layers and a colour wheel with fixed swatches; narrow phones retain the layer/brush panel workflow. The top bar shows the native document name and current brush-colour swatch and provides back, undo/redo, brush settings, finger draw/pan and layers. The UI uses a muted blue-grey graphite identity; the launcher artwork is an original charcoal wolf with a restrained steel-blue rim. Undo/redo, stylus/finger input, canvas panning, and two-finger pan/zoom/rotation are connected to the Rust engine.
 
 This is an early raster foundation, not yet a full Ibis Paint replacement. The current limits are important:
 
 - Native document save/reopen and the `.rpx` project format are not implemented yet.
+- The Android `ImageImportDecoder` can read local content/file URIs into a bounded direct straight-alpha RGBA8 buffer (64 MiB cap). A picker action, persistable-grant flow, JNI/Rust preview, Apply/Cancel and layer/history commit are not wired yet.
 - Vector mode is currently a document-mode flag; there is no editable vector scene graph.
 - The tool rail intentionally exposes only the implemented brush and eraser; fill, smudge, eyedropper, selection, shapes, text and vector tools are not yet working tools.
 - Layer rename, reordering and functional edit locking are implemented. Layer duplication, merge, clipping, masks, selection operations and advanced blend modes remain future work.

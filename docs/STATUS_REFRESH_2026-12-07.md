@@ -1,7 +1,7 @@
 # Wolf Paint DZ — verified project status snapshot
 
 **Snapshot date:** 2026-12-07  
-**Audited main:** `0380b1e1044b383bb84c6215d7628961a0e5185a` (PR #137 merge).  
+**Audited main:** `6be093b94a70b9dc8ab87ea269fc00e4bb5aaf95` (PR #141 merge).  
 **Purpose:** this document supersedes earlier status snapshots in the hand-off, function audit, stage plan, UI plan and verification log where their current-state statements conflict. Older entries remain as historical verification records.
 
 ## Repository and architecture
@@ -19,13 +19,13 @@ Wolf Paint DZ is an offline Android painting application. Kotlin/Jetpack Compose
 | Memory limits | 512 MiB engine-wide unique RGBA tile payloads; 128 MiB engine-wide active-stroke reservations for JNI raster sessions; 64 MiB per active stroke; 256 MiB history per session. These are separate category limits, not a process RSS ceiling. PR #136 restored the shared 128 MiB budget for every JNI session via one native-session factory. |
 | Editor UI | Brush/Eraser rail; contextual top bar shows the native document name and brush-colour swatch (PR #133); wide-screen (≥560 dp) layer/colour dock (PR #129); five built-in brush parameter profiles (PR #131/#132). |
 | Image transform | Rust projective homography with convex-quad validation (PR #126). |
-| Native image-import session | Rust `ImageImportSession` (PR #137): copies straight-alpha RGBA8 with a 64 MiB source cap, stores a validated projective quad, updates it transactionally and bilinearly samples premultiplied pixels. |
+| Native image-import session | Rust `ImageImportSession` (PR #137): owns straight-alpha RGBA8 under a 64 MiB cap, validates projective quads, updates them transactionally and bilinearly samples premultiplied pixels. Android `ImageImportDecoder` (PR #140) bounds-checks local image streams before decoding and returns a direct top-down straight-alpha RGBA8 buffer under the same 64 MiB cap. |
 
 ### Important limits that remain
 
 The five brush profiles set only existing hardness, flow and opacity parameters. They are not texture tips, a custom brush library, QR/ABR import or online brushes.
 
-PR #137 is not yet a user-facing image importer. SAF picker/decode, bounded Android transfer, JNI preview, transform gestures, on-canvas preview, Apply/Cancel, insertion as a sparse raster layer and a single history operation remain unimplemented.
+PR #140 completes only the Android decode primitive, not a user-facing importer. There is still no system picker action, persistable URI-grant flow, JNI transfer into Rust, on-canvas preview, transform gestures, Apply/Cancel, sparse raster-layer insertion or one-step history operation. The decoder rejects non-local URI schemes, but its `content://` entry point can be called once a picker is wired.
 
 Native `.rpx` save/open, autosave/recovery, flattened PNG/JPEG/WebP export, editable vector scene graph/SVG, selection masks, layer duplication/merge/clipping, advanced blend modes, stabilization/pressure curves, full texture brush library, filters/materials, customizable HUD/shortcuts/gestures, animation and timelapse remain unimplemented.
 
@@ -37,18 +37,27 @@ Native `.rpx` save/open, autosave/recovery, flattened PNG/JPEG/WebP export, edit
 - **#134/#136:** a temporary native-session constructor regression bypassed the shared active-stroke budget; #136 restored the invariant with a process-wide shared-budget factory and an Arc-identity regression test.
 - **#135:** waits for the modal scrim to disappear before the final PixelCopy assertion.
 - **#137:** bounded Rust-native image-import source session and updated `IMAGE_IMPORT_TRANSFORM_PLAN.md`.
+- **#138:** authoritative current project-status snapshot and links from the historical hand-off/audit docs.
+- **#139:** merged with zero changed files; no additional implementation claim.
+- **#140:** bounded Android image decode primitive. It checks MIME/dimensions/64 MiB before pixel decode or transfer-buffer allocation, then produces direct straight-alpha RGBA8 row by row and recycles the temporary Bitmap.
+- **#141:** calm blue-grey editor chrome, matching theme colours, a charcoal wolf launcher icon with restrained blue edge and the owner's red-eye motif; visual reference updated.
 
 ## CI status at snapshot time
 
-Main Actions [#307](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47847812121) had passed Bootstrap, Rust host tests/Android-target checks and supply-chain validation. Its Android debug-APK/unit-test job was still running. Main Actions [#306](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47847756095) had passed Bootstrap, Rust and supply-chain, but the Android job failed while resolving the Compose plugin marker `org.jetbrains.kotlin.plugin.compose:2.5.0`. The error was plugin-marker resolution, not a Kotlin source compiler diagnostic. The pinned version is recorded in `docs/VERSIONS.md`; do not change it based only on this failure. Main is not declared fully CI-green until #307 completes. Physical Android 15 acceptance remains separate.
+- PR #140 Actions [#312](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47851383261): bootstrap, Rust host tests, Clippy, Android-target checks and supply-chain validation have passed. The Android job has reached APK verification; release/R8 and the later emulator instrumentation step have not yet completed at this refresh.
+- Main Actions [#314](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47851910358), after PR #140: bootstrap and supply-chain passed; Rust Android-target checks and Android build were still running.
+- Main Actions [#315](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47851991213), after PR #141: bootstrap and supply-chain passed; Rust tests and Android SDK/build were still running.
+- Earlier main Actions [#307](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47847812121) passed every job, but it validates the previous main before PRs #140/#141. Earlier #306's Compose plugin marker-resolution issue is historical and does not describe the current #312 source.
+
+Do not label the current main CI-green until the post-merge run #315 completes. Physical Android 15 acceptance remains separate.
 
 ## Next implementation slice
 
 Follow `IMAGE_IMPORT_TRANSFORM_PLAN.md` in order:
 
-1. Android SAF picker and bounded image decode. Enforce the source byte/dimension cap before allocating a direct transfer buffer.
-2. A narrow direct-buffer/JNI contract into the Rust-owned import session.
-3. Rust preview composition through the existing SurfaceView path. Do not draw a second bitmap overlay with Compose or Android Canvas.
+1. Add the Android `ACTION_OPEN_DOCUMENT`/OpenDocument picker and persist its URI grant only for the duration actually required. Keep the app offline and do not request broad storage permissions.
+2. Add a narrow direct-buffer/JNI contract into the Rust-owned import session. Preserve straight-alpha RGBA8 input and the exact 64 MiB cap; account for the extra temporary Kotlin direct buffer plus Rust-owned source copy.
+3. Add Rust preview composition through the existing SurfaceView path. Do not draw a second bitmap overlay with Compose or Android Canvas.
 4. Reversible transform controls using the existing Rust viewport mapping.
 5. Apply/Cancel: Cancel must leave layer count, tiles, active layer and history unchanged; Apply must create exactly one raster layer and one Undo/Redo unit, with all tile-budget failures rolling back the whole import.
 
