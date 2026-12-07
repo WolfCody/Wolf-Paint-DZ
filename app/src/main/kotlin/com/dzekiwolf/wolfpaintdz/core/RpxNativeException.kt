@@ -9,5 +9,6 @@ sealed class RpxNativeException(message: String) : RuntimeException(message) {
     class Unsupported(message: String) : RpxNativeException(message)
     class Io(message: String) : RpxNativeException(message)
     class Internal(message: String) : RpxNativeException(message)
+    class ResourceLimit(message: String) : RpxNativeException(message)
     class NativePanic(message: String) : RpxNativeException(message)
 }
