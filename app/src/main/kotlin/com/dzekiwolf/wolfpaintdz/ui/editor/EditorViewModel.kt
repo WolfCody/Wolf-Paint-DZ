@@ -1,5 +1,7 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
+import com.dzekiwolf.wolfpaintdz.core.RpxNativeException
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -31,6 +33,8 @@ data class BrushState(
     val eraser: Boolean = false,
 )
 
+enum class EditorNotice { StrokeMemoryLimitExceeded }
+
 data class EditorUiState(
     val layers: List<LayerInfo> = emptyList(),
     val activeLayerId: Long = -1L,
@@ -38,7 +42,8 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val redrawTick: Long = 0L,
-)
+
+    val inputNotice: EditorNotice? = null,)
 
 class EditorViewModel(
     private val engine: NativeEngine,
@@ -190,4 +195,14 @@ class EditorViewModel(
             }
         }
     }
+    fun handleInputError(error: Throwable) {
+        if (error is RpxNativeException.ResourceLimit) {
+            _state.update { it.copy(inputNotice = EditorNotice.StrokeMemoryLimitExceeded) }
+        }
+    }
+
+    fun dismissInputNotice() {
+        _state.update { it.copy(inputNotice = null) }
+    }
+
 }
