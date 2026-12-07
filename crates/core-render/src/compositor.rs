@@ -121,7 +121,7 @@ impl LayerTileCache {
         // A very sparse layer is cheaper to enumerate by its allocated HashMap
         // entries than to probe every possible tile coordinate in the viewport.
         // For denser layers, retain direct coordinate lookups over the window.
-        let scan_occupied_tiles = store.len().saturating_mul(2) < tile_count;
+        let scan_occupied_tiles = store.tile_index_capacity().saturating_mul(2) < tile_count;
         #[cfg(test)]
         {
             self.last_prepare_used_occupied_scan = scan_occupied_tiles;
