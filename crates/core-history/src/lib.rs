@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
@@ -27,15 +28,22 @@ impl StrokeEntry {
 }
 
 pub struct History {
-    past: Vec<StrokeEntry>,
+    past: VecDeque<StrokeEntry>,
     future: Vec<StrokeEntry>,
     budget: usize,
-    used: usize,
+    past_used: usize,
+    future_used: usize,
 }
 
 impl History {
     pub fn new(budget: usize) -> Self {
-        Self { past: Vec::new(), future: Vec::new(), budget, used: 0 }
+        Self {
+            past: VecDeque::new(),
+            future: Vec::new(),
+            budget,
+            past_used: 0,
+            future_used: 0,
+        }
     }
 
     pub fn default_budget() -> Self {
@@ -45,7 +53,7 @@ impl History {
     /// Conservative bytes attributed to retained before/after tile snapshots.
     /// Shared Arc tile allocations may be counted more than once.
     pub fn resident_bytes(&self) -> usize {
-        self.used
+        self.past_used.saturating_add(self.future_used)
     }
 
     /// Configured history budget in bytes.
@@ -57,21 +65,30 @@ impl History {
         if entry.tiles.is_empty() {
             return false;
         }
+
+        // A new edit invalidates the redo branch. Its snapshots can be released
+        // without walking the remaining undo history.
         self.future.clear();
-        self.recalculate_used();
+        self.future_used = 0;
 
         let cost = entry.cost_bytes();
         if cost > self.budget {
             self.past.clear();
-            self.used = 0;
+            self.past_used = 0;
             return false;
         }
-        while self.used.saturating_add(cost) > self.budget && !self.past.is_empty() {
-            let removed = self.past.remove(0);
-            self.used = self.used.saturating_sub(removed.cost_bytes());
+
+        // VecDeque::pop_front keeps budget eviction O(1); no remaining entries
+        // need to be shifted when the oldest undo state is discarded.
+        while self.past_used.saturating_add(cost) > self.budget {
+            let Some(removed) = self.past.pop_front() else {
+                break;
+            };
+            self.past_used = self.past_used.saturating_sub(removed.cost_bytes());
         }
-        self.used = self.used.saturating_add(cost);
-        self.past.push(entry);
+
+        self.past_used = self.past_used.saturating_add(cost);
+        self.past.push_back(entry);
         true
     }
 
@@ -87,23 +104,33 @@ impl History {
     }
 
     pub fn undo(&mut self, document: &mut Document) -> bool {
-        let Some(entry) = self.past.pop() else { return false; };
+        let Some(entry) = self.past.pop_back() else { return false; };
+        self.past_used = self.past_used.saturating_sub(entry.cost_bytes());
+
         let inverse = swap_tiles(entry, document);
-        if !inverse.tiles.is_empty() { self.future.push(inverse); }
-        self.recalculate_used();
+        if !inverse.tiles.is_empty() {
+            self.future_used = self.future_used.saturating_add(inverse.cost_bytes());
+            self.future.push(inverse);
+        }
         true
     }
 
     pub fn redo(&mut self, document: &mut Document) -> bool {
         let Some(entry) = self.future.pop() else { return false; };
+        self.future_used = self.future_used.saturating_sub(entry.cost_bytes());
+
         let inverse = swap_tiles(entry, document);
-        if !inverse.tiles.is_empty() { self.past.push(inverse); }
-        self.recalculate_used();
+        if !inverse.tiles.is_empty() {
+            self.past_used = self.past_used.saturating_add(inverse.cost_bytes());
+            self.past.push_back(inverse);
+        }
         true
     }
 
     fn recalculate_used(&mut self) {
-        self.used = self.past.iter().chain(self.future.iter())
+        self.past_used = self.past.iter()
+            .fold(0usize, |total, entry| total.saturating_add(entry.cost_bytes()));
+        self.future_used = self.future.iter()
             .fold(0usize, |total, entry| total.saturating_add(entry.cost_bytes()));
     }
 }
@@ -180,6 +207,62 @@ mod tests {
         assert!(!history.push(entry));
         assert!(!history.can_undo());
     }
+    #[test]
+    fn budget_eviction_discards_oldest_undo_entries_without_shifting_the_queue() {
+        let (_, layer) = document();
+        let entry = |x| StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(x, 0),
+                before: None,
+            }],
+        };
+        let mut history = History::new(TILE_BYTES * 2);
+
+        assert!(history.push(entry(0)));
+        assert!(history.push(entry(1)));
+        assert!(history.push(entry(2)));
+
+        assert_eq!(history.past.len(), 2);
+        assert_eq!(history.past.front().unwrap().tiles[0].coord, TileCoord::new(1, 0));
+        assert_eq!(history.past.back().unwrap().tiles[0].coord, TileCoord::new(2, 0));
+        assert_eq!(history.resident_bytes(), TILE_BYTES * 2);
+    }
+
+    #[test]
+    fn new_edit_discards_redo_snapshots_and_updates_the_budget_incrementally() {
+        let (mut document, layer) = document();
+        let mut history = History::new(TILE_BYTES * 3);
+        let before = document.layer_store(layer).unwrap().snapshot();
+        document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
+        let coord = TileCoord::new(0, 0);
+
+        assert!(history.push(StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord,
+                before: before.shared_tile(coord).cloned(),
+            }],
+        }));
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+
+        assert!(history.undo(&mut document));
+        assert!(history.can_redo());
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+
+        assert!(history.push(StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(1, 0),
+                before: None,
+            }],
+        }));
+        assert!(!history.can_redo());
+        assert_eq!(history.past.len(), 1);
+        assert_eq!(history.future.len(), 0);
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+    }
+
     #[test]
     fn resident_bytes_follow_snapshots_through_undo_and_redo() {
         let (mut document, layer) = document();
