@@ -90,6 +90,15 @@ private class FakeEngine : NativeEngine {
         render(handle, screenW, screenH, buffer)
     }
 
+    override fun renderEditorFrameToBuffer(
+        handle: DocumentHandle,
+        screenW: Int,
+        screenH: Int,
+        buffer: ByteBuffer,
+    ) {
+        render(handle, screenW, screenH, buffer)
+    }
+
     override fun renderThumbnail(handle: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer) {
         render(handle, width, height, buffer)
     }
