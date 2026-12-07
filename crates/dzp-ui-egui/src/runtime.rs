@@ -13,6 +13,28 @@ use core_session::{DrawingSession, MemoryUsage};
 
 const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
+/// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
+const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
+    if width == 0 || height == 0 {
+        return Err(RpxError::InvalidArgument(
+            "render target dimensions must be positive".into(),
+        ));
+    }
+
+    let byte_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
+    if byte_len > budget_bytes {
+        return Err(RpxError::ResourceLimit {
+            requested_bytes: byte_len,
+            budget_bytes,
+        });
+    }
+    Ok(byte_len)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirtyRect {
@@ -53,6 +75,7 @@ pub struct EditorRuntime {
     frame_rgba: Vec<u8>,
     frame_size: [u32; 2],
     dirty_rect: Option<DirtyRect>,
+    active_stroke_dirty_rect: Option<DirtyRect>,
 }
 
 impl EditorRuntime {
@@ -91,29 +114,24 @@ impl EditorRuntime {
             frame_rgba: Vec::new(),
             frame_size: [0, 0],
             dirty_rect: None,
+            active_stroke_dirty_rect: None,
         })
     }
 
     /// Renders the current document into a reusable opaque RGBA8 editor buffer.
     /// The CPU compositor remains the pixel-correct reference path.
     pub fn render_frame(&mut self, width: u32, height: u32) -> Result<()> {
-        if width == 0 || height == 0 {
-            return Err(RpxError::InvalidArgument(
-                "render target dimensions must be positive".into(),
-            ));
+        // Reject oversized targets before dirty marking or any presentation-buffer allocation.
+        let byte_len = checked_frame_buffer_len(width, height, MAX_EDITOR_FRAME_BYTES)?;
+
+        // eframe may call `ui` on idle frames. Keep the cached CPU buffer/GL texture
+        // and skip the full CPU compositor when neither pixels nor dimensions changed.
+        if self.frame_size == [width, height] && self.dirty_rect.is_none() {
+            return Ok(());
         }
-        let byte_len = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
 
         if self.frame_size != [width, height] {
-            self.mark_dirty_rect(DirtyRect {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            });
+            self.mark_full_frame_dirty();
         }
         if self.frame_rgba.len() != byte_len {
             self.frame_rgba
@@ -158,10 +176,15 @@ impl EditorRuntime {
         });
     }
 
-    fn mark_dirty_around_screen_point(&mut self, x: f32, y: f32) {
+    fn mark_full_frame_dirty(&mut self) {
+        let [width, height] = self.frame_size;
+        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
+    }
+
+    fn dirty_rect_around_screen_point(&self, x: f32, y: f32) -> Option<DirtyRect> {
         let [width, height] = self.frame_size;
         if width == 0 || height == 0 || !x.is_finite() || !y.is_finite() {
-            return;
+            return None;
         }
         // Brush diameter is in canvas units; viewport zoom converts it to screen pixels.
         // The extra two pixels cover the antialiasing fringe.
@@ -173,20 +196,35 @@ impl EditorRuntime {
         let left = center_x.saturating_sub(radius);
         let top = center_y.saturating_sub(radius);
         let right = center_x.saturating_add(radius).saturating_add(1).min(width);
-        let bottom = center_y
-            .saturating_add(radius)
-            .saturating_add(1)
-            .min(height);
-        self.mark_dirty_rect(DirtyRect {
+        let bottom = center_y.saturating_add(radius).saturating_add(1).min(height);
+        let rect = DirtyRect {
             x: left,
             y: top,
             width: right.saturating_sub(left),
             height: bottom.saturating_sub(top),
-        });
+        };
+        (rect.width > 0 && rect.height > 0).then_some(rect)
+    }
+
+    fn mark_stroke_point_dirty(&mut self, x: f32, y: f32) {
+        if let Some(rect) = self.dirty_rect_around_screen_point(x, y) {
+            self.mark_dirty_rect(rect);
+            self.active_stroke_dirty_rect = Some(match self.active_stroke_dirty_rect {
+                Some(current) => current.union(rect),
+                None => rect,
+            });
+        }
+    }
+
+    fn finish_stroke_dirty_region(&mut self) {
+        if let Some(rect) = self.active_stroke_dirty_rect.take() {
+            self.mark_dirty_rect(rect);
+        }
     }
 
     pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
-        self.mark_dirty_around_screen_point(x, y);
+        self.active_stroke_dirty_rect = None;
+        self.mark_stroke_point_dirty(x, y);
         let mut document = self
             .document
             .lock()
@@ -195,14 +233,18 @@ impl EditorRuntime {
     }
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
-        self.mark_dirty_around_screen_point(x, y);
+        self.mark_stroke_point_dirty(x, y);
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_move(&mut document, x, y, pressure)
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
-        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.stroke_end(&mut document)
+        let result = {
+            let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.session.stroke_end(&mut document)
+        };
+        self.finish_stroke_dirty_region();
+        result
     }
 
     /// Cancels any active stroke and applies a two-or-more-touch camera gesture.
@@ -225,30 +267,24 @@ impl EditorRuntime {
         self.session
             .viewport
             .apply_rotation_at(rotation_radians.to_degrees(), pivot_x, pivot_y);
-        let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        });
+        self.active_stroke_dirty_rect = None;
+        self.mark_full_frame_dirty();
     }
 
     pub fn stroke_cancel(&mut self) {
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
+        self.finish_stroke_dirty_region();
     }
 
     pub fn undo(&mut self) -> bool {
-        let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
+        self.mark_full_frame_dirty();
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.undo(&mut document)
     }
 
     pub fn redo(&mut self) -> bool {
-        let [width, height] = self.frame_size;
-        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
+        self.mark_full_frame_dirty();
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
     }
@@ -275,6 +311,79 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("dzp-runtime-{label}-{stamp}"))
+    }
+
+    #[test]
+    fn presentation_buffer_budget_accepts_the_limit_and_rejects_larger_frames() {
+        let budget = MAX_EDITOR_FRAME_BYTES;
+        assert_eq!(checked_frame_buffer_len(4096, 4096, budget), Ok(budget));
+
+        let error = checked_frame_buffer_len(4097, 4096, budget).unwrap_err();
+        assert_eq!(
+            error,
+            RpxError::ResourceLimit {
+                requested_bytes: 4097 * 4096 * 4,
+                budget_bytes: budget,
+            }
+        );
+    }
+
+    #[test]
+    fn oversized_frame_is_rejected_before_buffer_allocation_or_dirty_marking() {
+        let work_dir = temp_work_dir("frame-budget");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        let error = runtime.render_frame(8192, 8192).unwrap_err();
+        assert_eq!(
+            error,
+            RpxError::ResourceLimit {
+                requested_bytes: 8192 * 8192 * 4,
+                budget_bytes: MAX_EDITOR_FRAME_BYTES,
+            }
+        );
+        assert!(runtime.frame_rgba().is_empty());
+        assert_eq!(runtime.frame_size(), [0, 0]);
+        assert_eq!(runtime.take_dirty_rect(), None);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn clean_same_size_frame_is_not_marked_dirty_again() {
+        let work_dir = temp_work_dir("idle-frame");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(80, 60).unwrap();
+        assert!(runtime.take_dirty_rect().is_some());
+
+        let before = runtime.frame_rgba().to_vec();
+        runtime.render_frame(80, 60).unwrap();
+
+        assert_eq!(runtime.frame_rgba(), before.as_slice());
+        assert_eq!(runtime.take_dirty_rect(), None);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn ending_or_cancelling_a_live_stroke_keeps_its_dirty_region() {
+        let work_dir = temp_work_dir("stroke-finish-dirty");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let preview = runtime.take_dirty_rect().unwrap();
+        runtime.stroke_end().unwrap();
+        assert_eq!(runtime.take_dirty_rect(), Some(preview));
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let preview = runtime.take_dirty_rect().unwrap();
+        runtime.stroke_cancel();
+        assert_eq!(runtime.take_dirty_rect(), Some(preview));
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
     }
 
     #[test]
