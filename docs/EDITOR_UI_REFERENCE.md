@@ -24,7 +24,7 @@ The target is inspired by the separation of workspace, document canvas and tool 
 1. **Top action row:** undo and redo at the left; currently implemented editor-wide actions at the right (brush settings, finger draw/pan mode, layers and back).
 2. **Central viewport:** takes the remaining height. It shows the full page where possible, with visible gray space around it. It must remain the dominant area and receive stylus/touch input.
 3. **Brush controls:** two compact horizontal controls immediately above the bottom tool row:
-   - brush diameter in document pixels, with a readable numeric value and decrement/increment buttons;
+   - brush diameter in document pixels (1–1000 px, with a 20 px initial brush), with a readable numeric value and decrement/increment buttons;
    - brush opacity as a percentage, also with a readable value and decrement/increment buttons.
 4. **Bottom tool row:** current brush/eraser toggle, current colour swatch and brush settings access; layers are on the right.
 5. Controls must remain touch-sized and adapt to portrait/landscape, display density, edge-to-edge insets and narrow devices. Avoid a fixed canvas screen-size assumption.
