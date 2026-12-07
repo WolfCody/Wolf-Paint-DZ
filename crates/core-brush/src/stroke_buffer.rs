@@ -102,19 +102,22 @@ impl CoverageTile {
     }
 
     fn promote_to_dense(&mut self) {
-        let sparse = std::mem::replace(
+        let previous = std::mem::replace(
             &mut self.values,
             CoverageValues::Sparse(HashMap::new()),
         );
-        let CoverageValues::Sparse(sparse) = sparse else {
-            self.values = sparse;
-            return;
-        };
-        let mut dense = vec![0u16; TILE_PIXELS].into_boxed_slice();
-        for (index, coverage) in sparse {
-            dense[index as usize] = coverage;
+        match previous {
+            CoverageValues::Sparse(sparse) => {
+                let mut dense = vec![0u16; TILE_PIXELS].into_boxed_slice();
+                for (index, coverage) in sparse {
+                    dense[index as usize] = coverage;
+                }
+                self.values = CoverageValues::Dense(dense);
+            }
+            dense @ CoverageValues::Dense(_) => {
+                self.values = dense;
+            }
         }
-        self.values = CoverageValues::Dense(dense);
     }
 }
 
