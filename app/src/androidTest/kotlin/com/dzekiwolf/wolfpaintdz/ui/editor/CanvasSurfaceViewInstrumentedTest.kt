@@ -141,7 +141,7 @@ class CanvasSurfaceViewInstrumentedTest {
 
             // SurfaceView has its own Surface and bypasses PixelCopy(Window). Capture the
             // complete display via UiAutomation so the test includes SurfaceFlinger layers.
-            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            // Reuse the instrumentation instance used for the synchronous View lookup.
             val screenBitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
                 "UiAutomation.takeScreenshot returned no frame"
             }
