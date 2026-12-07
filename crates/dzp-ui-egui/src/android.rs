@@ -348,6 +348,12 @@ impl DzpApp {
                                                         TextureOptions::LINEAR,
                                                     );
                                                     cache.insert(key, texture.clone());
+                                                    // Keep gallery GPU memory bounded even after browsing many documents.
+                                                    if cache.len() > 32 {
+                                                        if let Some(evict) = cache.keys().copied().find(|candidate| *candidate != key) {
+                                                            cache.remove(&evict);
+                                                        }
+                                                    }
                                                     Some(texture)
                                                 }
                                                 Err(error) => {
