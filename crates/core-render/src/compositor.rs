@@ -103,6 +103,8 @@ impl TileWindow {
 struct LayerTileCache {
     opacity: f32,
     tiles: Vec<Option<Arc<Tile>>>,
+    #[cfg(test)]
+    last_prepare_used_occupied_scan: bool,
 }
 
 impl LayerTileCache {
@@ -114,10 +116,45 @@ impl LayerTileCache {
         if self.tiles.capacity() < tile_count {
             self.tiles.reserve(tile_count);
         }
+        self.tiles.resize(tile_count, None);
 
-        for tile_y in window.y0..window.y0 + window.height {
-            for tile_x in window.x0..window.x0 + window.width {
-                self.tiles.push(store.shared_tile(TileCoord::new(tile_x, tile_y)).cloned());
+        // A very sparse layer is cheaper to enumerate by its allocated HashMap
+        // entries than to probe every possible tile coordinate in the viewport.
+        // For denser layers, retain direct coordinate lookups over the window.
+        let scan_occupied_tiles = store.len().saturating_mul(2) < tile_count;
+        #[cfg(test)]
+        {
+            self.last_prepare_used_occupied_scan = scan_occupied_tiles;
+        }
+
+        if scan_occupied_tiles {
+            let window_x1 = window.x0 + window.width;
+            let window_y1 = window.y0 + window.height;
+            for (coord, tile) in store.iter_occupied_tiles() {
+                if coord.x < window.x0
+                    || coord.y < window.y0
+                    || coord.x >= window_x1
+                    || coord.y >= window_y1
+                {
+                    continue;
+                }
+
+                let relative_x = (coord.x - window.x0) as usize;
+                let relative_y = (coord.y - window.y0) as usize;
+                let index = relative_y * window.width as usize + relative_x;
+                self.tiles[index] = Some(Arc::clone(tile));
+            }
+        } else {
+            for relative_y in 0..window.height {
+                for relative_x in 0..window.width {
+                    let coord = TileCoord::new(
+                        window.x0 + relative_x,
+                        window.y0 + relative_y,
+                    );
+                    let index = relative_y as usize * window.width as usize
+                        + relative_x as usize;
+                    self.tiles[index] = store.shared_tile(coord).cloned();
+                }
             }
         }
     }
@@ -493,6 +530,54 @@ pub fn composite(
 mod tests {
     use super::*;
     use core_raster::TileStore;
+
+    #[test]
+    fn layer_cache_uses_occupied_iteration_for_sparse_layers_and_lookup_for_dense_layers() {
+        let mut sparse_store = TileStore::new();
+        sparse_store.set_pixel(
+            2 * TILE_SIZE + 8,
+            2 * TILE_SIZE + 8,
+            [255, 0, 0, 255],
+        );
+        let sparse_window = TileWindow {
+            x0: 1,
+            y0: 1,
+            width: 4,
+            height: 3,
+        };
+        let mut sparse_cache = LayerTileCache::default();
+        sparse_cache.prepare(&sparse_store, 1.0, sparse_window);
+
+        assert!(sparse_cache.last_prepare_used_occupied_scan);
+        assert_eq!(sparse_cache.tiles.len(), 12);
+        assert_eq!(
+            sparse_cache.tiles.iter().filter(|tile| tile.is_some()).count(),
+            1,
+        );
+        // (2, 2) is at relative column 1, row 1 in the row-major 4x3 window.
+        assert!(sparse_cache.tiles[5].is_some());
+
+        let mut dense_store = TileStore::new();
+        for tile_y in 1..3 {
+            for tile_x in 1..3 {
+                dense_store
+                    .tile_mut(TileCoord::new(tile_x, tile_y))
+                    .fill([0, 0, 255, 255]);
+            }
+        }
+        let dense_window = TileWindow {
+            x0: 1,
+            y0: 1,
+            width: 2,
+            height: 2,
+        };
+        let mut dense_cache = LayerTileCache::default();
+        dense_cache.prepare(&dense_store, 1.0, dense_window);
+
+        assert!(!dense_cache.last_prepare_used_occupied_scan);
+        assert_eq!(dense_cache.tiles.len(), 4);
+        assert!(dense_cache.tiles.iter().all(Option::is_some));
+    }
 
     #[test]
     fn semitransparent_pixels_remain_premultiplied_in_the_output() {
