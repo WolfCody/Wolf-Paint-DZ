@@ -90,6 +90,14 @@ private class FakeEngine : NativeEngine {
         return false
     }
 
+    override fun beginImageImport(handle: DocumentHandle, width: Int, height: Int, rgba: ByteBuffer) {
+        requireOpen(handle)
+    }
+
+    override fun cancelImageImport(handle: DocumentHandle) {
+        requireOpen(handle)
+    }
+
     override fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) {
         render(handle, screenW, screenH, buffer)
     }
@@ -99,6 +107,8 @@ private class FakeEngine : NativeEngine {
         screenW: Int,
         screenH: Int,
         buffer: ByteBuffer,
+        interpolateWhenZooming: Boolean,
+        pixelateSmallCanvas: Boolean,
     ) {
         render(handle, screenW, screenH, buffer)
     }
