@@ -38,6 +38,22 @@ impl Tile {
         }
     }
 
+    /// Fallible transparent tile allocation for paths with an explicit memory budget.
+    pub fn try_transparent() -> Result<Tile, std::collections::TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(TILE_BYTES)?;
+        data.resize(TILE_BYTES, 0);
+        Ok(Tile { data: data.into_boxed_slice() })
+    }
+
+    /// Fallible pixel clone used by copy-on-write paths that must report allocation failure.
+    pub fn try_clone(&self) -> Result<Tile, std::collections::TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(TILE_BYTES)?;
+        data.extend_from_slice(&self.data);
+        Ok(Tile { data: data.into_boxed_slice() })
+    }
+
     /// Builds a tile from exactly [`TILE_BYTES`] bytes (for example read from disk); `None` for any other length.
     pub fn from_bytes(bytes: &[u8]) -> Option<Tile> {
         if bytes.len() == TILE_BYTES {
