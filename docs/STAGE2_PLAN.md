@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104). [Actions run #233](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47830879678) is the current-main verification run; its final result was pending at this update.
+**Status snapshot:** 2026-12-07, `main` at `420fcf062a043bda18e7a818d3146528cb7f6df1` (PR #107). [Actions run #239](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47831565558) passed bootstrap, Rust host/Android target checks and supply-chain checks; emulator instrumentation was still running at the time of this snapshot.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -29,7 +29,7 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 | 2.5 Surface and presenter | **CPU path implemented; GPU pending** | Android `SurfaceView`, serialized/coalesced redraw, reusable direct frame buffer and Bitmap presenter. No `wgpu` backend yet. Gate G1 is still required. |
 | 2.6 Input and gestures | **Core implemented; device verification pending** | Stylus/eraser priority, finger-draw toggle, one-finger pan, two-finger pan/zoom/rotation, MotionEvent history batching and ordered background JNI command queue. Physical stylus axes/ranges and latency have not been measured. |
 | 2.7 Editor UI | **Partial** | Brush controls/colour palette and layer add/remove/visibility/opacity controls exist. Layer reordering, selection, masks, pressure curves and broader tool UX remain future work. |
-| 2.8 Memory budget and spill | **In progress** | A shared Engine-wide 512 MiB budget now accounts for unique live RGBA8 tile payload allocations across documents and shared snapshots. Each active stroke also has a 64 MiB reservation budget and each session's undo history has a separate 256 MiB budget. Remaining: global auxiliary-memory accounting, deterministic memory-pressure policy, tile eviction/spill and crash-safe tile recovery. |
+| 2.8 Memory budget and spill | **In progress** | The Engine has a shared 512 MiB budget for unique RGBA8 tile payloads and a separate shared 128 MiB budget for active-stroke tile reservations across JNI raster documents. Each stroke retains a 64 MiB local cap; history remains 256 MiB per session. RAII leases release shared reservations on commit/cancel/failure/session drop. Remaining: process-wide auxiliary allocation accounting, render/presentation budgets, deterministic pressure policy, tile eviction/spill and crash-safe tile recovery. |
 | 2.9 Basic save/reopen | **Not started** | No native document serialization or `.rpx` save/open implementation is present yet. |
 | 2.10 Acceptance and measurements | **Not complete** | Correctness tests exist, but there is no maintained `docs/PERF.md` benchmark report or verified physical-device performance baseline yet. |
 
@@ -49,15 +49,15 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 - `TileStore::resident_bytes()` reports logical RGBA tile payload bytes referenced by a store. Copy-on-write `Arc<Tile>` payloads can be counted by more than one store; this is deliberately conservative, not unique-allocation accounting. Hash-map/control-block/allocator overhead is not fully included.
 - `Document::resident_tile_bytes()` sums the layer stores in one document. It does not create a process-wide budget across documents.
 - `History::resident_bytes()` tracks retained past/future tile snapshots against its separate 256 MiB FIFO budget.
-- `DrawingSession::memory_usage()` reports document tiles, history snapshots, detached active-stroke snapshots, active-stroke coverage and render workspace. Categories can overlap by design and are an estimate, not RSS.
-- Tile payload ownership now uses a shared `Arc<TileAllocation>` lease and one Engine-wide budget, so shared snapshots are charged once and released when the final owner drops the tile. The 512 MiB limit covers only unique RGBA8 tile payloads; it does not cap the process RSS, stroke coverage, history metadata, render workspaces, Kotlin frame buffers or allocator overhead. Stage 2.8 still needs a process/session-wide auxiliary-memory policy, deterministic pressure handling, and only then an on-disk spill/recovery layer with atomic writes and tested cleanup.
+- `DrawingSession::memory_usage()` reports document tiles, history snapshots, detached active-stroke snapshots, active-stroke coverage and render workspace, plus shared Engine tile-payload and active-stroke reservation usage/limits. Categories overlap or aggregate across sessions by design; these values are not RSS.
+- Tile payload ownership uses a shared `Arc<TileAllocation>` lease and one Engine-wide 512 MiB budget, so shared snapshots are charged once and released when the final owner drops the tile. This change adds a second RAII-based Engine-wide 128 MiB reservation budget for active stroke coverage/preview tile reservations, while retaining the per-stroke 64 MiB cap. This is not a process RSS limit: it does not include all hash/allocator overhead, history metadata, the RenderWorkspace vectors, Kotlin frame Bitmap/direct buffer or other native allocations. Stage 2.8 still needs an explicit overall auxiliary-memory pressure policy and, only after that, on-disk tile spill/recovery with atomic writes and tested cleanup.
 
 
 ### High-precision stroke commit
 
 `core-brush::StrokeState` snapshots brush settings when a stroke begins. It retains a sparse u16 coverage tile for every affected tile and also updates the visible RGBA8 preview. At stroke end it restores the pre-stroke store and applies the u16 coverage once. Stroke cancel restores the original COW snapshot and discards the buffer.
 
-A dense u16 coverage plane is 128 KiB per tile; sparse tiles retain only touched-pixel coverage until the dense threshold is reached. `StrokeBuffer` currently applies a **64 MiB default reservation budget per active stroke** for coverage plus possible RGBA8 copy-on-write preview tiles. The Engine separately caps unique live RGBA8 tile payloads at **512 MiB by default** across all documents and shared snapshots. Undo/redo history has its independent **256 MiB** budget. These are separate budgets and are not a total RSS guarantee: allocator/map overhead, render workspaces, JNI buffers and Android Bitmaps remain outside the tile-payload cap.
+A dense u16 coverage plane is 128 KiB per tile; sparse tiles retain only touched-pixel coverage until the dense threshold is reached. `StrokeBuffer` applies a **64 MiB local reservation budget per active stroke** for coverage plus possible RGBA8 copy-on-write preview tiles. JNI-created raster sessions also share an **Engine-wide 128 MiB active-stroke reservation cap**; each touched tile acquires an atomic RAII lease which is released on commit, cancel, error or session drop. The Engine separately caps unique live RGBA8 tile payloads at **512 MiB** across all documents and shared snapshots. Undo/redo history has its independent **256 MiB per-session** budget. These are separate scoped reservations, not a total RSS guarantee: allocator/map overhead, history metadata, render workspaces, JNI buffers and Android Bitmaps remain outside these caps.
 
 ### Rendering
 
@@ -88,3 +88,10 @@ A GPU presenter remains optional until the same test scenes match the CPU oracle
 ## Follow-up status — PRs #102–#104
 
 PR #102 scopes editor ViewModels by generational document handle. PR #103 makes Rust active-layer selection atomic with document validation. PR #104 cancels an in-progress stroke before Undo/Redo so the pending preview cannot restore stale tiles after history changes. Their implementation is present on the audited main base. The full persistence/vector/advanced-tool roadmap remains unchanged; see docs/FUNCTION_IMPLEMENTATION_STATUS.md for the complete status matrix.
+
+
+### Engine-wide active-stroke reservations
+
+JNI-created raster DrawingSessions receive the same process-lifetime StrokeMemoryBudget from the native FFI layer. The default cap is **128 MiB** across all such sessions; the existing **64 MiB per-stroke** limit remains in force. A stroke reserves one conservative coverage-plus-preview amount for each newly touched tile. Reservations are obtained atomically and held by RAII leases until the stroke is committed, cancelled, rolled back after an error or dropped with its session. A rejected aggregate reservation is surfaced as the existing typed ResourceLimit exception, and the active stroke's touched-tile preview rollback remains in place.
+
+Rust regression tests verify that a second independent store is rejected when the first has consumed the shared allowance, that cancellation and commit release the allowance, and that two concurrent attempts cannot overbook a one-tile budget. This caps only the temporary stroke reservation category; it does not solve total process-memory budgeting or tile spill.
