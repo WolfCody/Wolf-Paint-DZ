@@ -14,6 +14,24 @@ use core_session::{DrawingSession, MemoryUsage};
 const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirtyRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DirtyRect {
+    fn union(self, other: Self) -> Self {
+        let left = self.x.min(other.x);
+        let top = self.y.min(other.y);
+        let right = self.x.saturating_add(self.width).max(other.x.saturating_add(other.width));
+        let bottom = self.y.saturating_add(self.height).max(other.y.saturating_add(other.height));
+        Self { x: left, y: top, width: right.saturating_sub(left), height: bottom.saturating_sub(top) }
+    }
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -23,6 +41,7 @@ pub struct EditorRuntime {
     session: DrawingSession,
     frame_rgba: Vec<u8>,
     frame_size: [u32; 2],
+    dirty_rect: Option<DirtyRect>,
 }
 
 impl EditorRuntime {
@@ -60,6 +79,7 @@ impl EditorRuntime {
             session,
             frame_rgba: Vec::new(),
             frame_size: [0, 0],
+            dirty_rect: None,
         })
     }
 
@@ -76,9 +96,12 @@ impl EditorRuntime {
             .and_then(|pixels| pixels.checked_mul(4))
             .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
 
+        if self.frame_size != [width, height] {
+            self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
+        }
         if self.frame_rgba.len() != byte_len {
             self.frame_rgba
-                .try_reserve_exact(byte_len.saturating_sub(self.frame_rgba.capacity()))
+                .try_reserve_exact(byte_len.saturating_sub(self.frame_rgba.len()))
                 .map_err(|error| RpxError::Internal(format!("unable to reserve editor frame: {error}")))?;
             self.frame_rgba.resize(byte_len, 0);
         }
@@ -96,12 +119,52 @@ impl EditorRuntime {
         self.frame_size
     }
 
+    /// Returns and clears the accumulated screen-space dirty rectangle.
+    pub fn take_dirty_rect(&mut self) -> Option<DirtyRect> {
+        self.dirty_rect.take()
+    }
+
+    fn mark_dirty_rect(&mut self, rect: DirtyRect) {
+        if rect.width == 0 || rect.height == 0 {
+            return;
+        }
+        self.dirty_rect = Some(match self.dirty_rect {
+            Some(current) => current.union(rect),
+            None => rect,
+        });
+    }
+
+    fn mark_dirty_around_screen_point(&mut self, x: f32, y: f32) {
+        let [width, height] = self.frame_size;
+        if width == 0 || height == 0 || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        // Brush diameter is in canvas units; viewport zoom converts it to screen pixels.
+        // The extra two pixels cover the antialiasing fringe.
+        let radius = (self.session.brush.size * self.session.viewport.zoom * 0.5 + 2.0)
+            .ceil().clamp(2.0, width.max(height) as f32) as u32;
+        let center_x = x.floor().max(0.0) as u32;
+        let center_y = y.floor().max(0.0) as u32;
+        let left = center_x.saturating_sub(radius);
+        let top = center_y.saturating_sub(radius);
+        let right = center_x.saturating_add(radius).saturating_add(1).min(width);
+        let bottom = center_y.saturating_add(radius).saturating_add(1).min(height);
+        self.mark_dirty_rect(DirtyRect {
+            x: left,
+            y: top,
+            width: right.saturating_sub(left),
+            height: bottom.saturating_sub(top),
+        });
+    }
+
     pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.mark_dirty_around_screen_point(x, y);
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_begin(&mut document, x, y, pressure)
     }
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.mark_dirty_around_screen_point(x, y);
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_move(&mut document, x, y, pressure)
     }
@@ -117,11 +180,15 @@ impl EditorRuntime {
     }
 
     pub fn undo(&mut self) -> bool {
+        let [width, height] = self.frame_size;
+        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.undo(&mut document)
     }
 
     pub fn redo(&mut self) -> bool {
+        let [width, height] = self.frame_size;
+        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.redo(&mut document)
     }
