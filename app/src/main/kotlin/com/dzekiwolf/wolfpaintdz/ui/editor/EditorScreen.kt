@@ -170,7 +170,16 @@ fun EditorScreen(
             onSelect = vm::setActiveLayer,
             onVisibilityChanged = vm::setLayerVisible,
             onOpacityChanged = vm::setLayerOpacity,
-            onLockChanged = vm::setLayerLocked,
+            onLockChanged = { layerId, locked ->
+                val dispatcher = inputDispatcher
+                if (dispatcher != null) {
+                    dispatcher.setLayerLocked(layerId, locked) {
+                        vm.confirmLayerLocked(layerId, locked)
+                    }
+                } else {
+                    vm.setLayerLocked(layerId, locked)
+                }
+            },
             onRename = vm::renameLayer,
             onMove = vm::moveLayer,
             onAddLayer = vm::addLayer,
