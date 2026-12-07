@@ -252,8 +252,8 @@ fn solve_homography(source: [Point; 4], target: [Point; 4]) -> Result<[f64; 9], 
         }
 
         let divisor = matrix[column][column];
-        for value in column..=8 {
-            matrix[column][value] /= divisor;
+        for value in matrix[column].iter_mut().skip(column) {
+            *value /= divisor;
         }
 
         for row in 0..8 {
@@ -264,8 +264,13 @@ fn solve_homography(source: [Point; 4], target: [Point; 4]) -> Result<[f64; 9], 
             if factor == 0.0 {
                 continue;
             }
-            for value in column..=8 {
-                matrix[row][value] -= factor * matrix[column][value];
+            let pivot_values = matrix[column];
+            for (value, pivot_value) in matrix[row]
+                .iter_mut()
+                .zip(pivot_values.iter())
+                .skip(column)
+            {
+                *value -= factor * *pivot_value;
             }
         }
     }
