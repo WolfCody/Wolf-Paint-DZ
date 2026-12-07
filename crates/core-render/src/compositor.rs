@@ -170,15 +170,23 @@ impl RenderWorkspace {
 #[inline]
 fn composite_pixel(
     layers: &[LayerTileCache],
+    window: TileWindow,
     px: u32,
     py: u32,
     output_index: usize,
     out: &mut [u8],
 ) {
+    // All layers share the same visible tile window. Resolve the tile slot and
+    // byte offset once per screen pixel, not once for every composited layer.
+    let Some(tile_index) = window.tile_index(px, py) else {
+        return;
+    };
+    let pixel_offset =
+        (((py % TILE_SIZE) as usize) * TILE_SIZE as usize + (px % TILE_SIZE) as usize) * 4;
     let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
 
     for layer in layers {
-        let Some(pixel) = layer.pixel(px, py) else {
+        let Some(pixel) = layer.pixel_at(tile_index, pixel_offset) else {
             continue;
         };
         let source_alpha = pixel[3] as f32 / 255.0 * layer.opacity;
@@ -379,6 +387,7 @@ where
                     }
                     composite_pixel(
                         visible_layers,
+                        window,
                         px,
                         py,
                         (sy * sw + sx) * 4,
@@ -403,6 +412,7 @@ where
                 }
                 composite_pixel(
                     visible_layers,
+                    window,
                     px as u32,
                     py as u32,
                     (sy * sw + sx) * 4,
