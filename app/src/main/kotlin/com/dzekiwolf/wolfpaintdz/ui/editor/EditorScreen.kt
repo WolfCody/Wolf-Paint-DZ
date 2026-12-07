@@ -673,14 +673,14 @@ private fun LayerRow(
                     label = { Text(stringResource(R.string.field_name)) },
                     isError = editedName.trim().isEmpty() ||
                         editedName.trim().length > 128 ||
-                        editedName.any(Char::isISOControl),
+                        editedName.any { it.isISOControl() },
                 )
             },
             confirmButton = {
                 TextButton(
                     enabled = editedName.isNotBlank() &&
                         editedName.trim().length <= 128 &&
-                        editedName.none(Char::isISOControl) &&
+                        editedName.none { it.isISOControl() } &&
                         editedName.trim() != layer.name,
                     onClick = {
                         onRename(editedName)
