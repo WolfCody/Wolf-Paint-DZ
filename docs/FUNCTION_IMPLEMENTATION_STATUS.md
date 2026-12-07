@@ -1,8 +1,8 @@
 # Wolf Paint DZ — function implementation status
 
 **Audit date:** 2026-12-07  
-**Audited base:** `main` at `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104 merge)  
-**Latest CI at audit time:** [Actions run #233](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47830879678), associated with this base; Android/Rust jobs were still running when this audit refresh began.  
+**Audited base:** `main` at `420fcf062a043bda18e7a818d3146528cb7f6df1` (PR #107 merge)  
+**Latest CI at audit time:** [Actions run #239](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47831565558), associated with this base; bootstrap, Rust host/Android target and supply-chain jobs passed, while Android emulator instrumentation was still running when this audit refresh began.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
 This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
@@ -33,7 +33,7 @@ This is an implementation audit, not a claim that the full product specification
 | Basic brush | Implemented | Round brush with size, hardness, opacity, flow, dab spacing and pressure interpolation/resampling. |
 | Eraser | Implemented | Uses the same raster stroke pipeline with erase behaviour. |
 | Stroke precision | Implemented | Sparse/dense high-precision u16 coverage with live RGBA8 preview and commit-on-release; stroke cancellation restores the COW snapshot. |
-| Undo/redo | Implemented | Tile-level snapshots and bounded history (256 MiB per session). PR #104 cancels an unfinished live stroke before Undo/Redo so its preview cannot overwrite the history result; regression tests cover both commands. |
+| Undo/redo | Implemented | Tile-level snapshots and bounded history (256 MiB per session). PR #104 cancels an unfinished live stroke before Undo/Redo; PR #106 routes history actions through the same FIFO queue as pointer samples so undo/redo cannot overtake accepted stroke input. Rust and Kotlin regression tests cover ordering/cancellation. |
 | Raster layers | Partial | Add/remove, active layer, visibility and opacity work. Rename, duplicate, reorder, lock, merge, clipping, masks and advanced blend modes are not yet implemented. |
 | Colour selection | Partial | RGB sliders and a small fixed swatch palette exist. A colour wheel, HSB controls, user palettes and history of recent colours are not implemented. |
 | Input | Partial | Stylus/eraser priority, finger draw toggle, batched MotionEvent samples and two-finger pan/zoom/rotation exist. Physical stylus pressure/tilt/button ranges and latency have not been measured; configurable pressure curves and palm rejection are not complete. |
@@ -41,7 +41,7 @@ This is an implementation audit, not a claim that the full product specification
 
 ### Memory limits
 
-The audited Rust engine has a shared **512 MiB Engine-wide budget for unique live RGBA8 tile payload allocations** across documents and shared COW snapshots. Active-stroke coverage has a separate 64 MiB reservation budget; undo history has a separate 256 MiB per-session budget. These are scoped budgets, not a process-RSS cap. They do not fully cover auxiliary allocations, allocator overhead, all render/presentation buffers or every temporary object. Tile spill/eviction and crash-safe tile recovery are not implemented.
+The audited Rust engine has a shared **512 MiB Engine-wide budget for unique live RGBA8 tile payload allocations** across documents and shared COW snapshots, plus a separate shared **128 MiB engine-wide reservation budget for active strokes** created by JNI raster sessions. Each individual stroke retains its own **64 MiB local reservation cap**; undo history remains **256 MiB per session**. Active-stroke reservations are RAII leases charged per touched tile and released when a stroke commits, cancels, fails or its session is dropped. Tests cover two documents contending for one shared reservation and a concurrent race that must not overbook the cap. These are scoped budgets, not a process-RSS cap. They do not fully cover map/allocator overhead, history metadata, render/presentation buffers or every temporary object. A full auxiliary-memory pressure policy, tile spill/eviction and crash-safe tile recovery are not implemented.
 
 ## Vector editing and exchange
 
@@ -123,3 +123,14 @@ The audited base includes the following additional merged work:
 No PR in this range implements .rpx persistence, vector editing, selection/masks, advanced brush import, the 60-filter pipeline, customizable HUD, configurable keyboard shortcuts, animation or timelapse. Those requirements remain explicitly **Not implemented** in this audit; they were not silently dropped or replaced by placeholders.
 
 **CI qualification:** older Actions runs #225 and #227 failed while compiling the PixelCopy instrumentation source (`:app:compileDebugAndroidTestKotlin`), before an emulator assertion could establish runtime behaviour. Actions #233 is the first current-main run after PR #104 and must finish successfully before the new source state is called CI-green. Physical Android 15 acceptance remains separate.
+
+
+## Audit update — PRs #105–#107 (2026-12-07)
+
+- **PR #105:** removes seven tracked Python bytecode artifacts and ignores future __pycache__/ and *.py[cod] files; no application runtime behaviour changes.
+- **PR #106:** sends Undo/Redo through the same serialized input command queue as stroke samples, preserving FIFO order at the Kotlin/JNI boundary.
+- **PR #107:** refreshes the function audit, stage plan, project context and verification notes through the preceding merged work.
+
+The current raster foundation remains the only usable drawing mode. The major requirements in the owner specification that are still **Not implemented** remain unchanged: persistent .rpx/autosave, editable vector scene graph/SVG, selection and masks, advanced brushes and QR/ABR import, 60+ filters, customizable HUD, configurable keyboard shortcuts, animation and layer-filtered timelapse.
+
+The active-stroke aggregate budget described in this change is not considered accepted until its Rust/Android CI run passes.

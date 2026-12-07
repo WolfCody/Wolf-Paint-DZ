@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
 use core_model::{Document, Result, RpxError};
-use core_brush::{Brush, StrokeError, StrokeState};
+use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;
 use core_render::compositor::RenderWorkspace;
@@ -30,11 +30,15 @@ pub struct MemoryUsage {
     pub engine_tile_payload_bytes: usize,
     /// Configured Engine-wide cap for unique RGBA tile payload allocations.
     pub engine_tile_payload_budget_bytes: usize,
+    /// Aggregate active-stroke reservations across all raster documents in the native engine.
+    pub engine_active_stroke_bytes: usize,
+    /// Configured aggregate active-stroke reservation limit (not process RSS).
+    pub engine_active_stroke_budget_bytes: usize,
 }
 
 impl MemoryUsage {
-    /// Sum of per-session categories. Engine-wide tile payload fields are intentionally excluded
-    /// because they overlap the document/history/COW categories above; this is not process RSS.
+    /// Sum of per-session categories. Engine-wide tile and active-stroke fields are intentionally
+    /// excluded because they overlap or aggregate across sessions; this is not process RSS.
     pub fn tracked_bytes(self) -> usize {
         self.document_tile_bytes
             .saturating_add(self.history_snapshot_bytes)
@@ -52,7 +56,8 @@ struct ActiveStroke {
 fn map_stroke_error(error: StrokeError) -> RpxError {
     match error {
         StrokeError::MemoryBudgetExceeded { requested_bytes, budget_bytes }
-        | StrokeError::TileMemoryBudgetExceeded { requested_bytes, budget_bytes } => {
+        | StrokeError::TileMemoryBudgetExceeded { requested_bytes, budget_bytes }
+        | StrokeError::EngineMemoryBudgetExceeded { requested_bytes, budget_bytes } => {
             RpxError::ResourceLimit { requested_bytes, budget_bytes }
         }
     }
@@ -67,10 +72,29 @@ pub struct DrawingSession {
     stroke: Option<ActiveStroke>,
     viewport_initialized: bool,
     render_workspace: RenderWorkspace,
+    active_stroke_memory_budget: Option<Arc<StrokeMemoryBudget>>,
 }
 
 impl DrawingSession {
     pub fn new(canvas_w: u32, canvas_h: u32) -> Self {
+        Self::new_internal(canvas_w, canvas_h, None)
+    }
+
+    /// Creates a session that participates in the budget shared by every raster
+    /// document opened through the owning native engine.
+    pub fn new_with_shared_stroke_budget(
+        canvas_w: u32,
+        canvas_h: u32,
+        budget: Arc<StrokeMemoryBudget>,
+    ) -> Self {
+        Self::new_internal(canvas_w, canvas_h, Some(budget))
+    }
+
+    fn new_internal(
+        canvas_w: u32,
+        canvas_h: u32,
+        active_stroke_memory_budget: Option<Arc<StrokeMemoryBudget>>,
+    ) -> Self {
         Self {
             active_layer: None,
             history: History::default_budget(),
@@ -79,6 +103,7 @@ impl DrawingSession {
             stroke: None,
             viewport_initialized: false,
             render_workspace: RenderWorkspace::default(),
+            active_stroke_memory_budget,
         }
     }
 
@@ -130,19 +155,39 @@ impl DrawingSession {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
+
+        // The session owns at most one live stroke. InputDispatcher normally sends
+        // StrokeCancel before a replacement StrokeBegin, but keep the Rust API safe
+        // even if another caller submits a second begin directly or commands race.
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+
         let Some(layer) = self.active_layer else { return Ok(()); };
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(layer) else { return Ok(()); };
-        let state = StrokeState::begin(
-            canvas_x,
-            canvas_y,
-            pressure,
-            store,
-            canvas.width(),
-            canvas.height(),
-            &self.brush,
-        ).map_err(map_stroke_error)?;
+        let state = match &self.active_stroke_memory_budget {
+            Some(budget) => StrokeState::begin_with_shared_budget(
+                canvas_x,
+                canvas_y,
+                pressure,
+                store,
+                canvas.width(),
+                canvas.height(),
+                &self.brush,
+                Arc::clone(budget),
+            ),
+            None => StrokeState::begin(
+                canvas_x,
+                canvas_y,
+                pressure,
+                store,
+                canvas.width(),
+                canvas.height(),
+                &self.brush,
+            ),
+        }.map_err(map_stroke_error)?;
         self.stroke = Some(ActiveStroke { layer, state });
         Ok(())
     }
@@ -241,6 +286,14 @@ impl DrawingSession {
             engine_tile_payload_budget_bytes: document
                 .tile_memory_usage()
                 .map(|(_, budget)| budget)
+                .unwrap_or(0),
+            engine_active_stroke_bytes: self.active_stroke_memory_budget
+                .as_ref()
+                .map(|budget| budget.used_bytes())
+                .unwrap_or(0),
+            engine_active_stroke_budget_bytes: self.active_stroke_memory_budget
+                .as_ref()
+                .map(|budget| budget.limit_bytes())
                 .unwrap_or(0),
         }
     }
@@ -407,6 +460,30 @@ mod tests {
         assert!(session.redo(&mut document));
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+    }
+
+    #[test]
+    fn a_new_stroke_begin_cancels_an_unfinished_preview() {
+        let (mut document, mut session, layer) = setup();
+
+        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        assert_eq!(document.layer_store(layer).unwrap().pixel(80, 80)[3], 255);
+
+        // A second begin supersedes the first even if the caller omitted StrokeCancel.
+        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0, "the previous preview must be rolled back");
+        assert_eq!(store.pixel(120, 120)[3], 255, "the replacement preview must be visible");
+
+        session.stroke_end(&mut document).unwrap();
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0, "the replaced stroke must not leave ghost pixels");
+        assert_eq!(store.pixel(120, 120)[3], 255);
+
+        assert!(session.undo(&mut document));
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0);
+        assert_eq!(store.pixel(120, 120)[3], 0);
     }
 
     #[test]
