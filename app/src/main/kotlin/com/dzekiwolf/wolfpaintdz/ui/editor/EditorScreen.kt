@@ -447,7 +447,7 @@ fun EditorScreen(
             if (state.inputNotice != null) {
                 androidx.compose.material3.Snackbar(
                     modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp, bottom = 156.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 156.dp),
                     action = {
                         androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
                             Text(stringResource(R.string.action_done))
