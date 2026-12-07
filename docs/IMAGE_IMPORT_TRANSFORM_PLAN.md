@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status:** Rust perspective geometry, a bounded native image-import source session and the Android bounded decode primitive are implemented. The system SAF picker flow, JNI preview transfer, on-canvas preview, transform controls, applying to a raster layer, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
+**Status:** Rust perspective geometry, bounded native image-import source storage, Android bounded decode and a Rust/JNI editor-frame preview with Cancel are implemented. The system SAF picker flow, transform controls, Apply/raster-layer commit, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
 
 ## Product behavior
 
@@ -66,6 +66,20 @@ This source cap is separate from the Engine tile-payload budget. Android decode 
 
 This is a decode primitive, not yet a complete SAF feature: there is no picker action, persistable-grant UI flow, JNI method, Rust preview render or editor integration in this milestone. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
 
+## Current Rust/JNI preview milestone
+
+A decoded direct RGBA8 buffer can be passed synchronously into the document's `DrawingSession`:
+
+- JNI validates positive dimensions, checked RGBA byte size, the **64 MiB** limit, direct-buffer address and capacity before reading the source.
+- Rust copies the source into one session-local `ImageImportSession`. Only one image preview may be active per document; another begin is rejected instead of temporarily doubling the source allocation.
+- The initial projective mapping fits the image inside the document bounds and preserves its aspect ratio.
+- The temporary image is composited only into the opaque editor frame through the existing Rust viewport mapping. It is not written into raster tiles and does not appear in transparent document rendering/export.
+- While the modal preview exists, Rust rejects new strokes and makes Undo/Redo no-ops. Cancel drops only the temporary source and restores the normal editor frame.
+- `MemoryUsage` includes the Rust-owned source capacity in the per-session tracked total; caller-owned Kotlin buffers and other process allocations remain outside that figure.
+- Rust and Android instrumentation tests cover preview display, transparent-render separation, source-memory tracking, tile-count stability, Cancel, unchanged history and invalid direct-buffer/size requests.
+
+This is not yet the full feature. The Compose/SAF picker action, transform handles, move/scale/rotate UI, Apply, new-layer creation and one-step tile/history commit remain unimplemented.
+
 ## .rpx project format
 
 .rpx is the editable project format; PNG/JPEG/WebP are flattened exports.
@@ -82,8 +96,8 @@ This is a decode primitive, not yet a complete SAF feature: there is no picker a
 
 1. **Native geometry:** tested projective transform math and validation, independent of Android/UI (implemented).
 2. **Native source session:** bounded straight-alpha RGBA ownership, transactional quad updates and bilinear premultiplied sampling (implemented in this change).
-3. **Image decode and native preview:** bounded Android decode primitive is implemented; SAF picker action, direct-buffer JNI contract, Rust preview composition and cancel tests remain pending.
-4. **Transform interaction:** move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
+3. **Image decode and native preview:** bounded Android decode and Rust/JNI editor-frame preview with Cancel are implemented; SAF picker action and transform UI remain pending.
+4. **Transform interaction:** SAF picker action, move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
 5. **Commit/history:** sparse-tile rasterization, tile-budget rollback and one-step Undo/Redo for the imported layer.
 6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
 7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
@@ -97,6 +111,8 @@ This is a decode primitive, not yet a complete SAF feature: there is no picker a
 - Concave, bow-tie, degenerate, non-finite and near-singular inputs are rejected.
 - Cancel leaves layer count, tile payloads, history and active-layer selection unchanged.
 - Apply creates exactly one layer and exactly one undo unit.
+- Temporary preview appears only in the opaque editor frame; transparent render output remains byte-for-byte unchanged.
+- While preview is active, stroke input is rejected and Undo/Redo do not mutate history.
 - Undo removes the imported content/layer; redo restores identical pixels and layer metadata.
 - Import exceeding image or tile memory caps leaves the document unchanged.
 - .rpx open rejects corrupt CRC, missing/duplicate entries, path traversal, invalid tile length and unsupported major version.

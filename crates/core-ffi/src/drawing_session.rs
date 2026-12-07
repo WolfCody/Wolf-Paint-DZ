@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
-use core_model::{Document, Result, RpxError};
+use core_model::{Document, DocumentMode, Result, RpxError};
 use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
-use core_render::Viewport;
+use core_render::{ImageImportError, ImageImportSession, TransformPoint, TransformQuad, Viewport};
 use core_render::compositor::RenderWorkspace;
 
 
@@ -25,6 +25,8 @@ pub struct MemoryUsage {
     pub active_stroke_coverage_bytes: usize,
     /// Retained Vec-capacity bytes in the CPU render workspace.
     pub render_workspace_bytes: usize,
+    /// Rust-owned RGBA8 source capacity retained by an active image-import preview.
+    pub image_import_source_bytes: usize,
     /// Unique RGBA tile payload bytes retained across all documents and snapshots
     /// in the owning Engine. Separate because other categories may overlap.
     pub engine_tile_payload_bytes: usize,
@@ -45,12 +47,28 @@ impl MemoryUsage {
             .saturating_add(self.active_stroke_snapshot_bytes)
             .saturating_add(self.active_stroke_coverage_bytes)
             .saturating_add(self.render_workspace_bytes)
+            .saturating_add(self.image_import_source_bytes)
     }
 }
 
 struct ActiveStroke {
     layer: LayerId,
     state: StrokeState,
+}
+
+fn map_image_import_error(error: ImageImportError) -> RpxError {
+    match error {
+        ImageImportError::SourceBufferTooLarge { requested_bytes, max_bytes } => {
+            RpxError::ResourceLimit {
+                requested_bytes: usize::try_from(requested_bytes).unwrap_or(usize::MAX),
+                budget_bytes: max_bytes,
+            }
+        }
+        ImageImportError::AllocationFailed => {
+            RpxError::Internal("unable to reserve memory for the decoded image".into())
+        }
+        other => RpxError::InvalidArgument(other.to_string()),
+    }
 }
 
 fn map_stroke_error(error: StrokeError) -> RpxError {
@@ -73,6 +91,7 @@ pub struct DrawingSession {
     viewport_initialized: bool,
     render_workspace: RenderWorkspace,
     active_stroke_memory_budget: Option<Arc<StrokeMemoryBudget>>,
+    image_import_preview: Option<ImageImportSession>,
 }
 
 impl DrawingSession {
@@ -104,6 +123,7 @@ impl DrawingSession {
             viewport_initialized: false,
             render_workspace: RenderWorkspace::default(),
             active_stroke_memory_budget,
+            image_import_preview: None,
         }
     }
 
@@ -145,6 +165,63 @@ impl DrawingSession {
         }
     }
 
+    /// Starts one temporary image-import preview, fitted inside the document.
+    /// The decoded source is copied into bounded Rust-owned memory.
+    pub fn begin_image_import(
+        &mut self,
+        document: &mut Document,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<()> {
+        if self.image_import_preview.is_some() {
+            return Err(RpxError::InvalidArgument(
+                "an image-import preview is already active".into(),
+            ));
+        }
+        if document.mode() != DocumentMode::Raster {
+            return Err(RpxError::InvalidArgument(
+                "image import is available only for raster documents".into(),
+            ));
+        }
+        if width == 0 || height == 0 {
+            return Err(RpxError::InvalidArgument(
+                "image dimensions must be greater than zero".into(),
+            ));
+        }
+
+        let canvas = document.canvas();
+        let scale = (f64::from(canvas.width()) / f64::from(width))
+            .min(f64::from(canvas.height()) / f64::from(height));
+        let destination_width = f64::from(width) * scale;
+        let destination_height = f64::from(height) * scale;
+        let left = (f64::from(canvas.width()) - destination_width) * 0.5;
+        let top = (f64::from(canvas.height()) - destination_height) * 0.5;
+        let right = left + destination_width;
+        let bottom = top + destination_height;
+        let destination = TransformQuad::new(
+            TransformPoint::new(left, top),
+            TransformPoint::new(right, top),
+            TransformPoint::new(right, bottom),
+            TransformPoint::new(left, bottom),
+        );
+
+        // Build the candidate before cancelling any live stroke. Invalid data or
+        // failed allocation therefore cannot disturb the document's current state.
+        let preview = ImageImportSession::new(width, height, rgba, destination)
+            .map_err(map_image_import_error)?;
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        self.image_import_preview = Some(preview);
+        Ok(())
+    }
+
+    /// Drops only the temporary source; document tiles and history remain unchanged.
+    pub fn cancel_image_import(&mut self) {
+        self.image_import_preview = None;
+    }
+
     pub fn stroke_begin(
         &mut self,
         document: &mut Document,
@@ -152,6 +229,11 @@ impl DrawingSession {
         screen_y: f32,
         pressure: f32,
     ) -> Result<()> {
+        if self.image_import_preview.is_some() {
+            return Err(RpxError::InvalidArgument(
+                "painting is paused while an image-import preview is active".into(),
+            ));
+        }
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
@@ -300,6 +382,10 @@ impl DrawingSession {
                 .map(|stroke| stroke.state.coverage_buffer_bytes())
                 .unwrap_or(0),
             render_workspace_bytes: self.render_workspace.scratch_bytes(),
+            image_import_source_bytes: self.image_import_preview
+                .as_ref()
+                .map(ImageImportSession::source_bytes)
+                .unwrap_or(0),
             engine_tile_payload_bytes: document
                 .tile_memory_usage()
                 .map(|(used, _)| used)
@@ -325,6 +411,9 @@ impl DrawingSession {
     /// the preview alive would let its later commit restore pre-stroke tiles over the
     /// history result. Trailing input samples/end events become no-ops after cancellation.
     pub fn undo(&mut self, document: &mut Document) -> bool {
+        if self.image_import_preview.is_some() {
+            return false;
+        }
         if self.stroke.is_some() {
             self.stroke_cancel(document);
         }
@@ -333,6 +422,9 @@ impl DrawingSession {
 
     /// Redo has the same live-preview hazard as undo; discard an unfinished stroke first.
     pub fn redo(&mut self, document: &mut Document) -> bool {
+        if self.image_import_preview.is_some() {
+            return false;
+        }
         if self.stroke.is_some() {
             self.stroke_cancel(document);
         }
@@ -355,6 +447,7 @@ impl DrawingSession {
         render_document_editor_frame(
             document,
             &self.viewport,
+            self.image_import_preview.as_ref(),
             &mut self.render_workspace,
             out,
         );
@@ -374,6 +467,7 @@ impl DrawingSession {
         render_document_editor_frame(
             document,
             &thumbnail_viewport,
+            None,
             &mut self.render_workspace,
             out,
         );
@@ -410,15 +504,17 @@ fn render_document_transparent_to_buffer(
 fn render_document_editor_frame(
     document: &Document,
     viewport: &Viewport,
+    image_import: Option<&ImageImportSession>,
     workspace: &mut RenderWorkspace,
     out: &mut [u8],
 ) {
     let canvas = document.canvas();
-    core_render::compositor::composite_editor_iter(
+    core_render::compositor::composite_editor_iter_with_image_import(
         document_layers(document),
         canvas.width(),
         canvas.height(),
         viewport,
+        image_import,
         workspace,
         out,
     );
@@ -825,6 +921,102 @@ mod tests {
             std::sync::Arc::ptr_eq(first_budget, second_budget),
             "all JNI raster documents must reserve against the same process-wide budget",
         );
+    }
+
+
+    #[test]
+    fn image_import_preview_is_editor_only_and_cancel_is_non_destructive() {
+        let canvas = CanvasSize::new(128, 128).unwrap();
+        let mut document = Document::new(
+            "image-import-preview-test",
+            DocumentMode::Raster,
+            canvas,
+        ).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        let mut session = DrawingSession::new(128, 128);
+        session.add_layer(layer);
+        session.prepare_viewport(&document, 64, 48);
+
+        let before_tiles = document.tiles_allocated();
+        let before_history = session.history.resident_bytes();
+        let before_layer_count = document.layer_ids().len();
+        let before_active_layer = session.active_layer;
+        assert_eq!(before_tiles, 0);
+
+        session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]).unwrap();
+        assert_eq!(session.memory_usage(&document).image_import_source_bytes, 4);
+        assert!(session.memory_usage(&document).tracked_bytes() >= 4);
+
+        let mut transparent = vec![0x55_u8; 64 * 48 * 4];
+        session.render_to_buffer(&document, &mut transparent);
+        assert!(transparent.iter().all(|byte| *byte == 0));
+
+        let mut editor = vec![0_u8; 64 * 48 * 4];
+        session.render_editor_frame_to_buffer(&document, &mut editor);
+        let center = (24 * 64 + 32) * 4;
+        assert_eq!(&editor[center..center + 4], &[0, 255, 0, 255]);
+
+        assert!(matches!(
+            session.stroke_begin(&mut document, 32.0, 24.0, 1.0),
+            Err(RpxError::InvalidArgument(message)) if message.contains("image-import preview")
+        ));
+        assert!(!session.undo(&mut document));
+        assert!(!session.redo(&mut document));
+        assert_eq!(document.tiles_allocated(), before_tiles);
+        assert_eq!(session.history.resident_bytes(), before_history);
+        assert_eq!(document.layer_ids().len(), before_layer_count);
+        assert_eq!(session.active_layer, before_active_layer);
+
+        session.cancel_image_import();
+        assert_eq!(session.memory_usage(&document).image_import_source_bytes, 0);
+        session.render_editor_frame_to_buffer(&document, &mut editor);
+        assert_eq!(&editor[center..center + 4], &[255, 255, 255, 255]);
+        assert_eq!(document.tiles_allocated(), before_tiles);
+        assert_eq!(session.history.resident_bytes(), before_history);
+    }
+
+    #[test]
+    fn duplicate_import_preview_is_rejected_without_replacing_the_current_source() {
+        let canvas = CanvasSize::new(128, 128).unwrap();
+        let mut document = Document::new(
+            "image-import-transaction-test",
+            DocumentMode::Raster,
+            canvas,
+        ).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        let mut session = DrawingSession::new(128, 128);
+        session.add_layer(layer);
+        session.prepare_viewport(&document, 64, 48);
+
+        session.begin_image_import(&mut document, 1, 1, &[255, 0, 0, 255]).unwrap();
+        assert!(matches!(
+            session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]),
+            Err(RpxError::InvalidArgument(_)),
+        ));
+
+        let mut editor = vec![0_u8; 64 * 48 * 4];
+        session.render_editor_frame_to_buffer(&document, &mut editor);
+        let center = (24 * 64 + 32) * 4;
+        assert_eq!(&editor[center..center + 4], &[255, 0, 0, 255]);
+        assert_eq!(document.tiles_allocated(), 0);
+        session.cancel_image_import();
+    }
+
+    #[test]
+    fn oversized_image_import_returns_a_typed_resource_limit() {
+        let canvas = CanvasSize::new(128, 128).unwrap();
+        let mut document = Document::new(
+            "image-import-limit-test",
+            DocumentMode::Raster,
+            canvas,
+        ).unwrap();
+        let mut session = DrawingSession::new(128, 128);
+
+        assert!(matches!(
+            session.begin_image_import(&mut document, 4097, 4096, &[]),
+            Err(RpxError::ResourceLimit { .. }),
+        ));
+        assert_eq!(document.tiles_allocated(), 0);
     }
 
 

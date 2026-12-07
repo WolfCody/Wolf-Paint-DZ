@@ -334,7 +334,8 @@ class FilesAndUsageTests(unittest.TestCase):
             "nativeSetActiveLayer", "nativeSetLayerVisible", "nativeSetLayerOpacity", "nativeSetLayerLocked",
             "nativeBrushSet", "nativeStrokeBegin", "nativeStrokePoints",
             "nativeStrokeEnd", "nativeStrokeCancel", "nativeUndo", "nativeRedo",
-            "nativeRenderToBuffer", "nativeRenderEditorFrame", "nativeRenderThumbnail", "nativeViewportUpdate",
+            "nativeRenderToBuffer", "nativeRenderEditorFrame", "nativeRenderThumbnail",
+            "nativeBeginImageImport", "nativeCancelImageImport", "nativeViewportUpdate",
         }
         self.assertEqual(set(EXP["natives"]), expected_names)
         self.assertEqual(EXP["natives"]["nativeCreateDocument"], ("long", ["java.lang.String", "int", "int", "int"]))
@@ -353,6 +354,11 @@ class FilesAndUsageTests(unittest.TestCase):
             EXP["natives"]["nativeRenderThumbnail"],
             ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
         )
+        self.assertEqual(
+            EXP["natives"]["nativeBeginImageImport"],
+            ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
+        )
+        self.assertEqual(EXP["natives"]["nativeCancelImageImport"], ("void", ["long"]))
         self.assertEqual(len(EXP["subclasses"]), 9)
         self.assertTrue(EXP["bridge"].endswith(".core.RustBridge"))
 

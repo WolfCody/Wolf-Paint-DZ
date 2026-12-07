@@ -270,4 +270,77 @@ class RustBridgeInstrumentedTest {
         }
     }
 
+    @Test
+    fun imageImportPreviewIsEditorOnlyAndCancelIsNonDestructiveThroughJni() {
+        val handle = engine.createDocument("Image import preview", DocumentMode.RASTER, 128, 128)
+        val layer = engine.addLayer(handle, "Paint")
+        val width = 64
+        val height = 48
+        val source = ByteBuffer.allocateDirect(4)
+        val transparent = ByteBuffer.allocateDirect(width * height * 4)
+        val editor = ByteBuffer.allocateDirect(width * height * 4)
+        try {
+            engine.setActiveLayer(handle, layer)
+            engine.renderEditorFrameToBuffer(handle, width, height, editor)
+            val before = engine.documentInfo(handle)
+            assertEquals(0L, before.tilesAllocated)
+            source.put(0, 0)
+            source.put(1, 255.toByte())
+            source.put(2, 0)
+            source.put(3, 255.toByte())
+
+            engine.beginImageImport(handle, 1, 1, source)
+            for (index in 0 until transparent.capacity()) transparent.put(index, 0x55.toByte())
+            engine.renderToBuffer(handle, width, height, transparent)
+            assertTrue(
+                "the temporary preview must not appear in transparent document/export output",
+                (0 until transparent.capacity()).all { transparent.get(it).toInt() == 0 },
+            )
+
+            engine.renderEditorFrameToBuffer(handle, width, height, editor)
+            val center = (height / 2 * width + width / 2) * 4
+            assertEquals(0, editor.get(center).toInt() and 0xFF)
+            assertEquals(255, editor.get(center + 1).toInt() and 0xFF)
+            assertEquals(0, editor.get(center + 2).toInt() and 0xFF)
+            assertEquals(255, editor.get(center + 3).toInt() and 0xFF)
+
+            val during = engine.documentInfo(handle)
+            assertEquals(before.tilesAllocated, during.tilesAllocated)
+            assertTrue("preview is not a document history operation", !engine.undo(handle))
+
+            engine.cancelImageImport(handle)
+            engine.renderEditorFrameToBuffer(handle, width, height, editor)
+            assertEquals(255, editor.get(center).toInt() and 0xFF)
+            assertEquals(255, editor.get(center + 1).toInt() and 0xFF)
+            assertEquals(255, editor.get(center + 2).toInt() and 0xFF)
+            assertEquals(255, editor.get(center + 3).toInt() and 0xFF)
+            assertEquals(before.tilesAllocated, engine.documentInfo(handle).tilesAllocated)
+            assertTrue("Cancel does not create history", !engine.undo(handle))
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
+    @Test
+    fun imageImportRejectsHeapUndersizedOversizedAndInvalidDimensions() {
+        val handle = engine.createDocument("Image import validation", DocumentMode.RASTER, 64, 64)
+        try {
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.beginImageImport(handle, 1, 1, ByteBuffer.allocate(4))
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.beginImageImport(handle, 1, 1, ByteBuffer.allocateDirect(3))
+            }
+            assertThrows(RpxNativeException.ResourceLimit::class.java) {
+                engine.beginImageImport(handle, 4097, 4096, ByteBuffer.allocateDirect(0))
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.beginImageImport(handle, 0, 1, ByteBuffer.allocateDirect(4))
+            }
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
+
 }
