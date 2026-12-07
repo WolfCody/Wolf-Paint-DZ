@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
-use core_model::Document;
-use core_brush::{Brush, StrokeState};
+use core_model::{Document, Result, RpxError};
+use core_brush::{Brush, StrokeError, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;
 use core_render::compositor::RenderWorkspace;
@@ -41,6 +41,14 @@ impl MemoryUsage {
 struct ActiveStroke {
     layer: LayerId,
     state: StrokeState,
+}
+
+fn map_stroke_error(error: StrokeError) -> RpxError {
+    match error {
+        StrokeError::MemoryBudgetExceeded { requested_bytes, budget_bytes } => {
+            RpxError::ResourceLimit { requested_bytes, budget_bytes }
+        }
+    }
 }
 
 /// Transient editor state for a document. Raster pixels are owned only by Document.
@@ -97,14 +105,20 @@ impl DrawingSession {
         }
     }
 
-    pub fn stroke_begin(&mut self, document: &mut Document, screen_x: f32, screen_y: f32, pressure: f32) {
+    pub fn stroke_begin(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+    ) -> Result<()> {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
-            return;
+            return Ok(());
         }
-        let Some(layer) = self.active_layer else { return; };
+        let Some(layer) = self.active_layer else { return Ok(()); };
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(layer) else { return; };
+        let Some(store) = document.layer_store_mut(layer) else { return Ok(()); };
         let state = StrokeState::begin(
             canvas_x,
             canvas_y,
@@ -113,34 +127,51 @@ impl DrawingSession {
             canvas.width(),
             canvas.height(),
             &self.brush,
-        );
+        ).map_err(map_stroke_error)?;
         self.stroke = Some(ActiveStroke { layer, state });
+        Ok(())
     }
 
-    pub fn stroke_move(&mut self, document: &mut Document, screen_x: f32, screen_y: f32, pressure: f32) {
+    pub fn stroke_move(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+    ) -> Result<()> {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
-            return;
+            return Ok(());
         }
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
-        let Some(stroke) = self.stroke.as_mut() else { return; };
-        let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        stroke.state.move_to(
-            canvas_x,
-            canvas_y,
-            pressure,
-            store,
-            canvas.width(),
-            canvas.height(),
-        );
+        let move_result = {
+            let Some(stroke) = self.stroke.as_mut() else { return Ok(()); };
+            let canvas = document.canvas();
+            let Some(store) = document.layer_store_mut(stroke.layer) else { return Ok(()); };
+            stroke.state.move_to(
+                canvas_x,
+                canvas_y,
+                pressure,
+                store,
+                canvas.width(),
+                canvas.height(),
+            )
+        };
+
+        if let Err(error) = move_result {
+            // StrokeState has already restored its touched preview tiles on error.
+            self.stroke.take();
+            return Err(map_stroke_error(error));
+        }
+        Ok(())
     }
 
-    pub fn stroke_end(&mut self, document: &mut Document) {
-        let Some(stroke) = self.stroke.take() else { return; };
+    pub fn stroke_end(&mut self, document: &mut Document) -> Result<()> {
+        let Some(stroke) = self.stroke.take() else { return Ok(()); };
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        let snapshots =
-            stroke.state.end(store, canvas.width(), canvas.height());
+        let Some(store) = document.layer_store_mut(stroke.layer) else { return Ok(()); };
+        let snapshots = stroke.state
+            .end(store, canvas.width(), canvas.height())
+            .map_err(map_stroke_error)?;
 
         // Finalize only tiles carrying non-zero u16 coverage. Each snapshot was
         // captured before the first live-preview write to that tile.
@@ -162,6 +193,7 @@ impl DrawingSession {
             }
         }
         self.history.push(StrokeEntry { tiles: changed });
+        Ok(())
     }
 
     pub fn stroke_cancel(&mut self, document: &mut Document) {
@@ -256,8 +288,8 @@ mod tests {
     #[test]
     fn a_stroke_writes_into_the_documents_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
-        session.stroke_end(&mut document);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
     }
@@ -265,8 +297,8 @@ mod tests {
     #[test]
     fn undo_and_redo_apply_to_the_same_document_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
-        session.stroke_end(&mut document);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert!(session.undo(&mut document));
         assert_eq!(document.tiles_allocated(), 0);
         assert!(session.redo(&mut document));
@@ -279,8 +311,8 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 100, 100, 0xFFFF_0000).unwrap();
         let before = document.layer_store(layer).unwrap().snapshot();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
-        session.stroke_move(&mut document, 130.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_move(&mut document, 130.0, 100.0, 1.0).unwrap();
         session.stroke_cancel(&mut document);
         let store = document.layer_store(layer).unwrap();
         assert_eq!(store.pixel(100, 100), before.pixel(100, 100));
@@ -296,8 +328,8 @@ mod tests {
         assert!((center_x - 128.0).abs() < 0.001);
         assert!((center_y - 128.0).abs() < 0.001);
 
-        session.stroke_begin(&mut document, 256.0, 256.0, 1.0);
-        session.stroke_end(&mut document);
+        session.stroke_begin(&mut document, 256.0, 256.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(128, 128)[3], 255);
     }
 
@@ -309,8 +341,8 @@ mod tests {
         session.viewport.apply_zoom(1.75, 300.0, 180.0);
 
         let screen = session.viewport.canvas_to_screen(90.0, 140.0);
-        session.stroke_begin(&mut document, screen.0, screen.1, 1.0);
-        session.stroke_end(&mut document);
+        session.stroke_begin(&mut document, screen.0, screen.1, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(90, 140)[3], 255);
     }
@@ -318,7 +350,7 @@ mod tests {
     #[test]
     fn empty_stroke_does_not_create_history() {
         let (mut document, mut session, _) = setup();
-        session.stroke_end(&mut document);
+        session.stroke_end(&mut document).unwrap();
         assert!(!session.undo(&mut document));
     }
     #[test]
@@ -331,14 +363,14 @@ mod tests {
         assert_eq!(initial.history_snapshot_bytes, 0);
         assert_eq!(initial.active_stroke_coverage_bytes, 0);
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during_stroke = session.memory_usage(&document);
         assert_eq!(during_stroke.document_tile_bytes, 256 * 1024);
         assert!(during_stroke.active_stroke_coverage_bytes > 0);
         assert!(during_stroke.active_stroke_coverage_bytes < 256 * 256 * 2);
         assert!(during_stroke.tracked_bytes() >= during_stroke.active_stroke_coverage_bytes);
 
-        session.stroke_end(&mut document);
+        session.stroke_end(&mut document).unwrap();
         let after_stroke = session.memory_usage(&document);
         assert_eq!(after_stroke.active_stroke_coverage_bytes, 0);
         assert!(after_stroke.history_snapshot_bytes >= 256 * 1024);
@@ -355,7 +387,7 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 5, 5, 0xFFFF_0000).unwrap();
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.document_tile_bytes, 256 * 1024);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
@@ -367,8 +399,8 @@ mod tests {
         assert_eq!(cancelled.active_stroke_coverage_bytes, 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(5, 5), [255, 0, 0, 255]);
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
-        session.stroke_end(&mut document);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
         let committed = session.memory_usage(&document);
         assert_eq!(committed.active_stroke_snapshot_bytes, 0);
         assert_eq!(committed.active_stroke_coverage_bytes, 0);
@@ -392,7 +424,7 @@ mod tests {
 
         // Default viewport maps screen coordinates 1:1 here. This short stroke
         // touches only tile (0, 0), while two distant tiles remain untouched.
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
         assert_eq!(document.layer_store(layer).unwrap().len(), 3);
