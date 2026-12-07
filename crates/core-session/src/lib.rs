@@ -59,8 +59,8 @@ mod tests {
     fn shared_factory_attaches_the_global_budget() {
         let first = new_shared_raster_drawing_session(256, 256);
         let second = new_shared_raster_drawing_session(256, 256);
-        let first_budget = first.active_stroke_memory_budget.as_ref().unwrap();
-        let second_budget = second.active_stroke_memory_budget.as_ref().unwrap();
+        let first_budget = first.stroke_memory_budget().unwrap();
+        let second_budget = second.stroke_memory_budget().unwrap();
 
         assert!(Arc::ptr_eq(first_budget, second_budget));
     }
