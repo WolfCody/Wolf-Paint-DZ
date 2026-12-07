@@ -67,7 +67,7 @@ impl eframe::App for DzpApp {
                 ui.add_space(24.0);
                 egui::Frame::default()
                     .fill(Color32::from_rgba_unmultiplied(38, 47, 59, (self.panel_opacity * 255.0).round() as u8))
-                    .rounding(egui::CornerRadius::same(14))
+                    .corner_radius(egui::CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
                         ui.heading("Interface");
