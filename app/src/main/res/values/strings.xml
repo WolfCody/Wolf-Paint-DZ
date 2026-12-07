@@ -116,8 +116,6 @@
     <string name="settings_scaling_default">Default display mode when scaling</string>
     <string name="settings_pixelate_small_canvas">Pixelate a small canvas</string>
     <string name="settings_follow_interpolation">Follow the interpolation setting</string>
-    <string name="settings_suggest_processing_after_import">Suggest processing after import</string>
-    <string name="settings_import_processing_note">This preference is saved. The processing prompt will become active when the full image-import flow is connected.</string>
     <string name="settings_tool_picker_position">Tool selection window position</string>
     <string name="settings_popup">Popup</string>
     <string name="settings_bottom_sheet">Bottom sheet</string>
