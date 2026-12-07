@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -122,7 +124,7 @@ fun EditorScreen(
             )
         }
 
-        if (state.inputNotice == EditorNotice.StrokeMemoryLimitExceeded) {
+        if (state.inputNotice != null) {
             androidx.compose.material3.Snackbar(
                 action = {
                     androidx.compose.material3.TextButton(onClick = vm::dismissInputNotice) {
@@ -130,7 +132,13 @@ fun EditorScreen(
                     }
                 },
             ) {
-                Text(stringResource(R.string.stroke_memory_limit_notice))
+                Text(
+                    when (state.inputNotice) {
+                        EditorNotice.StrokeMemoryLimitExceeded -> stringResource(R.string.stroke_memory_limit_notice)
+                        EditorNotice.LayerLocked -> stringResource(R.string.layer_locked_input_notice)
+                        null -> ""
+                    },
+                )
             }
         }
 
@@ -162,6 +170,7 @@ fun EditorScreen(
             onSelect = vm::setActiveLayer,
             onVisibilityChanged = vm::setLayerVisible,
             onOpacityChanged = vm::setLayerOpacity,
+            onLockChanged = vm::setLayerLocked,
             onRename = vm::renameLayer,
             onMove = vm::moveLayer,
             onAddLayer = vm::addLayer,
@@ -523,6 +532,7 @@ private fun LayerPanelSheet(
     onSelect: (Long) -> Unit,
     onVisibilityChanged: (Long, Boolean) -> Unit,
     onOpacityChanged: (Long, Float) -> Unit,
+    onLockChanged: (Long, Boolean) -> Unit,
     onRename: (Long, String) -> Unit,
     onMove: (Long, Int) -> Unit,
     onAddLayer: () -> Unit,
@@ -564,6 +574,7 @@ private fun LayerPanelSheet(
                     onSelect = { onSelect(layer.id) },
                     onVisibilityChanged = { onVisibilityChanged(layer.id, it) },
                     onOpacityChanged = { onOpacityChanged(layer.id, it) },
+                    onLockChanged = { onLockChanged(layer.id, it) },
                     onRename = { onRename(layer.id, it) },
                     onMoveUp = { onMove(layer.id, 1) },
                     onMoveDown = { onMove(layer.id, -1) },
@@ -584,6 +595,7 @@ private fun LayerRow(
     onSelect: () -> Unit,
     onVisibilityChanged: (Boolean) -> Unit,
     onOpacityChanged: (Float) -> Unit,
+    onLockChanged: (Boolean) -> Unit,
     onRename: (String) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -592,6 +604,7 @@ private fun LayerRow(
     var opacity by remember(layer.id) { mutableFloatStateOf(layer.opacity) }
     var showRename by remember(layer.id) { mutableStateOf(false) }
     var editedName by remember(layer.id) { mutableStateOf(layer.name) }
+    val lockDescription = stringResource(if (layer.locked) R.string.layer_unlock else R.string.layer_lock)
     LaunchedEffect(layer.opacity) { opacity = layer.opacity }
     LaunchedEffect(layer.name) { editedName = layer.name }
 
@@ -603,7 +616,9 @@ private fun LayerRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onSelect, modifier = Modifier.weight(1f)) {
                     Text(
-                        layer.name + if (active) "  ✓" else "",
+                        layer.name +
+                            (if (active) "  ✓" else "") +
+                            (if (layer.locked) "  · ${stringResource(R.string.layer_locked_badge)}" else ""),
                         color = Color.White,
                     )
                 }
@@ -615,6 +630,14 @@ private fun LayerRow(
                 }
                 IconButton(onClick = { onVisibilityChanged(!layer.visible) }) {
                     Text(if (layer.visible) "◉" else "○", color = Color.White)
+                }
+                IconButton(
+                    onClick = { onLockChanged(!layer.locked) },
+                    modifier = Modifier.size(40.dp).semantics {
+                        contentDescription = lockDescription
+                    }.testTag("layer_lock_" + layer.id),
+                ) {
+                    Text(if (layer.locked) "🔒" else "🔓", color = if (layer.locked) Color(0xFFE7B7C5) else Color.White)
                 }
                 IconButton(onClick = onRemove, enabled = canRemove) {
                     Text("×", color = if (canRemove) Color.White else Color.Gray)
