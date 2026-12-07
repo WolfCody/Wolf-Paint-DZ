@@ -77,6 +77,16 @@ pub struct LayerSummary {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BrushSettings {
+    pub size: f32,
+    pub hardness: f32,
+    pub opacity: f32,
+    pub flow: f32,
+    pub color: [u8; 4],
+    pub eraser: bool,
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -470,6 +480,80 @@ impl EditorRuntime {
         drop(document);
         self.mark_full_frame_dirty();
         Ok(())
+    }
+
+    pub fn brush_settings(&self) -> BrushSettings {
+        let brush = &self.session.brush;
+        BrushSettings {
+            size: brush.size,
+            hardness: brush.hardness,
+            opacity: brush.opacity,
+            flow: brush.flow,
+            color: brush.color,
+            eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
+        }
+    }
+
+    pub fn set_brush_settings(&mut self, settings: BrushSettings) -> Result<()> {
+        if !settings.size.is_finite()
+            || !(1.0..=512.0).contains(&settings.size)
+            || !settings.hardness.is_finite()
+            || !(0.0..=1.0).contains(&settings.hardness)
+            || !settings.opacity.is_finite()
+            || !(0.0..=1.0).contains(&settings.opacity)
+            || !settings.flow.is_finite()
+            || !(0.0..=1.0).contains(&settings.flow)
+        {
+            return Err(RpxError::InvalidArgument(
+                "brush settings are outside supported ranges".into(),
+            ));
+        }
+
+        self.stroke_cancel();
+        let brush = &mut self.session.brush;
+        brush.size = settings.size;
+        brush.hardness = settings.hardness;
+        brush.opacity = settings.opacity;
+        brush.flow = settings.flow;
+        brush.color = settings.color;
+        brush.kind = if settings.eraser {
+            core_brush::BrushKind::Eraser
+        } else {
+            core_brush::BrushKind::Round
+        };
+        Ok(())
+    }
+
+    /// Five curated profiles: Soft, Balanced, Crisp, Sketch and Wash.
+    pub fn apply_brush_profile(&mut self, profile: usize) -> Result<()> {
+        let (size, hardness, opacity, flow) = match profile {
+            0 => (28.0, 0.28, 0.88, 0.48),
+            1 => (20.0, 0.76, 1.00, 0.86),
+            2 => (14.0, 1.00, 1.00, 1.00),
+            3 => (7.0, 0.84, 0.78, 0.38),
+            4 => (36.0, 0.34, 0.52, 0.54),
+            _ => {
+                return Err(RpxError::InvalidArgument(
+                    "unknown brush profile".into(),
+                ));
+            }
+        };
+        let mut settings = self.brush_settings();
+        settings.size = size;
+        settings.hardness = hardness;
+        settings.opacity = opacity;
+        settings.flow = flow;
+        settings.eraser = false;
+        self.set_brush_settings(settings)
+    }
+
+    pub fn set_eraser_enabled(&mut self, enabled: bool) {
+        self.stroke_cancel();
+        self.session.brush.kind = if enabled {
+            core_brush::BrushKind::Eraser
+        } else {
+            core_brush::BrushKind::Round
+        };
     }
 
     pub fn memory_usage(&self) -> MemoryUsage {
