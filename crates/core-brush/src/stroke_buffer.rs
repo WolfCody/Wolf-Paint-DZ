@@ -334,7 +334,7 @@ impl StrokeBuffer {
         }
     }
 
-    /// Applies the accumulated u16 mask to the pre-stroke document once.
+    /// Applies the accumulated u16 mask once and returns touched tiles in row-major order.
     pub(crate) fn commit(self, store: &mut TileStore, brush: &Brush) -> Vec<TileCoord> {
         let erase = matches!(brush.kind, BrushKind::Eraser);
         let mut committed_coords = Vec::with_capacity(self.tiles.len());
