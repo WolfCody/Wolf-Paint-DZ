@@ -140,6 +140,8 @@ impl LayerTileCache {
 pub struct RenderWorkspace {
     layers: Vec<LayerTileCache>,
     active_layers: usize,
+    visible_tiles: Vec<TileCoord>,
+    last_frame_used_sparse_scan: bool,
 }
 
 impl RenderWorkspace {
@@ -151,12 +153,117 @@ impl RenderWorkspace {
         self.layers.iter().map(|layer| layer.tiles.capacity()).sum()
     }
 
+    /// Whether the last completed frame used tile-bounded rather than full-screen scanning.
+    pub fn last_frame_used_sparse_scan(&self) -> bool {
+        self.last_frame_used_sparse_scan
+    }
+
     fn release_tiles(&mut self) {
         for layer in &mut self.layers {
             layer.release_tiles();
         }
+        self.visible_tiles.clear();
         self.active_layers = 0;
     }
+}
+
+#[inline]
+fn composite_pixel(
+    layers: &[LayerTileCache],
+    px: u32,
+    py: u32,
+    output_index: usize,
+    out: &mut [u8],
+) {
+    let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+
+    for layer in layers {
+        let Some(pixel) = layer.pixel(px, py) else {
+            continue;
+        };
+        let source_alpha = pixel[3] as f32 / 255.0 * layer.opacity;
+        if source_alpha <= 0.0 {
+            continue;
+        }
+        let inverse = 1.0 - source_alpha;
+
+        // Stored RGB is already premultiplied, so layer opacity scales it once.
+        r = pixel[0] as f32 / 255.0 * layer.opacity + r * inverse;
+        g = pixel[1] as f32 / 255.0 * layer.opacity + g * inverse;
+        b = pixel[2] as f32 / 255.0 * layer.opacity + b * inverse;
+        a = source_alpha + a * inverse;
+    }
+
+    if a > 1e-6 {
+        out[output_index] = (r / a * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 1] = (g / a * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 2] = (b / a * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
+/// Screen-pixel bounds for a transformed canvas tile. The bounds are conservative:
+/// sparse rendering checks the inverse-mapped canvas tile coordinate before compositing,
+/// so extra pixels in the rotated rectangle are harmless.
+fn tile_screen_bounds(
+    coord: TileCoord,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    zoom: f32,
+    forward_sin: f32,
+    forward_cos: f32,
+) -> Option<(usize, usize, usize, usize)> {
+    let canvas_left = (coord.x * TILE_SIZE) as f32;
+    let canvas_top = (coord.y * TILE_SIZE) as f32;
+    let canvas_right = ((coord.x + 1) * TILE_SIZE).min(cw) as f32;
+    let canvas_bottom = ((coord.y + 1) * TILE_SIZE).min(ch) as f32;
+    if canvas_left >= canvas_right || canvas_top >= canvas_bottom {
+        return None;
+    }
+
+    let center_x = vp.screen_w as f32 * 0.5;
+    let center_y = vp.screen_h as f32 * 0.5;
+    let corners = [
+        (canvas_left, canvas_top),
+        (canvas_right, canvas_top),
+        (canvas_left, canvas_bottom),
+        (canvas_right, canvas_bottom),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+
+    for (cx, cy) in corners {
+        let sx = (cx * forward_cos - cy * forward_sin) * zoom + vp.pan_x + center_x;
+        let sy = (cx * forward_sin + cy * forward_cos) * zoom + vp.pan_y + center_y;
+        min_x = min_x.min(sx);
+        min_y = min_y.min(sy);
+        max_x = max_x.max(sx);
+        max_y = max_y.max(sy);
+    }
+
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return None;
+    }
+
+    // Expand by a small guard band so rounding at transformed tile edges cannot
+    // omit a pixel centre. The tile-coordinate check below rejects the extra area.
+    let left = ((min_x - 0.5).floor() as i64)
+        .saturating_sub(1)
+        .clamp(0, vp.screen_w as i64) as usize;
+    let top = ((min_y - 0.5).floor() as i64)
+        .saturating_sub(1)
+        .clamp(0, vp.screen_h as i64) as usize;
+    let right = ((max_x - 0.5).ceil() as i64)
+        .saturating_add(2)
+        .clamp(0, vp.screen_w as i64) as usize;
+    let bottom = ((max_y - 0.5).ceil() as i64)
+        .saturating_add(2)
+        .clamp(0, vp.screen_h as i64) as usize;
+
+    (left < right && top < bottom).then_some((left, top, right, bottom))
 }
 
 /// Composites premultiplied sRGB layer pixels into a straight-alpha RGBA8 screen buffer.
@@ -206,63 +313,101 @@ where
         active_layers += 1;
     }
     workspace.active_layers = active_layers;
+    workspace.last_frame_used_sparse_scan = false;
 
     if active_layers == 0 {
+        workspace.release_tiles();
         return;
     }
 
-    for sy in 0..sh {
-        let screen_y = sy as f32 + 0.5;
-        let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
-        // The vertical transform is constant for every pixel in this row. Precompute
-        // its rotated components once instead of multiplying them for every layer pixel.
-        let dy_sin = dy * sin;
-        let dy_cos = dy * cos;
+    // Build the union of occupied viewport tiles across all visible layers. An empty
+    // page can return after checking a few tile slots instead of scanning every screen
+    // pixel. Sparse drawings visit only transformed bounds of painted tiles.
+    let tile_count = window.width as usize * window.height as usize;
+    workspace.visible_tiles.clear();
+    for index in 0..tile_count {
+        if workspace.layers[..active_layers]
+            .iter()
+            .any(|layer| layer.tiles[index].is_some())
+        {
+            let relative_x = index % window.width as usize;
+            let relative_y = index / window.width as usize;
+            workspace.visible_tiles.push(TileCoord::new(
+                window.x0 + relative_x as u32,
+                window.y0 + relative_y as u32,
+            ));
+        }
+    }
 
-        for sx in 0..sw {
-            let screen_x = sx as f32 + 0.5;
-            let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
-            let cx = dx * cos - dy_sin;
-            let cy = dx * sin + dy_cos;
-            let px = cx.floor() as i64;
-            let py = cy.floor() as i64;
-            if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
-                continue;
-            }
+    if workspace.visible_tiles.is_empty() {
+        workspace.release_tiles();
+        return;
+    }
 
-            let (px, py) = (px as u32, py as u32);
-            // Every layer uses the same tile window and the same pixel offset. Resolve
-            // both once per screen pixel instead of repeating integer divisions per layer.
-            let Some(tile_index) = window.tile_index(px, py) else {
+    // Dense canvases are cheaper to scan once. Sparse canvases use one conservative
+    // screen-space rectangle per occupied tile and test the inverse-mapped tile owner.
+    let use_sparse_scan = workspace.visible_tiles.len().saturating_mul(2) < tile_count;
+    workspace.last_frame_used_sparse_scan = use_sparse_scan;
+    let visible_layers = &workspace.layers[..active_layers];
+
+    if use_sparse_scan {
+        let (forward_sin, forward_cos) = vp.rotation_deg.to_radians().sin_cos();
+        for coord in workspace.visible_tiles.iter().copied() {
+            let Some((left, top, right, bottom)) = tile_screen_bounds(
+                coord, cw, ch, vp, zoom, forward_sin, forward_cos,
+            ) else {
                 continue;
             };
-            let pixel_offset =
-                (((py % TILE_SIZE) as usize) * TILE_SIZE as usize + (px % TILE_SIZE) as usize) * 4;
-            let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
 
-            for layer in &workspace.layers[..active_layers] {
-                let Some(pixel) = layer.pixel_at(tile_index, pixel_offset) else {
-                    continue;
-                };
-                let source_alpha = pixel[3] as f32 / 255.0 * layer.opacity;
-                if source_alpha <= 0.0 {
+            for sy in top..bottom {
+                let screen_y = sy as f32 + 0.5;
+                let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
+                for sx in left..right {
+                    let screen_x = sx as f32 + 0.5;
+                    let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
+                    let cx = dx * cos - dy * sin;
+                    let cy = dx * sin + dy * cos;
+                    let px = cx.floor() as i64;
+                    let py = cy.floor() as i64;
+                    if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
+                        continue;
+                    }
+
+                    let (px, py) = (px as u32, py as u32);
+                    if px / TILE_SIZE != coord.x || py / TILE_SIZE != coord.y {
+                        continue;
+                    }
+                    composite_pixel(
+                        visible_layers,
+                        px,
+                        py,
+                        (sy * sw + sx) * 4,
+                        out,
+                    );
+                }
+            }
+        }
+    } else {
+        for sy in 0..sh {
+            let screen_y = sy as f32 + 0.5;
+            let dy = (screen_y - vp.screen_h as f32 * 0.5 - vp.pan_y) / zoom;
+            for sx in 0..sw {
+                let screen_x = sx as f32 + 0.5;
+                let dx = (screen_x - vp.screen_w as f32 * 0.5 - vp.pan_x) / zoom;
+                let cx = dx * cos - dy * sin;
+                let cy = dx * sin + dy * cos;
+                let px = cx.floor() as i64;
+                let py = cy.floor() as i64;
+                if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
                     continue;
                 }
-                let inverse = 1.0 - source_alpha;
-
-                // Stored RGB is already premultiplied, so layer opacity scales it once.
-                r = pixel[0] as f32 / 255.0 * layer.opacity + r * inverse;
-                g = pixel[1] as f32 / 255.0 * layer.opacity + g * inverse;
-                b = pixel[2] as f32 / 255.0 * layer.opacity + b * inverse;
-                a = source_alpha + a * inverse;
-            }
-
-            let index = (sy * sw + sx) * 4;
-            if a > 1e-6 {
-                out[index] = (r / a * 255.0).round().clamp(0.0, 255.0) as u8;
-                out[index + 1] = (g / a * 255.0).round().clamp(0.0, 255.0) as u8;
-                out[index + 2] = (b / a * 255.0).round().clamp(0.0, 255.0) as u8;
-                out[index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+                composite_pixel(
+                    visible_layers,
+                    px as u32,
+                    py as u32,
+                    (sy * sw + sx) * 4,
+                    out,
+                );
             }
         }
     }
@@ -418,5 +563,80 @@ mod tests {
         composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
         assert_eq!(workspace.cached_tile_capacity(), first_capacity);
         assert_eq!(store.shared_tiles(), 0, "no Arc refs may survive a frame");
+    }
+
+    #[test]
+    fn sparse_tile_scan_matches_reference_for_rotated_and_zoomed_views() {
+        let target = TileCoord::new(4, 4);
+        let mut store = TileStore::new();
+        store.tile_mut(target).fill([25, 120, 240, 255]);
+        let layers = [(LayerId(1), &store, true, 1.0)];
+        let mut workspace = RenderWorkspace::default();
+
+        for rotation in [0.0, 31.0, 89.0, 179.0, 271.0] {
+            let zoom = 0.12;
+            let canvas_center_x = (target.x as f32 + 0.5) * TILE_SIZE as f32;
+            let canvas_center_y = (target.y as f32 + 0.5) * TILE_SIZE as f32;
+            let (forward_sin, forward_cos) = rotation.to_radians().sin_cos();
+
+            let mut viewport = Viewport::new(96, 72);
+            viewport.zoom = zoom;
+            viewport.rotation_deg = rotation;
+            viewport.pan_x =
+                -(canvas_center_x * forward_cos - canvas_center_y * forward_sin) * zoom;
+            viewport.pan_y =
+                -(canvas_center_x * forward_sin + canvas_center_y * forward_cos) * zoom;
+
+            let mut actual = vec![0u8; 96 * 72 * 4];
+            let mut expected = vec![0u8; 96 * 72 * 4];
+            composite_iter(
+                layers.iter().copied(),
+                4096,
+                4096,
+                &viewport,
+                &mut workspace,
+                &mut actual,
+            );
+            assert!(
+                workspace.last_frame_used_sparse_scan(),
+                "sparse path should be selected for a single occupied tile at {rotation} degrees",
+            );
+
+            for sy in 0..72usize {
+                for sx in 0..96usize {
+                    let (cx, cy) = viewport.screen_to_canvas(sx as f32 + 0.5, sy as f32 + 0.5);
+                    let px = cx.floor() as i64;
+                    let py = cy.floor() as i64;
+                    if px >= 0
+                        && py >= 0
+                        && px < 4096
+                        && py < 4096
+                        && px as u32 / TILE_SIZE == target.x
+                        && py as u32 / TILE_SIZE == target.y
+                    {
+                        let index = (sy * 96 + sx) * 4;
+                        expected[index..index + 4].copy_from_slice(&[25, 120, 240, 255]);
+                    }
+                }
+            }
+
+            assert_eq!(actual, expected, "sparse output differs at rotation={rotation}");
+            assert_eq!(store.shared_tiles(), 0, "tile Arcs must be released after every sparse frame");
+        }
+    }
+
+    #[test]
+    fn empty_visible_tile_window_returns_transparent_output_without_full_scan() {
+        let store = TileStore::new();
+        let layers = [(LayerId(1), &store, true, 1.0)];
+        let viewport = Viewport::new(320, 480);
+        let mut workspace = RenderWorkspace::default();
+        let mut output = vec![0x7Fu8; 320 * 480 * 4];
+
+        composite_iter(layers.iter().copied(), 4096, 4096, &viewport, &mut workspace, &mut output);
+
+        assert!(output.iter().all(|byte| *byte == 0));
+        assert!(workspace.cached_layer_slots() > 0);
+        assert!(workspace.visible_tiles.is_empty());
     }
 }
