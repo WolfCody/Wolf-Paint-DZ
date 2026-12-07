@@ -343,7 +343,11 @@ impl StrokeBuffer {
             .fold(tile_slots, usize::saturating_add);
         let snapshot_slots = self.preview_before.capacity()
             .saturating_mul(std::mem::size_of::<(TileCoord, Option<Arc<TileAllocation>>)>() );
-        coverage_bytes.saturating_add(snapshot_slots)
+        let reservation_slots = self.shared_reservations.capacity()
+            .saturating_mul(std::mem::size_of::<StrokeMemoryReservation>());
+        coverage_bytes
+            .saturating_add(snapshot_slots)
+            .saturating_add(reservation_slots)
     }
 
     /// Number of tiles whose pre-preview values are retained.
