@@ -31,6 +31,9 @@ class InputDispatcher(
         onApplied = onCanvasChanged,
         onFailure = { error ->
             Log.e(TAG, "Native canvas input command failed", error)
+            // A failed memory-budget command rolls the preview back in Rust.
+            // Schedule a redraw even though onApplied is skipped for this command.
+            onCanvasChanged()
             onInputError(error)
         },
     )

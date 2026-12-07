@@ -6,6 +6,28 @@ pub(crate) mod stroke_buffer;
 pub use brush::{Brush, BrushKind};
 pub use stroke::StrokeState;
 
+/// Failure raised when a single active stroke would exceed its reserved-memory budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrokeError {
+    MemoryBudgetExceeded {
+        requested_bytes: usize,
+        budget_bytes: usize,
+    },
+}
+
+impl std::fmt::Display for StrokeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
+                formatter,
+                "active stroke requires {requested_bytes} bytes, exceeding its {budget_bytes}-byte memory budget"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StrokeError {}
+
 /// The pre-stroke tile value retained for one tile touched by an active stroke.
 /// A missing tile is represented by `before: None`.
 pub struct StrokeTileSnapshot {
