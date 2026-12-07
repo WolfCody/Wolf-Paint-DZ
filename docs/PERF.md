@@ -58,3 +58,8 @@ Do not infer a particular target FPS from the emulator. Compare the measured fra
 ## Current verification state
 
 Main Actions run [#357](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47874397109) passed Bootstrap, supply-chain, Android debug APK/unit tests, and Rust host tests/Android-target checks. This verifies CI correctness only. Physical Android 15 FPS/stylus measurements have not been supplied or recorded yet.
+
+
+## Hardware Surface and pending CI
+
+PR #161 selects `lockHardwareCanvas()` once per Surface lifetime where supported, falls back to software `lockCanvas()` if needed, and appends `HW`/`SW` to the debug HUD. The reported value describes the selected Canvas API backend; it is not proof of a hardware GPU display pipeline. Main Actions #361 exposed an unrelated Compose padding overload error, with PR #163 carrying the fix. PR #160's first Rust workflow also exposed the round-trip assertion correction now in PR #162. Wait for current main and PR #163 CI before claiming the merged stack is clean. Physical Android 15 FPS measurements remain outstanding.

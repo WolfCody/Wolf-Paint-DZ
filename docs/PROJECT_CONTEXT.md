@@ -178,3 +178,8 @@ Actions #242 passed the repaired production SurfaceView/PixelCopy emulator test 
 - PR #154 exposes debug-only Rust render / Bitmap copy / Surface present timing (R/C/S); PR #155 reduces redundant frame compositing work; PR #157 removes the redundant full Surface clear; PR #159 bypasses Compose recomposition for each high-frequency native canvas input update.
 - Main Actions #357 passed all four CI job groups. Physical Android 15 performance and stylus acceptance are still required; do not claim a device FPS improvement based only on CI.
 - `docs/PERF.md` defines the R/C/S timings and device measurement procedure. `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` tracks the active image-import work.
+
+
+## Follow-up CI repairs — 2026-12-07
+
+PR #162 changes the image quad round-trip test from exact f64 equality to a 0.001 document-space tolerance after the viewport's f32 screen mapping. PR #163 fixes a separate invalid Compose `Modifier.padding(horizontal, bottom)` call introduced by the wide editor layout refactor, using explicit `start`, `end` and `bottom` values. Await the full workflow before treating main as CI-green.

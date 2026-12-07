@@ -99,3 +99,12 @@ The earlier addenda above are historical snapshots. The current main is `d5ea99c
 **Performance qualification:** the source now has specific optimizations and the debug HUD splits posted-frame time into R/C/S. The reported 0–20 FPS/stutter still cannot be attributed to one phase without physical-device measurements. `docs/PERF.md` records what each timing means and a repeatable measurement procedure. Physical Android 15 acceptance remains outstanding.
 
 **Next image-import step:** transform interaction is being connected through Rust/JNI/InputDispatcher. Apply to a sparse raster layer, exactly-one history operation, `.rpx` save/open and flattened export remain later stages.
+
+
+## CI repair note — PRs #160–#163 (2026-12-07)
+
+- PR #160 merged transform gestures. Its first Rust run #358 found an exact-equality assertion in the screen/document quad round-trip test. PR #162 changed the assertion to compare each f64 document-space corner within a 0.001 tolerance; convex-quad validation is unchanged.
+- PR #161 merged stable hardware Canvas selection with software fallback and an HW/SW debug HUD label. Its main run #361 also exposed a separate Compose compile error in `EditorScreen.kt`: `Modifier.padding(horizontal = ..., bottom = ...)` combines named parameters from incompatible overloads.
+- **PR #163** changes that call to the four-edge padding overload (`start`, `end`, `bottom`), keeping the existing layout spacing. The current main Actions run [#363](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47880329490) is still pending at this refresh; PR #163's own full CI must pass before calling the repair complete.
+
+The transform is temporary only: Apply/new-layer commit, one-operation undo/redo, `.rpx` persistence and flattened export remain future work. Physical Android 15 FPS/stylus acceptance is still required; no measured frame-rate improvement is claimed.

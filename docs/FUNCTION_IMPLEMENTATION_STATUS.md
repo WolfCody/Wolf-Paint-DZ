@@ -234,3 +234,10 @@ Current main is `d5ea99c0b049f4a0b1878a165a5131db6cc55fa4`. PRs #152–#159 have
 - Apply/new-layer commit, one-operation undo/redo, `.rpx` persistence, flattened export and physical-device performance acceptance remain unimplemented.
 
 See `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` for the importer boundary and `docs/PERF.md` for the FPS diagnostics and measurement procedure.
+
+
+## Current-source verification note — PR #162 / PR #163 (2026-12-07)
+
+- PR #162 corrects the image-quad viewport round-trip regression test to use a 0.001 document-space tolerance for the f64 → f32 → f64 mapping.
+- PR #161's EditorScreen layout exposed a Compose overload mismatch in the bottom snackbar padding. PR #163 changes it to the valid `start`/`end`/`bottom` overload without changing the intended 16 dp horizontal and 156 dp bottom spacing.
+- PR #163 remains subject to the complete Rust, Android, JNI/R8 and emulator checks. Do not label current main green based only on the earlier #357 baseline.
