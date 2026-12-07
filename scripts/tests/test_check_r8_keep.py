@@ -348,7 +348,7 @@ class FilesAndUsageTests(unittest.TestCase):
         )
         self.assertEqual(
             EXP["natives"]["nativeRenderEditorFrame"],
-            ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
+            ("void", ["long", "int", "int", "java.nio.ByteBuffer", "boolean", "boolean"]),
         )
         self.assertEqual(
             EXP["natives"]["nativeRenderThumbnail"],
