@@ -46,4 +46,91 @@ class NativeCanvasCommandQueueTest {
         assertNotSame(callerThread, workerThread.get())
         assertFalse(queue.submit(CanvasInputCommand.StrokeCancel))
     }
+    @Test
+    fun adjacentStrokePointPacketsAreMergedWithoutDroppingOrReorderingSamples() = runBlocking {
+        val beginEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseBegin = java.util.concurrent.CountDownLatch(1)
+        val received = mutableListOf<String>()
+
+        val queue = NativeCanvasCommandQueue(
+            apply = { command ->
+                when (command) {
+                    CanvasInputCommand.StrokeBegin(0f, 0f, 1f) -> {
+                        beginEntered.countDown()
+                        check(releaseBegin.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        received += "begin"
+                    }
+                    is CanvasInputCommand.StrokePoints -> {
+                        received += "points:" + command.points.joinToString(",")
+                    }
+                    CanvasInputCommand.StrokeEnd -> received += "end"
+                    CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                    else -> error("unexpected command: $command")
+                }
+            },
+            onApplied = {},
+            onFailure = { throw AssertionError("queue command failed", it) },
+        )
+
+        assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
+        assertTrue(beginEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(1f, 2f, 0.2f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(3f, 4f, 0.4f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(5f, 6f, 0.8f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
+
+        releaseBegin.countDown()
+        queue.close()
+        queue.awaitCompletion()
+
+        assertEquals(
+            listOf(
+                "begin",
+                "points:1.0,2.0,0.2,3.0,4.0,0.4,5.0,6.0,0.8",
+                "end",
+            ),
+            received,
+        )
+    }
+
+    @Test
+    fun pointPacketCoalescingNeverCrossesControlCommands() = runBlocking {
+        val beginEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseBegin = java.util.concurrent.CountDownLatch(1)
+        val received = mutableListOf<String>()
+
+        val queue = NativeCanvasCommandQueue(
+            apply = { command ->
+                when (command) {
+                    is CanvasInputCommand.StrokeBegin -> {
+                        beginEntered.countDown()
+                        check(releaseBegin.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        received += "begin"
+                    }
+                    is CanvasInputCommand.StrokePoints -> received += "points"
+                    CanvasInputCommand.StrokeEnd -> received += "end"
+                    CanvasInputCommand.StrokeCancel -> received += "cancel"
+                    is CanvasInputCommand.ViewportUpdate -> received += "viewport"
+                }
+            },
+            onApplied = {},
+            onFailure = { throw AssertionError("queue command failed", it) },
+        )
+
+        assertTrue(queue.submit(CanvasInputCommand.StrokeBegin(0f, 0f, 1f)))
+        assertTrue(beginEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(1f, 2f, 1f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokeCancel))
+        assertTrue(queue.submit(CanvasInputCommand.StrokePoints(floatArrayOf(3f, 4f, 1f))))
+        assertTrue(queue.submit(CanvasInputCommand.StrokeEnd))
+
+        releaseBegin.countDown()
+        queue.close()
+        queue.awaitCompletion()
+
+        assertEquals(listOf("begin", "points", "cancel", "points", "end"), received)
+    }
+
 }
