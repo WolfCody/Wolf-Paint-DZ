@@ -32,6 +32,11 @@ class LockPolicyTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("reqwest", errors[0])
 
+    def test_target_scoped_ban_is_checked_by_cargo_deny_not_lockfile_presence(self):
+        lock = OK_LOCK + f'[[package]]\\nname = "tokio"\\nversion = "1.0.0"\\n{CIO}\\nchecksum = "x"\\n'
+        errors, _ = p.check(lock, DENY)
+        self.assertEqual(errors, [])
+
     def test_git_source_is_rejected(self):
         lock = OK_LOCK + '[[package]]\nname = "x"\nversion = "1.0.0"\nsource = "git+https://example.com/x#abc"\n'
         errors, _ = p.check(lock, DENY)

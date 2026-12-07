@@ -12,6 +12,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 
+# Cargo.lock records dependencies for every target, including host-only clipboard
+# and build helper dependencies. These bans must be evaluated by cargo-deny using
+# [graph].targets, not by a platform-blind scan of all lockfile entries.
+TARGET_SCOPED_BANS = {"tokio"}
+
 
 def check(lock_text: str, deny_text: str):
     lock = tomllib.loads(lock_text)
@@ -26,7 +31,7 @@ def check(lock_text: str, deny_text: str):
     for pkg in lock.get("package", []):
         count += 1
         name, source = pkg["name"], pkg.get("source")
-        if name in banned:
+        if name in banned and name not in TARGET_SCOPED_BANS:
             errors.append(f"banned crate in Cargo.lock: {name} {pkg.get('version', '')} ({banned[name]})")
         if source is None:
             continue  # workspace member (path dependency)
