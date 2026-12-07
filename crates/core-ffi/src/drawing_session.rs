@@ -6,6 +6,7 @@ use core_model::{Document, TileCoord, TileStore};
 use core_brush::{Brush, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;
+use core_render::compositor::RenderWorkspace;
 
 struct ActiveStroke {
     layer: LayerId,
@@ -21,6 +22,7 @@ pub struct DrawingSession {
     pub brush: Brush,
     stroke: Option<ActiveStroke>,
     viewport_initialized: bool,
+    render_workspace: RenderWorkspace,
 }
 
 impl DrawingSession {
@@ -32,6 +34,7 @@ impl DrawingSession {
             brush: Brush::default(),
             stroke: None,
             viewport_initialized: false,
+            render_workspace: RenderWorkspace::default(),
         }
     }
 
@@ -143,14 +146,21 @@ impl DrawingSession {
     pub fn undo(&mut self, document: &mut Document) -> bool { self.history.undo(document) }
     pub fn redo(&mut self, document: &mut Document) -> bool { self.history.redo(document) }
 
-    pub fn render_to_buffer(&self, document: &Document, out: &mut [u8]) {
-        let layers: Vec<_> = document.layer_ids().iter().filter_map(|id| {
+    pub fn render_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
+        let layers = document.layer_ids().iter().filter_map(|id| {
             let meta = document.layer(*id)?;
             let store = document.layer_store(*id)?;
             Some((*id, store, meta.visible, meta.opacity))
-        }).collect();
+        });
         let canvas = document.canvas();
-        core_render::composite(&layers, canvas.width(), canvas.height(), &self.viewport, out);
+        core_render::compositor::composite_iter(
+            layers,
+            canvas.width(),
+            canvas.height(),
+            &self.viewport,
+            &mut self.render_workspace,
+            out,
+        );
     }
 }
 
