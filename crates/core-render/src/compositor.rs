@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use core_model::raster_layer::LayerId;
 use core_raster::{Tile, TileCoord, TileStore, TILE_SIZE};
 use crate::viewport::Viewport;
@@ -55,12 +57,12 @@ impl TileWindow {
             return None;
         }
 
-        // Add a one-pixel guard band around floating-point boundaries. It only
-        // adds at most a few tile lookups and avoids excluding an edge pixel.
-        let canvas_min_x = (min_x.floor() as i64 - 1).max(0).min(cw as i64);
-        let canvas_min_y = (min_y.floor() as i64 - 1).max(0).min(ch as i64);
-        let canvas_max_x = (max_x.floor() as i64 + 1).min(cw as i64 - 1);
-        let canvas_max_y = (max_y.floor() as i64 + 1).min(ch as i64 - 1);
+        // Add a one-pixel guard band around floating-point boundaries. Saturating
+        // arithmetic also keeps extreme, but finite, viewport pans from overflowing.
+        let canvas_min_x = ((min_x.floor() as i64).saturating_sub(1)).max(0).min(cw as i64);
+        let canvas_min_y = ((min_y.floor() as i64).saturating_sub(1)).max(0).min(ch as i64);
+        let canvas_max_x = (max_x.floor() as i64).saturating_add(1).min(cw as i64 - 1);
+        let canvas_max_y = (max_y.floor() as i64).saturating_add(1).min(ch as i64 - 1);
 
         if canvas_min_x > canvas_max_x || canvas_min_y > canvas_max_y {
             return None;
@@ -79,6 +81,7 @@ impl TileWindow {
         })
     }
 
+    #[inline]
     fn tile_index(self, px: u32, py: u32) -> Option<usize> {
         let tile_x = px / TILE_SIZE;
         let tile_y = py / TILE_SIZE;
@@ -90,50 +93,102 @@ impl TileWindow {
         if relative_x >= self.width || relative_y >= self.height {
             return None;
         }
-        Some((relative_y * self.width + relative_x) as usize)
+        Some(relative_y as usize * self.width as usize + relative_x as usize)
     }
 }
 
-/// One visible layer with a compact row-major array of only the tiles within the viewport.
-struct PreparedLayer<'a> {
+/// A reusable lookup for one visible layer. Arc clones are temporary and are cleared
+/// after the frame, while the Vec allocation itself is retained for the next frame.
+#[derive(Default)]
+struct LayerTileCache {
     opacity: f32,
-    window: TileWindow,
-    tiles: Vec<Option<&'a Tile>>,
+    window: Option<TileWindow>,
+    tiles: Vec<Option<Arc<Tile>>>,
 }
 
-impl<'a> PreparedLayer<'a> {
-    fn new(store: &'a TileStore, opacity: f32, window: TileWindow) -> Self {
-        let mut tiles = Vec::with_capacity((window.width * window.height) as usize);
+impl LayerTileCache {
+    fn prepare(&mut self, store: &TileStore, opacity: f32, window: TileWindow) {
+        self.opacity = opacity;
+        self.window = Some(window);
+        self.tiles.clear();
+
+        let tile_count = window.width as usize * window.height as usize;
+        if self.tiles.capacity() < tile_count {
+            self.tiles.reserve(tile_count);
+        }
+
         for tile_y in window.y0..window.y0 + window.height {
             for tile_x in window.x0..window.x0 + window.width {
-                tiles.push(store.tile(TileCoord::new(tile_x, tile_y)));
+                self.tiles.push(store.shared_tile(TileCoord::new(tile_x, tile_y)).cloned());
             }
         }
-        Self { opacity, window, tiles }
     }
 
     #[inline]
     fn pixel(&self, px: u32, py: u32) -> Option<&[u8]> {
-        let index = self.window.tile_index(px, py)?;
-        let tile = self.tiles.get(index).copied().flatten()?;
+        let window = self.window?;
+        let index = window.tile_index(px, py)?;
+        let tile = self.tiles.get(index)?.as_ref()?;
         let local_x = (px % TILE_SIZE) as usize;
         let local_y = (py % TILE_SIZE) as usize;
         let offset = (local_y * TILE_SIZE as usize + local_x) * 4;
         Some(&tile.as_bytes()[offset..offset + 4])
     }
+
+    fn release_tiles(&mut self) {
+        // Drop Arc references after compositing so the renderer does not force the next
+        // brush write to copy a tile through copy-on-write. Vec capacity is preserved.
+        self.tiles.clear();
+        self.window = None;
+    }
+}
+
+/// Per-session scratch storage for compositing. Its allocations survive across frames.
+#[derive(Default)]
+pub struct RenderWorkspace {
+    layers: Vec<LayerTileCache>,
+    active_layers: usize,
+}
+
+impl RenderWorkspace {
+    pub fn cached_layer_slots(&self) -> usize {
+        self.layers.len()
+    }
+
+    pub fn cached_tile_capacity(&self) -> usize {
+        self.layers.iter().map(|layer| layer.tiles.capacity()).sum()
+    }
+
+    fn release_tiles(&mut self) {
+        for layer in &mut self.layers {
+            layer.release_tiles();
+        }
+        self.active_layers = 0;
+    }
 }
 
 /// Composites premultiplied sRGB layer pixels into a straight-alpha RGBA8 screen buffer.
-pub fn composite(
-    layers: &[(LayerId, &TileStore, bool, f32)],
+///
+/// The caller owns a RenderWorkspace across frames to avoid reallocating layer and tile
+/// lookup vectors for each redraw.
+pub fn composite_iter<'a, I>(
+    layers: I,
     cw: u32,
     ch: u32,
     vp: &Viewport,
+    workspace: &mut RenderWorkspace,
     out: &mut [u8],
-) {
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
     let (sw, sh) = (vp.screen_w as usize, vp.screen_h as usize);
     assert_eq!(out.len(), sw * sh * 4);
     out.fill(0);
+
+    // Always drop any Arc references left by an interrupted/early-returned previous
+    // frame. This prevents stale render snapshots from causing brush COW copies.
+    workspace.release_tiles();
 
     // Rotation is constant for the entire frame. Computing sin/cos inside
     // Viewport::screen_to_canvas for every output pixel made this a hot-loop cost.
@@ -143,18 +198,24 @@ pub fn composite(
         return;
     };
 
-    // Filter hidden/zero-opacity layers once and build a compact visible-tile lookup.
-    // The old path performed a HashMap lookup for every layer of every output pixel.
-    let visible_layers: Vec<PreparedLayer<'_>> = layers
-        .iter()
-        .filter_map(|&(_, store, visible, opacity)| {
-            let opacity = opacity.clamp(0.0, 1.0);
-            (visible && opacity > 0.0).then_some((store, opacity))
-        })
-        .map(|(store, opacity)| PreparedLayer::new(store, opacity, window))
-        .collect();
+    // Filter hidden/zero-opacity layers once and build compact visible-tile lookups.
+    // Reuse each layer's allocation from the previous frame rather than collecting new Vecs.
+    let mut active_layers = 0usize;
+    for (_, store, visible, opacity) in layers {
+        let opacity = opacity.clamp(0.0, 1.0);
+        if !visible || opacity <= 0.0 {
+            continue;
+        }
 
-    if visible_layers.is_empty() {
+        if active_layers == workspace.layers.len() {
+            workspace.layers.push(LayerTileCache::default());
+        }
+        workspace.layers[active_layers].prepare(store, opacity, window);
+        active_layers += 1;
+    }
+    workspace.active_layers = active_layers;
+
+    if active_layers == 0 {
         return;
     }
 
@@ -176,7 +237,7 @@ pub fn composite(
             let (px, py) = (px as u32, py as u32);
             let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
 
-            for layer in &visible_layers {
+            for layer in &workspace.layers[..active_layers] {
                 let Some(pixel) = layer.pixel(px, py) else {
                     continue;
                 };
@@ -202,6 +263,19 @@ pub fn composite(
             }
         }
     }
+
+    workspace.release_tiles();
+}
+
+/// Convenience wrapper for tests and one-off renders.
+pub fn composite(
+    layers: &[(LayerId, &TileStore, bool, f32)],
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    out: &mut [u8],
+) {
+    composite_iter(layers.iter().copied(), cw, ch, vp, &mut RenderWorkspace::default(), out);
 }
 
 #[cfg(test)]
@@ -244,8 +318,6 @@ mod tests {
             }
         }
 
-        // Explicit pixels around tile boundaries are easy to miss when building a
-        // viewport-local tile window, so keep both sides of several edges populated.
         for (x, y) in [(255, 255), (256, 255), (255, 256), (256, 256), (383, 319)] {
             bottom.set_pixel(x, y, [37, 89, 143, 255]);
         }
@@ -273,8 +345,6 @@ mod tests {
             let mut expected = vec![0u8; 64 * 48 * 4];
             composite(&layers, 384, 320, &viewport, &mut actual);
 
-            // Reference path deliberately uses the original HashMap pixel lookup and
-            // public transform for every output pixel.
             for sy in 0..48usize {
                 for sx in 0..64usize {
                     let (cx, cy) = viewport.screen_to_canvas(sx as f32 + 0.5, sy as f32 + 0.5);
@@ -321,5 +391,29 @@ mod tests {
         let mut out = vec![7u8; 32 * 24 * 4];
         composite(&[(LayerId(1), &store, true, 1.0)], 64, 64, &viewport, &mut out);
         assert!(out.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn workspace_retains_vector_capacity_but_releases_tile_arcs_after_each_frame() {
+        let mut store = TileStore::new();
+        store.set_pixel(10, 10, [255, 0, 0, 255]);
+        store.set_pixel(300, 10, [0, 0, 255, 255]);
+        assert_eq!(store.shared_tiles(), 0);
+
+        let layers = [(LayerId(1), &store, true, 1.0)];
+        let mut viewport = Viewport::new(32, 32);
+        viewport.zoom = 1.0;
+        let mut workspace = RenderWorkspace::default();
+        let mut out = vec![0u8; 32 * 32 * 4];
+
+        composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
+        assert_eq!(workspace.cached_layer_slots(), 1);
+        let first_capacity = workspace.cached_tile_capacity();
+        assert!(first_capacity > 0);
+        assert_eq!(store.shared_tiles(), 0, "render workspace must release its Arc tile refs");
+
+        composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
+        assert_eq!(workspace.cached_tile_capacity(), first_capacity);
+        assert_eq!(store.shared_tiles(), 0, "no Arc refs may survive a frame");
     }
 }
