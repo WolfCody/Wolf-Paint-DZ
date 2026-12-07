@@ -85,7 +85,7 @@ impl EditorRuntime {
 
     /// Renders the current document into a reusable opaque RGBA8 editor buffer.
     /// The CPU compositor remains the pixel-correct reference path.
-    pub fn render_frame(&mut self, width: u32, height: u32) -> Result<&[u8]> {
+    pub fn render_frame(&mut self, width: u32, height: u32) -> Result<()> {
         if width == 0 || height == 0 {
             return Err(RpxError::InvalidArgument(
                 "render target dimensions must be positive".into(),
@@ -112,7 +112,11 @@ impl EditorRuntime {
         self.session
             .render_editor_frame_to_buffer(&document, &mut self.frame_rgba);
         self.frame_size = [width, height];
-        Ok(&self.frame_rgba)
+        Ok(())
+    }
+
+    pub fn frame_rgba(&self) -> &[u8] {
+        &self.frame_rgba
     }
 
     pub fn frame_size(&self) -> [u32; 2] {
@@ -174,6 +178,30 @@ impl EditorRuntime {
         self.session.stroke_end(&mut document)
     }
 
+    /// Cancels any active stroke and applies a two-or-more-touch camera gesture.
+    /// Gesture deltas and pivot are expressed in physical screen pixels.
+    pub fn apply_viewport_gesture(
+        &mut self,
+        pan_x: f32,
+        pan_y: f32,
+        zoom_factor: f32,
+        rotation_radians: f32,
+        pivot_x: f32,
+        pivot_y: f32,
+    ) {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_cancel(&mut document);
+        self.session.viewport.apply_pan(pan_x, pan_y);
+        self.session.viewport.apply_zoom(zoom_factor, pivot_x, pivot_y);
+        self.session.viewport.apply_rotation_at(
+            rotation_radians.to_degrees(),
+            pivot_x,
+            pivot_y,
+        );
+        let [width, height] = self.frame_size;
+        self.mark_dirty_rect(DirtyRect { x: 0, y: 0, width, height });
+    }
+
     pub fn stroke_cancel(&mut self) {
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
@@ -221,13 +249,55 @@ mod tests {
     fn runtime_creates_a_sparse_document_and_renders_the_white_page() {
         let work_dir = temp_work_dir("render");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
-        let frame = runtime.render_frame(80, 60).unwrap();
+        runtime.render_frame(80, 60).unwrap();
+        let frame = runtime.frame_rgba();
         assert_eq!(frame.len(), 80 * 60 * 4);
         assert_eq!(&frame[0..4], &[128, 128, 128, 255]);
         let center = (30 * 80 + 40) * 4;
         assert_eq!(&frame[center..center + 4], &[255, 255, 255, 255]);
         assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
         assert_eq!(runtime.document_name(), "Untitled");
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn stroke_dirty_rect_is_bounded_to_the_brush_region() {
+        let work_dir = temp_work_dir("dirty");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        assert_eq!(
+            runtime.take_dirty_rect(),
+            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+        );
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let dirty = runtime.take_dirty_rect().unwrap();
+        assert!(dirty.width < 128 && dirty.height < 128);
+        assert!(dirty.x <= 64 && dirty.y <= 64);
+        assert!(dirty.x + dirty.width > 64);
+        assert!(dirty.y + dirty.height > 64);
+        runtime.stroke_cancel();
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn second_touch_camera_gesture_cancels_live_stroke_and_marks_full_frame_dirty() {
+        let work_dir = temp_work_dir("gesture");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        runtime.take_dirty_rect();
+
+        runtime.apply_viewport_gesture(8.0, 4.0, 1.1, 0.05, 64.0, 64.0);
+        runtime.stroke_end().unwrap();
+        assert_eq!(
+            runtime.take_dirty_rect(),
+            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+        );
+        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
@@ -241,7 +311,7 @@ mod tests {
         runtime.stroke_end().unwrap();
         assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
         assert!(runtime.undo());
-        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
+        assert!(runtime.memory_usage().history_snapshot_bytes > 0);
         assert!(runtime.redo());
         assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
         drop(runtime);

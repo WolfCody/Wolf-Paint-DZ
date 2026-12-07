@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
+use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
@@ -14,6 +15,9 @@ const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 struct DzpApp {
     runtime: EditorRuntime,
     texture: Option<TextureHandle>,
+    gl_texture: Option<glow::Texture>,
+    gl_texture_id: Option<egui::TextureId>,
+    gl_texture_size: [u32; 2],
     panel_opacity: f32,
     finger_drawing: bool,
     fps: f32,
@@ -43,6 +47,9 @@ impl DzpApp {
         Ok(Self {
             runtime: EditorRuntime::new(work_dir)?,
             texture: None,
+            gl_texture: None,
+            gl_texture_id: None,
+            gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             fps: 0.0,
@@ -50,51 +57,182 @@ impl DzpApp {
         })
     }
 
-    fn update_canvas_texture(&mut self, ctx: &egui::Context, width: u32, height: u32) {
-        match self.runtime.render_frame(width, height) {
-            Ok(pixels) => {
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [width as usize, height as usize],
-                    pixels,
-                );
-                if let Some(texture) = self.texture.as_mut() {
-                    texture.set(image, TextureOptions::LINEAR);
-                } else {
-                    self.texture = Some(ctx.load_texture(
-                        "dzp-canvas",
-                        image,
-                        TextureOptions::LINEAR,
-                    ));
+    fn update_canvas_texture(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &mut eframe::Frame,
+        width: u32,
+        height: u32,
+    ) {
+        if let Err(error) = self.runtime.render_frame(width, height) {
+            self.last_error = Some(error.to_string());
+            return;
+        }
+        let dirty = self.runtime.take_dirty_rect();
+        let pixels = self.runtime.frame_rgba();
+
+        if let Some(gl) = frame.gl().cloned() {
+            unsafe {
+                if self.gl_texture.is_none() {
+                    match gl.create_texture() {
+                        Ok(texture) => {
+                            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                            gl.tex_parameter_i32(
+                                glow::TEXTURE_2D,
+                                glow::TEXTURE_MIN_FILTER,
+                                glow::LINEAR as i32,
+                            );
+                            gl.tex_parameter_i32(
+                                glow::TEXTURE_2D,
+                                glow::TEXTURE_MAG_FILTER,
+                                glow::LINEAR as i32,
+                            );
+                            gl.tex_parameter_i32(
+                                glow::TEXTURE_2D,
+                                glow::TEXTURE_WRAP_S,
+                                glow::CLAMP_TO_EDGE as i32,
+                            );
+                            gl.tex_parameter_i32(
+                                glow::TEXTURE_2D,
+                                glow::TEXTURE_WRAP_T,
+                                glow::CLAMP_TO_EDGE as i32,
+                            );
+                            gl.tex_image_2d(
+                                glow::TEXTURE_2D,
+                                0,
+                                glow::RGBA8 as i32,
+                                width as i32,
+                                height as i32,
+                                0,
+                                glow::RGBA,
+                                glow::UNSIGNED_BYTE,
+                                PixelUnpackData::Slice(None),
+                            );
+                            self.gl_texture_id = Some(frame.register_native_glow_texture(texture));
+                            self.gl_texture = Some(texture);
+                            self.gl_texture_size = [width, height];
+                        }
+                        Err(error) => {
+                            self.last_error =
+                                Some(format!("OpenGL texture creation failed: {error}"));
+                            return;
+                        }
+                    }
+                } else if self.gl_texture_size != [width, height] {
+                    gl.bind_texture(glow::TEXTURE_2D, self.gl_texture);
+                    gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        0,
+                        glow::RGBA8 as i32,
+                        width as i32,
+                        height as i32,
+                        0,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        PixelUnpackData::Slice(None),
+                    );
+                    self.gl_texture_size = [width, height];
                 }
-                self.last_error = None;
+
+                if let (Some(texture), Some(rect)) = (self.gl_texture, dirty) {
+                    let x = rect.x.min(width);
+                    let y = rect.y.min(height);
+                    let rect_width = rect.width.min(width.saturating_sub(x));
+                    let rect_height = rect.height.min(height.saturating_sub(y));
+                    if rect_width > 0 && rect_height > 0 {
+                        let offset = (y as usize * width as usize + x as usize) * 4;
+                        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+                        // GLES 3 row length lets us upload a sub-rectangle directly
+                        // from the full CPU frame without allocating a packed staging buffer.
+                        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, width as i32);
+                        gl.tex_sub_image_2d(
+                            glow::TEXTURE_2D,
+                            0,
+                            x as i32,
+                            y as i32,
+                            rect_width as i32,
+                            rect_height as i32,
+                            glow::RGBA,
+                            glow::UNSIGNED_BYTE,
+                            PixelUnpackData::Slice(Some(&pixels[offset..])),
+                        );
+                        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+                        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+                    }
+                }
+                gl.bind_texture(glow::TEXTURE_2D, None);
             }
-            Err(error) => self.last_error = Some(error.to_string()),
+            self.last_error = None;
+        } else if dirty.is_some() {
+            // Host/headless fallback: egui owns the texture if no native GL context exists.
+            let image =
+                egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], pixels);
+            if let Some(texture) = self.texture.as_mut() {
+                texture.set(image, TextureOptions::LINEAR);
+            } else {
+                self.texture =
+                    Some(ctx.load_texture("dzp-canvas-fallback", image, TextureOptions::LINEAR));
+            }
         }
     }
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+        let gesture = ui.input(|input| input.multi_touch());
+        if let Some(gesture) = gesture {
+            if response.rect.contains(gesture.center_pos) {
+                let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
+                let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
+                self.runtime.apply_viewport_gesture(
+                    gesture.translation_delta.x * pixels_per_point,
+                    gesture.translation_delta.y * pixels_per_point,
+                    gesture.zoom_delta,
+                    gesture.rotation_delta,
+                    pivot_x,
+                    pivot_y,
+                );
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+
         if !self.finger_drawing || !(response.hovered() || response.dragged()) {
             return;
         }
 
-        let (position, pressed, down, released) = ui.input(|input| {
+        let (position, pressed, down, released, pressure) = ui.input(|input| {
+            let pressure = input
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    egui::Event::Touch {
+                        force: Some(force),
+                        ..
+                    } => Some(*force),
+                    _ => None,
+                })
+                .unwrap_or(1.0)
+                .clamp(0.05, 1.0);
             (
                 input.pointer.interact_pos(),
                 input.pointer.button_pressed(egui::PointerButton::Primary),
                 input.pointer.button_down(egui::PointerButton::Primary),
                 input.pointer.button_released(egui::PointerButton::Primary),
+                pressure,
             )
         });
 
         let Some(position) = position else {
             return;
         };
-        let x = position.x - response.rect.min.x;
-        let y = position.y - response.rect.min.y;
+        let x = (position.x - response.rect.min.x) * pixels_per_point;
+        let y = (position.y - response.rect.min.y) * pixels_per_point;
         let result = if pressed {
-            self.runtime.stroke_begin(x, y, 1.0)
+            self.runtime.stroke_begin(x, y, pressure)
         } else if down {
-            self.runtime.stroke_move(x, y, 1.0)
+            self.runtime.stroke_move(x, y, pressure)
         } else if released {
             self.runtime.stroke_end()
         } else {
@@ -107,10 +245,11 @@ impl DzpApp {
             ui.ctx().request_repaint();
         }
     }
+
 }
 
 impl eframe::App for DzpApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
@@ -138,10 +277,7 @@ impl eframe::App for DzpApp {
                         ui.ctx().request_repaint();
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
-                    ui.add(
-                        egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
-                            .text("Panel"),
-                    );
+                    ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
 
@@ -158,10 +294,12 @@ impl eframe::App for DzpApp {
                     .round()
                     .clamp(1.0, 8192.0) as u32;
 
-                self.update_canvas_texture(ui.ctx(), width, height);
-                if let Some(texture) = &self.texture {
+                self.route_canvas_pointer(ui, &response);
+                self.update_canvas_texture(ui.ctx(), frame, width, height);
+                let canvas_texture_id = self.gl_texture_id.or_else(|| self.texture.as_ref().map(TextureHandle::id));
+                if let Some(texture_id) = canvas_texture_id {
                     ui.painter().image(
-                        texture.id(),
+                        texture_id,
                         response.rect,
                         egui::Rect::from_min_max(
                             egui::Pos2::ZERO,
@@ -170,7 +308,6 @@ impl eframe::App for DzpApp {
                         Color32::WHITE,
                     );
                 }
-                self.route_canvas_pointer(ui, &response);
 
                 let memory = self.runtime.memory_usage();
                 let hud = format!(

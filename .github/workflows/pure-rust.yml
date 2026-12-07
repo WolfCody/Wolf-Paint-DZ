@@ -42,7 +42,7 @@ jobs:
             python3 scripts/check_lock_policy.py --target "$target"
           done
           echo "### Cargo.lock" >> "$GITHUB_STEP_SUMMARY"
-          echo "Generated lockfile is attached as the `dzp-cargo-lock` artifact." >> "$GITHUB_STEP_SUMMARY"
+          echo "Generated lockfile is attached as the dzp-cargo-lock artifact." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rust formatting
         run: cargo fmt --package dzp-ui-egui -- --check
