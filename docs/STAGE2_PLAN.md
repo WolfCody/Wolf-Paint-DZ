@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `31866f10f9d0209343e4ef03f462460e2c982188`.
+**Status snapshot:** 2026-12-07, `main` at `11645f793dbd91a92f8d0b0f1f512c91b96da965` (updated in the follow-up branch after PR #90).
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -29,7 +29,7 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 | 2.5 Surface and presenter | **CPU path implemented; GPU pending** | Android `SurfaceView`, serialized/coalesced redraw, reusable direct frame buffer and Bitmap presenter. No `wgpu` backend yet. Gate G1 is still required. |
 | 2.6 Input and gestures | **Core implemented; device verification pending** | Stylus/eraser priority, finger-draw toggle, one-finger pan, two-finger pan/zoom/rotation, MotionEvent history batching and ordered background JNI command queue. Physical stylus axes/ranges and latency have not been measured. |
 | 2.7 Editor UI | **Partial** | Brush controls/colour palette and layer add/remove/visibility/opacity controls exist. Layer reordering, selection, masks, pressure curves and broader tool UX remain future work. |
-| 2.8 Memory budget and spill | **In progress** | Sparse tiles, a 64 MiB default per-stroke reservation budget and a 256 MiB undo-history budget exist. Conservative per-document/per-session accounting exists, but there is no global unique-allocation budget across documents/snapshots, no pressure-driven tile eviction/spill, and no crash-safe tile recovery policy. |
+| 2.8 Memory budget and spill | **In progress** | A shared Engine-wide 512 MiB budget now accounts for unique live RGBA8 tile payload allocations across documents and shared snapshots. Each active stroke also has a 64 MiB reservation budget and each session's undo history has a separate 256 MiB budget. Remaining: global auxiliary-memory accounting, deterministic memory-pressure policy, tile eviction/spill and crash-safe tile recovery. |
 | 2.9 Basic save/reopen | **Not started** | No native document serialization or `.rpx` save/open implementation is present yet. |
 | 2.10 Acceptance and measurements | **Not complete** | Correctness tests exist, but there is no maintained `docs/PERF.md` benchmark report or verified physical-device performance baseline yet. |
 
@@ -50,7 +50,7 @@ Primary device and its caveats: `docs/DEVICES.md`. A reported Adreno GPU is not 
 - `Document::resident_tile_bytes()` sums the layer stores in one document. It does not create a process-wide budget across documents.
 - `History::resident_bytes()` tracks retained past/future tile snapshots against its separate 256 MiB FIFO budget.
 - `DrawingSession::memory_usage()` reports document tiles, history snapshots, detached active-stroke snapshots, active-stroke coverage and render workspace. Categories can overlap by design and are an estimate, not RSS.
-- Stage 2.8 still needs one explicit ownership model for unique shared allocations, an aggregate budget across documents/sessions/workspaces, a deterministic memory-pressure policy, and only then an on-disk spill/recovery layer with atomic writes and tested cleanup.
+- Tile payload ownership now uses a shared `Arc<TileAllocation>` lease and one Engine-wide budget, so shared snapshots are charged once and released when the final owner drops the tile. The 512 MiB limit covers only unique RGBA8 tile payloads; it does not cap the process RSS, stroke coverage, history metadata, render workspaces, Kotlin frame buffers or allocator overhead. Stage 2.8 still needs a process/session-wide auxiliary-memory policy, deterministic pressure handling, and only then an on-disk spill/recovery layer with atomic writes and tested cleanup.
 
 
 ### High-precision stroke commit
@@ -75,7 +75,7 @@ The offline promise is enforced by several checks described in `docs/CI.md`. A s
 
 ## Recommended next sequence
 
-1. Complete Stage 2.8 memory accounting and define a predictable policy for strokes that exceed the temporary coverage budget. Consider spill only after the ownership, cleanup and crash-recovery rules are tested.
+1. Extend Stage 2.8 beyond the tile-payload cap: account for aggregate stroke coverage, history, render workspaces and presentation buffers, then define a predictable memory-pressure policy. Consider tile spill only after ownership, cleanup and crash-recovery rules are tested.
 2. Implement Stage 2.9 local save/reopen and the `.rpx` format with atomic/crash-safe writes.
 3. Add Stage 2.10 benchmark fixtures and report measured results on the supported device; measure physical stylus pressure/range/latency.
 4. Continue Editor UI quality work and only then begin the editable vector scene graph.
