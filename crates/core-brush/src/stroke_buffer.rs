@@ -863,7 +863,7 @@ mod tests {
 
         let result = buffer.accumulate_dab_and_preview(
             &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
-        );
+        ).unwrap();
 
         assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
         assert!(buffer.reserved_bytes() <= budget);
