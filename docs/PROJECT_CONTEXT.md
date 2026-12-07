@@ -3,102 +3,79 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `543632e24cf1ae4e98085995031d0d549cf26a09`
+**Default branch HEAD checked:** `4156a6719f0bd967f8a5015a2968094e3603c214`
 
-This document is the durable hand-off for future development sessions. Keep it current when project architecture, verified implementation status, or development decisions materially change. The repository source, CI workflows, ADRs, and implementation documents remain authoritative.
+This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
-## 1. Product vision
+## Product and architecture
 
-Wolf Paint DZ is a free, offline-first Android graphics editor with raster and vector document modes. Documents and imported resources remain local. The project must not introduce accounts, cloud sync, advertisements, subscriptions, analytics, telemetry, online AI, or runtime network dependencies.
+DZP — Dzek Wolf Paint is a free, offline-first Android graphics editor with raster and vector document modes.
 
-## 2. Architecture invariants
+- Kotlin + Jetpack Compose own Android UI, navigation, lifecycle, settings and system file access.
+- The Rust workspace is the only graphics/document engine: raster tiles, brush/strokes, compositing, history and future vector/document I/O.
+- JNI is a narrow, validated boundary using opaque document handles and caller-owned direct render memory.
+- The CPU document and raster data are the source of truth. Android `SurfaceView` and a reusable `Bitmap` are presentation only.
+- GPU/`wgpu` is future work and cannot become the default until it passes the CPU pixel-equivalence gate.
+- No INTERNET permission, network clients, cloud sync, accounts, ads, analytics, telemetry, subscriptions or runtime network dependencies.
 
-- **Kotlin + Jetpack Compose:** Android UI, navigation, settings, dialogs, file selection, lifecycle, and platform integration.
-- **Rust workspace:** authoritative graphics/document engine, including raster tiles, layers, brush/stroke processing, compositing, history, vector geometry, filters, and performance-sensitive work.
-- **JNI:** narrow and validated boundary; prefer opaque document handles and explicit buffer ownership/lifetimes.
-- **Android presentation:** use the planned editor presentation surface. Do not move the drawing engine into Compose Canvas or Android Bitmap APIs.
-- **GPU:** `wgpu` is an optional renderer path. Keep a deterministic CPU reference and require the documented pixel-equivalence gate before relying on GPU output.
+Preserve package/application ID `com.dzekiwolf.wolfpaintdz`, current crate boundaries and offline constraints. Do not duplicate model state in Kotlin or introduce an Android-side drawing engine.
 
-Preserve current workspace/crate boundaries and public APIs unless a measured problem justifies changing them. Reuse existing abstractions; do not create duplicates.
+## Verified implementation on main
 
-### Offline and compatibility constraints
+The repository has progressed well beyond the initial Stage 2.1 baseline.
 
-- Do not add `android.permission.INTERNET` to source or merged manifests.
-- Do not add networking clients, Firebase, analytics, telemetry, advertising, cloud storage, synchronization, or subscription code.
-- Keep user content and imported resources local.
-- Preserve the existing application ID and documented Android minimum API unless a verified technical blocker requires a separately documented decision.
+### Raster model and layers
+- Sparse 256 × 256 RGBA8 premultiplied tiles.
+- Copy-on-write tile snapshots and transparent-tile pruning.
+- Rust `Document` owns layer metadata and pixel stores.
+- Layer add/remove, visibility and opacity APIs.
 
-## 3. Verified repository state at this refresh
+### Brush and history
+- Round brush and eraser with hardness, opacity, flow, spacing and pressure interpolation.
+- Rust resamples stroke input; MotionEvent historical points are batched and delivered through an ordered background queue.
+- High-precision sparse u16 coverage buffer per active stroke. RGBA8 preview stays live; release restores the original COW snapshot and composites coverage once. Brush settings are captured at stroke begin.
+- Undo/redo stores tile-level before snapshots; history budget is currently 256 MiB and evicts oldest entries when necessary. This does not yet bound total document or in-progress stroke memory.
 
-The repository has progressed substantially beyond the initial Stage 2.1 baseline. The current `main` contains the Rust raster/tile foundation and later brush, history, compositor, input/JNI, and rendering work. Do not restart earlier stages or recreate features already present. Inspect the live branch, roadmap, ADRs, tests, and CI before selecting the next task.
+### Rendering and input
+- Rust CPU compositor and viewport support pan, zoom, rotation and visible-tile windowing.
+- Reusable per-session compositor workspace and sparse tile lookups.
+- Premultiplied RGBA8 render output is written into caller-owned direct ByteBuffer memory.
+- Android `CanvasSurfaceView` reuses a direct frame buffer and Bitmap, calling `Bitmap.copyPixelsFromBuffer`; it does not host drawing logic.
+- Stylus/eraser priority, finger drawing toggle, single-finger pan and two-finger pan/zoom/rotation.
+- Adjacent stroke-sample batches are coalesced before JNI up to the configured per-call limit.
 
-Recent mainline capabilities observed during this session include:
-- Sparse raster tile storage and copy-on-write snapshots.
-- Raster layer/document integration and tile-level history.
-- CPU compositor and viewport/rendering pipeline.
-- Brush dab/stroke functionality and input/JNI buffer work.
-- Compositor optimizations, including reduced intermediate frame copies and skipping empty screen regions.
+### Most recent merged work
+- **PR #37:** high-precision per-stroke u16 coverage buffer; merged at `65b6d28af08ece1047e99277d6dc971768e2fadc`.
+- **PR #38:** premultiplied Bitmap/direct-buffer presentation path; merged at `4156a6719f0bd967f8a5015a2968094e3603c214`.
 
-### Latest merged brush rasterization optimization
+For PR #37, CI had completed Bootstrap, Supply Chain, Rust host tests/Clippy and Android-target compilation successfully when this context was refreshed. The Android debug/release APK job was still in progress. PR #38's CI was also still running at refresh time. Do not claim complete APK/R8 or device validation until final workflow results are inspected.
 
-**PR #29:** https://github.com/WolfCody/Wolf-Paint-DZ/pull/29  
-**Merge commit:** `66eba1eed57e5e8bd1b4de6dee7f6dab96eaa9de`
+## Explicitly unfinished
 
-The merged change updates `crates/core-brush/src/dab.rs::paint_dab` to process the clipped dab tile-by-tile rather than routing each covered pixel through `TileStore::pixel` and `TileStore::set_pixel`.
+- Global/document memory budget, in-progress stroke memory cap and tile spill/recovery.
+- Local document save/reopen and native `.rpx` format.
+- Maintained benchmark report and verified physical-device performance measurements.
+- Physical stylus model, supported pressure/tilt axes, ranges and input latency measurements.
+- Full editor tools: more brush tips, pressure curves, layer reordering, selection and masks.
+- Editable vector scene graph; vector mode is currently a mode flag, not an implemented vector canvas.
+- GPU/`wgpu` presenter; retain CPU reference until gate G1 passes.
 
-Intended and implemented properties:
-- At most one mutable tile acquisition / copy-on-write operation per touched tile per dab.
-- Lazy tile allocation until the first non-zero coverage pixel.
-- Erasing a missing tile does not allocate it.
-- A fully transparent brush source does not allocate or copy a tile.
-- Output parity is checked against a test-only legacy implementation for hard/soft round dabs and erasers, including tile boundaries.
+## Roadmap
 
-At the time this file was refreshed, the GitHub Actions run associated with the PR head was still reported as in progress. Do not describe that run as passing until its final conclusion is checked. The merge itself was confirmed through GitHub metadata, and the implementation was confirmed present on `main`.
+1. Stage 2.8: memory accounting and safe behavior under stroke/document memory pressure.
+2. Stage 2.9: local save/reopen with atomic writes and the `.rpx` format.
+3. Stage 2.10: reproducible performance benchmarks and device measurements.
+4. Editor UX completeness; then editable vector model and SVG interoperability.
 
-## 4. Development workflow
+See `docs/STAGE2_PLAN.md`, `docs/ARCHITECTURE.md`, `docs/CI.md`, `docs/DEVICES.md` and `docs/VERIFICATION.md`.
 
-For every task:
-1. Read the current `README.md`, `docs/STAGE2_PLAN.md`, `docs/ARCHITECTURE.md`, relevant ADRs, and source/tests before coding.
-2. Establish what is implemented, partial, or missing from code and tests—not from UI placeholders or stale notes.
-3. Choose a narrow change consistent with the current roadmap and public interfaces.
-4. Add correctness, boundary, negative, and regression tests.
-5. Run formatting, Rust tests, relevant Clippy checks, project consistency/JNI checks, and applicable Android/CI checks.
-6. Update documentation only with facts verified by code, test output, or CI.
-7. Open a focused pull request for review.
+## Development workflow and Git safety
 
-## 5. Git safety and authorization
+1. Read the current source, tests, stage plan and ADRs before editing.
+2. Identify the exact gap in code, not just an old roadmap checkbox or a UI placeholder.
+3. Make one focused, measurable Rust-first change with correctness and regression tests.
+4. Run formatting, Rust tests, Clippy, Android target checks, Kotlin tests, APK/R8 checks and applicable runtime tests. Distinguish each result.
+5. Update these docs only with facts verified by code or CI.
+6. Open a focused PR. The developer reviews and merges PRs personally.
 
-The developer explicitly authorizes creating branches, commits, and pull requests. The developer reviews and merges PRs personally. **Do not merge PRs on the developer's behalf.**
-
-- Do not push implementation commits directly to `main`.
-- Do not force-push, rewrite shared history, or delete branches.
-- Do not disable or weaken CI protections to make checks green.
-- If `main` changes during work, re-check refs and port changes safely without overwriting concurrent work.
-- Keep PRs focused and scoped to one coherent task.
-
-## 6. Verification discipline
-
-Distinguish between:
-- local host Rust tests,
-- Android-target compilation,
-- Android unit tests,
-- APK/Release/R8 builds,
-- emulator/device testing,
-- GPU correctness and performance measurements.
-
-Never claim a check passed unless its exact final result was inspected. Use the commands and toolchain configured by the current CI; typical checks may include:
-
-```bash
-cargo fmt --all -- --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-python3 scripts/check_project_consistency.py --strict
-python3 scripts/check_jni_symbols.py
-git diff --check
-```
-
-The current workflow files are authoritative if the exact command names or scopes differ.
-
-## 7. Next action
-
-Re-read the live `docs/STAGE2_PLAN.md`, `docs/ARCHITECTURE.md`, ADRs, `docs/PERF.md` (if present), workspace manifests, and current tests. Identify the next unfinished roadmap item and its acceptance criteria. Produce a short gap analysis before implementation. Prefer a measured, testable optimization or missing core feature over speculative refactoring. Preserve the offline-first and Rust-first architecture.
+The developer authorizes branches, commits and PR creation but **does not authorize the assistant to merge**. Never push implementation commits directly to `main`, force-push, rewrite shared history or disable CI checks. If main advances during work, reread refs and port changes safely.
