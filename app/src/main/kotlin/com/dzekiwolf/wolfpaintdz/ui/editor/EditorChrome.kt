@@ -64,6 +64,8 @@ internal data class EditorWindowColors(
     val accentText: Color,
 )
 
+internal val LocalEditorChromeOpacity = staticCompositionLocalOf { 0.82f }
+
 internal val LocalEditorWindowColors = staticCompositionLocalOf {
     EditorWindowColors(
         container = Color(0xFF2B3645),
@@ -118,11 +120,12 @@ internal fun EditorTopBar(
     onOpenSettings: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(EditorChromePalette.toolbar),
+            .background(EditorChromePalette.toolbar.copy(alpha = LocalEditorChromeOpacity.current)),
     ) {
         Row(
             modifier = Modifier
@@ -254,7 +257,7 @@ private fun EditorTopBarButton(
             .semantics { contentDescription = description }
             .testTag(testTag),
         shape = RoundedCornerShape(12.dp),
-        color = buttonColor,
+        color = buttonColor.copy(alpha = LocalEditorChromeOpacity.current),
         contentColor = contentColor,
         border = BorderStroke(1.dp, outlineColor),
     ) {
