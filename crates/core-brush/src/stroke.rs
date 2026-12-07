@@ -1,8 +1,9 @@
 use crate::brush::Brush;
 use crate::stroke_buffer::{
-    StrokeBuffer, DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
+    StrokeBuffer, StrokeMemoryBudget, DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
 };
 use core_raster::tile_store::TileStore;
+use std::sync::Arc;
 use crate::{StrokeError, StrokeTileSnapshot};
 
 pub struct StrokeState {
@@ -49,15 +50,27 @@ impl StrokeState {
         canvas_h: u32,
         brush: &Brush,
     ) -> Result<Self, StrokeError> {
-        Self::begin_with_budget(
-            x,
-            y,
-            pressure,
-            store,
-            canvas_w,
-            canvas_h,
-            brush,
-            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
+        Self::begin_internal(
+            x, y, pressure, store, canvas_w, canvas_h, brush,
+            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES, None,
+        )
+    }
+
+    /// Starts a stroke subject to an engine-wide reservation budget as well as
+    /// the default per-stroke cap. All strokes created with the same budget share it.
+    pub fn begin_with_shared_budget(
+        x: f32,
+        y: f32,
+        pressure: f32,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        shared_budget: Arc<StrokeMemoryBudget>,
+    ) -> Result<Self, StrokeError> {
+        Self::begin_internal(
+            x, y, pressure, store, canvas_w, canvas_h, brush,
+            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES, Some(shared_budget),
         )
     }
 
@@ -72,9 +85,28 @@ impl StrokeState {
         brush: &Brush,
         budget_bytes: usize,
     ) -> Result<Self, StrokeError> {
+        Self::begin_internal(
+            x, y, pressure, store, canvas_w, canvas_h, brush, budget_bytes, None,
+        )
+    }
+
+    fn begin_internal(
+        x: f32,
+        y: f32,
+        pressure: f32,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        budget_bytes: usize,
+        shared_budget: Option<Arc<StrokeMemoryBudget>>,
+    ) -> Result<Self, StrokeError> {
         let brush = brush.clone();
         let pressure = pressure.clamp(0.01, 1.0);
-        let mut buffer = StrokeBuffer::with_budget(budget_bytes);
+        let mut buffer = match shared_budget {
+            Some(shared_budget) => StrokeBuffer::with_shared_budget(budget_bytes, shared_budget),
+            None => StrokeBuffer::with_budget(budget_bytes),
+        };
         if let Err(error) =
             buffer.accumulate_dab_and_preview(store, canvas_w, canvas_h, &brush, x, y, pressure)
         {
