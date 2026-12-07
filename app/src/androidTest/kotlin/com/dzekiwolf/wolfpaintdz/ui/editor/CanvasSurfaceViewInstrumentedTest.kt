@@ -113,7 +113,7 @@ class CanvasSurfaceViewInstrumentedTest {
 
                 assertTrue(
                     "SurfaceView bounds must be inside the copied Activity window: " +
-                        "view=${canvasView.width}x${canvasView.height} at ${location.contentToString()}, " +
+                        "view=${view.width}x${view.height} at ${location.contentToString()}, " +
                         "window=${windowBitmap.width}x${windowBitmap.height}",
                     pageLeft >= 0 &&
                         pageTop >= 0 &&
