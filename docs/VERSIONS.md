@@ -53,3 +53,20 @@ Third-party actions are pinned to full commit SHAs (policy and the way to update
 ## Build status
 
 These versions have **not been proven to build together** by a command run in the authoring environment (no Gradle, SDK, Rust or network there). The CI workflow is the first real test.
+
+## Pure Rust Android migration pins (2026-12)
+
+| Component | Pin | Purpose |
+|---|---:|---|
+| Rust toolchain | 1.99.1 | Reuses the exact workspace toolchain |
+| eframe / egui | 0.38.0 | Rust UI/runtime; default features disabled, glow selected |
+| winit | 0.30.13 | Android windowing and android-activity 0.6 glue |
+| Android GameActivity | androidx.games:games-activity 4.4.2 | Thin Android activity/bootstrap and text-input support |
+| cargo-apk2 | 1.5.0 | Gradle-free APK packaging |
+| Android SDK platform | android-37.0 | Target SDK 37 |
+| Build Tools | 36.0.0 | AAPT2 and APK packaging |
+| Android NDK | 28.2.13676358 | Native cross-compilation and 16 KB page-size support |
+
+The GameActivity artifact is fetched from Google Maven at build time by
+scripts/prepare_game_activity.sh. It is a build-time Java/DEX input only;
+the installed application remains offline and declares no INTERNET permission.
