@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `31866f10f9d0209343e4ef03f462460e2c982188`  
+**Default branch HEAD checked:** `870089a8354b8f7a459dee1d74cd7591811430f9`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF SHA-256:** `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553`
@@ -55,6 +55,11 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PR #81:** fixes the Rust render build by using the `core_model::TileStore` re-export.
 - **PR #82:** completes the white-page/editor tool-selector/FPS follow-up.
 - **PR #83:** black-surface recovery, bounded render retry, diagnostic preparation/error frame, opaque-frame alpha regression coverage, and routine Android emulator instrumentation. PR #83 was merged into `main` by the repository owner at merge commit `31866f10f9d0209343e4ef03f462460e2c982188`.
+- **PR #87:** adds a shared Engine-wide 512 MiB budget for unique live RGBA8 tile payload allocations across documents and shared COW snapshots. It does not bound process RSS or all auxiliary allocations; tile spill/recovery remains future work.
+- **PR #89:** adds a production-route SurfaceView first-frame/PixelCopy instrumentation test.
+- **PR #90:** fixes a duplicate instrumentation variable that prevented the test source from compiling.
+- **PR #91:** fixes premature `CanvasSurfaceView` disposal caused by effects keyed to objects assigned inside `AndroidView.factory`; cleanup is now tied to a stable screen lifetime.
+- **PR #92:** reads SurfaceView screen coordinates synchronously on the instrumentation main thread and reconciles the Stage 2.8 memory-budget documentation.
 
 **Current main CI:** Actions run #190 for commit `31866f10` completed successfully. Bootstrap, Rust host tests/Android-target checks, supply-chain checks, Android debug/release APK, APK permission/native alignment/JNI checks, R8 and emulator instrumentation all passed. See [run #190](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47814754134).
 
@@ -70,13 +75,13 @@ The Android 15 physical-device check is still outstanding: verify first-open ren
 
 
 
-### Surface presentation regression test in progress
+### Surface presentation regression test
 
-PR work on branch `test/surfaceview-pixelcopy-render-path-2026-12-07` adds an Android presentation test beyond the JNI buffer assertions. It waits until `CanvasSurfaceView` has successfully posted a frame, captures the actual SurfaceView buffer with PixelCopy, then captures the actual display with `UiAutomation.takeScreenshot()` (including SurfaceFlinger layers) and verifies `#808080` around the white `#FFFFFF` document. This is intended to isolate any failure between native frame generation and the Android window compositor. CI and physical-device results are pending; do not treat this test as passed until the Actions run reports it.
+PRs #89–#92 are merged. The first post-merge run #206 exposed a real Compose lifecycle failure: the editor's `CanvasSurfaceView` was destroyed before posting its first frame. PR #91 corrected the cleanup effect, and PR #92 corrected a separate screen-coordinate race in the screenshot assertion. The current base commit `870089a` is being checked by [Actions run #210](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47825585895); it was still in progress when this context was refreshed. Do not report the PixelCopy route as passing until that run finishes successfully. Even a passing emulator run does not replace first-open, rotation/resize and background/resume checks on the developer's Android 15 phone.
 
 ## Explicitly unfinished
 
-- Global/document memory budget, in-progress stroke memory cap and tile spill/recovery.
+- Auxiliary-memory pressure policy and tile spill/recovery. The shared 512 MiB Engine-wide unique raster-tile payload budget is implemented; stroke coverage/history have separate per-operation/session limits.
 - Local document save/reopen and native `.rpx` format.
 - Maintained benchmark report and verified physical-device performance measurements.
 - Physical stylus model, supported pressure/tilt axes, ranges and input latency measurements.
@@ -86,7 +91,7 @@ PR work on branch `test/surfaceview-pixelcopy-render-path-2026-12-07` adds an An
 
 ## Roadmap
 
-1. Stage 2.8: memory accounting and safe behavior under stroke/document memory pressure.
+1. Stage 2.8: complete auxiliary-memory accounting, deterministic pressure handling and tile spill/recovery beyond the implemented Engine-wide tile-payload budget.
 2. Stage 2.9: local save/reopen with atomic writes and the `.rpx` format.
 3. Stage 2.10: reproducible performance benchmarks and device measurements.
 4. Editor UX completeness; then editable vector model and SVG interoperability.
