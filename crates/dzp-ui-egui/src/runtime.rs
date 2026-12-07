@@ -1,0 +1,183 @@
+//! Direct, platform-independent bridge between the egui shell and the raster engine.
+//!
+//! The UI owns this runtime and calls the session directly. No JNI handles,
+//! command queue, Bitmap, or Kotlin adapter is involved.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use core_brush::{StrokeMemoryBudget, DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES};
+use core_model::{CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError};
+use core_model::raster_layer::LayerId;
+use core_session::{DrawingSession, MemoryUsage};
+
+const DEFAULT_CANVAS_WIDTH: u32 = 2048;
+const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
+
+/// Owns one live raster document and its editor session for the lifetime of the UI.
+pub struct EditorRuntime {
+    // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
+    _engine: Engine,
+    _document_handle: Handle,
+    document: Arc<Mutex<Document>>,
+    session: DrawingSession,
+    frame_rgba: Vec<u8>,
+    frame_size: [u32; 2],
+}
+
+impl EditorRuntime {
+    /// Creates a sparse 2048×2048 raster document with one editable layer.
+    pub fn new(work_dir: impl AsRef<Path>) -> Result<Self> {
+        Self::with_canvas_size(work_dir, DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)
+    }
+
+    /// Testable constructor; the canvas itself remains sparse until pixels are painted.
+    pub fn with_canvas_size(
+        work_dir: impl AsRef<Path>,
+        canvas_width: u32,
+        canvas_height: u32,
+    ) -> Result<Self> {
+        let engine = Engine::new(EngineConfig::new(work_dir.as_ref().to_path_buf()))?;
+        let canvas = CanvasSize::new(canvas_width, canvas_height)?;
+        let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
+        let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
+        let document = engine.document(document_handle)?;
+
+        let stroke_budget = Arc::new(StrokeMemoryBudget::new(
+            DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES,
+        ));
+        let mut session = DrawingSession::new_with_shared_stroke_budget(
+            canvas_width,
+            canvas_height,
+            stroke_budget,
+        );
+        session.add_layer(LayerId(layer_id));
+
+        Ok(Self {
+            _engine: engine,
+            _document_handle: document_handle,
+            document,
+            session,
+            frame_rgba: Vec::new(),
+            frame_size: [0, 0],
+        })
+    }
+
+    /// Renders the current document into a reusable opaque RGBA8 editor buffer.
+    /// The CPU compositor remains the pixel-correct reference path.
+    pub fn render_frame(&mut self, width: u32, height: u32) -> Result<&[u8]> {
+        if width == 0 || height == 0 {
+            return Err(RpxError::InvalidArgument(
+                "render target dimensions must be positive".into(),
+            ));
+        }
+        let byte_len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
+
+        if self.frame_rgba.len() != byte_len {
+            self.frame_rgba
+                .try_reserve_exact(byte_len.saturating_sub(self.frame_rgba.capacity()))
+                .map_err(|error| RpxError::Internal(format!("unable to reserve editor frame: {error}")))?;
+            self.frame_rgba.resize(byte_len, 0);
+        }
+
+        let document = self.document.clone();
+        let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.prepare_viewport(&document, width, height);
+        self.session
+            .render_editor_frame_to_buffer(&document, &mut self.frame_rgba);
+        self.frame_size = [width, height];
+        Ok(&self.frame_rgba)
+    }
+
+    pub fn frame_size(&self) -> [u32; 2] {
+        self.frame_size
+    }
+
+    pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_begin(&mut document, x, y, pressure)
+    }
+
+    pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_move(&mut document, x, y, pressure)
+    }
+
+    pub fn stroke_end(&mut self) -> Result<()> {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_end(&mut document)
+    }
+
+    pub fn stroke_cancel(&mut self) {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_cancel(&mut document);
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.undo(&mut document)
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.redo(&mut document)
+    }
+
+    pub fn memory_usage(&self) -> MemoryUsage {
+        let document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.memory_usage(&document)
+    }
+
+    pub fn document_name(&self) -> String {
+        let document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.name().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_work_dir(label: &str) -> std::path::PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("dzp-runtime-{label}-{stamp}"))
+    }
+
+    #[test]
+    fn runtime_creates_a_sparse_document_and_renders_the_white_page() {
+        let work_dir = temp_work_dir("render");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let frame = runtime.render_frame(80, 60).unwrap();
+        assert_eq!(frame.len(), 80 * 60 * 4);
+        assert_eq!(&frame[0..4], &[128, 128, 128, 255]);
+        let center = (30 * 80 + 40) * 4;
+        assert_eq!(&frame[center..center + 4], &[255, 255, 255, 255]);
+        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
+        assert_eq!(runtime.document_name(), "Untitled");
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn direct_session_strokes_and_undo_update_the_same_document() {
+        let work_dir = temp_work_dir("stroke");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
+        assert!(runtime.undo());
+        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
+        assert!(runtime.redo());
+        assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+}
