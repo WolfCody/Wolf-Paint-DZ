@@ -203,9 +203,14 @@ fn composite_pixel(
     }
 
     if a > 1e-6 {
-        out[output_index] = (r / a * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 1] = (g / a * 255.0).round().clamp(0.0, 255.0) as u8;
-        out[output_index + 2] = (b / a * 255.0).round().clamp(0.0, 255.0) as u8;
+        // r/g/b are already premultiplied by alpha throughout the over-composition
+        // above. Keep them premultiplied in the output too: Android ARGB_8888's
+        // copyPixelsFromBuffer layout is RGBA bytes on our little-endian ABIs.
+        // This avoids three divisions here and a full-frame unpremultiply/re-premultiply
+        // pass in Kotlin's Bitmap.setPixels path.
+        out[output_index] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
         out[output_index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 }
@@ -274,7 +279,7 @@ fn tile_screen_bounds(
     (left < right && top < bottom).then_some((left, top, right, bottom))
 }
 
-/// Composites premultiplied sRGB layer pixels into a straight-alpha RGBA8 screen buffer.
+/// Composites premultiplied sRGB layer pixels into a premultiplied RGBA8 screen buffer.
 ///
 /// The caller owns a RenderWorkspace across frames to avoid reallocating layer and tile
 /// lookup vectors for each redraw.
@@ -442,13 +447,13 @@ mod tests {
     use core_raster::TileStore;
 
     #[test]
-    fn one_semitransparent_premultiplied_pixel_is_unpremultiplied_once() {
+    fn semitransparent_pixels_remain_premultiplied_in_the_output() {
         let mut store = TileStore::new();
         store.set_pixel(0, 0, [128, 0, 0, 128]);
         let viewport = Viewport::new(1, 1);
         let mut out = [0u8; 4];
         composite(&[(LayerId(1), &store, true, 1.0)], 1, 1, &viewport, &mut out);
-        assert_eq!(out, [255, 0, 0, 128]);
+        assert_eq!(out, [128, 0, 0, 128]);
     }
 
     #[test]
@@ -458,7 +463,24 @@ mod tests {
         let viewport = Viewport::new(1, 1);
         let mut out = [0u8; 4];
         composite(&[(LayerId(1), &store, true, 0.5)], 1, 1, &viewport, &mut out);
-        assert_eq!(out, [255, 0, 0, 64]);
+        assert_eq!(out, [64, 0, 0, 64]);
+    }
+
+
+    #[test]
+    fn layered_semitransparent_output_preserves_premultiplied_rgba() {
+        let mut bottom = TileStore::new();
+        let mut top = TileStore::new();
+        bottom.set_pixel(0, 0, [80, 0, 0, 128]);
+        top.set_pixel(0, 0, [0, 0, 64, 128]);
+        let viewport = Viewport::new(1, 1);
+        let layers = [
+            (LayerId(1), &bottom, true, 1.0),
+            (LayerId(2), &top, true, 1.0),
+        ];
+        let mut out = [0u8; 4];
+        composite(&layers, 1, 1, &viewport, &mut out);
+        assert_eq!(out, [40, 0, 64, 192]);
     }
 
     #[test]
@@ -530,9 +552,9 @@ mod tests {
                     }
                     let index = (sy * 64 + sx) * 4;
                     if a > 1e-6 {
-                        expected[index] = (r / a * 255.0).round().clamp(0.0, 255.0) as u8;
-                        expected[index + 1] = (g / a * 255.0).round().clamp(0.0, 255.0) as u8;
-                        expected[index + 2] = (b / a * 255.0).round().clamp(0.0, 255.0) as u8;
+                        expected[index] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+                        expected[index + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+                        expected[index + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
                         expected[index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
                     }
                 }
