@@ -6,6 +6,7 @@ sealed class RpxNativeException(message: String) : RuntimeException(message) {
     class CanvasTooLarge(message: String) : RpxNativeException(message)
     class InvalidHandle(message: String) : RpxNativeException(message)
     class NotInitialized(message: String) : RpxNativeException(message)
+    class ResourceLimit(message: String) : RpxNativeException(message)
     class Unsupported(message: String) : RpxNativeException(message)
     class Io(message: String) : RpxNativeException(message)
     class Internal(message: String) : RpxNativeException(message)
