@@ -55,6 +55,8 @@ private class FakeEngine : NativeEngine {
     }
 
     override fun removeLayer(handle: DocumentHandle, layerId: Long) = requireOpen(handle)
+    override fun renameLayer(handle: DocumentHandle, layerId: Long, name: String) = requireOpen(handle)
+    override fun moveLayer(handle: DocumentHandle, layerId: Long, targetIndex: Int) = requireOpen(handle)
     override fun setActiveLayer(handle: DocumentHandle, layerId: Long) = requireOpen(handle)
     override fun setLayerVisible(handle: DocumentHandle, layerId: Long, visible: Boolean) = requireOpen(handle)
     override fun setLayerOpacity(handle: DocumentHandle, layerId: Long, opacity: Float) = requireOpen(handle)
