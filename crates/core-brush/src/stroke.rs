@@ -165,8 +165,8 @@ mod tests {
         brush.hardness = 1.0;
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 0.2, &mut store, 64, 64, &brush).unwrap();
-        stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64).unwrap().unwrap();
-        let _committed_tiles = stroke.end(&mut store, 64, 64).unwrap().unwrap();
+        stroke.move_to(30.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
+        let _committed_tiles = stroke.end(&mut store, 64, 64).unwrap();
 
         // The interpolated dabs at x=15 and x=20 reach y=23; pressure also
         // changes opacity and neighbouring dabs overlap, so the exact alpha is not 255.
@@ -183,8 +183,8 @@ mod tests {
         brush.hardness = 1.0;
 
         let mut stroke = StrokeState::begin(10.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
-        stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64).unwrap().unwrap();
-        stroke.end(&mut store, 64, 64).unwrap().unwrap();
+        stroke.move_to(32.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
+        stroke.end(&mut store, 64, 64).unwrap();
 
         assert_eq!(store.pixel(32, 20)[3], 255);
     }
@@ -205,8 +205,8 @@ mod tests {
 
         // A subsequent pressure sample contributes to the same high-precision buffer.
         let mut stroke = stroke;
-        stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64).unwrap().unwrap();
-        stroke.end(&mut store, 64, 64).unwrap().unwrap();
+        stroke.move_to(21.0, 20.0, 1.0, &mut store, 64, 64).unwrap();
+        stroke.end(&mut store, 64, 64).unwrap();
 
         assert!(store.pixel(20, 20)[3] > 0);
         assert!(store.pixel(21, 20)[3] > 0);
@@ -223,8 +223,8 @@ mod tests {
         let mut stroke = StrokeState::begin(10.0, 10.0, 1.0, &mut store, 64, 64, &brush).unwrap();
         brush.color = [0, 0, 255, 255];
         assert_eq!(brush.color, [0, 0, 255, 255]);
-        stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64).unwrap().unwrap();
-        stroke.end(&mut store, 64, 64).unwrap().unwrap();
+        stroke.move_to(14.0, 10.0, 1.0, &mut store, 64, 64).unwrap();
+        stroke.end(&mut store, 64, 64).unwrap();
 
         let pixel = store.pixel(14, 10);
         assert!(pixel[0] > 0, "the stroke retains its initial red colour");
@@ -242,7 +242,7 @@ mod tests {
 
         // This dab straddles the x=256 tile boundary.
         let stroke = StrokeState::begin(255.0, 128.0, 1.0, &mut store, 512, 256, &brush).unwrap();
-        let changed_tiles = stroke.end(&mut store, 512, 256).unwrap().unwrap();
+        let changed_tiles = stroke.end(&mut store, 512, 256).unwrap();
 
         assert_eq!(
             changed_tiles.iter().map(|snapshot| snapshot.coord).collect::<Vec<_>>(),
