@@ -1129,10 +1129,11 @@ mod tests {
             invalid_screen_points[index * 2 + 1] = screen.1;
         }
         assert!(session.update_image_import_quad_from_screen(invalid_screen_points).is_err());
+        let after_invalid_update = session.image_import_preview.as_ref().unwrap().destination();
         assert_eq!(
-            session.image_import_preview.as_ref().unwrap().destination(),
-            previous,
-            "invalid screen-space quad must not replace the last good transform",
+            after_invalid_update,
+            round_tripped,
+            "invalid screen-space quad must not replace the last valid round-tripped transform",
         );
     }
 
