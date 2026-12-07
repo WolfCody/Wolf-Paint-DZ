@@ -298,6 +298,55 @@ fn composite_pixel(
     }
 }
 
+#[inline]
+fn composite_pixel_interpolated(
+    layers: &[LayerTileCache], window: TileWindow, cw: u32, ch: u32,
+    canvas_x: f32, canvas_y: f32, output_index: usize, out: &mut [u8],
+) {
+    if !canvas_x.is_finite() || !canvas_y.is_finite()
+        || canvas_x < 0.0 || canvas_y < 0.0
+        || canvas_x >= cw as f32 || canvas_y >= ch as f32 { return; }
+    let sample_x = (canvas_x - 0.5).clamp(0.0, (cw - 1) as f32);
+    let sample_y = (canvas_y - 0.5).clamp(0.0, (ch - 1) as f32);
+    let x0 = sample_x.floor() as u32;
+    let y0 = sample_y.floor() as u32;
+    let x1 = x0.saturating_add(1).min(cw - 1);
+    let y1 = y0.saturating_add(1).min(ch - 1);
+    let tx = sample_x - x0 as f32;
+    let ty = sample_y - y0 as f32;
+    let samples = [
+        (x0, y0, (1.0 - tx) * (1.0 - ty)),
+        (x1, y0, tx * (1.0 - ty)),
+        (x0, y1, (1.0 - tx) * ty),
+        (x1, y1, tx * ty),
+    ];
+    let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for layer in layers {
+        let mut sample = [0.0f32; 4];
+        for (px, py, weight) in samples {
+            if weight <= 0.0 { continue; }
+            let Some(tile_index) = window.tile_index(px, py) else { continue; };
+            let offset = (((py % TILE_SIZE) as usize) * TILE_SIZE as usize
+                + (px % TILE_SIZE) as usize) * 4;
+            let Some(pixel) = layer.pixel_at(tile_index, offset) else { continue; };
+            for channel in 0..4 { sample[channel] += pixel[channel] as f32 * weight; }
+        }
+        let alpha = sample[3] / 255.0 * layer.opacity;
+        if alpha <= 0.0 { continue; }
+        let inverse = 1.0 - alpha;
+        r = sample[0] / 255.0 * layer.opacity + r * inverse;
+        g = sample[1] / 255.0 * layer.opacity + g * inverse;
+        b = sample[2] / 255.0 * layer.opacity + b * inverse;
+        a = alpha + a * inverse;
+    }
+    if a > 1e-6 {
+        out[output_index] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[output_index + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
 /// Screen-pixel bounds for a transformed canvas tile. The bounds are conservative:
 /// sparse rendering checks the inverse-mapped canvas tile coordinate before compositing,
 /// so extra pixels in the rotated rectangle are harmless.
@@ -373,6 +422,17 @@ pub fn composite_iter<'a, I>(
     vp: &Viewport,
     workspace: &mut RenderWorkspace,
     out: &mut [u8],
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
+    composite_iter_with_sampling(layers, cw, ch, vp, workspace, out, false);
+}
+
+/// Bilinear sampling is performed on premultiplied RGBA pixels in Rust.
+pub fn composite_iter_with_sampling<'a, I>(
+    layers: I, cw: u32, ch: u32, vp: &Viewport,
+    workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
 )
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
@@ -472,7 +532,7 @@ where
 
     // Dense canvases are cheaper to scan once. Sparse canvases use one conservative
     // screen-space rectangle per occupied tile and test the inverse-mapped tile owner.
-    let use_sparse_scan = workspace.visible_tiles.len().saturating_mul(2) < tile_count;
+    let use_sparse_scan = !interpolate && workspace.visible_tiles.len().saturating_mul(2) < tile_count;
     workspace.last_frame_used_sparse_scan = use_sparse_scan;
     let visible_layers = &workspace.layers[..active_layers];
 
@@ -524,14 +584,14 @@ where
                 if px < 0 || py < 0 || px >= cw as i64 || py >= ch as i64 {
                     continue;
                 }
-                composite_pixel(
-                    visible_layers,
-                    window,
-                    px as u32,
-                    py as u32,
-                    (sy * sw + sx) * 4,
-                    out,
-                );
+                let output_index = (sy * sw + sx) * 4;
+                if interpolate {
+                    composite_pixel_interpolated(
+                        visible_layers, window, cw, ch, cx, cy, output_index, out,
+                    );
+                } else {
+                    composite_pixel(visible_layers, window, px as u32, py as u32, output_index, out);
+                }
             }
         }
     }
@@ -565,7 +625,18 @@ pub fn composite_editor_iter<'a, I>(
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
-    composite_iter(layers, cw, ch, vp, workspace, out);
+    composite_editor_iter_with_sampling(layers, cw, ch, vp, workspace, out, false);
+}
+
+/// Opaque editor frame with selectable Rust-side pixel interpolation.
+pub fn composite_editor_iter_with_sampling<'a, I>(
+    layers: I, cw: u32, ch: u32, vp: &Viewport,
+    workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
+    composite_iter_with_sampling(layers, cw, ch, vp, workspace, out, interpolate);
 
     let sw = vp.screen_w as usize;
     let sh = vp.screen_h as usize;

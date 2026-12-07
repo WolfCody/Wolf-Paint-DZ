@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,53 @@ internal object EditorChromePalette {
     val accentText = Color(0xFFD2E2F2)
 }
 
+internal data class EditorWindowColors(
+    val container: Color,
+    val foreground: Color,
+    val secondary: Color,
+    val border: Color,
+    val actionSurface: Color,
+    val accent: Color,
+    val accentSurface: Color,
+    val accentText: Color,
+)
+
+internal val LocalEditorWindowColors = staticCompositionLocalOf {
+    EditorWindowColors(
+        container = Color(0xFF2B3645),
+        foreground = Color(0xFFDCE5EF),
+        secondary = Color(0xFFAAB9CB),
+        border = Color(0xFF4B5D73),
+        actionSurface = Color(0xFF354255),
+        accent = Color(0xFF83A9D0),
+        accentSurface = Color(0xFF354B63),
+        accentText = Color(0xFFD2E2F2),
+    )
+}
+
+internal fun EditorWindowColor.toPalette(): EditorWindowColors = when (this) {
+    EditorWindowColor.BLACK -> EditorWindowColors(
+        container = Color(0xFF171B22),
+        foreground = Color(0xFFE8EDF3),
+        secondary = Color(0xFFADB9C8),
+        border = Color(0xFF424D5B),
+        actionSurface = Color(0xFF252D38),
+        accent = Color(0xFF83A9D0),
+        accentSurface = Color(0xFF354B63),
+        accentText = Color(0xFFD2E2F2),
+    )
+    EditorWindowColor.WHITE -> EditorWindowColors(
+        container = Color(0xFFF7F9FC),
+        foreground = Color(0xFF202936),
+        secondary = Color(0xFF5A6878),
+        border = Color(0xFFC8D1DC),
+        actionSurface = Color(0xFFE8EDF3),
+        accent = Color(0xFF527FA8),
+        accentSurface = Color(0xFFD8E6F3),
+        accentText = Color(0xFF203A55),
+    )
+}
+
 /**
  * Compact editor navigation. All controls delegate to the existing editor callbacks;
  * this component owns presentation only and never touches the canvas or native engine.
@@ -67,6 +115,7 @@ internal fun EditorTopBar(
     onToggleTouchMode: () -> Unit,
     onOpenBrush: () -> Unit,
     onOpenLayers: () -> Unit,
+    onOpenSettings: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
 ) {
@@ -158,6 +207,12 @@ internal fun EditorTopBar(
                 selected = layersPanelOpen,
                 testTag = "editor_action_layers",
                 onClick = onOpenLayers,
+            )
+            EditorTopBarButton(
+                symbol = "⚙",
+                description = stringResource(R.string.editor_settings_title),
+                testTag = "editor_action_settings",
+                onClick = onOpenSettings,
             )
         }
         HorizontalDivider(

@@ -41,7 +41,14 @@ interface NativeEngine {
 
     /** Opaque editor presentation frame: white document page and #808080 workspace. */
     @Throws(RpxNativeException::class)
-    fun renderEditorFrameToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer)
+    fun renderEditorFrameToBuffer(
+        handle: DocumentHandle,
+        screenW: Int,
+        screenH: Int,
+        buffer: ByteBuffer,
+        interpolateWhenZooming: Boolean = false,
+        pixelateSmallCanvas: Boolean = true,
+    )
 
     /** Fit-to-canvas Rust preview into caller-owned direct memory; editor viewport is unchanged. */
     @Throws(RpxNativeException::class)
