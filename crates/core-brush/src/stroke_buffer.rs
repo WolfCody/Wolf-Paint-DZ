@@ -21,6 +21,18 @@ pub(crate) struct StrokeBuffer {
 }
 
 impl StrokeBuffer {
+    /// Bytes in allocated u16 coverage planes, excluding HashMap and allocator overhead.
+    pub(crate) fn resident_bytes(&self) -> usize {
+        self.tiles.len()
+            .saturating_mul(TILE_PIXELS)
+            .saturating_mul(std::mem::size_of::<u16>())
+    }
+
+    /// Number of allocated coverage tiles.
+    pub(crate) fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+
     pub(crate) fn accumulate_dab_and_preview(
         &mut self,
         store: &mut TileStore,
@@ -353,4 +365,17 @@ mod tests {
         assert!(buffer.tiles.is_empty());
         assert!(store.is_empty());
     }
+    #[test]
+    fn resident_bytes_report_the_allocated_u16_tile_payload() {
+        let mut store = TileStore::new();
+        let brush = Brush::default();
+        let mut buffer = StrokeBuffer::default();
+        assert_eq!(buffer.resident_bytes(), 0);
+        assert_eq!(buffer.tile_count(), 0);
+
+        buffer.accumulate_dab_and_preview(&mut store, 64, 64, &brush, 20.0, 20.0, 1.0);
+        assert_eq!(buffer.tile_count(), 1);
+        assert_eq!(buffer.resident_bytes(), TILE_PIXELS * std::mem::size_of::<u16>());
+    }
+
 }

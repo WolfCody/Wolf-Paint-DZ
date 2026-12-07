@@ -12,6 +12,16 @@ pub struct StrokeState {
 }
 
 impl StrokeState {
+    /// Bytes in the active stroke's allocated u16 coverage planes.
+    pub fn coverage_buffer_bytes(&self) -> usize {
+        self.buffer.resident_bytes()
+    }
+
+    /// Number of tiles with allocated high-precision coverage.
+    pub fn coverage_tile_count(&self) -> usize {
+        self.buffer.tile_count()
+    }
+
     pub fn begin(
         x: f32,
         y: f32,
@@ -199,4 +209,14 @@ mod tests {
         assert!(pixel[0] > 0, "the stroke retains its initial red colour");
         assert_eq!(pixel[2], 0, "mid-stroke settings changes affect only the next stroke");
     }
+    #[test]
+    fn active_stroke_exposes_coverage_memory_usage() {
+        let mut store = TileStore::new();
+        let brush = Brush::default();
+        let stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush);
+
+        assert_eq!(stroke.coverage_tile_count(), 1);
+        assert_eq!(stroke.coverage_buffer_bytes(), 256 * 256 * 2);
+    }
+
 }

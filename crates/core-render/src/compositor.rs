@@ -153,6 +153,24 @@ impl RenderWorkspace {
         self.layers.iter().map(|layer| layer.tiles.capacity()).sum()
     }
 
+    /// Retained vector-capacity bytes owned by this workspace.
+    ///
+    /// Cached Arc values are cleared after every frame; this counts their slots,
+    /// not the underlying tile pixel buffers.
+    pub fn scratch_bytes(&self) -> usize {
+        let layer_slots = self.layers.capacity()
+            .saturating_mul(std::mem::size_of::<LayerTileCache>());
+        let tile_slots = self.layers.iter()
+            .map(|layer| layer.tiles.capacity()
+                .saturating_mul(std::mem::size_of::<Option<Arc<Tile>>>()))
+            .fold(0usize, usize::saturating_add);
+        let visible_tile_slots = self.visible_tiles.capacity()
+            .saturating_mul(std::mem::size_of::<TileCoord>());
+        layer_slots
+            .saturating_add(tile_slots)
+            .saturating_add(visible_tile_slots)
+    }
+
     /// Whether the last completed frame used tile-bounded rather than full-screen scanning.
     pub fn last_frame_used_sparse_scan(&self) -> bool {
         self.last_frame_used_sparse_scan
@@ -671,4 +689,17 @@ mod tests {
         assert!(workspace.cached_layer_slots() > 0);
         assert!(workspace.visible_tiles.is_empty());
     }
+    #[test]
+    fn scratch_bytes_include_retained_layer_and_tile_lookup_capacity() {
+        let store = TileStore::new();
+        let layers = [(LayerId(1), &store, true, 1.0)];
+        let mut viewport = Viewport::new(32, 32);
+        let mut workspace = RenderWorkspace::default();
+        let mut out = vec![0u8; 32 * 32 * 4];
+
+        assert_eq!(workspace.scratch_bytes(), 0);
+        composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
+        assert!(workspace.scratch_bytes() > 0);
+    }
+
 }

@@ -8,6 +8,34 @@ use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;
 use core_render::compositor::RenderWorkspace;
 
+
+/// Conservative memory accounting for the Rust drawing session.
+///
+/// These are logical payload/capacity categories, not process RSS. COW tiles
+/// shared between the document and history can be counted in more than one
+/// category, intentionally avoiding under-reporting during budget planning.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryUsage {
+    /// Pixel bytes in the document's currently allocated raster tiles.
+    pub document_tile_bytes: usize,
+    /// Tile snapshot bytes attributed to past and future history entries.
+    pub history_snapshot_bytes: usize,
+    /// u16 coverage-plane bytes allocated by the active stroke, if any.
+    pub active_stroke_coverage_bytes: usize,
+    /// Retained Vec-capacity bytes in the CPU render workspace.
+    pub render_workspace_bytes: usize,
+}
+
+impl MemoryUsage {
+    /// Sum of the tracked categories; conservative and not a process-RSS value.
+    pub fn tracked_bytes(self) -> usize {
+        self.document_tile_bytes
+            .saturating_add(self.history_snapshot_bytes)
+            .saturating_add(self.active_stroke_coverage_bytes)
+            .saturating_add(self.render_workspace_bytes)
+    }
+}
+
 struct ActiveStroke {
     layer: LayerId,
     state: StrokeState,
@@ -142,6 +170,18 @@ impl DrawingSession {
         }
     }
 
+    /// Returns conservative tracked memory categories for this session and document.
+    pub fn memory_usage(&self, document: &Document) -> MemoryUsage {
+        MemoryUsage {
+            document_tile_bytes: document.resident_tile_bytes(),
+            history_snapshot_bytes: self.history.resident_bytes(),
+            active_stroke_coverage_bytes: self.stroke.as_ref()
+                .map(|stroke| stroke.state.coverage_buffer_bytes())
+                .unwrap_or(0),
+            render_workspace_bytes: self.render_workspace.scratch_bytes(),
+        }
+    }
+
     pub fn undo(&mut self, document: &mut Document) -> bool { self.history.undo(document) }
     pub fn redo(&mut self, document: &mut Document) -> bool { self.history.redo(document) }
 
@@ -245,4 +285,32 @@ mod tests {
         session.stroke_end(&mut document);
         assert!(!session.undo(&mut document));
     }
+    #[test]
+    fn memory_usage_tracks_tiles_active_stroke_history_and_render_workspace() {
+        let (mut document, mut session, layer) = setup();
+        document.set_pixel(layer.0, 5, 5, 0xFFFF_0000).unwrap();
+
+        let initial = session.memory_usage(&document);
+        assert_eq!(initial.document_tile_bytes, 256 * 1024);
+        assert_eq!(initial.history_snapshot_bytes, 0);
+        assert_eq!(initial.active_stroke_coverage_bytes, 0);
+
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        let during_stroke = session.memory_usage(&document);
+        assert_eq!(during_stroke.document_tile_bytes, 256 * 1024);
+        assert!(during_stroke.active_stroke_coverage_bytes >= 256 * 256 * 2);
+        assert!(during_stroke.tracked_bytes() >= during_stroke.active_stroke_coverage_bytes);
+
+        session.stroke_end(&mut document);
+        let after_stroke = session.memory_usage(&document);
+        assert_eq!(after_stroke.active_stroke_coverage_bytes, 0);
+        assert!(after_stroke.history_snapshot_bytes >= 256 * 1024);
+
+        session.prepare_viewport(&document, 256, 256);
+        let mut output = vec![0u8; 256 * 256 * 4];
+        session.render_to_buffer(&document, &mut output);
+        let after_render = session.memory_usage(&document);
+        assert!(after_render.render_workspace_bytes > 0);
+    }
+
 }
