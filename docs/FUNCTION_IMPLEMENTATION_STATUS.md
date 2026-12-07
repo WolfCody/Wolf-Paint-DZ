@@ -300,3 +300,38 @@ This current-source addendum separates existing legacy functionality from featur
 The owner approved the eventual full Pure Rust migration and removal of Kotlin/Compose/Gradle/application-JNI code **after** the acceptance gates in `docs/PURE_RUST_MIGRATION.md` pass. Until then, keep the legacy sources, legacy CI and function audit. Do not mark a function “ported” solely because the corresponding old implementation still exists.
 
 The raster core and its memory budgets are product invariants. Every migration slice must either reuse them directly or document and test an equivalent implementation before legacy code is removed.
+
+
+
+## Pure Rust migration audit — current main after PR #190 (2026-12-07)
+
+This table distinguishes implementation already connected to the new egui path from functionality retained only in the legacy app.
+
+| Area | Current Pure Rust status |
+|---|---|
+| Sparse raster model/tiles, brush/eraser algorithms, COW history, CPU compositor | Reused from the existing Rust core |
+| Platform-independent drawing session | `core-session`, extracted in PR #178 |
+| Legacy JNI / Kotlin / Compose / Gradle app | Still present as a fallback; not retired |
+| egui/GameActivity application | Merged scaffold and runtime integration |
+| Basic raster document and layer | Implemented: sparse starter document/layer owned by Engine |
+| Brush stroke begin/move/end/cancel | Implemented via `DrawingSession` |
+| Undo/Redo | Connected to Rust session |
+| Touch pressure | egui Touch force forwarded when supplied; default pressure is used otherwise |
+| Two-finger viewport pan/zoom/rotation | Implemented via egui multi-touch events |
+| Stroke cancellation on multi-touch | Implemented for a recognized gesture on the canvas |
+| Dirty-rectangle GPU uploads | Implemented through Glow/GLES `tex_sub_image_2d`; full pointer-segment bounds and cancel invalidation covered in PR #188 |
+| CPU compositor incremental rendering | Not implemented; the full viewport is recomposited when the frame is dirty |
+| Idle-frame composite skipping | Implemented in PR #190 when dimensions are unchanged and no dirty rectangle exists |
+| CPU RGBA8 presentation-buffer budget | Implemented in PR #190: 64 MiB logical frame cap; oversized target rejected before allocation |
+| Android ToolType stylus/finger classification | Not implemented; egui Touch does not provide the Android ToolType |
+| Physical stylus pressure/tilt/button mapping and palm rejection | Not implemented/validated on target hardware |
+| Gallery/document create/list/open/close and lazy thumbnails | Not yet ported to egui |
+| Full layer UI and all layer operations | Not yet ported to egui |
+| Full brush settings/preset parity | Not yet ported to egui |
+| SAF image picker, transform preview and transactional Apply | Not yet ported to egui |
+| Native `.rpx` save/reopen, autosave and recovery | Not implemented |
+| Physical Android 15 acceptance and performance measurements | Pending |
+
+### Owner-approved legacy retirement
+
+The owner has approved eventual removal of the legacy Android UI/build/JNI path after every acceptance gate in `docs/PURE_RUST_MIGRATION.md` passes. Until that point, keep the old source, tests and CI. Do not equate “preserved in legacy” with “ported to egui”. The Rust raster engine and its memory budgets remain invariants through migration.
