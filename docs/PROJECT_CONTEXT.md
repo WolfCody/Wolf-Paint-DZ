@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `97ee032a22f8c7a7898106213751609c7f927ef3`
+**Default branch HEAD checked:** `6aa979d56b3729f3b41c92dee82da999d946dbd7`
 
 This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
@@ -56,7 +56,7 @@ For PR #37, CI had completed Bootstrap, Supply Chain, Rust host tests/Clippy and
 
 ### White-page renderer follow-up
 
-The current follow-up branch `fix/editor-tool-selector-fps-2026-12-07` gives the editor its own JNI renderer entry point. This is deliberately separate from the transparent renderer so the surface cannot accidentally display transparent pixels as black and future export callers retain alpha. An Android instrumentation test checks the actual JNI frame corners/center for `#808080` / `#FFFFFF`. The bottom tool selector exposes Brush, Eraser and the existing finger draw/pan modes only. FPS/frame-time HUD is shown for `BuildConfig.DEBUG`; release builds omit it. See `docs/EDITOR_UI_REFERENCE.md`.
+The current follow-up branch `fix/white-page-render-and-fps-2026-12-07` gives the editor its own JNI renderer entry point. This is deliberately separate from the transparent renderer so the surface cannot accidentally display transparent pixels as black and future export callers retain alpha. An Android instrumentation test checks the actual JNI frame corners/center for `#808080` / `#FFFFFF`. The bottom tool selector exposes Brush, Eraser and the existing finger draw/pan modes only. FPS/frame-time HUD is shown for `BuildConfig.DEBUG`; release builds omit it. See `docs/EDITOR_UI_REFERENCE.md`.
 
 ## Explicitly unfinished
 
