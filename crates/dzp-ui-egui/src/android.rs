@@ -1,5 +1,6 @@
 #![cfg(target_os = "android")]
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
@@ -8,12 +9,46 @@ use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
-use crate::runtime::EditorRuntime;
+use core_model::Handle;
+use crate::runtime::{DocumentStore, EditorRuntime, GalleryDocument};
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppScreen {
+    Welcome,
+    Gallery,
+    Editor,
+}
+
+#[derive(Debug, Clone)]
+struct NewDocumentDraft {
+    name: String,
+    width: u32,
+    height: u32,
+}
+
+impl Default for NewDocumentDraft {
+    fn default() -> Self {
+        Self { name: "Untitled".to_owned(), width: 2048, height: 2048 }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum GalleryAction {
+    Open(Handle),
+    Close(Handle),
+}
+
 struct DzpApp {
-    runtime: EditorRuntime,
+    documents: DocumentStore,
+    runtime: Option<EditorRuntime>,
+    screen: AppScreen,
+    gallery_documents: Vec<GalleryDocument>,
+    gallery_thumbnails: HashMap<u64, TextureHandle>,
+    show_new_document: bool,
+    new_document_draft: NewDocumentDraft,
     texture: Option<TextureHandle>,
     gl_texture: Option<glow::Texture>,
     gl_texture_id: Option<egui::TextureId>,
@@ -48,8 +83,17 @@ impl DzpApp {
         style.spacing.item_spacing = egui::vec2(12.0, 10.0);
         context.egui_ctx.set_style(style);
 
+        let documents = DocumentStore::new(work_dir)?;
+        let gallery_documents = documents.list_documents()?;
+
         Ok(Self {
-            runtime: EditorRuntime::new(work_dir)?,
+            documents,
+            runtime: None,
+            screen: AppScreen::Welcome,
+            gallery_documents,
+            gallery_thumbnails: HashMap::new(),
+            show_new_document: false,
+            new_document_draft: NewDocumentDraft::default(),
             texture: None,
             gl_texture: None,
             gl_texture_id: None,
@@ -65,6 +109,362 @@ impl DzpApp {
         })
     }
 
+
+    fn runtime_mut(&mut self) -> &mut EditorRuntime {
+        self.runtime
+            .as_mut()
+            .expect("EditorRuntime is available only on the editor screen")
+    }
+
+    fn refresh_gallery(&mut self) {
+        match self.documents.list_documents() {
+            Ok(rows) => {
+                self.gallery_documents = rows;
+                self.last_error = None;
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+    }
+
+    fn open_document(&mut self, handle: Handle) {
+        if self.runtime.as_ref().is_some_and(|runtime| runtime.document_handle() == handle) {
+            self.screen = AppScreen::Editor;
+            return;
+        }
+        match self.documents.open_runtime(handle) {
+            Ok(runtime) => {
+                self.runtime = Some(runtime);
+                self.screen = AppScreen::Editor;
+                self.brush_profile = 1;
+                self.rename_layer = None;
+                self.show_layers = false;
+                self.show_brush = false;
+                self.last_error = None;
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+    }
+
+    fn create_document(&mut self, draft: NewDocumentDraft) {
+        let name = if draft.name.trim().is_empty() {
+            "Untitled"
+        } else {
+            draft.name.trim()
+        };
+        match self.documents.create_document(name, draft.width, draft.height) {
+            Ok(handle) => {
+                self.refresh_gallery();
+                self.open_document(handle);
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+    }
+
+    fn return_to_gallery(&mut self) {
+        if let Some(handle) = self.runtime.as_ref().map(EditorRuntime::document_handle) {
+            self.gallery_thumbnails.remove(&handle.raw());
+        }
+        self.refresh_gallery();
+        self.screen = AppScreen::Gallery;
+    }
+
+    fn close_gallery_document(&mut self, handle: Handle) {
+        if self.runtime.as_ref().is_some_and(|runtime| runtime.document_handle() == handle) {
+            self.runtime = None;
+            self.texture = None;
+            // The native texture is reused for the next active document and receives a
+            // full dirty upload because the new runtime starts with an empty frame.
+        }
+        self.gallery_thumbnails.remove(&handle.raw());
+        match self.documents.close_document(handle) {
+            Ok(()) => self.refresh_gallery(),
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+        self.screen = AppScreen::Gallery;
+    }
+
+    fn show_welcome_screen(&mut self, ui: &mut egui::Ui) {
+        egui::TopBottomPanel::top("dzp-welcome-top")
+            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(RichText::new("DZP").strong().color(Color32::from_rgb(205, 216, 225)));
+                    ui.label(RichText::new("Dzek Wolf Paint").color(Color32::from_rgb(151, 168, 183)));
+                    ui.label(RichText::new("OFFLINE").small().color(Color32::from_rgb(132, 157, 176)));
+                });
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
+            .show_inside(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space((ui.available_height() * 0.16).max(28.0));
+                    ui.label(RichText::new("DZP").size(50.0).strong().color(Color32::from_rgb(205, 216, 225)));
+                    ui.label(RichText::new("Dzek Wolf Paint").size(22.0).color(Color32::from_rgb(151, 168, 183)));
+                    ui.add_space(24.0);
+                    ui.label(RichText::new("A focused raster workspace, built in Rust").color(Color32::from_rgb(139, 155, 173)));
+                    ui.add_space(24.0);
+                    if ui.button("New document").clicked() {
+                        self.new_document_draft = NewDocumentDraft::default();
+                        self.show_new_document = true;
+                    }
+                    if ui.button("Open gallery").clicked() {
+                        self.refresh_gallery();
+                        self.screen = AppScreen::Gallery;
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!("{} documents in memory", self.gallery_documents.len()))
+                            .small()
+                            .color(Color32::from_rgb(119, 136, 153)),
+                    );
+                });
+            });
+    }
+
+    fn show_gallery_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        document: &GalleryDocument,
+        card_width: f32,
+    ) -> Option<GalleryAction> {
+        const THUMBNAIL_WIDTH: u32 = 192;
+        const THUMBNAIL_HEIGHT: u32 = 112;
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(card_width, 188.0),
+            Sense::click(),
+        );
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(10),
+            Color32::from_rgb(31, 39, 49),
+        );
+        let thumbnail_rect = egui::Rect::from_min_size(
+            rect.min + egui::vec2(10.0, 10.0),
+            egui::vec2(card_width - 20.0, 112.0),
+        );
+
+        // Generate CPU thumbnail pixels only for cards intersecting the visible
+        // scroll area. TextureHandles cache visible cells between gallery frames.
+        if ui.is_rect_visible(rect) {
+            let key = document.handle.raw();
+            if !self.gallery_thumbnails.contains_key(&key) {
+                match self.documents.render_thumbnail(document.handle, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT) {
+                    Ok(pixels) => {
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [THUMBNAIL_WIDTH as usize, THUMBNAIL_HEIGHT as usize],
+                            &pixels,
+                        );
+                        let texture = ui.ctx().load_texture(
+                            format!("dzp-gallery-{key}"),
+                            image,
+                            TextureOptions::LINEAR,
+                        );
+                        self.gallery_thumbnails.insert(key, texture);
+                    }
+                    Err(error) => self.last_error = Some(error.to_string()),
+                }
+            }
+        }
+
+        if let Some(texture) = self.gallery_thumbnails.get(&document.handle.raw()) {
+            ui.painter().image(
+                texture.id(),
+                thumbnail_rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            ui.painter().rect_filled(
+                thumbnail_rect,
+                egui::CornerRadius::same(6),
+                Color32::from_rgb(48, 59, 72),
+            );
+            ui.painter().text(
+                thumbnail_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Preview",
+                egui::FontId::proportional(13.0),
+                Color32::from_rgb(145, 160, 176),
+            );
+        }
+
+        ui.painter().text(
+            rect.left_bottom() + egui::vec2(10.0, -47.0),
+            egui::Align2::LEFT_BOTTOM,
+            &document.name,
+            egui::FontId::proportional(14.0),
+            Color32::from_rgb(215, 224, 233),
+        );
+        ui.painter().text(
+            rect.left_bottom() + egui::vec2(10.0, -25.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!(
+                "{} × {}  ·  {} layers  ·  {} tiles",
+                document.width,
+                document.height,
+                document.layer_count,
+                document.allocated_tiles,
+            ),
+            egui::FontId::proportional(11.0),
+            Color32::from_rgb(139, 155, 173),
+        );
+
+        let close_rect = egui::Rect::from_min_size(
+            rect.right_top() + egui::vec2(-32.0, 6.0),
+            egui::vec2(26.0, 26.0),
+        );
+        let close = ui.interact(
+            close_rect,
+            ui.id().with(("dzp-gallery-close", document.handle.raw())),
+            Sense::click(),
+        );
+        ui.painter().circle_filled(
+            close_rect.center(),
+            12.0,
+            Color32::from_rgba_unmultiplied(14, 18, 24, 210),
+        );
+        ui.painter().text(
+            close_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::FontId::proportional(17.0),
+            Color32::from_rgb(205, 216, 226),
+        );
+
+        if close.clicked() {
+            Some(GalleryAction::Close(document.handle))
+        } else if response.clicked() {
+            Some(GalleryAction::Open(document.handle))
+        } else {
+            None
+        }
+    }
+
+    fn show_gallery_screen(&mut self, ui: &mut egui::Ui) {
+        egui::TopBottomPanel::top("dzp-gallery-top")
+            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(RichText::new("DZP").strong().color(Color32::from_rgb(205, 216, 225)));
+                    ui.label(RichText::new("Gallery").color(Color32::from_rgb(151, 168, 183)));
+                    if ui.button("Welcome").clicked() {
+                        self.screen = AppScreen::Welcome;
+                    }
+                    if ui.button("New document").clicked() {
+                        self.new_document_draft = NewDocumentDraft::default();
+                        self.show_new_document = true;
+                    }
+                    ui.label(
+                        RichText::new(format!("{} in memory", self.gallery_documents.len()))
+                            .small()
+                            .color(Color32::from_rgb(132, 157, 176)),
+                    );
+                });
+            });
+
+        let mut action = None;
+        let documents = self.gallery_documents.clone();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
+            .show_inside(ui, |ui| {
+                if documents.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(70.0);
+                        ui.heading("No documents yet");
+                        ui.label("Create a new canvas to start drawing.");
+                        if ui.button("Create document").clicked() {
+                            self.new_document_draft = NewDocumentDraft::default();
+                            self.show_new_document = true;
+                        }
+                    });
+                    return;
+                }
+
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let available_width = ui.available_width().max(180.0);
+                        let columns = ((available_width + 12.0) / 224.0).floor().max(1.0) as usize;
+                        let card_width = ((available_width - 12.0 * columns.saturating_sub(1) as f32)
+                            / columns as f32)
+                            .clamp(168.0, 280.0);
+
+                        egui::Grid::new("dzp-gallery-grid")
+                            .num_columns(columns)
+                            .spacing(egui::vec2(12.0, 12.0))
+                            .show(ui, |ui| {
+                                for (index, document) in documents.iter().enumerate() {
+                                    if action.is_none() {
+                                        action = self.show_gallery_card(ui, document, card_width);
+                                    } else {
+                                        let _ = ui.allocate_exact_size(
+                                            egui::vec2(card_width, 188.0),
+                                            Sense::hover(),
+                                        );
+                                    }
+                                    if (index + 1) % columns == 0 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                    });
+            });
+
+        match action {
+            Some(GalleryAction::Open(handle)) => self.open_document(handle),
+            Some(GalleryAction::Close(handle)) => self.close_gallery_document(handle),
+            None => {}
+        }
+    }
+
+    fn close_gallery_document(&mut self, handle: Handle) {
+        if self.runtime.as_ref().is_some_and(|runtime| runtime.document_handle() == handle) {
+            self.runtime = None;
+            self.texture = None;
+            self.gl_texture = None;
+            self.gl_texture_id = None;
+            self.gl_texture_size = [0, 0];
+        }
+        self.gallery_thumbnails.remove(&handle.raw());
+        match self.documents.close_document(handle) {
+            Ok(()) => self.refresh_gallery(),
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+        self.screen = AppScreen::Gallery;
+    }
+
+    fn show_new_document_window(&mut self, context: &egui::Context) {
+        if !self.show_new_document {
+            return;
+        }
+        let mut open = self.show_new_document;
+        let mut draft = self.new_document_draft.clone();
+        let mut create = false;
+        egui::Window::new("New document")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(context, |ui| {
+                ui.label("Document name");
+                ui.text_edit_singleline(&mut draft.name);
+                ui.add(egui::Slider::new(&mut draft.width, 64..=8192).text("Width"));
+                ui.add(egui::Slider::new(&mut draft.height, 64..=8192).text("Height"));
+                ui.horizontal(|ui| {
+                    if ui.button("Create").clicked() {
+                        create = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        open = false;
+                    }
+                });
+            });
+        self.show_new_document = open && !create;
+        self.new_document_draft = draft.clone();
+        if create {
+            self.create_document(draft);
+        }
+    }
+
     fn update_canvas_texture(
         &mut self,
         ctx: &egui::Context,
@@ -72,7 +472,7 @@ impl DzpApp {
         width: u32,
         height: u32,
     ) {
-        if let Err(error) = self.runtime.render_frame(width, height) {
+        if let Err(error) = self.runtime_mut().render_frame(width, height) {
             self.last_error = Some(error.to_string());
             return;
         }
@@ -478,11 +878,26 @@ impl DzpApp {
 
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        match self.screen {
+            AppScreen::Welcome => {
+                self.show_welcome_screen(ui);
+                self.show_new_document_window(ui.ctx());
+                return;
+            }
+            AppScreen::Gallery => {
+                self.show_gallery_screen(ui);
+                self.show_new_document_window(ui.ctx());
+                return;
+            }
+            AppScreen::Editor => {}
+        }
+
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
         }
 
+        let mut return_to_gallery = false;
         egui::TopBottomPanel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show_inside(ui, |ui| {
@@ -496,6 +911,9 @@ impl eframe::App for DzpApp {
                         RichText::new(self.runtime.document_name())
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
+                    if ui.button("Gallery").clicked() {
+                        return_to_gallery = true;
+                    }
                     if ui.button("Undo").clicked() {
                         self.runtime.undo();
                         ui.ctx().request_repaint();
@@ -522,6 +940,11 @@ impl eframe::App for DzpApp {
                     ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
+
+        if return_to_gallery {
+            self.return_to_gallery();
+            return;
+        }
 
         if self.show_brush && ui.available_width() >= 560.0 {
             egui::SidePanel::left("dzp-brush-settings")
