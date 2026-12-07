@@ -67,9 +67,9 @@ These versions have **not been proven to build together** by a command run in th
 | eframe / egui | 0.38.0 | Rust UI/runtime; default features disabled, glow selected |
 | winit | 0.30.13 | Android windowing and android-activity 0.6 glue |
 | Android GameActivity | androidx.games:games-activity 4.4.2 | Thin Android activity/bootstrap and text-input support |
-| cargo-apk2 | 1.5.0 | Gradle-free APK packaging |
+| cargo-rapk | 0.24.0 | Pinned Gradle-free APK packager for the GameActivity AAR; runtime app contains no build tool. |
 | Android SDK platform | android-37.0 | Target SDK 37 |
 | Build Tools | 36.0.0 | AAPT2 and APK packaging |
 | Android NDK | 28.2.13676358 | Native cross-compilation and 16 KB page-size support |
 
-The AndroidX GameActivity 4.4.2 artifact is resolved by the pinned cargo-rapk build tooling from the app manifest. This is build-time dependency resolution only; the installed application remains offline and declares no INTERNET permission.
+The AndroidX GameActivity 4.4.2 artifact is resolved by the pinned cargo-rapk build tooling from the Android manifest metadata. The current workflow uses `cargo-rapk 0.24.0` and Android platform `android-37.0`; the earlier `cargo-apk2` bootstrap is obsolete. This is build-time dependency resolution only; the installed application remains offline and declares no INTERNET permission.
