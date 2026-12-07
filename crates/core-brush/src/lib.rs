@@ -13,6 +13,10 @@ pub enum StrokeError {
         requested_bytes: usize,
         budget_bytes: usize,
     },
+    TileMemoryBudgetExceeded {
+        requested_bytes: usize,
+        budget_bytes: usize,
+    },
 }
 
 impl std::fmt::Display for StrokeError {
@@ -20,7 +24,11 @@ impl std::fmt::Display for StrokeError {
         match self {
             Self::MemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
                 formatter,
-                "active stroke requires {requested_bytes} bytes, exceeding its {budget_bytes}-byte memory budget"
+                "active stroke requires {requested_bytes} bytes, exceeding its {budget_bytes}-byte reservation budget"
+            ),
+            Self::TileMemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
+                formatter,
+                "raster tile allocation requires {requested_bytes} bytes, exceeding the shared {budget_bytes}-byte tile budget"
             ),
         }
     }
@@ -32,5 +40,5 @@ impl std::error::Error for StrokeError {}
 /// A missing tile is represented by `before: None`.
 pub struct StrokeTileSnapshot {
     pub coord: core_raster::TileCoord,
-    pub before: Option<std::sync::Arc<core_raster::Tile>>,
+    pub before: Option<std::sync::Arc<core_raster::TileAllocation>>,
 }

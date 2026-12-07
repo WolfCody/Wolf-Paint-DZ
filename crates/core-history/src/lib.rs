@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
-use core_model::{Document, Tile, TileCoord};
+use core_model::{Document, TileAllocation, TileCoord};
 
 pub const DEFAULT_BUDGET: usize = 256 * 1024 * 1024;
 const TILE_BYTES: usize = core_model::TILE_SIZE as usize * core_model::TILE_SIZE as usize * 4;
@@ -10,7 +10,7 @@ const TILE_BYTES: usize = core_model::TILE_SIZE as usize * core_model::TILE_SIZE
 pub struct TileSnapshot {
     pub layer: LayerId,
     pub coord: TileCoord,
-    pub before: Option<Arc<Tile>>,
+    pub before: Option<Arc<TileAllocation>>,
 }
 
 pub struct StrokeEntry {

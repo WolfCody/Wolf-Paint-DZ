@@ -1,38 +1,211 @@
-//! Sparse tile storage with copy-on-write snapshots and memory accounting.
+//! Sparse tile storage with copy-on-write snapshots and a shared payload budget.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::geometry::TileCoord;
 use crate::tile::{Rgba, Tile, TILE_BYTES, TRANSPARENT};
 
+/// A shared, process/engine-wide budget for unique RGBA tile payloads.
+///
+/// Only the 256 KiB pixel payload of each live tile allocation is counted.
+/// HashMap capacity, Arc headers, allocator metadata, active u16 stroke coverage,
+/// render workspaces and Android presentation buffers are accounted separately.
+#[derive(Debug)]
+pub struct TileMemoryBudget {
+    limit_bytes: usize,
+    used_bytes: AtomicUsize,
+}
+
+impl TileMemoryBudget {
+    pub fn new(limit_bytes: usize) -> Self {
+        Self {
+            limit_bytes,
+            used_bytes: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn limit_bytes(&self) -> usize {
+        self.limit_bytes
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        self.used_bytes.load(Ordering::Acquire)
+    }
+
+    fn reserve(self: &Arc<Self>, bytes: usize) -> Result<TileReservation, TileBudgetExceeded> {
+        let mut used = self.used_bytes.load(Ordering::Relaxed);
+        loop {
+            let Some(requested) = used.checked_add(bytes) else {
+                return Err(TileBudgetExceeded {
+                    requested_bytes: usize::MAX,
+                    budget_bytes: self.limit_bytes,
+                });
+            };
+            if requested > self.limit_bytes {
+                return Err(TileBudgetExceeded {
+                    requested_bytes: requested,
+                    budget_bytes: self.limit_bytes,
+                });
+            }
+            match self.used_bytes.compare_exchange_weak(
+                used,
+                requested,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    return Ok(TileReservation {
+                        budget: Arc::clone(self),
+                        bytes,
+                    });
+                }
+                Err(actual) => used = actual,
+            }
+        }
+    }
+}
+
+/// A rejected tile allocation request. requested_bytes is the aggregate
+/// reservation that would be live after the allocation, not the tile size alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileBudgetExceeded {
+    pub requested_bytes: usize,
+    pub budget_bytes: usize,
+}
+
+impl fmt::Display for TileBudgetExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "raster tile allocation would use {} bytes, exceeding the {}-byte tile budget",
+            self.requested_bytes, self.budget_bytes
+        )
+    }
+}
+
+impl std::error::Error for TileBudgetExceeded {}
+
+struct TileReservation {
+    budget: Arc<TileMemoryBudget>,
+    bytes: usize,
+}
+
+impl Drop for TileReservation {
+    fn drop(&mut self) {
+        self.budget.used_bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+/// One unique physical tile allocation. Stores, history snapshots and render
+/// caches share this wrapper through Arc, so the budget lease is held exactly
+/// once until the final reference is dropped.
+pub struct TileAllocation {
+    tile: Tile,
+    _reservation: Option<TileReservation>,
+}
+
+impl TileAllocation {
+    fn transparent(
+        budget: Option<&Arc<TileMemoryBudget>>,
+    ) -> Result<Self, TileBudgetExceeded> {
+        let reservation = budget
+            .map(|budget| budget.reserve(TILE_BYTES))
+            .transpose()?;
+        Ok(Self {
+            tile: Tile::transparent(),
+            _reservation: reservation,
+        })
+    }
+
+    fn copy_for_write(
+        &self,
+        budget: Option<&Arc<TileMemoryBudget>>,
+    ) -> Result<Self, TileBudgetExceeded> {
+        let reservation = budget
+            .map(|budget| budget.reserve(TILE_BYTES))
+            .transpose()?;
+        Ok(Self {
+            tile: self.tile.clone(),
+            _reservation: reservation,
+        })
+    }
+}
+
+impl Deref for TileAllocation {
+    type Target = Tile;
+
+    fn deref(&self) -> &Self::Target {
+        &self.tile
+    }
+}
+
+impl DerefMut for TileAllocation {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.tile
+    }
+}
+
 /// The pixels of one raster layer.
 ///
-/// * **Sparse:** a tile exists only after a visible pixel was written into it. Reading a missing tile gives
-///   transparent pixels and allocates nothing; writing a fully transparent pixel into a missing tile allocates nothing.
-/// * **Copy-on-write:** [`snapshot`](TileStore::snapshot) copies the map of `Arc`s (pointers, not pixels). A tile that is
-///   still shared with a snapshot is copied by the first write that touches it, and only that tile. The undo history
-///   keeps snapshots of the tiles a stroke changes.
-/// * **Accounting:** [`resident_bytes`](TileStore::resident_bytes) is the memory of the tiles this store references.
-///   Tiles shared with another store are counted by each of them; a global budget will deduplicate later.
-#[derive(Clone, Default)]
+/// * Sparse: a tile exists only after a visible pixel is written.
+/// * Copy-on-write: snapshots share Arc<TileAllocation>; only the first write to
+///   a shared tile creates a new, separately budgeted pixel allocation.
+/// * Accounting: resident_bytes reports logical payload referenced by this
+///   store. TileMemoryBudget reports unique live payload allocations shared
+///   across stores, documents and history within one Engine.
 pub struct TileStore {
-    tiles: HashMap<TileCoord, Arc<Tile>>,
+    tiles: HashMap<TileCoord, Arc<TileAllocation>>,
+    memory_budget: Option<Arc<TileMemoryBudget>>,
+}
+
+impl Clone for TileStore {
+    fn clone(&self) -> Self {
+        Self {
+            tiles: self.tiles.clone(),
+            memory_budget: self.memory_budget.clone(),
+        }
+    }
+}
+
+impl Default for TileStore {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TileStore {
+    /// Creates an unbounded store, primarily for standalone model tests.
     pub fn new() -> TileStore {
-        TileStore::default()
+        Self {
+            tiles: HashMap::new(),
+            memory_budget: None,
+        }
     }
 
-    /// Number of allocated tiles.
+    /// Creates a store governed by a shared Engine-level tile payload budget.
+    pub fn with_budget(memory_budget: Arc<TileMemoryBudget>) -> TileStore {
+        Self {
+            tiles: HashMap::new(),
+            memory_budget: Some(memory_budget),
+        }
+    }
+
+    pub fn budget_usage(&self) -> Option<(usize, usize)> {
+        self.memory_budget
+            .as_ref()
+            .map(|budget| (budget.used_bytes(), budget.limit_bytes()))
+    }
+
+    /// Number of allocated tiles referenced by this store.
     pub fn len(&self) -> usize {
         self.tiles.len()
     }
 
-    /// HashMap capacity used to estimate the cost of iterating its occupied entries.
-    /// This can remain larger than `len()` after many tiles have been removed.
+    /// HashMap capacity used to estimate the cost of iterating occupied entries.
     pub fn tile_index_capacity(&self) -> usize {
         self.tiles.capacity()
     }
@@ -41,9 +214,10 @@ impl TileStore {
         self.tiles.is_empty()
     }
 
-    /// Memory of the allocated tiles: `len() * 262,144` bytes.
+    /// Logical memory of tile payloads referenced by this store.
+    /// Shared COW allocations are intentionally counted by each store.
     pub fn resident_bytes(&self) -> usize {
-        self.tiles.len() * TILE_BYTES
+        self.tiles.len().saturating_mul(TILE_BYTES)
     }
 
     pub fn contains(&self, coord: TileCoord) -> bool {
@@ -51,69 +225,107 @@ impl TileStore {
     }
 
     pub fn tile(&self, coord: TileCoord) -> Option<&Tile> {
-        self.tiles.get(&coord).map(|tile| tile.as_ref())
+        self.tiles.get(&coord).map(|allocation| &allocation.tile)
     }
 
-    /// The shared handle of a tile, for example to put it into a history entry.
-    pub fn shared_tile(&self, coord: TileCoord) -> Option<&Arc<Tile>> {
+    /// Shared allocation handle, for example to retain a history snapshot.
+    pub fn shared_tile(&self, coord: TileCoord) -> Option<&Arc<TileAllocation>> {
         self.tiles.get(&coord)
     }
 
     /// Iterates allocated tiles without sorting or materializing a coordinate list.
-    /// The iteration order is the underlying HashMap order and is intentionally not
-    /// suitable for deterministic serialization.
-    pub fn iter_occupied_tiles(&self) -> impl Iterator<Item = (TileCoord, &Arc<Tile>)> {
-        self.tiles.iter().map(|(coord, tile)| (*coord, tile))
+    /// The iteration order is the underlying HashMap order and is intentionally
+    /// not suitable for deterministic serialization.
+    pub fn iter_occupied_tiles(
+        &self,
+    ) -> impl Iterator<Item = (TileCoord, &Arc<TileAllocation>)> {
+        self.tiles.iter().map(|(coord, allocation)| (*coord, allocation))
     }
 
-    /// Mutable access to a tile. A missing tile is allocated (transparent); a tile that is shared with a snapshot
-    /// is copied first, so the snapshot never changes.
+    /// Mutable access that reports a budget error instead of allocating past the cap.
+    ///
+    /// A missing tile reserves one payload. A shared tile reserves a second payload
+    /// before copy-on-write. On failure the store and all existing pixels are unchanged.
+    pub fn try_tile_mut(
+        &mut self,
+        coord: TileCoord,
+    ) -> Result<&mut Tile, TileBudgetExceeded> {
+        let needs_allocation = match self.tiles.get(&coord) {
+            Some(allocation) => Arc::strong_count(allocation) > 1,
+            None => true,
+        };
+
+        if needs_allocation {
+            let replacement = match self.tiles.get(&coord) {
+                Some(shared) => shared.copy_for_write(self.memory_budget.as_ref())?,
+                None => TileAllocation::transparent(self.memory_budget.as_ref())?,
+            };
+            self.tiles.insert(coord, Arc::new(replacement));
+        }
+
+        let allocation = Arc::get_mut(
+            self.tiles
+                .get_mut(&coord)
+                .expect("tile is inserted before mutable access"),
+        )
+        .expect("tile allocation is unique after try_tile_mut");
+        Ok(&mut allocation.tile)
+    }
+
+    /// Compatibility access for unbounded/test callers. Engine drawing paths use
+    /// try_tile_mut so a memory limit is returned to Kotlin as a typed resource error.
     pub fn tile_mut(&mut self, coord: TileCoord) -> &mut Tile {
-        Arc::make_mut(self.tiles.entry(coord).or_insert_with(|| Arc::new(Tile::transparent())))
+        self.try_tile_mut(coord)
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Stores a tile (for example when undo restores one); returns the tile it replaced.
-    pub fn insert(&mut self, coord: TileCoord, tile: Arc<Tile>) -> Option<Arc<Tile>> {
+    /// Stores a shared tile allocation (for example when undo restores one).
+    /// The returned allocation may be released when the caller drops it.
+    pub fn insert(
+        &mut self,
+        coord: TileCoord,
+        tile: Arc<TileAllocation>,
+    ) -> Option<Arc<TileAllocation>> {
         self.tiles.insert(coord, tile)
     }
 
-    pub fn remove(&mut self, coord: TileCoord) -> Option<Arc<Tile>> {
+    pub fn remove(&mut self, coord: TileCoord) -> Option<Arc<TileAllocation>> {
         self.tiles.remove(&coord)
     }
 
-    /// Frees the tile if it is fully transparent (for example after erasing); returns whether it was freed.
+    /// Frees the tile if it is fully transparent; returns whether it was freed.
     pub fn prune_transparent(&mut self, coord: TileCoord) -> bool {
-        let freeable = self.tiles.get(&coord).is_some_and(|tile| tile.is_transparent());
+        let freeable = self
+            .tiles
+            .get(&coord)
+            .is_some_and(|allocation| allocation.is_transparent());
         if freeable {
             self.tiles.remove(&coord);
         }
         freeable
     }
 
-    /// Frees every fully transparent tile; returns how many were freed.
     pub fn prune_all_transparent(&mut self) -> usize {
         let before = self.tiles.len();
-        self.tiles.retain(|_, tile| !tile.is_transparent());
+        self.tiles.retain(|_, allocation| !allocation.is_transparent());
         before - self.tiles.len()
     }
 
-    /// A copy-on-write snapshot: copies the pointers only. Later writes to either store leave the other unchanged.
+    /// A COW snapshot copies map entries and Arc handles only, not pixel payloads.
     pub fn snapshot(&self) -> TileStore {
         self.clone()
     }
 
-    /// Number of tiles that are currently shared with another owner (a snapshot or a history entry).
+    /// Number of tile payload allocations shared with another owner.
     pub fn shared_tiles(&self) -> usize {
-        self.tiles.values().filter(|tile| Arc::strong_count(tile) > 1).count()
+        self.tiles
+            .values()
+            .filter(|allocation| Arc::strong_count(allocation) > 1)
+            .count()
     }
 
-    /// Logical pixel bytes retained by this snapshot but no longer referenced
-    /// by the corresponding coordinates in `current`.
-    ///
-    /// This estimates the additional tile payload kept alive by copy-on-write
-    /// divergence. It intentionally counts a tile even if another snapshot
-    /// also references it, so it is conservative rather than unique-allocation
-    /// accounting. Map and Arc header overhead is excluded.
+    /// Conservative logical bytes retained by this snapshot but no longer
+    /// referenced by the corresponding coordinates in current.
     pub fn detached_snapshot_bytes_against(&self, current: &TileStore) -> usize {
         let mut detached_tiles = 0usize;
         for (coord, snapshot_tile) in &self.tiles {
@@ -125,38 +337,52 @@ impl TileStore {
         detached_tiles.saturating_mul(TILE_BYTES)
     }
 
-    /// Coordinates in row-major order (top to bottom, left to right): a deterministic order for saving.
+    /// Coordinates in row-major order: top-to-bottom, left-to-right.
     pub fn sorted_coords(&self) -> Vec<TileCoord> {
         let mut coords: Vec<TileCoord> = self.tiles.keys().copied().collect();
         coords.sort_by_key(|coord| (coord.y, coord.x));
         coords
     }
 
-    /// Color of a canvas pixel; transparent where there is no tile. Never allocates.
+    /// Color of a canvas pixel; transparent where no tile exists. Never allocates.
     pub fn pixel(&self, px: u32, py: u32) -> Rgba {
         let (coord, local_x, local_y) = TileCoord::locate(px, py);
         match self.tiles.get(&coord) {
-            Some(tile) => tile.get(local_x, local_y).unwrap_or(TRANSPARENT),
+            Some(allocation) => allocation.get(local_x, local_y).unwrap_or(TRANSPARENT),
             None => TRANSPARENT,
         }
     }
 
-    /// Writes a canvas pixel. Writing a transparent pixel (alpha 0) into a missing tile does nothing.
-    /// The store does not prune after writing a transparent pixel into an existing tile: call
-    /// [`prune_transparent`](TileStore::prune_transparent) when a stroke or an erase operation ends.
-    pub fn set_pixel(&mut self, px: u32, py: u32, color: Rgba) {
+    /// Fallible pixel write. Transparent writes into missing tiles remain allocation-free.
+    pub fn try_set_pixel(
+        &mut self,
+        px: u32,
+        py: u32,
+        color: Rgba,
+    ) -> Result<(), TileBudgetExceeded> {
         let (coord, local_x, local_y) = TileCoord::locate(px, py);
         if color[3] == 0 && !self.tiles.contains_key(&coord) {
-            return;
+            return Ok(());
         }
-        // local coordinates are always < 256, so the write cannot be rejected
-        self.tile_mut(coord).set(local_x, local_y, color);
+        self.try_tile_mut(coord)?.set(local_x, local_y, color);
+        Ok(())
+    }
+
+    /// Compatibility write for unbounded/test callers.
+    pub fn set_pixel(&mut self, px: u32, py: u32, color: Rgba) {
+        self.try_set_pixel(px, py, color)
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 }
 
 impl fmt::Debug for TileStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TileStore {{ tiles: {}, resident_bytes: {} }}", self.len(), self.resident_bytes())
+        write!(
+            f,
+            "TileStore {{ tiles: {}, resident_bytes: {} }}",
+            self.len(),
+            self.resident_bytes()
+        )
     }
 }
 

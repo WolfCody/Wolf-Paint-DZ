@@ -182,7 +182,7 @@ impl StrokeState {
             }
         }
 
-        Ok(self.buffer.commit(store, &self.brush))
+        self.buffer.commit(store, &self.brush)
     }
 }
 
@@ -356,6 +356,33 @@ mod tests {
         assert_eq!(store.pixel(250, 128), before.pixel(250, 128));
         assert_eq!(store.pixel(260, 128), before.pixel(260, 128));
         assert_eq!(store.len(), before.len());
+    }
+
+    #[test]
+    fn shared_tile_budget_rejects_cow_preview_and_restores_original_pixels() {
+        use core_raster::{TileMemoryBudget, TILE_BYTES};
+        use std::sync::Arc;
+
+        let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES));
+        let mut store = TileStore::with_budget(Arc::clone(&budget));
+        store.set_pixel(20, 20, [255, 0, 0, 255]);
+        let brush = Brush {
+            size: 8.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+
+        let result = StrokeState::begin(
+            20.0, 20.0, 1.0, &mut store, 256, 256, &brush,
+        );
+
+        assert!(matches!(
+            result,
+            Err(StrokeError::TileMemoryBudgetExceeded { .. })
+        ));
+        assert_eq!(store.pixel(20, 20), [255, 0, 0, 255]);
+        assert_eq!(store.len(), 1);
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use core_model::{CanvasSize, DocumentMode, Engine, EngineConfig, RpxError};
 fn engine(tag: &str) -> (Engine, PathBuf) {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("rpx-it-{tag}-{}-{nanos}", std::process::id()));
-    (Engine::new(EngineConfig { work_dir: dir.clone() }).unwrap(), dir)
+    (Engine::new(EngineConfig::new(dir.clone())).unwrap(), dir)
 }
 
 #[test]
