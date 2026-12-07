@@ -96,8 +96,8 @@ internal fun BrushPresetLibrarySheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = EditorChromePalette.toolbar,
-        contentColor = EditorChromePalette.foreground,
+        containerColor = LocalEditorWindowColors.current.container,
+        contentColor = LocalEditorWindowColors.current.foreground,
     ) {
         Column(
             modifier = Modifier
@@ -116,10 +116,10 @@ internal fun BrushPresetLibrarySheet(
             )
             Text(
                 text = stringResource(R.string.brush_library_note),
-                color = EditorChromePalette.secondary,
+                color = LocalEditorWindowColors.current.secondary,
                 style = MaterialTheme.typography.bodySmall,
             )
-            HorizontalDivider(color = EditorChromePalette.border.copy(alpha = 0.8f))
+            HorizontalDivider(color = LocalEditorWindowColors.current.border.copy(alpha = 0.8f))
 
             BuiltInBrushPreset.entries.forEach { preset ->
                 val selected = brush.hardness == preset.hardness &&
@@ -135,17 +135,17 @@ internal fun BrushPresetLibrarySheet(
                         .fillMaxWidth()
                         .testTag("brush_preset_${preset.name.lowercase()}"),
                     color = if (selected) {
-                        EditorChromePalette.accentSurface
+                        LocalEditorWindowColors.current.accentSurface
                     } else {
-                        EditorChromePalette.actionSurface.copy(alpha = 0.78f)
+                        LocalEditorWindowColors.current.actionSurface.copy(alpha = 0.78f)
                     },
                     shape = RoundedCornerShape(13.dp),
                     border = BorderStroke(
                         width = 1.dp,
                         color = if (selected) {
-                            EditorChromePalette.accent.copy(alpha = 0.7f)
+                            LocalEditorWindowColors.current.accent.copy(alpha = 0.7f)
                         } else {
-                            EditorChromePalette.border.copy(alpha = 0.65f)
+                            LocalEditorWindowColors.current.border.copy(alpha = 0.65f)
                         },
                     ),
                 ) {
@@ -167,20 +167,20 @@ internal fun BrushPresetLibrarySheet(
                         ) {
                             Text(
                                 text = stringResource(preset.titleRes),
-                                color = EditorChromePalette.foreground,
+                                color = LocalEditorWindowColors.current.foreground,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
                                 text = stringResource(preset.descriptionRes),
-                                color = EditorChromePalette.secondary,
+                                color = LocalEditorWindowColors.current.secondary,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         if (selected) {
                             Text(
                                 text = "✓",
-                                color = EditorChromePalette.accentText,
+                                color = LocalEditorWindowColors.current.accentText,
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.padding(start = 8.dp),
                             )
@@ -191,7 +191,7 @@ internal fun BrushPresetLibrarySheet(
 
             Text(
                 text = stringResource(R.string.brush_library_supported_note),
-                color = EditorChromePalette.secondary,
+                color = LocalEditorWindowColors.current.secondary,
                 style = MaterialTheme.typography.labelSmall,
             )
         }

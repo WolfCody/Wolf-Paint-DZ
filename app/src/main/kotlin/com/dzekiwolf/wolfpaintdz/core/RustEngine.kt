@@ -37,8 +37,21 @@ class RustEngine private constructor(override val version: String) : NativeEngin
     override fun cancelImageImport(h: DocumentHandle) = RustBridge.nativeCancelImageImport(h.raw)
     override fun renderToBuffer(h: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) =
         RustBridge.nativeRenderToBuffer(h.raw, screenW, screenH, buffer)
-    override fun renderEditorFrameToBuffer(h: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) =
-        RustBridge.nativeRenderEditorFrame(h.raw, screenW, screenH, buffer)
+    override fun renderEditorFrameToBuffer(
+        h: DocumentHandle,
+        screenW: Int,
+        screenH: Int,
+        buffer: ByteBuffer,
+        interpolateWhenZooming: Boolean,
+        pixelateSmallCanvas: Boolean,
+    ) = RustBridge.nativeRenderEditorFrame(
+        h.raw,
+        screenW,
+        screenH,
+        buffer,
+        interpolateWhenZooming,
+        pixelateSmallCanvas,
+    )
     override fun renderThumbnail(h: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer) =
         RustBridge.nativeRenderThumbnail(h.raw, width, height, buffer)
     override fun viewportUpdate(

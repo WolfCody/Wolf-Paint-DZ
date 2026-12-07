@@ -455,6 +455,8 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
     sw: jint,
     sh: jint,
     buffer: JByteBuffer<'l>,
+    interpolate_when_zooming: jboolean,
+    pixelate_small_canvas: jboolean,
 ) {
     run(&mut env, (), |e| {
         let h = hnd(handle)?;
@@ -489,7 +491,11 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
         let output = unsafe { std::slice::from_raw_parts_mut(address, size) };
         with_session_document(h, |session, document| {
             session.prepare_viewport(document, width as u32, height as u32);
-            session.render_editor_frame_to_buffer(document, output);
+            let small_canvas = document.canvas().width() <= 512
+                && document.canvas().height() <= 512;
+            let interpolate = interpolate_when_zooming == JNI_TRUE
+                && !(pixelate_small_canvas == JNI_TRUE && small_canvas);
+            session.render_editor_frame_to_buffer_with_sampling(document, output, interpolate);
             Ok(())
         })?;
         Ok(())
