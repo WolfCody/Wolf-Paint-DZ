@@ -188,14 +188,14 @@ private fun QuickBrushBar(
                         modifier = Modifier.size(26.dp),
                     ) { Text("−", color = Color.White) }
                     IconButton(
-                        onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(200f))) },
+                        onClick = { onBrushChanged(brush.copy(size = (brush.size + 1f).coerceAtMost(1000f))) },
                         modifier = Modifier.size(26.dp),
                     ) { Text("+", color = Color.White) }
                 }
                 Slider(
                     value = brush.size,
                     onValueChange = { onBrushChanged(brush.copy(size = it)) },
-                    valueRange = 1f..200f,
+                    valueRange = 1f..1000f,
                 )
             }
             Column(Modifier.weight(1f)) {
@@ -295,7 +295,7 @@ private fun BrushSettingsSheet(
             BrushSlider(
                 title = stringResource(R.string.brush_size),
                 value = brush.size,
-                range = 1f..200f,
+                range = 1f..1000f,
                 valueLabel = "${brush.size.toInt()} px",
                 onValueChange = { onBrushChanged(brush.copy(size = it)) },
             )
