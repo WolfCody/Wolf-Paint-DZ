@@ -213,6 +213,21 @@ class EditorViewModel(
         }
     }
 
+    /** Updates UI state after the serialized input queue reports a successful native lock change. */
+    fun confirmLayerLocked(id: Long, locked: Boolean) {
+        viewModelScope.launch(Dispatchers.Default) {
+            layerMutationMutex.withLock {
+                if (_state.value.layers.none { it.id == id }) return@withLock
+                _state.update { current ->
+                    current.copy(layers = current.layers.map {
+                        if (it.id == id) it.copy(locked = locked) else it
+                    })
+                }
+                redraw()
+            }
+        }
+    }
+
     fun renameLayer(id: Long, name: String) = viewModelScope.launch(Dispatchers.Default) {
         layerMutationMutex.withLock {
             if (_state.value.layers.none { it.id == id }) return@withLock
