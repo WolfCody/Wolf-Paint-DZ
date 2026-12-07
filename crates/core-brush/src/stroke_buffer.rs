@@ -275,6 +275,13 @@ impl StrokeBuffer {
 
         let clip_end_x = clip.x + clip.width;
         let clip_end_y = clip.y + clip.height;
+        // Color alpha and eraser mode are constant for the entire dab; do not
+        // branch on the brush kind or divide the color alpha for every pixel.
+        let source_alpha = if erase {
+            1.0
+        } else {
+            brush.color[3] as f32 / 255.0
+        };
 
         for tile_y in tile_range.y0..tile_range.y1 {
             for tile_x in tile_range.x0..tile_range.x1 {
@@ -315,11 +322,6 @@ impl StrokeBuffer {
 
                         let index = ((py - origin_y) as usize * TILE_SIZE as usize)
                             + (px - origin_x) as usize;
-                        let source_alpha = if erase {
-                            1.0
-                        } else {
-                            brush.color[3] as f32 / 255.0
-                        };
                         let sample = (edge_alpha * alpha_base * source_alpha).clamp(0.0, 1.0);
                         let sample_u16 = (sample * COVERAGE_MAX as f32).round() as u16;
                         if sample_u16 > 0 {
