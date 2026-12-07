@@ -448,7 +448,10 @@ mod tests {
 
     #[test]
     fn memory_usage_reports_engine_unique_tile_payload_without_double_counting() {
-        use core_raster::{TileMemoryBudget, TILE_BYTES};
+        use core_model::TileMemoryBudget;
+
+        const TILE_BYTES: usize =
+            core_model::TILE_SIZE as usize * core_model::TILE_SIZE as usize * 4;
 
         let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES * 2));
         let canvas = CanvasSize::new(128, 128).unwrap();
