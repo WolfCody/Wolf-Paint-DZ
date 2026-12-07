@@ -1143,8 +1143,14 @@ mod tests {
             .layer_ids()[0]
             .0;
 
-        runtime.engine.set_pixel(first, first_layer, 1, 1, 0xFFFF_0000).unwrap();
-        runtime.engine.set_pixel(second, second_layer, 2, 2, 0xFF00_FF00).unwrap();
+        runtime
+            .engine
+            .set_pixel(first, first_layer, 1, 1, 0xFFFF_0000)
+            .unwrap();
+        runtime
+            .engine
+            .set_pixel(second, second_layer, 2, 2, 0xFF00_FF00)
+            .unwrap();
 
         assert_eq!(runtime.documents().unwrap().len(), 2);
         assert_eq!(runtime.engine.tile_memory_budget_bytes(), 512 * 1024 * 1024);
