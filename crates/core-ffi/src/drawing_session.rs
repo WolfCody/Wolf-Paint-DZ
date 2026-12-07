@@ -1094,11 +1094,27 @@ mod tests {
         let screen_points = session.image_import_quad_screen().unwrap();
         let previous = session.image_import_preview.as_ref().unwrap().destination();
         session.update_image_import_quad_from_screen(screen_points).unwrap();
-        assert_eq!(
-            session.image_import_preview.as_ref().unwrap().destination(),
-            previous,
-            "screen-space round trip must preserve document-space corners",
-        );
+        let round_tripped = session.image_import_preview.as_ref().unwrap().destination();
+        // The screen API intentionally stores f32 coordinates because Android MotionEvent
+        // and the viewport are float-based. A screen -> document -> screen round trip can
+        // therefore differ by a few 1e-5 document units; compare geometrically, not by exact
+        // f64 equality. This tolerance remains far below a visible pixel at normal zoom.
+        const ROUND_TRIP_TOLERANCE: f64 = 1.0e-3;
+        for (corner_index, (actual, expected)) in round_tripped
+            .points()
+            .into_iter()
+            .zip(previous.points())
+            .enumerate()
+        {
+            assert!(
+                (actual.x - expected.x).abs() <= ROUND_TRIP_TOLERANCE,
+                "screen-space round trip changed corner {corner_index} x: {actual:?} vs {expected:?}",
+            );
+            assert!(
+                (actual.y - expected.y).abs() <= ROUND_TRIP_TOLERANCE,
+                "screen-space round trip changed corner {corner_index} y: {actual:?} vs {expected:?}",
+            );
+        }
 
         let invalid_doc_points = [
             TransformPoint::new(20.0, 20.0),
