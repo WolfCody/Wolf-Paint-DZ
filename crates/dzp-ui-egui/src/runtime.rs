@@ -404,11 +404,15 @@ impl EditorRuntime {
     }
 
     pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
+        let layer_id = LayerId(id);
+        if self.session.active_layer_id() != Some(layer_id) {
+            self.stroke_cancel();
+        }
         let document = self
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.set_active_layer(&document, LayerId(id))
+        self.session.set_active_layer(&document, layer_id)
     }
 
     pub fn set_layer_visible(&mut self, id: u64, visible: bool) -> Result<()> {
@@ -555,6 +559,45 @@ mod tests {
         let preview = runtime.take_dirty_rect().unwrap();
         runtime.stroke_cancel();
         assert_eq!(runtime.take_dirty_rect(), Some(preview));
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_layer_operations_preserve_order_and_a_valid_active_layer() {
+        let work_dir = temp_work_dir("layers");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let first = runtime.layers()[0].id;
+        let second = runtime.add_layer("Ink").unwrap();
+
+        assert_eq!(runtime.layers()[0].id, second);
+        runtime.set_active_layer(first).unwrap();
+        runtime.rename_layer(second, "Linework").unwrap();
+        runtime.set_layer_visible(second, false).unwrap();
+        runtime.set_layer_opacity(second, 0.5).unwrap();
+        runtime.set_layer_locked(second, true).unwrap();
+
+        let linework = runtime
+            .layers()
+            .into_iter()
+            .find(|layer| layer.id == second)
+            .unwrap();
+        assert_eq!(linework.name, "Linework");
+        assert!(!linework.visible);
+        assert!(linework.locked);
+        assert!((linework.opacity - 0.5).abs() < f32::EPSILON);
+        assert!(!linework.active);
+
+        runtime.move_layer(second, 0).unwrap();
+        assert_eq!(runtime.layers()[0].id, first);
+
+        runtime.remove_layer(first).unwrap();
+        let remaining = runtime.layers();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, second);
+        assert!(remaining[0].active);
+        assert!(runtime.remove_layer(second).is_err());
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
