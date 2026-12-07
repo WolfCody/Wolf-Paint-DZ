@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use core_model::raster_layer::LayerId;
-use core_model::{Document, TileStore};
+use core_model::Document;
 use core_brush::{Brush, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_render::Viewport;
@@ -41,7 +41,6 @@ impl MemoryUsage {
 struct ActiveStroke {
     layer: LayerId,
     state: StrokeState,
-    before: TileStore,
 }
 
 /// Transient editor state for a document. Raster pixels are owned only by Document.
@@ -103,7 +102,6 @@ impl DrawingSession {
             return;
         }
         let Some(layer) = self.active_layer else { return; };
-        let Some(before) = document.layer_store(layer).map(TileStore::snapshot) else { return; };
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(layer) else { return; };
@@ -116,7 +114,7 @@ impl DrawingSession {
             canvas.height(),
             &self.brush,
         );
-        self.stroke = Some(ActiveStroke { layer, state, before });
+        self.stroke = Some(ActiveStroke { layer, state });
     }
 
     pub fn stroke_move(&mut self, document: &mut Document, screen_x: f32, screen_y: f32, pressure: f32) {
@@ -141,26 +139,26 @@ impl DrawingSession {
         let Some(stroke) = self.stroke.take() else { return; };
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        let touched_coords =
-            stroke.state.end(store, &stroke.before, canvas.width(), canvas.height());
+        let snapshots =
+            stroke.state.end(store, canvas.width(), canvas.height());
 
-        // Only these tiles received non-zero coverage. Prune and diff them directly
-        // instead of sorting the entire before/after document tile maps after each stroke.
-        for coord in touched_coords.iter().copied() {
-            store.prune_transparent(coord);
-        }
-
-        let mut changed = Vec::with_capacity(touched_coords.len());
-        for coord in touched_coords {
-            let before = stroke.before.shared_tile(coord).cloned();
-            let after = store.shared_tile(coord);
-            let unchanged = match (before.as_ref(), after) {
+        // Finalize only tiles carrying non-zero u16 coverage. Each snapshot was
+        // captured before the first live-preview write to that tile.
+        let mut changed = Vec::with_capacity(snapshots.len());
+        for snapshot in snapshots {
+            store.prune_transparent(snapshot.coord);
+            let after = store.shared_tile(snapshot.coord);
+            let unchanged = match (snapshot.before.as_ref(), after) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 _ => false,
             };
             if !unchanged {
-                changed.push(TileSnapshot { layer: stroke.layer, coord, before });
+                changed.push(TileSnapshot {
+                    layer: stroke.layer,
+                    coord: snapshot.coord,
+                    before: snapshot.before,
+                });
             }
         }
         self.history.push(StrokeEntry { tiles: changed });
@@ -169,7 +167,7 @@ impl DrawingSession {
     pub fn stroke_cancel(&mut self, document: &mut Document) {
         let Some(stroke) = self.stroke.take() else { return; };
         if let Some(store) = document.layer_store_mut(stroke.layer) {
-            *store = stroke.before;
+            stroke.state.cancel(store);
         }
     }
 
@@ -181,7 +179,7 @@ impl DrawingSession {
             active_stroke_snapshot_bytes: self.stroke.as_ref()
                 .and_then(|stroke| {
                     document.layer_store(stroke.layer).map(|current| {
-                        stroke.before.detached_snapshot_bytes_against(current)
+                        stroke.state.snapshot_bytes_against(current)
                     })
                 })
                 .unwrap_or(0),
@@ -196,49 +194,21 @@ impl DrawingSession {
     pub fn redo(&mut self, document: &mut Document) -> bool { self.history.redo(document) }
 
     pub fn render_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
-        render_document_to_buffer(document, &self.viewport, &mut self.render_workspace, out);
-    }
-
-    /// Renders a fit-to-canvas preview without changing the interactive editor viewport.
-    pub fn render_thumbnail_to_buffer(
-        &mut self,
-        document: &Document,
-        width: u32,
-        height: u32,
-        out: &mut [u8],
-    ) {
+        let layers = document.layer_ids().iter().filter_map(|id| {
+            let meta = document.layer(*id)?;
+            let store = document.layer_store(*id)?;
+            Some((*id, store, meta.visible, meta.opacity))
+        });
         let canvas = document.canvas();
-        let mut thumbnail_viewport = Viewport::new(width, height);
-        thumbnail_viewport.fit_canvas(canvas.width(), canvas.height());
-        render_document_to_buffer(
-            document,
-            &thumbnail_viewport,
+        core_render::compositor::composite_iter(
+            layers,
+            canvas.width(),
+            canvas.height(),
+            &self.viewport,
             &mut self.render_workspace,
             out,
         );
     }
-}
-
-fn render_document_to_buffer(
-    document: &Document,
-    viewport: &Viewport,
-    workspace: &mut RenderWorkspace,
-    out: &mut [u8],
-) {
-    let layers = document.layer_ids().iter().filter_map(|id| {
-        let meta = document.layer(*id)?;
-        let store = document.layer_store(*id)?;
-        Some((*id, store, meta.visible, meta.opacity))
-    });
-    let canvas = document.canvas();
-    core_render::compositor::composite_iter(
-        layers,
-        canvas.width(),
-        canvas.height(),
-        viewport,
-        workspace,
-        out,
-    );
 }
 
 #[cfg(test)]
@@ -377,44 +347,35 @@ mod tests {
         assert!(committed.history_snapshot_bytes >= 256 * 1024);
     }
 
+
     #[test]
-    fn thumbnail_fits_the_canvas_without_changing_the_editor_viewport() {
-        let (mut document, mut session, layer) = setup();
-        document
-            .layer_store_mut(layer)
-            .unwrap()
-            .tile_mut(TileCoord::new(0, 0))
-            .fill([210, 45, 80, 255]);
+    fn active_stroke_snapshot_memory_scales_with_touched_tiles_not_document_tiles() {
+        let canvas = CanvasSize::new(768, 256).unwrap();
+        let mut document =
+            Document::new("touched-snapshot-test", DocumentMode::Raster, canvas).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
+        document.set_pixel(layer.0, 300, 10, 0xFF00_FF00).unwrap();
+        document.set_pixel(layer.0, 600, 10, 0xFF00_00FF).unwrap();
 
-        session.prepare_viewport(&document, 320, 480);
-        session.viewport.apply_pan(23.0, -17.0);
-        session.viewport.apply_zoom(1.7, 140.0, 210.0);
-        session.viewport.apply_rotation_at(12.0, 140.0, 210.0);
-        let before = (
-            session.viewport.pan_x,
-            session.viewport.pan_y,
-            session.viewport.zoom,
-            session.viewport.rotation_deg,
-            session.viewport.screen_w,
-            session.viewport.screen_h,
-        );
+        let mut session = DrawingSession::new(768, 256);
+        session.add_layer(layer);
+        assert_eq!(session.memory_usage(&document).document_tile_bytes, 3 * 256 * 1024);
 
-        let mut thumbnail = vec![0u8; 64 * 64 * 4];
-        session.render_thumbnail_to_buffer(&document, 64, 64, &mut thumbnail);
+        // Default viewport maps screen coordinates 1:1 here. This short stroke
+        // touches only tile (0, 0), while two distant tiles remain untouched.
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        let during = session.memory_usage(&document);
+        assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
+        assert_eq!(document.layer_store(layer).unwrap().len(), 3);
 
-        let after = (
-            session.viewport.pan_x,
-            session.viewport.pan_y,
-            session.viewport.zoom,
-            session.viewport.rotation_deg,
-            session.viewport.screen_w,
-            session.viewport.screen_h,
-        );
-        assert_eq!(after, before, "thumbnail rendering must not disturb editor navigation");
-        assert!(
-            thumbnail.chunks_exact(4).any(|pixel| pixel[3] > 0),
-            "the fitted preview must contain document pixels",
-        );
+        session.stroke_cancel(&mut document);
+        let after_cancel = session.memory_usage(&document);
+        assert_eq!(after_cancel.active_stroke_snapshot_bytes, 0);
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.len(), 3);
+        assert_eq!(store.pixel(10, 10), [255, 0, 0, 255]);
+        assert_eq!(store.pixel(300, 10), [0, 255, 0, 255]);
+        assert_eq!(store.pixel(600, 10), [0, 0, 255, 255]);
     }
-
 }
