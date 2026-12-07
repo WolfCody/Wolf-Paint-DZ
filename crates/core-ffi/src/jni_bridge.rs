@@ -12,10 +12,7 @@ use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, jstring, JNI_FALSE, JN
 use jni::JNIEnv;
 use core_model::{CanvasSize, DocumentMode, Handle, RpxError};
 use core_brush::BrushKind;
-use crate::{
-    active_stroke_memory_budget, catch_panic, engine, exception_class, exception_class_for,
-    init_engine, version_string,
-};
+use crate::{catch_panic, engine, exception_class, exception_class_for, init_engine, version_string};
 use crate::drawing_session::DrawingSession;
 use crate::session_registry as sessions;
 
@@ -75,14 +72,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeCrea
         let c = CanvasSize::from_signed(w, h)?;
         let handle = engine()?.create_document(&n, m, c)?;
         if matches!(m, DocumentMode::Raster) {
-            sessions::insert(
-                handle,
-                DrawingSession::new_with_shared_stroke_budget(
-                    c.width(),
-                    c.height(),
-                    active_stroke_memory_budget(),
-                ),
-            );
+            sessions::insert(handle, DrawingSession::new(c.width(), c.height()));
         }
         Ok(handle.raw() as jlong)
     })
