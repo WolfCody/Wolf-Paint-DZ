@@ -118,3 +118,106 @@ PR #161 retains the new HW/SW Surface backend indication on the debug HUD. This 
 Main run [#376](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47882726768) passed Bootstrap, supply-chain, Rust host tests/Clippy/Android-target checks, Kotlin unit tests and R8 validation. One emulator display-capture test failed after the editor layout changed from a vertically stacked top bar/canvas to a full-size SurfaceView with translucent Compose overlays. The test sampled the SurfaceView's top-left display pixel, which is now intentionally covered by the translucent top bar (`#3a4350`); PixelCopy of the SurfaceView itself still verified the gray workspace and white Rust canvas. PR #170 moves the display-level workspace sample to the left edge at mid-height, outside the centered page and away from fixed editor controls. This corrects the test's screen-coordinate assumption; it does not change the renderer or UI.
 
 The PR #170 emulator run must pass before current main is treated as green. The Apply/new-layer work remains uncommitted until this baseline is repaired and verified.
+
+
+## Current-main refresh — Pure Rust migration through PR #178 (2026-12-07)
+
+**Audited main:** `8f7cc57b25e9bb93564aea5f4b172d76e32edfd2`. This section supersedes earlier CI/source-current statements in this file where they conflict.
+
+- PRs **#171–#175** established the Pure Rust egui/GameActivity scaffold and repaired several migration/bootstrap checks.
+- **PR #176** repaired post-merge CI infrastructure, including a malformed project-consistency check, a target-policy workflow loop, stale lock-refresh tests and the assumption that every GameActivity AAR includes resources.
+- **PR #177** made a further migration-bootstrap correction.
+- **PR #178** extracted `DrawingSession` into the new platform-independent `core-session` crate. The old `core-ffi`/JNI adapter and Kotlin/Compose/Gradle app are still present; this extraction does not itself replace them.
+- **PR #179 is open and unmerged at this snapshot.** It proposes the first real egui-to-engine integration: starter raster document/layer, finger-drag brush, brush-size control, Undo/Redo and dirty-triggered full texture upload. Its PR body lists remaining gaps: stylus pressure/tool classification, palm rejection, multi-touch camera gestures, dirty-rectangle GL updates, layer UI, gallery and SAF import.
+
+### Migration status by subsystem
+
+| Subsystem | Current status |
+|---|---|
+| Raster model/tiles/brush/history/compositor | Existing Rust implementation retained |
+| DrawingSession | Extracted to `core-session` in main |
+| JNI bridge | Still present as legacy adapter; not retired |
+| Pure Rust Android shell | Present in `crates/dzp-ui-egui`; physical launch/acceptance not yet established |
+| Live egui drawing integration | Proposed in open PR #179; do not count as merged until accepted |
+| Dirty-rectangle GPU presentation | Not implemented; proposed PR #179 still replaces the full texture when dirty |
+| Stylus pressure/palm rejection/multi-touch | Not yet ported to the new egui path |
+| Full gallery/layer/editor parity | Not yet ported to the new egui path |
+| SAF picker and image Apply | Not yet ported to the new egui path |
+| Gradle/Kotlin/Compose retirement | Not authorized for immediate deletion; conditional on all gates in `PURE_RUST_MIGRATION.md` |
+
+**Owner decision:** the project owner has approved the eventual full Pure Rust transition and removal of the legacy Kotlin/Compose/Gradle/application-JNI implementation after acceptance. The fallback must remain until the replacement passes the documented gates. This is not a waiver for premature source or CI deletion.
+
+**CI qualification:** migration PRs have had repeated red runs. The most recent source must be rechecked against its own Actions run; no physical Android 15 acceptance or final Pure Rust APK parity is claimed here. See the per-run status in GitHub Actions rather than copying historical run states from earlier addenda.
+
+See [`PURE_RUST_MIGRATION.md`](PURE_RUST_MIGRATION.md) for the complete retirement checklist and no-regression policy.
+
+## Current-main refresh — PRs #178–#181 and Pure Rust migration gates (2026-12-07)
+
+**Reviewed main:** `8f7cc57b25e9bb93564aea5f4b172d76e32edfd2` after PR #180 and PR #181. This addendum supersedes earlier statements about the migration being only a blank egui shell.
+
+- **PR #178:** moved `DrawingSession` into the new platform-independent `core-session` crate. `core-ffi` and its JNI bridge remain for the legacy app.
+- **PR #180:** added `EditorRuntime` in `crates/dzp-ui-egui/src/runtime.rs` and connected the egui Android surface to the existing document/session/brush/history code. The current slice creates a sparse 2048×2048 raster document and starter layer, handles basic finger drag through the Rust brush session, offers Undo/Redo and basic brush/finger/panel controls, and reports FPS plus memory categories.
+- The runtime contains a `DirtyRect` accumulator, but the current egui surface still obtains a full CPU-composited viewport buffer and uploads/replaces the full egui texture when redrawing. This must not be described as `glTexSubImage2D` dirty-region rendering.
+- Input is not yet stylus-complete: the egui canvas currently supplies pressure 1.0 for primary pointer drag. Real stylus classification/pressure, palm rejection, second-contact cancellation and two-finger camera gestures remain to be implemented and tested.
+- Full gallery/lazy thumbnails, complete layer UI, SAF import/transform/Apply and persistent save/reopen are still not ported to the Pure Rust path.
+- **PR #182** is open at this snapshot and proposes further egui runtime/presenter work; do not count it as merged until its exact head and CI are verified.
+- The old Kotlin/Compose/Gradle app, JNI bridge and legacy checks remain in main as the fallback. The owner has approved their eventual removal only after the acceptance gates in `PURE_RUST_MIGRATION.md` pass.
+
+**CI qualification:** post-merge and migration Actions have shown repeated failures during the transition. The current source must be checked against the latest main push and PR checks; this addendum does not declare main CI-green or claim physical Android 15 acceptance.
+
+
+
+## Current-main refresh — PRs #182, #188 and #190 (2026-12-07)
+
+**Reviewed main:** `be7fce59dbf991fcc0d92267461c28890b061a37` after PR #190.
+
+- **PR #182:** connects egui directly to the Rust raster engine and `core-session`. The new path now supports a starter sparse document, brush strokes, Undo/Redo, Touch force where available, canvas two-finger gestures and a persistent Glow texture updated by dirty-rectangle `tex_sub_image_2d` transfers.
+- **PR #188:** expands dirty rectangles over the full pointer segment between samples and invalidates the complete active-stroke region on cancel. This protects resampled brush dabs from disappearing between GPU uploads.
+- **PR #190:** imposes a 64 MiB logical RGBA8 CPU presentation-buffer budget, rejects larger targets before allocation, and skips CPU recompositing when the frame dimensions and dirty state are unchanged.
+- The CPU compositor still renders a full viewport for a dirty frame; only the GPU texture transfer is partial. This is not incremental CPU tile compositing.
+- egui Touch force is forwarded when available and multi-touch deltas pan/zoom/rotate. Android ToolType classification, device-specific stylus pressure/tilt/buttons and palm rejection remain unverified/unimplemented in the Pure Rust path.
+- Gallery/document lifecycle, lazy thumbnails, complete layers UI, brush library/settings parity, SAF import/transform/Apply and persistent `.rpx` save/reopen remain pending.
+- The original Kotlin/Compose/Gradle/JNI app remains in main as a compatibility fallback. The owner approved its eventual removal after the complete feature, CI, offline, 16 KiB and physical-device acceptance gates; no legacy deletion has happened.
+
+**Memory qualification:** the presentation-frame cap is 64 MiB of logical RGBA8 data. It is separate from the existing 512 MiB unique tile-payload, 128 MiB shared active-stroke, 64 MiB per-stroke and 256 MiB history budgets. None of these alone is a total process RSS limit.
+
+**CI qualification:** the main push run immediately after PR #190 was still queued at the time of this refresh. Do not call the current main CI-green until the post-merge workflow completes. Physical Android 15 validation is a separate outstanding gate.
+
+
+## Current-main refresh — Pure Rust capabilities through PR #208 (2026-12-07)
+
+**Audited main:** `a2920810fae39141559fba97b3547e37d29929f0`.
+
+- **PR #197/#201:** the egui layer panel and regression tests now exercise the Rust document layer APIs: add/remove/select, rename, reorder, visibility, opacity and lock.
+- **PR #199/#202:** active-stroke memory reservations are shared by all `core-session` sessions, not just sessions created through JNI.
+- **PR #204:** removes the obsolete duplicate first-stage `crates/dzp-app` scaffold and its unused build helpers; the actual legacy `app/`, Gradle, Kotlin/Compose and JNI implementation remains in main.
+- **PR #206:** ports five brush parameter profiles (Soft, Balanced, Crisp, Sketch, Wash), brush size/hardness/opacity/flow/colour controls and Brush/Eraser mode into the egui runtime.
+- **PR #208:** makes the default 256 MiB Undo/Redo budget process-wide across sessions; releases are accounted for on redo-branch invalidation, entry eviction, layer removal and session drop.
+
+### Current new-UI scope
+
+The Rust canvas is connected to the actual sparse document/session/brush/history model. It supports basic finger strokes, eraser mode, Undo/Redo, two-finger viewport gestures, partial GL texture uploads, adaptive layer controls, brush profiles/settings and an FPS/memory HUD. The CPU compositor still produces a full viewport buffer for each dirty frame.
+
+### Remaining Pure Rust gaps
+
+Gallery and multi-document lifecycle/lazy thumbnails; full Android stylus ToolType and device-specific pressure/tilt/palm rejection; full brush library/pressure curves; SAF image picker and transactional transform/Apply; native `.rpx` save/reopen/autosave/recovery; incremental CPU tile compositing; physical Android 15 acceptance.
+
+**Memory accounting:** 512 MiB unique tile payloads, 128 MiB global active-stroke reservation, 64 MiB per stroke, 256 MiB per-history and shared default history budget, and 64 MiB CPU presentation frame are separate logical categories, not a process RSS ceiling.
+
+**Legacy path:** the owner has approved eventual Kotlin/Compose/Gradle/application-JNI retirement only after the gates in `docs/PURE_RUST_MIGRATION.md`. PR #204 removed only the redundant earlier Rust scaffold; it did not remove the legacy app fallback.
+
+**CI:** the post-PR #208 main push was queued at this refresh. Do not claim the newest main is green until that exact run completes; physical-device acceptance remains distinct.
+
+
+## Current-main refresh — PR #213 Welcome/Gallery UI (2026-12-07)
+
+**Audited main:** `beb088db05c70002573721e17842c6f4c00cbcdd`.
+
+- PR #210/#212 provides multi-document lifecycle and per-document in-memory DrawingSessions, with a bounded thumbnail-render API.
+- **PR #213** adds the visible Welcome → Gallery → Editor flow and return-to-gallery navigation.
+- Gallery uses `ScrollArea::show_rows` virtualization to request thumbnails only for visible rows. It displays names, dimensions, layer counts and active-document state, and supports Open/Close.
+- The GPU thumbnail cache is limited to 32 entries. New documents are currently fixed at 2048×2048.
+- Documents remain in memory only. Native `.rpx` save/open, autosave, recovery and custom canvas dimension/name dialog remain future work.
+- The existing legacy Kotlin/Compose app, Gradle build and JNI bridge remain present as a fallback.
+
+**CI qualification:** the post-merge workflow runs for PR #213 were queued at this refresh. Do not label the latest main CI-green until its exact push run completes. Physical Android 15 gallery/touch acceptance is separate.

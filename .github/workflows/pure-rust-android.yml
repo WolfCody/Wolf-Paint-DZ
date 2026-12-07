@@ -5,6 +5,14 @@ on:
     branches: [feat/pure-rust-egui-stage1]
   pull_request:
     branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "crates/dzp-ui-egui/**"
+      - "scripts/check_pure_rust_apk.py"
+      - "scripts/verify-apk-permissions.sh"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +22,7 @@ env:
   RUST_TOOLCHAIN: "1.99.1"
   NDK_VERSION: "28.2.13676358"
   BUILD_TOOLS_VERSION: "36.0.0"
-  PLATFORM: "android-36"
+  PLATFORM: "android-37.0"
   CARGO_RAPK_VERSION: "0.24.0"
   CARGO_DENY_VERSION: "0.20.2"
 
@@ -73,6 +81,7 @@ jobs:
           cargo fmt --package dzp-ui-egui -- --check
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked
+          python3 -m unittest discover -s scripts/tests
 
       - name: Android target compile check
         run: cargo check --package dzp-ui-egui --target aarch64-linux-android --locked

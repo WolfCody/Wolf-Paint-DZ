@@ -1,10 +1,80 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use core_model::raster_layer::LayerId;
 use core_model::{Document, TileAllocation, TileCoord};
 
 pub const DEFAULT_BUDGET: usize = 256 * 1024 * 1024;
+
+/// Process-wide accounting for retained Undo/Redo tile snapshots.
+pub struct HistoryMemoryBudget {
+    budget_bytes: usize,
+    used_bytes: AtomicUsize,
+}
+
+impl HistoryMemoryBudget {
+    pub fn new(budget_bytes: usize) -> Self {
+        Self {
+            budget_bytes,
+            used_bytes: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn budget_bytes(&self) -> usize {
+        self.budget_bytes
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        self.used_bytes.load(Ordering::Acquire)
+    }
+
+    fn try_reserve(&self, bytes: usize) -> bool {
+        let mut current = self.used_bytes.load(Ordering::Acquire);
+        loop {
+            let Some(next) = current.checked_add(bytes) else {
+                return false;
+            };
+            if next > self.budget_bytes {
+                return false;
+            }
+            match self.used_bytes.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        let mut current = self.used_bytes.load(Ordering::Acquire);
+        loop {
+            let next = current.saturating_sub(bytes);
+            match self.used_bytes.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+/// All default DrawingSessions share one 256 MiB process-wide history budget.
+pub fn shared_history_memory_budget() -> Arc<HistoryMemoryBudget> {
+    static SHARED: OnceLock<Arc<HistoryMemoryBudget>> = OnceLock::new();
+    Arc::clone(SHARED.get_or_init(|| Arc::new(HistoryMemoryBudget::new(DEFAULT_BUDGET))))
+}
 const TILE_BYTES: usize = core_model::TILE_SIZE as usize * core_model::TILE_SIZE as usize * 4;
 
 pub struct TileSnapshot {
@@ -33,21 +103,30 @@ pub struct History {
     budget: usize,
     past_used: usize,
     future_used: usize,
+    shared_budget: Arc<HistoryMemoryBudget>,
 }
 
 impl History {
     pub fn new(budget: usize) -> Self {
+        Self::with_shared_budget(budget, Arc::new(HistoryMemoryBudget::new(budget)))
+    }
+
+    pub fn with_shared_budget(
+        budget: usize,
+        shared_budget: Arc<HistoryMemoryBudget>,
+    ) -> Self {
         Self {
             past: VecDeque::new(),
             future: Vec::new(),
             budget,
             past_used: 0,
             future_used: 0,
+            shared_budget,
         }
     }
 
     pub fn default_budget() -> Self {
-        Self::new(DEFAULT_BUDGET)
+        Self::with_shared_budget(DEFAULT_BUDGET, shared_history_memory_budget())
     }
 
     /// Conservative bytes attributed to retained before/after tile snapshots.
@@ -66,25 +145,30 @@ impl History {
             return false;
         }
 
-        // A new edit invalidates the redo branch. Its snapshots can be released
-        // without walking the remaining undo history.
-        self.future.clear();
-        self.future_used = 0;
+        // A new edit invalidates the redo branch and releases its retained snapshots.
+        self.clear_future();
 
         let cost = entry.cost_bytes();
         if cost > self.budget {
-            self.past.clear();
-            self.past_used = 0;
+            self.clear_past();
             return false;
         }
 
-        // VecDeque::pop_front keeps budget eviction O(1); no remaining entries
-        // need to be shifted when the oldest undo state is discarded.
+        // Enforce the per-history cap first, then reserve against the shared
+        // process-wide cap. If the process budget is full, evict this history's
+        // oldest entries before refusing to retain the new Undo snapshot.
         while self.past_used.saturating_add(cost) > self.budget {
-            let Some(removed) = self.past.pop_front() else {
+            if !self.evict_oldest_past() {
                 break;
-            };
-            self.past_used = self.past_used.saturating_sub(removed.cost_bytes());
+            }
+        }
+
+        let mut reserved = self.shared_budget.try_reserve(cost);
+        while !reserved {
+            if !self.evict_oldest_past() {
+                return false;
+            }
+            reserved = self.shared_budget.try_reserve(cost);
         }
 
         self.past_used = self.past_used.saturating_add(cost);
@@ -92,38 +176,79 @@ impl History {
         true
     }
 
+    fn clear_future(&mut self) {
+        self.future.clear();
+        self.shared_budget.release(self.future_used);
+        self.future_used = 0;
+    }
+
+    fn clear_past(&mut self) {
+        self.past.clear();
+        self.shared_budget.release(self.past_used);
+        self.past_used = 0;
+    }
+
+    fn evict_oldest_past(&mut self) -> bool {
+        let Some(removed) = self.past.pop_front() else {
+            return false;
+        };
+        let cost = removed.cost_bytes();
+        self.past_used = self.past_used.saturating_sub(cost);
+        self.shared_budget.release(cost);
+        true
+    }
+
     pub fn can_undo(&self) -> bool { !self.past.is_empty() }
     pub fn can_redo(&self) -> bool { !self.future.is_empty() }
 
     pub fn remove_layer(&mut self, layer: LayerId) {
-        for entry in &mut self.past { entry.remove_layer(layer); }
-        for entry in &mut self.future { entry.remove_layer(layer); }
+        let previous_used = self.resident_bytes();
+        for entry in &mut self.past {
+            entry.remove_layer(layer);
+        }
+        for entry in &mut self.future {
+            entry.remove_layer(layer);
+        }
         self.past.retain(|entry| !entry.tiles.is_empty());
         self.future.retain(|entry| !entry.tiles.is_empty());
         self.recalculate_used();
+        self.shared_budget
+            .release(previous_used.saturating_sub(self.resident_bytes()));
     }
 
     pub fn undo(&mut self, document: &mut Document) -> bool {
-        let Some(entry) = self.past.pop_back() else { return false; };
-        self.past_used = self.past_used.saturating_sub(entry.cost_bytes());
+        let Some(entry) = self.past.pop_back() else {
+            return false;
+        };
+        let previous_cost = entry.cost_bytes();
+        self.past_used = self.past_used.saturating_sub(previous_cost);
 
         let inverse = swap_tiles(entry, document);
+        let inverse_cost = inverse.cost_bytes();
         if !inverse.tiles.is_empty() {
-            self.future_used = self.future_used.saturating_add(inverse.cost_bytes());
+            self.future_used = self.future_used.saturating_add(inverse_cost);
             self.future.push(inverse);
         }
+        self.shared_budget
+            .release(previous_cost.saturating_sub(inverse_cost));
         true
     }
 
     pub fn redo(&mut self, document: &mut Document) -> bool {
-        let Some(entry) = self.future.pop() else { return false; };
-        self.future_used = self.future_used.saturating_sub(entry.cost_bytes());
+        let Some(entry) = self.future.pop() else {
+            return false;
+        };
+        let previous_cost = entry.cost_bytes();
+        self.future_used = self.future_used.saturating_sub(previous_cost);
 
         let inverse = swap_tiles(entry, document);
+        let inverse_cost = inverse.cost_bytes();
         if !inverse.tiles.is_empty() {
-            self.past_used = self.past_used.saturating_add(inverse.cost_bytes());
+            self.past_used = self.past_used.saturating_add(inverse_cost);
             self.past.push_back(inverse);
         }
+        self.shared_budget
+            .release(previous_cost.saturating_sub(inverse_cost));
         true
     }
 
@@ -132,6 +257,13 @@ impl History {
             .fold(0usize, |total, entry| total.saturating_add(entry.cost_bytes()));
         self.future_used = self.future.iter()
             .fold(0usize, |total, entry| total.saturating_add(entry.cost_bytes()));
+    }
+}
+
+
+impl Drop for History {
+    fn drop(&mut self) {
+        self.shared_budget.release(self.resident_bytes());
     }
 }
 
@@ -159,6 +291,58 @@ mod tests {
         let mut document = Document::new("history-test", DocumentMode::Raster, canvas).unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         (document, layer)
+    }
+
+    #[test]
+    fn shared_budget_caps_history_across_sessions_and_releases_on_drop() {
+        let (_, layer) = document();
+        let budget = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
+        let entry = |x| StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(x, 0),
+                before: None,
+            }],
+        };
+
+        let mut first = History::with_shared_budget(TILE_BYTES, Arc::clone(&budget));
+        let mut second = History::with_shared_budget(TILE_BYTES, Arc::clone(&budget));
+        assert!(first.push(entry(0)));
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+
+        // The second session cannot exceed the process-wide cap; it has no local
+        // history to evict, so the new entry is rejected without over-reserving.
+        assert!(!second.push(entry(1)));
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+
+        drop(first);
+        assert_eq!(budget.used_bytes(), 0);
+        assert!(second.push(entry(2)));
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+        drop(second);
+        assert_eq!(budget.used_bytes(), 0);
+    }
+
+    #[test]
+    fn shared_budget_releases_redo_branch_when_a_new_edit_is_pushed() {
+        let (mut document, layer) = document();
+        let budget = Arc::new(HistoryMemoryBudget::new(TILE_BYTES * 2));
+        let mut history = History::with_shared_budget(TILE_BYTES * 2, Arc::clone(&budget));
+        let entry = |x| StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(x, 0),
+                before: None,
+            }],
+        };
+
+        assert!(history.push(entry(0)));
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+        assert!(history.undo(&mut document));
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+        assert!(history.push(entry(1)));
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
     }
 
     #[test]

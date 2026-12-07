@@ -2,6 +2,20 @@
 
 DZP is an offline Android painting app. Android UI and platform integration use Kotlin and Jetpack Compose; the raster document and drawing engine are implemented in Rust.
 
+
+
+
+## Pure Rust migration status
+
+The Pure Rust egui/eframe + GameActivity path now connects the canvas to the Rust raster session, exposes basic drawing/Undo/Redo, an adaptive layer panel, five brush parameter profiles/settings and dirty-rectangle Glow texture uploads. Shared process-wide tile, active-stroke and Undo/Redo memory budgets are enforced, and CPU presentation frames have a separate 64 MiB cap.
+
+This is **not yet a feature-complete replacement**. Gallery/multiple-document management, exact Android stylus ToolType/palm handling, advanced brush library/pressure curves, SAF image import and transactional Apply, native `.rpx` save/reopen and physical Android 15 acceptance remain outstanding. The CPU compositor still recomposites the full viewport when a frame is dirty.
+
+The legacy Kotlin/Compose/Gradle/JNI app remains deliberately available as a fallback. The owner has approved its eventual removal only after the documented feature-parity, CI, offline/supply-chain, 16 KiB alignment and physical-device gates pass. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md).
+
+
+The Rust UI now includes a Welcome screen and an in-memory multi-document Gallery with virtualized cards, lazy thumbnails and Open/Close actions. New canvases are currently 2048×2048; durable `.rpx` save/reopen, autosave and recovery are still unimplemented. The legacy Kotlin/Compose/Gradle/JNI path remains as fallback until the acceptance gates in [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) pass.
+
 ## Current raster engine
 
 - Sparse 256 × 256 RGBA8 premultiplied-alpha tiles are owned by the Rust document model. Empty canvas areas do not allocate pixel buffers.

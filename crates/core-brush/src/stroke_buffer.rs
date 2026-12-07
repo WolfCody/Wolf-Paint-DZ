@@ -64,7 +64,7 @@ impl StrokeMemoryBudget {
     pub fn used_bytes(&self) -> usize { self.used_bytes.load(Ordering::Acquire) }
 
     fn reserve(self: &Arc<Self>, bytes: usize) -> Result<StrokeMemoryReservation, StrokeMemoryBudgetExceeded> {
-        let previous = self.used_bytes.fetch_update(
+        let previous = self.used_bytes.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |used| used.checked_add(bytes).filter(|requested| *requested <= self.limit_bytes),
