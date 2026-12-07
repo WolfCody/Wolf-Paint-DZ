@@ -1,6 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Once, OnceLock};
 use core_model::{Engine, EngineConfig, ErrorKind, Result, RpxError};
 
