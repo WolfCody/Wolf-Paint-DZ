@@ -2,7 +2,7 @@ name: Pure Rust Android APK
 
 on:
   push:
-    branches: [main, feat/pure-rust-egui-stage1]
+    branches: [main]
   pull_request:
     branches: [main]
     paths:
@@ -81,7 +81,7 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
 
-      - name: Verify committed Cargo.lock and fetch Android dependencies
+      - name: Verify the committed lockfile and fetch Android dependencies
         run: |
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
@@ -131,9 +131,9 @@ jobs:
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" -c -P 16 -v 4 "$APK"
           echo "DZP_PURE_RUST_APK=$APK" >> "$GITHUB_ENV"
           echo "### Pure Rust APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Artifact: `dzp-pure-rust-debug-apk`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Artifact: dzp-pure-rust-debug-apk" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manifest: no INTERNET permission" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Native libraries: all PT_LOAD segments checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Native libraries: every PT_LOAD segment checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
