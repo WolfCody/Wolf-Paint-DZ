@@ -238,6 +238,27 @@ mod tests {
     }
 
     #[test]
+    fn stroke_dirty_rect_is_bounded_to_the_brush_region() {
+        let work_dir = temp_work_dir("dirty");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        assert_eq!(
+            runtime.take_dirty_rect(),
+            Some(DirtyRect { x: 0, y: 0, width: 128, height: 128 }),
+        );
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let dirty = runtime.take_dirty_rect().unwrap();
+        assert!(dirty.width < 128 && dirty.height < 128);
+        assert!(dirty.x <= 64 && dirty.y <= 64);
+        assert!(dirty.x + dirty.width > 64);
+        assert!(dirty.y + dirty.height > 64);
+        runtime.stroke_cancel();
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn direct_session_strokes_and_undo_update_the_same_document() {
         let work_dir = temp_work_dir("stroke");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
