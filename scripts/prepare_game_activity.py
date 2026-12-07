@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import sys
-import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -26,9 +24,7 @@ CHECKSUM_FILE = ROOT / "crates/dzp-app/android/game-activity.sha256"
 
 
 def download(url: str, destination: Path) -> None:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "DZP-build/1.0"}
-    )
+    request = urllib.request.Request(url, headers={"User-Agent": "DZP-build/1.0"})
     with urllib.request.urlopen(request, timeout=60) as response:
         destination.write_bytes(response.read())
 
@@ -47,7 +43,7 @@ def main() -> int:
     parser.add_argument(
         "--bootstrap",
         action="store_true",
-        help="one-time: write the checksum after verifying the downloaded artifact is a valid AAR",
+        help="one-time: write the checksum after validating the AAR archive",
     )
     parser.add_argument(
         "--github-env",
@@ -65,8 +61,6 @@ def main() -> int:
             names = set(archive.namelist())
             if "classes.jar" not in names:
                 raise ValueError("GameActivity AAR is missing classes.jar")
-            if not any(name.startswith("res/") for name in names):
-                raise ValueError("GameActivity AAR has no Android resource directory")
     except (OSError, zipfile.BadZipFile, ValueError) as error:
         raise SystemExit(f"invalid GameActivity AAR: {error}") from error
 
@@ -88,12 +82,13 @@ def main() -> int:
                 f"GameActivity AAR checksum mismatch: expected {expected}, got {actual}"
             )
 
+    # GameActivity 4.4.2's AAR may be code-only and omit res/. If resource
+    # entries exist, merge them into the app resource tree without overwriting
+    # any project-owned resource.
     with zipfile.ZipFile(aar) as archive:
-        resource_names = [
-            name for name in archive.namelist()
-            if name.startswith("res/") and not name.endswith("/")
-        ]
-        for name in resource_names:
+        for name in archive.namelist():
+            if not name.startswith("res/") or name.endswith("/"):
+                continue
             relative = Path(name.removeprefix("res/"))
             destination = ROOT / "crates/dzp-app/android/res" / relative
             if destination.exists():

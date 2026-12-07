@@ -23,6 +23,10 @@ core-brush = { path = "crates/core-brush" }
 core-history = { path = "crates/core-history" }
 core-render = { path = "crates/core-render" }
 
+# Temporary compatibility dependency: the legacy core-ffi crate is removed
+# only after DrawingSession has moved into core-session in iteration 2.
+jni = "=0.21.1"
+
 eframe = { version = "=0.38.0", default-features = false, features = [
   "default_fonts",
   "glow",
