@@ -130,6 +130,16 @@ class RustBridgeInstrumentedTest {
             assertEquals(255, bytes.get(center + 1).toInt() and 0xFF)
             assertEquals(255, bytes.get(center + 2).toInt() and 0xFF)
             assertEquals(255, bytes.get(center + 3).toInt() and 0xFF)
+
+            // The SurfaceView uses an opaque buffer. Every pixel must be initialized,
+            // not just the sampled corners and page center.
+            for (pixel in 0 until width * height) {
+                assertEquals(
+                    "editor-frame alpha at pixel $pixel",
+                    255,
+                    bytes.get(pixel * 4 + 3).toInt() and 0xFF,
+                )
+            }
         } finally {
             engine.closeDocument(handle)
         }
