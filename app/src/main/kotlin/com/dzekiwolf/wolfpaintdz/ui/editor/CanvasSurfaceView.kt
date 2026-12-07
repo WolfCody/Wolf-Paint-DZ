@@ -79,6 +79,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         }
     }
     @Volatile private var surfaceAvailable = false
+    // SurfaceHolder cannot safely switch between software and hardware locks during one
+    // surface lifetime. Select once, then keep the backend stable across every frame.
+    @Volatile private var hardwareCanvasSupported: Boolean? = null
     @Volatile private var surfaceWidth = 0
     @Volatile private var surfaceHeight = 0
     @Volatile private var surfaceCreatedAtNanos = 0L
@@ -101,6 +104,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         append(", renderScheduled=${renderScheduled.get()}")
         append(", frameCallbackPending=${frameCallbackPending.get()}")
         append(", destroyed=${destroyed.get()}")
+        append(", hardwareCanvasSupported=$hardwareCanvasSupported")
         append(", lastFrameAttemptAt=$lastFrameAttemptAtNanos")
         append(", lastFramePresentedAt=$lastFramePresentedAtNanos")
         append(", retryCount=${renderRetryCount.get()}")
@@ -347,24 +351,20 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             }
             val surfaceStartedNanos = System.nanoTime()
             val targetHolder = holder
-            val targetCanvas = try {
-                targetHolder.lockCanvas()
-            } catch (error: Exception) {
-                lastRenderFailure = "lockCanvas: ${error.javaClass.simpleName}: ${error.message}"
+            val targetCanvas = lockSurfaceCanvas() ?: run {
+                lastRenderFailure = lastRenderFailure ?: "Unable to lock the drawing surface"
                 lastRenderPhase = "lock-canvas-failed"
-                Log.e(TAG, "Unable to lock the drawing surface", error)
-                scheduleRenderRetry()
-                null
-            } ?: run {
                 scheduleRenderRetry()
                 return@synchronized
             }
-
             try {
                 lastRenderPhase = "drawing-to-surface"
                 // A resize can race with a frame already being rendered. Drop that
                 // stale-sized frame and request one using the new surface dimensions.
                 if (targetCanvas.width != width || targetCanvas.height != height) {
+                    // Hardware Canvas buffers are not preserved between posts; cover the
+                    // stale-sized frame before asking for one with the new dimensions.
+                    targetCanvas.drawColor(Color.rgb(128, 128, 128))
                     requestRedraw()
                     return@synchronized
                 }
@@ -413,14 +413,33 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
      * renderer is unavailable. The placeholder remains explicit about failures and is
      * replaced by the first complete Rust frame.
      */
-    private fun drawStatusFrame(title: String, detail: String) {
-        if (destroyed.get() || !surfaceAvailable) return
-        val targetCanvas = try {
+    private fun lockSurfaceCanvas(): Canvas? {
+        if (hardwareCanvasSupported != false) {
+            try {
+                return holder.lockHardwareCanvas().also {
+                    hardwareCanvasSupported = true
+                }
+            } catch (error: Exception) {
+                // Once lockCanvas() is used, Android keeps this Surface on the software
+                // producer path until it is recreated. Remember the fallback for stability.
+                if (hardwareCanvasSupported == null) {
+                    Log.w(TAG, "Hardware Surface canvas unavailable; using software presentation", error)
+                }
+                hardwareCanvasSupported = false
+            }
+        }
+        return try {
             holder.lockCanvas()
         } catch (error: Exception) {
-            Log.w(TAG, "Unable to draw canvas status frame", error)
+            lastRenderFailure = "lockCanvas: ${error.javaClass.simpleName}: ${error.message}"
+            Log.e(TAG, "Unable to lock the drawing surface", error)
             null
-        } ?: return
+        }
+    }
+
+    private fun drawStatusFrame(title: String, detail: String) {
+        if (destroyed.get() || !surfaceAvailable) return
+        val targetCanvas = lockSurfaceCanvas() ?: return
 
         try {
             targetCanvas.drawColor(Color.rgb(128, 128, 128))
@@ -511,12 +530,13 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             val surfaceMs = fpsWindowSurfaceNanos / fpsWindowFrames / 1_000_000.0
             fpsLabel = String.format(
                 Locale.US,
-                "FPS %.0f · %.1f ms (R %.1f C %.1f S %.1f)",
+                "FPS %.0f · %.1f ms (R %.1f C %.1f S %.1f %s)",
                 fps,
                 averageFrameMs,
                 rustMs,
                 copyMs,
                 surfaceMs,
+                if (hardwareCanvasSupported == true) "HW" else "SW",
             )
             fpsWindowStartNanos = now
             fpsWindowFrames = 0
