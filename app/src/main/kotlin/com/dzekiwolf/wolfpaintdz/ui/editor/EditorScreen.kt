@@ -50,7 +50,12 @@ fun EditorScreen(
         onDispose { inputDispatcher?.close() }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF14161A))) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Color(0xFF14161A))
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
         TopToolbar(
             touchDrawingEnabled = touchDrawingEnabled,
             onBack = onBack,
