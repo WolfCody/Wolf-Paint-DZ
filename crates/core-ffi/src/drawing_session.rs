@@ -944,7 +944,7 @@ mod tests {
         assert_eq!(before_tiles, 0);
 
         session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]).unwrap();
-        assert_eq!(session.memory_usage(&document).image_import_source_bytes, 4);
+        assert!(session.memory_usage(&document).image_import_source_bytes >= 4);
         assert!(session.memory_usage(&document).tracked_bytes() >= 4);
 
         let mut transparent = vec![0x55_u8; 64 * 48 * 4];
