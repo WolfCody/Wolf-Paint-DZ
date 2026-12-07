@@ -20,7 +20,6 @@ internal data class EditorSettings(
     val chromeOpacity: Float = DEFAULT_CHROME_OPACITY,
     val interpolateWhenZooming: Boolean = false,
     val smallCanvasScalingMode: SmallCanvasScalingMode = SmallCanvasScalingMode.PIXELATE_SMALL_CANVAS,
-    val suggestProcessingAfterImport: Boolean = true,
     val toolPickerPosition: ToolPickerPosition = ToolPickerPosition.POPUP,
 )
 
@@ -39,7 +38,6 @@ internal class EditorSettingsStore(context: Context) {
             KEY_SMALL_CANVAS_SCALING,
             SmallCanvasScalingMode.PIXELATE_SMALL_CANVAS,
         ),
-        suggestProcessingAfterImport = preferences.getBoolean(KEY_SUGGEST_IMPORT_PROCESSING, true),
         toolPickerPosition = readEnum(KEY_TOOL_PICKER_POSITION, ToolPickerPosition.POPUP),
     )
 
@@ -49,7 +47,6 @@ internal class EditorSettingsStore(context: Context) {
             .putFloat(KEY_CHROME_OPACITY, settings.chromeOpacity.coerceIn(MIN_CHROME_OPACITY, 1f))
             .putBoolean(KEY_INTERPOLATION, settings.interpolateWhenZooming)
             .putString(KEY_SMALL_CANVAS_SCALING, settings.smallCanvasScalingMode.name)
-            .putBoolean(KEY_SUGGEST_IMPORT_PROCESSING, settings.suggestProcessingAfterImport)
             .putString(KEY_TOOL_PICKER_POSITION, settings.toolPickerPosition.name)
             .apply()
     }
@@ -65,7 +62,6 @@ internal class EditorSettingsStore(context: Context) {
         const val KEY_CHROME_OPACITY = "chrome_opacity"
         const val KEY_INTERPOLATION = "interpolate_when_zooming"
         const val KEY_SMALL_CANVAS_SCALING = "small_canvas_scaling"
-        const val KEY_SUGGEST_IMPORT_PROCESSING = "suggest_import_processing"
         const val KEY_TOOL_PICKER_POSITION = "tool_picker_position"
     }
 }
