@@ -128,9 +128,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         surfaceAvailable = true
         renderRetryCount.set(0)
         mainHandler.removeCallbacks(renderRetry)
-        synchronized(frameLock) {
-            drawStatusFrame("Preparing canvas", "Starting the native renderer")
-        }
+        // Rendering and any placeholder draw happen on the render dispatcher.
         requestRedraw()
     }
 
@@ -290,12 +288,12 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                     recordRenderedFrame(frameStartedNanos)
                     drawFpsHud(targetCanvas)
                 }
-                // Reset retries only after a complete frame was actually posted.
-                renderRetryCount.set(0)
-                mainHandler.removeCallbacks(renderRetry)
             } finally {
                 targetHolder.unlockCanvasAndPost(targetCanvas)
             }
+            // Reaching this point means unlockCanvasAndPost completed successfully.
+            renderRetryCount.set(0)
+            mainHandler.removeCallbacks(renderRetry)
         } catch (error: Exception) {
             Log.e(TAG, "Unable to render a canvas frame", error)
             drawStatusFrame(

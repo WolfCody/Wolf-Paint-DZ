@@ -5,7 +5,7 @@
 **Context refreshed:** 2026-12-07  
 **Default branch HEAD checked:** `c34309d08941d79bdaa03fe0d7adc2653fa6d5b9`  
 **Project owner's mark:** 🐾  
-**Function catalogue:** [Wolf Paint DZP function catalogue (PDF)](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
+**Function catalogue:** [Wolf Paint DZP function catalogue](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
 This is the durable project hand-off. Update it when architecture, verified implementation status or development decisions materially change. Source code, CI workflows and focused implementation docs remain authoritative.
 
