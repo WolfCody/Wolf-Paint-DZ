@@ -351,7 +351,7 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let active = self.session.active_layer;
+        let active = self.session.active_layer_id();
         document
             .layer_ids()
             .iter()
@@ -396,7 +396,7 @@ impl EditorRuntime {
         let layer_id = LayerId(id);
         self.session.remove_layer(layer_id);
         document.remove_layer(layer_id)?;
-        if self.session.active_layer.is_none() {
+        if self.session.active_layer_id().is_none() {
             if let Some(fallback) = document.layer_ids().last().copied() {
                 self.session.set_active_layer(&document, fallback)?;
             }
@@ -416,7 +416,7 @@ impl EditorRuntime {
 
     pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
         let layer_id = LayerId(id);
-        if self.session.active_layer != Some(layer_id) {
+        if self.session.active_layer_id() != Some(layer_id) {
             self.stroke_cancel();
         }
         let document = self
@@ -450,7 +450,7 @@ impl EditorRuntime {
 
     pub fn set_layer_locked(&mut self, id: u64, locked: bool) -> Result<()> {
         let layer_id = LayerId(id);
-        if locked && self.session.active_layer == Some(layer_id) {
+        if locked && self.session.active_layer_id() == Some(layer_id) {
             self.stroke_cancel();
         }
         let mut document = self
