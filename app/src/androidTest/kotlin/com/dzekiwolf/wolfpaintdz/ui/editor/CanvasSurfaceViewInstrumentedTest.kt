@@ -235,21 +235,6 @@ class CanvasSurfaceViewInstrumentedTest {
      * (for example #808080 -> #848284). The native Rust/JNI buffer tests remain exact.
      */
     private fun assertGrayWorkspace(bitmap: Bitmap, x: Int, y: Int, label: String) {
-        val expected = Color.rgb(128, 128, 128)
-        val actual = bitmap.getPixel(x, y)
-        // PixelCopy may convert the Surface's colour buffer into the destination
-        // Bitmap colour space. Allow the small per-channel rounding observed on the
-        // API 34 emulator while still rejecting black, transparent or wrong-workspace
-        // frames by a wide margin.
-        val tolerance = 5
-        val matches = Color.alpha(actual) == Color.alpha(expected) &&
-            kotlin.math.abs(Color.red(actual) - Color.red(expected)) <= tolerance &&
-            kotlin.math.abs(Color.green(actual) - Color.green(expected)) <= tolerance &&
-            kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) <= tolerance
-        assertTrue(
-            "$label expected opaque #808080 (±$tolerance/channel), " +
-                "but was 0x" + actual.toString(16).padStart(8, '0'),
-            matches,
         val actual = bitmap.getPixel(x, y)
         val red = Color.red(actual)
         val green = Color.green(actual)
