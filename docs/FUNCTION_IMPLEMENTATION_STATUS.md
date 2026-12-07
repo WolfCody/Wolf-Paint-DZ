@@ -269,3 +269,34 @@ This is an addendum to the earlier Kotlin/Compose implementation audit. It recor
 The owner has approved full retirement of the legacy Android UI/build/JNI path **after** the Pure Rust implementation reaches the acceptance gates in `docs/PURE_RUST_MIGRATION.md`. Until then, legacy files, legacy workflow checks and the original feature audit are to remain available. A feature is only marked as ported when the new UI reaches the real engine path and is covered by a relevant test; legacy code presence alone is preservation, not migration completion.
 
 Do not downgrade an existing feature from implemented to removed simply because its new UI control is not yet wired. Track its state as “preserved in legacy path; Pure Rust port pending” until the new implementation passes its gate.
+
+## Pure Rust migration audit — current main after PR #180 (2026-12-07)
+
+This current-source addendum separates existing legacy functionality from features that have actually been connected to the Pure Rust Android UI.
+
+| Area | State on main `8f7cc57b25e9bb93564aea5f4b172d76e32edfd2` |
+|---|---|
+| Sparse raster document/tiles, brush/eraser algorithms, COW history, CPU compositor | Preserved in the existing Rust core |
+| Platform-independent `DrawingSession` | Extracted to `core-session` by PR #178 |
+| JNI bridge and `core-ffi` | Still used by the legacy Kotlin app; not retired |
+| egui Android shell | Merged through PR #173 and later hardened |
+| Live egui raster runtime | Merged in PR #180: direct `EditorRuntime` connects `core-model` and `core-session` |
+| Basic new-canvas drawing | Implemented in the current slice: sparse starter document/layer and primary-pointer/finger drag using the Rust brush session |
+| Undo/Redo in egui | Basic direct session actions are connected |
+| Brush size/finger mode/panel opacity | Basic controls are connected |
+| FPS and memory HUD | Basic readout is present |
+| Stylus hardware classification and pressure | Not yet ported to the new UI; current drag input uses pressure 1.0 |
+| Palm rejection and cancel-on-second-contact | Not yet ported to the new UI |
+| Two-finger pan/zoom/rotation | Not yet ported to the new UI |
+| Dirty-rectangle GPU upload | Not implemented; current surface renders a full CPU frame and replaces the egui texture |
+| Gallery/document management/lazy thumbnails | Not yet ported to the new UI |
+| Complete layers dock and layer operations | Not yet ported to the new UI |
+| SAF image picker, transform preview and atomic Apply | Not yet ported to the new UI |
+| Native `.rpx` save/reopen and recovery | Not implemented |
+| Physical Android 15 acceptance | Pending |
+
+### Explicit retirement authorization and no-regression rule
+
+The owner approved the eventual full Pure Rust migration and removal of Kotlin/Compose/Gradle/application-JNI code **after** the acceptance gates in `docs/PURE_RUST_MIGRATION.md` pass. Until then, keep the legacy sources, legacy CI and function audit. Do not mark a function “ported” solely because the corresponding old implementation still exists.
+
+The raster core and its memory budgets are product invariants. Every migration slice must either reuse them directly or document and test an equivalent implementation before legacy code is removed.
