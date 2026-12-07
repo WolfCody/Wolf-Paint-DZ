@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class LayerInfo(val id: Long, val name: String, val visible: Boolean, val opacity: Float)
+data class LayerInfo(val id: Long, val name: String, val visible: Boolean, val opacity: Float, val locked: Boolean = false)
 
 data class BrushState(
     val size: Float = 20f,
@@ -35,7 +35,7 @@ data class BrushState(
     val eraser: Boolean = false,
 )
 
-enum class EditorNotice { StrokeMemoryLimitExceeded }
+enum class EditorNotice { StrokeMemoryLimitExceeded, LayerLocked }
 
 /**
  * Compose's default ViewModel key is the class name. Because AppNav swaps editor screens
@@ -91,7 +91,7 @@ class EditorViewModel(
             val id = engine.addLayer(handle, "Layer 1")
             _state.update {
                 it.copy(
-                    layers = listOf(LayerInfo(id, "Layer 1", visible = true, opacity = 1f)),
+                    layers = listOf(LayerInfo(id, "Layer 1", visible = true, opacity = 1f, locked = false)),
                     activeLayerId = id,
                 )
             }
@@ -135,7 +135,7 @@ class EditorViewModel(
             engine.setActiveLayer(handle, id)
             _state.update { s ->
                 s.copy(
-                    layers = s.layers + LayerInfo(id, name, visible = true, opacity = 1f),
+                    layers = s.layers + LayerInfo(id, name, visible = true, opacity = 1f, locked = false),
                     activeLayerId = id,
                 )
             }
@@ -191,6 +191,21 @@ class EditorViewModel(
                 _state.update { current ->
                     current.copy(layers = current.layers.map {
                         if (it.id == id) it.copy(opacity = safeOpacity) else it
+                    })
+                }
+                redraw()
+            }
+        }
+    }
+
+    fun setLayerLocked(id: Long, locked: Boolean) {
+        viewModelScope.launch(Dispatchers.Default) {
+            layerMutationMutex.withLock {
+                if (_state.value.layers.none { it.id == id }) return@withLock
+                engine.setLayerLocked(handle, id, locked)
+                _state.update { current ->
+                    current.copy(layers = current.layers.map {
+                        if (it.id == id) it.copy(locked = locked) else it
                     })
                 }
                 redraw()
@@ -258,8 +273,11 @@ class EditorViewModel(
         }
     }
     fun handleInputError(error: Throwable) {
-        if (error is RpxNativeException.ResourceLimit) {
-            _state.update { it.copy(inputNotice = EditorNotice.StrokeMemoryLimitExceeded) }
+        when {
+            error is RpxNativeException.ResourceLimit ->
+                _state.update { it.copy(inputNotice = EditorNotice.StrokeMemoryLimitExceeded) }
+            error is RpxNativeException.InvalidArgument && error.message?.contains("locked", ignoreCase = true) == true ->
+                _state.update { it.copy(inputNotice = EditorNotice.LayerLocked) }
         }
     }
 
