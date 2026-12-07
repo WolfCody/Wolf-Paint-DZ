@@ -197,8 +197,8 @@ impl eframe::App for DzpApp {
                 ui.painter().text(
                     rect.left_bottom() + egui::vec2(12.0, -12.0),
                     egui::Align2::LEFT_BOTTOM,
-                    format!("Tiles {} · History {} · Workspace {} KiB",
-                        self.document.tiles_allocated(),
+                    format!("Layers {} · History {} · Workspace {} KiB",
+                        self.document.layer_ids().len(),
                         memory.history_snapshot_bytes / 1024,
                         memory.render_workspace_bytes / 1024),
                     egui::FontId::proportional(11.0),
