@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 core-model.workspace = true
+core-session.workspace = true
 core-brush.workspace = true
 core-history.workspace = true
 core-render.workspace = true
