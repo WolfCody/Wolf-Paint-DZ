@@ -6,14 +6,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.view.MotionEvent
+import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -21,18 +20,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * SurfaceView that asks the Rust engine to composite the layers and blits the result.
- * All engine calls run on a dedicated background thread to avoid blocking the UI thread.
+ *
+ * Rendering is serialized and redraw requests are coalesced. The bitmap and pixel array
+ * are reused while the surface size stays the same, avoiding per-frame bitmap allocation.
  */
 class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
 
-    var engine: NativeEngine? = null
-    var documentHandle: DocumentHandle? = null
-    var onGestureStart: (() -> Unit)? = null
+    @Volatile var engine: NativeEngine? = null
+    @Volatile var documentHandle: DocumentHandle? = null
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val dirty = AtomicBoolean(false)
+    private val renderScheduled = AtomicBoolean(false)
+    private val destroyed = AtomicBoolean(false)
+    private val frameLock = Any()
+    @Volatile private var surfaceAvailable = false
+
     private val checkerPaint = Paint()
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var frameBitmap: Bitmap? = null
+    private var framePixels = IntArray(0)
+    private var frameWidth = 0
+    private var frameHeight = 0
 
     init {
         holder.addCallback(this)
@@ -41,57 +50,140 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     }
 
     // ── lifecycle ─────────────────────────────────────────────────────────────
-    override fun surfaceCreated(h: SurfaceHolder) { requestRedraw() }
-    override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) { requestRedraw() }
-    override fun surfaceDestroyed(h: SurfaceHolder) {}
 
-    fun destroy() { scope.cancel() }
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceAvailable = true
+        requestRedraw()
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        surfaceAvailable = true
+        requestRedraw()
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceAvailable = false
+    }
+
+    fun destroy() {
+        if (!destroyed.compareAndSet(false, true)) return
+        scope.cancel()
+        synchronized(frameLock) {
+            frameBitmap?.recycle()
+            frameBitmap = null
+            framePixels = IntArray(0)
+            frameWidth = 0
+            frameHeight = 0
+        }
+    }
 
     // ── rendering ─────────────────────────────────────────────────────────────
+
+    /**
+     * Multiple input events can arrive faster than a frame can be rendered. Keep only
+     * the newest invalidation while one render is running instead of spawning one job
+     * (and one competing lockCanvas call) per event.
+     */
     fun requestRedraw() {
+        if (destroyed.get()) return
         dirty.set(true)
-        scope.launch { drawFrame() }
+        if (!surfaceAvailable) return
+        scheduleRender()
     }
 
-    private fun drawFrame() {
-        val h = holder ?: return
-        val eng = engine ?: return
-        val doc = documentHandle ?: return
-        val canvas = try { h.lockCanvas() ?: return } catch (e: Exception) { return }
-        try {
-            val w = canvas.width; val sh = canvas.height
-            drawCheckerboard(canvas, w, sh)
+    private fun scheduleRender() {
+        if (destroyed.get() || !surfaceAvailable) return
+        if (!renderScheduled.compareAndSet(false, true)) return
+
+        scope.launch {
             try {
-                val bytes = eng.renderToBuffer(doc, w, sh)
-                val bmp = Bitmap.createBitmap(w, sh, Bitmap.Config.ARGB_8888)
-                // convert RGBA8 (Rust) → ARGB8 (Android Bitmap)
-                val argb = IntArray(w * sh)
-                for (i in argb.indices) {
-                    val r = bytes[i * 4].toInt() and 0xFF
-                    val g = bytes[i * 4 + 1].toInt() and 0xFF
-                    val b = bytes[i * 4 + 2].toInt() and 0xFF
-                    val a = bytes[i * 4 + 3].toInt() and 0xFF
-                    argb[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                while (!destroyed.get() && surfaceAvailable && dirty.getAndSet(false)) {
+                    drawFrame()
                 }
-                bmp.setPixels(argb, 0, w, 0, 0, w, sh)
-                canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
-                bmp.recycle()
-            } catch (_: Exception) {}
-        } finally {
-            h.unlockCanvasAndPost(canvas)
-        }
-    }
-
-    private fun drawCheckerboard(canvas: Canvas, w: Int, h: Int) {
-        val cell = 20
-        for (row in 0..h / cell) {
-            for (col in 0..w / cell) {
-                checkerPaint.color = if ((row + col) % 2 == 0) Color.LTGRAY else Color.WHITE
-                canvas.drawRect(
-                    (col * cell).toFloat(), (row * cell).toFloat(),
-                    ((col + 1) * cell).toFloat(), ((row + 1) * cell).toFloat(),
-                    checkerPaint)
+            } finally {
+                renderScheduled.set(false)
+                // A request can arrive after the loop's final dirty check but before
+                // renderScheduled is cleared. Re-check after releasing the flag.
+                if (!destroyed.get() && surfaceAvailable && dirty.get()) {
+                    scheduleRender()
+                }
             }
         }
+    }
+
+    private fun ensureFrameBuffer(width: Int, height: Int): Bitmap {
+        require(width > 0 && height > 0) { "surface dimensions must be positive" }
+        if (frameBitmap == null || frameWidth != width || frameHeight != height) {
+            frameBitmap?.recycle()
+            val pixelCount = Math.multiplyExact(width, height)
+            frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            framePixels = IntArray(pixelCount)
+            frameWidth = width
+            frameHeight = height
+        }
+        return checkNotNull(frameBitmap)
+    }
+
+    private fun drawFrame() = synchronized(frameLock) {
+        if (destroyed.get() || !surfaceAvailable) return@synchronized
+        val targetHolder = holder
+        val engine = engine ?: return@synchronized
+        val document = documentHandle ?: return@synchronized
+        val targetCanvas = try {
+            targetHolder.lockCanvas()
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to lock the drawing surface", error)
+            null
+        } ?: return@synchronized
+
+        try {
+            val width = targetCanvas.width
+            val height = targetCanvas.height
+            drawCheckerboard(targetCanvas, width, height)
+
+            val bitmap = ensureFrameBuffer(width, height)
+            val bytes = engine.renderToBuffer(document, width, height)
+            val expectedBytes = Math.multiplyExact(framePixels.size, 4)
+            if (bytes.size != expectedBytes) {
+                Log.e(TAG, "Rust renderer returned ${bytes.size} bytes; expected $expectedBytes")
+                return@synchronized
+            }
+
+            // Convert Rust RGBA8 to Android ARGB8 into a reusable array.
+            for (index in framePixels.indices) {
+                val offset = index * 4
+                val red = bytes[offset].toInt() and 0xFF
+                val green = bytes[offset + 1].toInt() and 0xFF
+                val blue = bytes[offset + 2].toInt() and 0xFF
+                val alpha = bytes[offset + 3].toInt() and 0xFF
+                framePixels[index] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+            bitmap.setPixels(framePixels, 0, width, 0, 0, width, height)
+            targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to render a canvas frame", error)
+        } finally {
+            targetHolder.unlockCanvasAndPost(targetCanvas)
+        }
+    }
+
+    private fun drawCheckerboard(canvas: Canvas, width: Int, height: Int) {
+        val cell = 20
+        for (row in 0..height / cell) {
+            for (column in 0..width / cell) {
+                checkerPaint.color = if ((row + column) % 2 == 0) Color.LTGRAY else Color.WHITE
+                canvas.drawRect(
+                    (column * cell).toFloat(),
+                    (row * cell).toFloat(),
+                    ((column + 1) * cell).toFloat(),
+                    ((row + 1) * cell).toFloat(),
+                    checkerPaint,
+                )
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "DZP.CanvasSurface"
     }
 }
