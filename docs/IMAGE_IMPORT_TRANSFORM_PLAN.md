@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status:** design contract and Rust perspective-math foundation. User-facing image import, transform controls, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
+**Status:** design contract; Rust perspective geometry and a bounded native image-import source session are implemented. SAF decoding, on-canvas preview, transform controls, applying to a raster layer, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
 
 ## Product behavior
 
@@ -42,6 +42,18 @@ Requirements:
 - Apply must allocate tiles fallibly. Any budget or validation failure rolls back the whole import and removes the temporary session.
 - Store the final pixels in sparse 256×256 tiles. Do not retain an untracked full-canvas bitmap in Kotlin or Rust after commit.
 
+## Current native image-session milestone
+
+The first source-session primitive lives in `core-render::image_import`:
+
+- Owns a copy of decoded, top-to-bottom straight-alpha RGBA8 source bytes.
+- Rejects zero/oversized dimensions, mismatched buffer lengths and source payloads above **64 MiB** before copying.
+- Stores a validated projective mapping and accepts new convex destination quads transactionally; a rejected update leaves the previous mapping intact.
+- Samples destination document points with bilinear interpolation in premultiplied-alpha space, preventing RGB from fully transparent texels from bleeding into edge pixels.
+- Has no Android, JNI, document mutation or tile allocation. It is a temporary native model only; the preview surface and Apply/Cancel integration remain pending.
+
+This source cap is separate from the Engine tile-payload budget. Android decode code must enforce the same cap before allocating the direct transfer buffer and must provide straight-alpha RGBA8 bytes.
+
 ## .rpx project format
 
 .rpx is the editable project format; PNG/JPEG/WebP are flattened exports.
@@ -56,13 +68,14 @@ Requirements:
 
 ## Implementation sequence
 
-1. **Native geometry (this change):** tested projective transform math and validation, independent of Android/UI.
-2. **Image decode and native preview:** SAF picker, bounded decoding, direct-buffer JNI contract, preview render path and cancel tests.
-3. **Transform interaction:** move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
-4. **Commit/history:** sparse-tile rasterization, budget rollback and one-step Undo/Redo for the imported layer.
-5. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
-6. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
-7. **Recovery and acceptance:** autosave journal/recovery, malformed-file tests, emulator and physical-device tests on Android 15.
+1. **Native geometry:** tested projective transform math and validation, independent of Android/UI (implemented).
+2. **Native source session:** bounded straight-alpha RGBA ownership, transactional quad updates and bilinear premultiplied sampling (implemented in this change).
+3. **Image decode and native preview:** SAF picker, bounded Android decoding, direct-buffer JNI contract, Rust preview composition and cancel tests.
+4. **Transform interaction:** move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
+5. **Commit/history:** sparse-tile rasterization, tile-budget rollback and one-step Undo/Redo for the imported layer.
+6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
+7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
+8. **Recovery and acceptance:** autosave journal/recovery, malformed-file tests, emulator and physical-device tests on Android 15.
 
 ## Required regression tests
 
