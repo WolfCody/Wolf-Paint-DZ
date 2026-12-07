@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `ba3af7f91f43b3aacb220d2801040cc1d01ab464`  
+**Default branch HEAD checked:** `ca66cecfe65a736123a131e6e3f4c38dd5f7b364`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
@@ -65,11 +65,17 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PR #94:** adds editor-reference documentation and the source-backed function implementation audit. The binary images were not included in that PR's changed-file set; this follow-up adds and verifies the actual WebP assets under `docs/assets/`.
 - **PR #95/#96:** permit small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
 - **PR #97:** refreshes the function catalogue, project hand-off, stage plan and verification log. It was a documentation-only merge.
+- **PR #99:** repairs the PixelCopy assertion helper after the first production display-test compile attempt.
+- **PR #100:** adds the owner-supplied editor reference WebP assets and refreshes the source-backed audit.
+- **PR #101:** adds the production Compose-navigation/SurfaceView presentation test with PixelCopy and full-display screenshot validation.
+- **PR #102:** keys EditorViewModel instances to the generational document handle.
+- **PR #103:** validates and selects the active layer atomically while holding the document/session locks.
+- **PR #104:** cancels an unfinished stroke preview before Undo/Redo, with regression tests.
 - **PR #95:** permits small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
 
 **Memory accounting boundary:** the 512 MiB cap counts only unique live RGBA tile payloads in one Engine. It is not a process-RSS cap: HashMap/allocator/Arc metadata, u16 coverage, render workspaces, JNI direct buffers and Android Bitmaps are separate. Pressure-driven tile eviction/spill and crash-safe recovery remain incomplete. See `docs/STAGE2_PLAN.md`.
 
-**Current main at this refresh:** `ba3af7f91f43b3aacb220d2801040cc1d01ab464` (PR #97 merge). [Actions run #221](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47828244587) is running on this commit. Bootstrap passed; at the last check Rust, supply-chain and Android APK jobs had started but had not yet reported final results. Do not claim the production SurfaceView/PixelCopy acceptance has passed until this run completes successfully.
+**Current main at this refresh:** `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104 merge). [Actions run #233](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47830879678) is the current-main CI run; bootstrap and supply-chain passed, while Rust target checking and Android build/instrumentation were still running at the time of this refresh. Do not claim the production SurfaceView/PixelCopy acceptance has passed until this run completes successfully.
 
 **Earlier failure kept for traceability:** run #210 reached the real PixelCopy readback but failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95/#96 narrow the correction to a ±6/channel PixelCopy readback tolerance plus a neutrality check. JNI/Rust renderer tests continue to assert exact buffer values.
 
@@ -122,3 +128,6 @@ The editor's visual target is recorded in `docs/EDITOR_UI_REFERENCE.md`. The own
 6. Open a focused PR. The developer reviews and merges PRs personally.
 
 The developer authorizes branches, commits and PR creation but **does not authorize the assistant to merge**. Never push implementation commits directly to `main`, force-push, rewrite shared history or disable CI checks. If main advances during work, reread refs and port changes safely.
+
+
+**Current open follow-up:** PR #105 removes tracked Python bytecode and adds .gitignore rules for __pycache__/ and *.py[cod]. It does not change application runtime behaviour. Its CI is pending. The historical red runs on earlier commits are not evidence that a feature has been deleted; the implementation matrix above remains the source of truth for what is and is not implemented.
