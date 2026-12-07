@@ -1259,7 +1259,7 @@ mod tests {
             workspace.last_frame_used_sparse_scan(),
             "one visible tile in a four-tile viewport should use sparse rendering",
         );
-        let outside = 0;
+        let outside = 0usize;
         assert_eq!(&out[outside..outside + 4], &[128, 128, 128, 255]);
         let blank_page = (16 * 64 + 16) * 4;
         assert_eq!(&out[blank_page..blank_page + 4], &[255, 255, 255, 255]);
