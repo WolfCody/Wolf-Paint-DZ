@@ -27,7 +27,7 @@ import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 
-private enum class EditorPanel { NONE, TOOLS, BRUSH, LAYERS }
+private enum class EditorPanel { NONE, TOOLS, BRUSH, BRUSH_LIBRARY, LAYERS }
 
 @Composable
 fun EditorScreen(
@@ -78,7 +78,7 @@ fun EditorScreen(
     ) {
         EditorTopBar(
             touchDrawingEnabled = touchDrawingEnabled,
-            brushPanelOpen = activePanel == EditorPanel.BRUSH,
+            brushPanelOpen = activePanel == EditorPanel.BRUSH || activePanel == EditorPanel.BRUSH_LIBRARY,
             layersPanelOpen = activePanel == EditorPanel.LAYERS,
             onBack = onBack,
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
@@ -174,6 +174,7 @@ fun EditorScreen(
             onBrushChanged = vm::setBrush,
             onOpenTools = { activePanel = EditorPanel.TOOLS },
             onOpenSettings = { activePanel = EditorPanel.BRUSH },
+            onOpenBrushLibrary = { activePanel = EditorPanel.BRUSH_LIBRARY },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
         )
     }
@@ -187,6 +188,11 @@ fun EditorScreen(
             onDismiss = { activePanel = EditorPanel.NONE },
         )
         EditorPanel.BRUSH -> BrushSettingsSheet(
+            brush = state.brush,
+            onBrushChanged = vm::setBrush,
+            onDismiss = { activePanel = EditorPanel.NONE },
+        )
+        EditorPanel.BRUSH_LIBRARY -> BrushPresetLibrarySheet(
             brush = state.brush,
             onBrushChanged = vm::setBrush,
             onDismiss = { activePanel = EditorPanel.NONE },
@@ -223,6 +229,7 @@ private fun QuickBrushBar(
     onBrushChanged: (BrushState) -> Unit,
     onOpenTools: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenBrushLibrary: () -> Unit,
     onOpenLayers: () -> Unit,
 ) {
     Column(
@@ -301,6 +308,14 @@ private fun QuickBrushBar(
             }
             IconButton(onClick = onOpenTools) {
                 Text("☷", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
+            IconButton(
+                onClick = onOpenBrushLibrary,
+                modifier = Modifier.testTag("editor_brush_library_open").semantics {
+                    contentDescription = "Brush profiles"
+                },
+            ) {
+                Text("▥", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
             }
             Box(
                 Modifier.size(30.dp)
