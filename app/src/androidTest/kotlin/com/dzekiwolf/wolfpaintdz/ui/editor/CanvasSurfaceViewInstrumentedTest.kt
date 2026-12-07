@@ -64,18 +64,27 @@ class CanvasSurfaceViewInstrumentedTest {
             }
             rule.onNodeWithTag("document_card").performClick()
 
+            // Separate navigation/view attachment from Surface lifecycle and first Rust
+            // frame publication. A single compound timeout would hide which condition
+            // failed and make an actual black-screen regression hard to diagnose.
             rule.waitUntil(timeoutMillis = 15_000) {
                 activity.runOnUiThread {
                     canvasReference.set(findCanvasSurfaceView(activity.window.decorView))
                 }
-                val view = canvasReference.get()
-                view != null &&
-                    view.width > 0 &&
+                canvasReference.get() != null
+            }
+            val view = requireNotNull(canvasReference.get())
+
+            rule.waitUntil(timeoutMillis = 15_000) {
+                view.width > 0 &&
                     view.height > 0 &&
                     view.holder.surface.isValid &&
                     view.lastFramePresentedAtNanos > 0L
             }
-            val view = requireNotNull(canvasReference.get())
+            assertTrue(
+                "CanvasSurfaceView never presented its first Rust frame: ${view.debugRenderState()}",
+                view.lastFramePresentedAtNanos > 0L,
+            )
 
             // First inspect the queued SurfaceView buffer independently of the window.
             val surfaceBitmap = Bitmap.createBitmap(
