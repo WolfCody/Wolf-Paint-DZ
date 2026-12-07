@@ -377,6 +377,37 @@ mod tests {
 
 
     #[test]
+    fn active_stroke_snapshot_memory_scales_with_touched_tiles_not_document_tiles() {
+        let canvas = CanvasSize::new(768, 256).unwrap();
+        let mut document =
+            Document::new("touched-snapshot-test", DocumentMode::Raster, canvas).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
+        document.set_pixel(layer.0, 300, 10, 0xFF00_FF00).unwrap();
+        document.set_pixel(layer.0, 600, 10, 0xFF00_00FF).unwrap();
+
+        let mut session = DrawingSession::new(768, 256);
+        session.add_layer(layer);
+        assert_eq!(session.memory_usage(&document).document_tile_bytes, 3 * 256 * 1024);
+
+        // Default viewport maps screen coordinates 1:1 here. This short stroke
+        // touches only tile (0, 0), while two distant tiles remain untouched.
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        let during = session.memory_usage(&document);
+        assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
+        assert_eq!(document.layer_store(layer).unwrap().len(), 3);
+
+        session.stroke_cancel(&mut document);
+        let after_cancel = session.memory_usage(&document);
+        assert_eq!(after_cancel.active_stroke_snapshot_bytes, 0);
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.len(), 3);
+        assert_eq!(store.pixel(10, 10), [255, 0, 0, 255]);
+        assert_eq!(store.pixel(300, 10), [0, 255, 0, 255]);
+        assert_eq!(store.pixel(600, 10), [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn thumbnail_fits_the_canvas_without_changing_the_editor_viewport() {
         let (mut document, mut session, layer) = setup();
         document
