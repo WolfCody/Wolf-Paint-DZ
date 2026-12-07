@@ -138,6 +138,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private var fpsWindowStartNanos = 0L
     private var fpsWindowFrames = 0
     private var fpsWindowRenderNanos = 0L
+    private var fpsWindowRustNanos = 0L
+    private var fpsWindowCopyNanos = 0L
+    private var fpsWindowSurfaceNanos = 0L
     private var fpsLabel = "FPS --  ·  -- ms"
     private val statusPagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -319,6 +322,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
             directBuffer.clear()
             directBuffer.limit(expectedBytes)
+            val rustStartedNanos = System.nanoTime()
             engine.renderEditorFrameToBuffer(
                 document,
                 width,
@@ -327,17 +331,21 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                 interpolateWhenZooming,
                 pixelateSmallCanvas,
             )
+            val rustRenderNanos = System.nanoTime() - rustStartedNanos
             lastRenderPhase = "rust-frame-rendered"
 
             directBuffer.position(0)
             directBuffer.limit(expectedBytes)
+            val bitmapCopyStartedNanos = System.nanoTime()
             bitmap.copyPixelsFromBuffer(directBuffer)
+            val bitmapCopyNanos = System.nanoTime() - bitmapCopyStartedNanos
             lastRenderPhase = "bitmap-copied"
 
             if (destroyed.get() || !surfaceAvailable) {
                 lastRenderPhase = "frame-discarded-surface-unavailable"
                 return@synchronized
             }
+            val surfaceStartedNanos = System.nanoTime()
             val targetHolder = holder
             val targetCanvas = try {
                 targetHolder.lockCanvas()
@@ -365,7 +373,12 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                 targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
                 if (debugHudEnabled) {
-                    recordRenderedFrame(frameStartedNanos)
+                    recordRenderedFrame(
+                        frameStartedNanos,
+                        rustRenderNanos,
+                        bitmapCopyNanos,
+                        System.nanoTime() - surfaceStartedNanos,
+                    )
                     drawFpsHud(targetCanvas)
                 }
             } finally {
@@ -470,20 +483,42 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         mainHandler.postDelayed(renderRetry, RENDER_RETRY_DELAY_MS)
     }
 
-    private fun recordRenderedFrame(frameStartedNanos: Long) {
+    private fun recordRenderedFrame(
+        frameStartedNanos: Long,
+        rustRenderNanos: Long,
+        bitmapCopyNanos: Long,
+        surfacePresentNanos: Long,
+    ) {
         val now = System.nanoTime()
         if (fpsWindowStartNanos == 0L) fpsWindowStartNanos = frameStartedNanos
         fpsWindowFrames += 1
         fpsWindowRenderNanos += (now - frameStartedNanos).coerceAtLeast(0L)
+        fpsWindowRustNanos += rustRenderNanos.coerceAtLeast(0L)
+        fpsWindowCopyNanos += bitmapCopyNanos.coerceAtLeast(0L)
+        fpsWindowSurfaceNanos += surfacePresentNanos.coerceAtLeast(0L)
 
         val windowDuration = now - fpsWindowStartNanos
         if (windowDuration >= FPS_WINDOW_NANOS && fpsWindowFrames > 0) {
             val fps = fpsWindowFrames * 1_000_000_000.0 / windowDuration
             val averageFrameMs = fpsWindowRenderNanos / fpsWindowFrames / 1_000_000.0
-            fpsLabel = String.format(Locale.US, "FPS %.0f  ·  %.1f ms", fps, averageFrameMs)
+            val rustMs = fpsWindowRustNanos / fpsWindowFrames / 1_000_000.0
+            val copyMs = fpsWindowCopyNanos / fpsWindowFrames / 1_000_000.0
+            val surfaceMs = fpsWindowSurfaceNanos / fpsWindowFrames / 1_000_000.0
+            fpsLabel = String.format(
+                Locale.US,
+                "FPS %.0f · %.1f ms (R %.1f C %.1f S %.1f)",
+                fps,
+                averageFrameMs,
+                rustMs,
+                copyMs,
+                surfaceMs,
+            )
             fpsWindowStartNanos = now
             fpsWindowFrames = 0
             fpsWindowRenderNanos = 0L
+            fpsWindowRustNanos = 0L
+            fpsWindowCopyNanos = 0L
+            fpsWindowSurfaceNanos = 0L
         }
     }
 
