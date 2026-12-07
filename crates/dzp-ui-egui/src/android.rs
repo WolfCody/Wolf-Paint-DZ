@@ -294,10 +294,7 @@ impl DzpApp {
                                 if ui.checkbox(&mut visible, "").changed() {
                                     visibility_change = Some((layer.id, visible));
                                 }
-                                if ui
-                                    .selectable_label(layer.active, &layer.name)
-                                    .clicked()
-                                {
+                                if ui.selectable_label(layer.active, &layer.name).clicked() {
                                     activate_layer = Some(layer.id);
                                 }
                                 if ui
