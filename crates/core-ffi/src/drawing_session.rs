@@ -141,7 +141,8 @@ impl DrawingSession {
         let Some(stroke) = self.stroke.take() else { return; };
         let canvas = document.canvas();
         let Some(store) = document.layer_store_mut(stroke.layer) else { return; };
-        let touched_coords = stroke.state.end(store, &stroke.before, canvas.width(), canvas.height());
+        let touched_coords =
+            stroke.state.end(store, &stroke.before, canvas.width(), canvas.height());
 
         // The stroke buffer already knows exactly which tiles received coverage.
         // Prune and compare only those tiles instead of scanning every tile in the document.
