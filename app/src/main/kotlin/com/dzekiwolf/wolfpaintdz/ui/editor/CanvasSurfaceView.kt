@@ -369,7 +369,9 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                     return@synchronized
                 }
 
-                targetCanvas.drawColor(Color.rgb(128, 128, 128))
+                // Rust supplies a complete opaque frame (white page + gray workspace).
+                // The bitmap covers this exact-size Surface, so clearing the Surface first
+                // adds a redundant full-frame fill immediately before drawing every pixel.
                 targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
                 if (debugHudEnabled) {
