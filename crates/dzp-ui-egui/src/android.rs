@@ -22,6 +22,8 @@ struct DzpApp {
     finger_drawing: bool,
     fps: f32,
     last_error: Option<String>,
+    show_layers: bool,
+    rename_layer: Option<(u64, String)>,
 }
 
 impl DzpApp {
@@ -54,6 +56,8 @@ impl DzpApp {
             finger_drawing: true,
             fps: 0.0,
             last_error: None,
+            show_layers: false,
+            rename_layer: None,
         })
     }
 
@@ -177,6 +181,158 @@ impl DzpApp {
         }
     }
 
+    fn record_result(&mut self, result: core_model::Result<()>) {
+        if let Err(error) = result {
+            self.last_error = Some(error.to_string());
+        } else {
+            self.last_error = None;
+        }
+    }
+
+    fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
+        let layers = self.runtime.layers();
+        let mut add_layer = false;
+        let mut remove_layer = None;
+        let mut activate_layer = None;
+        let mut visibility_change = None;
+        let mut lock_change = None;
+        let mut opacity_change = None;
+        let mut rename_start = None;
+        let mut rename_commit = None;
+        let mut finish_rename = false;
+        let mut reorder = None;
+
+        ui.horizontal(|ui| {
+            ui.heading("Layers");
+            if ui.button("+").on_hover_text("Add layer").clicked() {
+                add_layer = true;
+            }
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (display_index, layer) in layers.iter().enumerate() {
+                let target_index = layers.len().saturating_sub(display_index + 1);
+                let frame = egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(
+                        42,
+                        51,
+                        63,
+                        (self.panel_opacity * 255.0).round() as u8,
+                    ))
+                    .inner_margin(egui::Margin::same(4));
+                let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
+                    ui.dnd_drag_source(
+                        egui::Id::new(("dzp-layer-row", layer.id)),
+                        layer.id,
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                let mut visible = layer.visible;
+                                if ui.checkbox(&mut visible, "").changed() {
+                                    visibility_change = Some((layer.id, visible));
+                                }
+                                if ui
+                                    .selectable_label(layer.active, &layer.name)
+                                    .clicked()
+                                {
+                                    activate_layer = Some(layer.id);
+                                }
+                                if ui
+                                    .button(if layer.locked { "🔒" } else { "🔓" })
+                                    .on_hover_text("Toggle layer lock")
+                                    .clicked()
+                                {
+                                    lock_change = Some((layer.id, !layer.locked));
+                                }
+                                if ui.button("✎").on_hover_text("Rename").clicked() {
+                                    rename_start = Some((layer.id, layer.name.clone()));
+                                }
+                                if ui
+                                    .add_enabled(layers.len() > 1, egui::Button::new("×"))
+                                    .on_hover_text("Remove layer")
+                                    .clicked()
+                                {
+                                    remove_layer = Some(layer.id);
+                                }
+                            });
+                            let mut opacity = layer.opacity;
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut opacity, 0.0..=1.0)
+                                        .show_value(false)
+                                        .text("Opacity"),
+                                )
+                                .changed()
+                            {
+                                opacity_change = Some((layer.id, opacity));
+                            }
+                        },
+                    );
+                });
+                if let Some(dragged_id) = dropped {
+                    reorder = Some((*dragged_id, target_index));
+                }
+            }
+        });
+
+        if let Some((layer_id, name)) = &mut self.rename_layer {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Rename");
+                ui.text_edit_singleline(name);
+                if ui.button("Save").clicked() {
+                    rename_commit = Some((*layer_id, name.clone()));
+                    finish_rename = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    finish_rename = true;
+                }
+            });
+        }
+        if finish_rename {
+            self.rename_layer = None;
+        }
+
+        if add_layer {
+            let name = format!("Layer {}", layers.len() + 1);
+            match self.runtime.add_layer(&name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+        if let Some(id) = activate_layer {
+            let result = self.runtime.set_active_layer(id);
+            self.record_result(result);
+        }
+        if let Some((id, visible)) = visibility_change {
+            let result = self.runtime.set_layer_visible(id, visible);
+            self.record_result(result);
+        }
+        if let Some((id, locked)) = lock_change {
+            let result = self.runtime.set_layer_locked(id, locked);
+            self.record_result(result);
+        }
+        if let Some((id, opacity)) = opacity_change {
+            let result = self.runtime.set_layer_opacity(id, opacity);
+            self.record_result(result);
+        }
+        if let Some((id, name)) = rename_commit {
+            let result = self.runtime.rename_layer(id, &name);
+            self.record_result(result);
+        }
+        if let Some((id, name)) = rename_start {
+            self.rename_layer = Some((id, name));
+        }
+        if let Some(id) = remove_layer {
+            let result = self.runtime.remove_layer(id);
+            self.record_result(result);
+        }
+        if let Some((id, target_index)) = reorder {
+            let result = self.runtime.move_layer(id, target_index);
+            self.record_result(result);
+        }
+    }
+
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
         let gesture = ui.input(|input| input.multi_touch());
@@ -289,9 +445,34 @@ impl eframe::App for DzpApp {
                         ui.ctx().request_repaint();
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    if ui.button("Layers").clicked() {
+                        self.show_layers = !self.show_layers;
+                    }
                     ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
+
+        if self.show_layers && ui.available_width() >= 560.0 {
+            egui::SidePanel::right("dzp-layers")
+                .default_width(240.0)
+                .min_width(190.0)
+                .resizable(true)
+                .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(
+                    25,
+                    30,
+                    37,
+                    (self.panel_opacity * 255.0).round() as u8,
+                )))
+                .show_inside(ui, |ui| self.show_layer_panel(ui));
+        } else if self.show_layers {
+            let mut open = self.show_layers;
+            egui::Window::new("Layers")
+                .open(&mut open)
+                .default_width(250.0)
+                .resizable(true)
+                .show(ui.ctx(), |ui| self.show_layer_panel(ui));
+            self.show_layers = open;
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
