@@ -108,7 +108,13 @@ struct LayerTileCache {
 }
 
 impl LayerTileCache {
-    fn prepare(&mut self, store: &TileStore, opacity: f32, window: TileWindow) {
+    fn prepare(
+        &mut self,
+        store: &TileStore,
+        opacity: f32,
+        window: TileWindow,
+        visible_mask: &mut [u8],
+    ) {
         self.opacity = opacity;
         self.tiles.clear();
 
@@ -117,6 +123,7 @@ impl LayerTileCache {
             self.tiles.reserve(tile_count);
         }
         self.tiles.resize(tile_count, None);
+        debug_assert_eq!(visible_mask.len(), tile_count);
 
         // A very sparse layer is cheaper to enumerate by its allocated HashMap
         // entries than to probe every possible tile coordinate in the viewport.
@@ -143,6 +150,7 @@ impl LayerTileCache {
                 let relative_y = (coord.y - window.y0) as usize;
                 let index = relative_y * window.width as usize + relative_x;
                 self.tiles[index] = Some(Arc::clone(tile));
+                visible_mask[index] = 1;
             }
         } else {
             for relative_y in 0..window.height {
@@ -153,7 +161,10 @@ impl LayerTileCache {
                     );
                     let index = relative_y as usize * window.width as usize
                         + relative_x as usize;
-                    self.tiles[index] = store.shared_tile(coord).cloned();
+                    if let Some(tile) = store.shared_tile(coord) {
+                        self.tiles[index] = Some(Arc::clone(tile));
+                        visible_mask[index] = 1;
+                    }
                 }
             }
         }
@@ -178,6 +189,9 @@ pub struct RenderWorkspace {
     layers: Vec<LayerTileCache>,
     active_layers: usize,
     visible_tiles: Vec<TileCoord>,
+    // One byte per visible-window tile. Layer-cache preparation marks occupied
+    // slots as it fills them, avoiding a second per-slot scan across all layers.
+    visible_tile_mask: Vec<u8>,
     // Inverse viewport transform terms prepared once per screen axis. Each output
     // pixel combines one x term and one y term instead of dividing and rebuilding
     // the full affine transform inside the hot pixel loop.
@@ -208,6 +222,8 @@ impl RenderWorkspace {
             .fold(0usize, usize::saturating_add);
         let visible_tile_slots = self.visible_tiles.capacity()
             .saturating_mul(std::mem::size_of::<TileCoord>());
+        let visible_mask_slots = self.visible_tile_mask.capacity()
+            .saturating_mul(std::mem::size_of::<u8>());
         let screen_x_slots = self.screen_x_offsets.capacity()
             .saturating_mul(std::mem::size_of::<(f32, f32)>());
         let screen_y_slots = self.screen_y_offsets.capacity()
@@ -215,6 +231,7 @@ impl RenderWorkspace {
         layer_slots
             .saturating_add(tile_slots)
             .saturating_add(visible_tile_slots)
+            .saturating_add(visible_mask_slots)
             .saturating_add(screen_x_slots)
             .saturating_add(screen_y_slots)
     }
@@ -399,6 +416,13 @@ where
         workspace.screen_y_offsets.push(dy);
     }
 
+    // Prepare one byte per tile slot for the union of occupied layer tiles.
+    // Each LayerTileCache marks its occupied slots while it is being populated;
+    // this avoids a second O(window_tiles × visible_layers) pass after preparation.
+    let tile_count = window.width as usize * window.height as usize;
+    workspace.visible_tile_mask.resize(tile_count, 0);
+    workspace.visible_tile_mask.fill(0);
+
     // Filter hidden/zero-opacity layers once and build compact visible-tile lookups.
     // Reuse each layer's allocation from the previous frame rather than collecting new Vecs.
     let mut active_layers = 0usize;
@@ -411,7 +435,12 @@ where
         if active_layers == workspace.layers.len() {
             workspace.layers.push(LayerTileCache::default());
         }
-        workspace.layers[active_layers].prepare(store, opacity, window);
+        workspace.layers[active_layers].prepare(
+            store,
+            opacity,
+            window,
+            &mut workspace.visible_tile_mask,
+        );
         active_layers += 1;
     }
     workspace.active_layers = active_layers;
@@ -422,16 +451,11 @@ where
         return;
     }
 
-    // Build the union of occupied viewport tiles across all visible layers. An empty
-    // page can return after checking a few tile slots instead of scanning every screen
-    // pixel. Sparse drawings visit only transformed bounds of painted tiles.
-    let tile_count = window.width as usize * window.height as usize;
+    // Convert the shared visibility mask to row-major coordinates once. This is
+    // O(window_tiles), with no nested .any() lookup across the active layers.
     workspace.visible_tiles.clear();
-    for index in 0..tile_count {
-        if workspace.layers[..active_layers]
-            .iter()
-            .any(|layer| layer.tiles[index].is_some())
-        {
+    for (index, is_visible) in workspace.visible_tile_mask.iter().copied().enumerate() {
+        if is_visible != 0 {
             let relative_x = index % window.width as usize;
             let relative_y = index / window.width as usize;
             workspace.visible_tiles.push(TileCoord::new(
@@ -546,7 +570,8 @@ mod tests {
             height: 3,
         };
         let mut sparse_cache = LayerTileCache::default();
-        sparse_cache.prepare(&sparse_store, 1.0, sparse_window);
+        let mut sparse_visibility = vec![0u8; 12];
+        sparse_cache.prepare(&sparse_store, 1.0, sparse_window, &mut sparse_visibility);
 
         assert!(sparse_cache.last_prepare_used_occupied_scan);
         assert_eq!(sparse_cache.tiles.len(), 12);
@@ -556,6 +581,7 @@ mod tests {
         );
         // (2, 2) is at relative column 1, row 1 in the row-major 4x3 window.
         assert!(sparse_cache.tiles[5].is_some());
+        assert_eq!(sparse_visibility, vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
 
         let mut dense_store = TileStore::new();
         for tile_y in 1..3 {
@@ -572,11 +598,60 @@ mod tests {
             height: 2,
         };
         let mut dense_cache = LayerTileCache::default();
-        dense_cache.prepare(&dense_store, 1.0, dense_window);
+        let mut dense_visibility = vec![0u8; 4];
+        dense_cache.prepare(&dense_store, 1.0, dense_window, &mut dense_visibility);
 
         assert!(!dense_cache.last_prepare_used_occupied_scan);
         assert_eq!(dense_cache.tiles.len(), 4);
         assert!(dense_cache.tiles.iter().all(Option::is_some));
+        assert_eq!(dense_visibility, vec![1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn visibility_mask_accumulates_a_row_major_union_across_visible_layers() {
+        let mut bottom = TileStore::new();
+        let mut top = TileStore::new();
+        let mut hidden = TileStore::new();
+
+        for coord in [TileCoord::new(1, 0), TileCoord::new(0, 1)] {
+            bottom.tile_mut(coord).fill([255, 0, 0, 255]);
+        }
+        for coord in [TileCoord::new(0, 1), TileCoord::new(1, 1)] {
+            top.tile_mut(coord).fill([0, 0, 255, 255]);
+        }
+        hidden.tile_mut(TileCoord::new(0, 0)).fill([0, 255, 0, 255]);
+
+        let window = TileWindow {
+            x0: 0,
+            y0: 0,
+            width: 2,
+            height: 2,
+        };
+        let mut mask = vec![0u8; 4];
+        let mut bottom_cache = LayerTileCache::default();
+        let mut top_cache = LayerTileCache::default();
+
+        bottom_cache.prepare(&bottom, 1.0, window, &mut mask);
+        top_cache.prepare(&top, 1.0, window, &mut mask);
+        // Hidden layers are filtered by composite_iter and never mark the mask.
+
+        assert_eq!(mask, vec![0, 1, 1, 1]);
+        let visible_coords: Vec<_> = mask.iter().enumerate()
+            .filter_map(|(index, visible)| (*visible != 0).then_some(TileCoord::new(
+                window.x0 + (index % window.width as usize) as u32,
+                window.y0 + (index / window.width as usize) as u32,
+            )))
+            .collect();
+        assert_eq!(
+            visible_coords,
+            vec![
+                TileCoord::new(1, 0),
+                TileCoord::new(0, 1),
+                TileCoord::new(1, 1),
+            ],
+        );
+        assert_eq!(bottom_cache.tiles.len(), 4);
+        assert_eq!(top_cache.tiles.len(), 4);
     }
 
     #[test]
