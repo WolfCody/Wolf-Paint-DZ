@@ -322,6 +322,66 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
     })
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenderThumbnail<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+    width: jint,
+    height: jint,
+    buffer: JByteBuffer<'l>,
+) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let width = usize::try_from(width)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("thumbnail width must be positive".into())))?;
+        let height = usize::try_from(height)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("thumbnail height must be positive".into())))?;
+        if width == 0 || height == 0 {
+            return Err(BE::Rpx(RpxError::InvalidArgument(
+                "thumbnail dimensions must be positive".into(),
+            )));
+        }
+        let size = width
+            .checked_mul(height)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|bytes| *bytes <= 4 * 1024 * 1024)
+            .ok_or_else(|| BE::Rpx(RpxError::InvalidArgument(
+                "thumbnail buffer exceeds 4 MiB".into(),
+            )))?;
+        let capacity = e.get_direct_buffer_capacity(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("thumbnail buffer must be a direct ByteBuffer".into()))
+        })?;
+        if capacity < size {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!(
+                "thumbnail buffer is too small: {capacity} bytes, need {size}",
+            ))));
+        }
+        let address = e.get_direct_buffer_address(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("thumbnail buffer has no accessible direct memory".into()))
+        })?;
+        if address.is_null() {
+            return Err(BE::Rpx(RpxError::InvalidArgument(
+                "thumbnail buffer has no accessible direct memory".into(),
+            )));
+        }
+
+        // SAFETY: this live local direct-buffer reference is used only for the
+        // synchronous JNI call. Capacity and checked byte length bound the slice.
+        let output = unsafe { std::slice::from_raw_parts_mut(address, size) };
+        with_session_document(h, |session, document| {
+            session.render_thumbnail_to_buffer(
+                document,
+                width as u32,
+                height as u32,
+                output,
+            );
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeViewportUpdate<'l>(
     mut env: JNIEnv<'l>, _: JClass<'l>,
     handle: jlong, pan_x: jfloat, pan_y: jfloat, zoom: jfloat, rot: jfloat,

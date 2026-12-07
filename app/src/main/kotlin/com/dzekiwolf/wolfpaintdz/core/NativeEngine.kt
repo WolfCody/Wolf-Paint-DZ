@@ -34,6 +34,11 @@ interface NativeEngine {
      */
     @Throws(RpxNativeException::class)
     fun renderToBuffer(handle: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer)
+
+    /** Fit-to-canvas Rust preview into caller-owned direct memory; editor viewport is unchanged. */
+    @Throws(RpxNativeException::class)
+    fun renderThumbnail(handle: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer)
+
     @Throws(RpxNativeException::class) fun viewportUpdate(handle: DocumentHandle,
         panX: Float, panY: Float, zoom: Float, rotDeg: Float,
         pivotX: Float, pivotY: Float, screenW: Int, screenH: Int)
