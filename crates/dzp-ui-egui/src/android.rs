@@ -194,8 +194,8 @@ impl DzpApp {
                 );
                 ui.ctx().request_repaint();
             } else if self.runtime.has_active_stroke() {
-                // A second contact outside the canvas still invalidates the
-                // in-progress stroke, but never steals the panel's own input.
+                // A second contact outside the canvas still cancels the live
+                // stroke, but does not route the panel's gesture into the camera.
                 self.runtime.stroke_cancel();
                 ui.ctx().request_repaint();
             }
@@ -232,10 +232,11 @@ impl DzpApp {
         });
 
         let Some(position) = position else {
-            if released {
+            if released && active_stroke {
                 if let Err(error) = self.runtime.stroke_end() {
                     self.last_error = Some(error.to_string());
                 }
+                ui.ctx().request_repaint();
             }
             return;
         };

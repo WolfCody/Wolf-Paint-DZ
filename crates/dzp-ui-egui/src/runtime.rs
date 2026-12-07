@@ -313,6 +313,7 @@ impl EditorRuntime {
         self.last_pointer = None;
     }
 
+    /// True while the pointer that began a stroke has not yet ended or cancelled it.
     pub fn has_active_stroke(&self) -> bool {
         self.last_pointer.is_some()
     }
@@ -433,6 +434,26 @@ mod tests {
         let preview = runtime.take_dirty_rect().unwrap();
         runtime.stroke_cancel();
         assert_eq!(runtime.take_dirty_rect(), Some(preview));
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn active_stroke_state_tracks_begin_end_and_cancel() {
+        let work_dir = temp_work_dir("active-state");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        assert!(!runtime.has_active_stroke());
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.stroke_cancel();
+        assert!(!runtime.has_active_stroke());
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.stroke_end().unwrap();
+        assert!(!runtime.has_active_stroke());
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
