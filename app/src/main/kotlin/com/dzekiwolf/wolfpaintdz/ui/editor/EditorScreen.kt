@@ -24,7 +24,7 @@ import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 
-private enum class EditorPanel { NONE, BRUSH, LAYERS }
+private enum class EditorPanel { NONE, TOOLS, BRUSH, LAYERS }
 
 @Composable
 fun EditorScreen(
@@ -105,12 +105,20 @@ fun EditorScreen(
         QuickBrushBar(
             brush = state.brush,
             onBrushChanged = vm::setBrush,
+            onOpenTools = { activePanel = EditorPanel.TOOLS },
             onOpenSettings = { activePanel = EditorPanel.BRUSH },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
         )
     }
 
     when (activePanel) {
+        EditorPanel.TOOLS -> ToolSelectionSheet(
+            brush = state.brush,
+            fingerDrawingEnabled = touchDrawingEnabled,
+            onBrushChanged = vm::setBrush,
+            onFingerDrawingChanged = { touchDrawingEnabled = it },
+            onDismiss = { activePanel = EditorPanel.NONE },
+        )
         EditorPanel.BRUSH -> BrushSettingsSheet(
             brush = state.brush,
             onBrushChanged = vm::setBrush,
@@ -164,6 +172,7 @@ private fun TopToolbar(
 private fun QuickBrushBar(
     brush: BrushState,
     onBrushChanged: (BrushState) -> Unit,
+    onOpenTools: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLayers: () -> Unit,
 ) {
@@ -241,6 +250,9 @@ private fun QuickBrushBar(
             IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
                 Text(if (brush.eraser) "▱" else "✎", color = Color.White, style = MaterialTheme.typography.titleLarge)
             }
+            IconButton(onClick = onOpenTools) {
+                Text("☷", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
             Box(
                 Modifier.size(30.dp)
                     .clip(CircleShape)
@@ -255,6 +267,69 @@ private fun QuickBrushBar(
             IconButton(onClick = onOpenLayers) {
                 Text("▤", color = Color.White, style = MaterialTheme.typography.titleLarge)
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolSelectionSheet(
+    brush: BrushState,
+    fingerDrawingEnabled: Boolean,
+    onBrushChanged: (BrushState) -> Unit,
+    onFingerDrawingChanged: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF20232A),
+        contentColor = Color.White,
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Tools", style = MaterialTheme.typography.titleLarge)
+            Text("Drawing tool", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = !brush.eraser,
+                    onClick = { onBrushChanged(brush.copy(eraser = false)); onDismiss() },
+                    label = { Text("Brush") },
+                )
+                FilterChip(
+                    selected = brush.eraser,
+                    onClick = { onBrushChanged(brush.copy(eraser = true)); onDismiss() },
+                    label = { Text("Eraser") },
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+            Text("Finger behavior", color = Color(0xFFB8C0CC), style = MaterialTheme.typography.labelMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = fingerDrawingEnabled,
+                    onClick = { onFingerDrawingChanged(true); onDismiss() },
+                    label = { Text("Draw with finger") },
+                )
+                FilterChip(
+                    selected = !fingerDrawingEnabled,
+                    onClick = { onFingerDrawingChanged(false); onDismiss() },
+                    label = { Text("Pan canvas") },
+                )
+            }
+            Text(
+                "A stylus always draws. Two fingers always pan, zoom and rotate the canvas.",
+                color = Color(0xFFB8C0CC),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

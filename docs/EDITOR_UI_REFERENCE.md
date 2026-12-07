@@ -1,6 +1,6 @@
 # DZP editor workspace — visual reference and acceptance criteria
 
-**Status:** implementation baseline in branch `feat/ibis-style-editor-workspace-2026-12-07`; final Android device validation is still required.  
+**Status:** reference contract; the dedicated editor-frame JNI renderer is merged. This follow-up adds the bottom tool selector and debug-only FPS HUD. Android instrumentation and physical-device acceptance are required.  
 **Primary reference:** the two screenshots supplied by the project owner on 2026-12-07.
 
 ## Product intent
@@ -26,10 +26,10 @@ The target is inspired by the separation of workspace, document canvas and tool 
 3. **Brush controls:** two stacked, full-width horizontal controls immediately above the bottom tool row:
    - brush diameter in document pixels (1–1000 px, with a 20 px initial brush), with a readable numeric value at the left and decrement/increment buttons at the right;
    - brush opacity as a percentage, also with a readable numeric value at the left and decrement/increment buttons at the right.
-4. **Bottom tool row:** current brush/eraser toggle, current colour swatch and brush settings access; layers are on the right.
+4. **Bottom tool row:** brush/eraser toggle, a functional tool selector, current colour swatch, brush properties and layers. The tool selector exposes only implemented tools and finger behavior; it does not advertise unfinished selection or transform tools.
 5. Controls must remain touch-sized and adapt to portrait/landscape, display density, edge-to-edge insets and narrow devices. Avoid a fixed canvas screen-size assumption.
 
-The initial UI does not claim that selection, rulers, shapes, import, export, filters or a full ibisPaint tool palette are implemented. Add visible controls only when they have real behavior.
+The initial UI does not claim that selection, rulers, shapes, import, export, filters or a full ibisPaint tool palette are implemented. The tool selector currently exposes Brush, Eraser, Draw with finger and Pan canvas only. Add visible controls only when they have real behavior.
 
 ## Input and viewport behavior
 
@@ -43,7 +43,7 @@ The initial UI does not claim that selection, rulers, shapes, import, export, fi
 
 - Rust remains the sole owner of document pixels, raster layers, brush rasterization, history and viewport transforms.
 - Kotlin/Compose owns editor layout and Android lifecycle only.
-- The editor-only white/gray backing is applied after transparent layer compositing. It is not stored in document tiles. Generic transparent compositing must remain available for future PNG export and other output formats.
+- The editor-only white/gray backing is applied after transparent layer compositing through a dedicated Rust/JNI `renderEditorFrameToBuffer` path. The generic `renderToBuffer` remains transparent. The page backing is not stored in document tiles and is not included in export-oriented output.
 - Keep the CPU renderer as the reference implementation. Do not introduce a GPU backend or a Kotlin drawing engine as part of this UI task.
 - Keep the app offline; no network permission, cloud, analytics, ads or runtime network dependency.
 
@@ -65,7 +65,7 @@ These references support the general workspace/page separation and tool organiza
 - [ ] The white page stays attached to the viewport during pan, pinch zoom and rotation.
 - [ ] A transparent or partially transparent brush stroke is visible over white without changing the source alpha semantics of the raster layer.
 - [ ] The background presentation allocates no canvas-sized white tile set.
-- [ ] The generic compositor still returns transparent pixels for export-oriented callers.
+- [ ] The generic compositor and JNI `renderToBuffer` still return transparent pixels; the separate editor-frame path returns opaque page/workspace pixels.
 - [ ] Brush size and opacity values are readable and directly adjustable from the bottom controls.
 - [ ] Undo/redo, brush/eraser, colour/settings, layers and back controls all perform their advertised actions.
 - [ ] Android instrumentation or physical-device testing confirms stylus input reaches the canvas and is not blocked by the surrounding UI.
