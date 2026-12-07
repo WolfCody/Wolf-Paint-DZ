@@ -301,28 +301,35 @@ impl DzpApp {
             }
         }
         if let Some(id) = activate_layer {
-            self.record_result(self.runtime.set_active_layer(id));
+            let result = self.runtime.set_active_layer(id);
+            self.record_result(result);
         }
         if let Some((id, visible)) = visibility_change {
-            self.record_result(self.runtime.set_layer_visible(id, visible));
+            let result = self.runtime.set_layer_visible(id, visible);
+            self.record_result(result);
         }
         if let Some((id, locked)) = lock_change {
-            self.record_result(self.runtime.set_layer_locked(id, locked));
+            let result = self.runtime.set_layer_locked(id, locked);
+            self.record_result(result);
         }
         if let Some((id, opacity)) = opacity_change {
-            self.record_result(self.runtime.set_layer_opacity(id, opacity));
+            let result = self.runtime.set_layer_opacity(id, opacity);
+            self.record_result(result);
         }
         if let Some((id, name)) = rename_commit {
-            self.record_result(self.runtime.rename_layer(id, &name));
+            let result = self.runtime.rename_layer(id, &name);
+            self.record_result(result);
         }
         if let Some((id, name)) = rename_start {
             self.rename_layer = Some((id, name));
         }
         if let Some(id) = remove_layer {
-            self.record_result(self.runtime.remove_layer(id));
+            let result = self.runtime.remove_layer(id);
+            self.record_result(result);
         }
         if let Some((id, target_index)) = reorder {
-            self.record_result(self.runtime.move_layer(id, target_index));
+            let result = self.runtime.move_layer(id, target_index);
+            self.record_result(result);
         }
     }
 
