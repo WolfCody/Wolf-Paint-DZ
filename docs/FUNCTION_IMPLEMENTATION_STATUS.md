@@ -193,4 +193,32 @@ The remaining screenshot gaps include a full local brush catalogue, brush import
 
 **CI qualification:** Actions #288 (PR #129) and #289 (post-merge main) were still running when this audit update was prepared. Bootstrap, Rust host tests/Android target checks and supply-chain checks had passed; the Android debug-APK/unit-test jobs were still in progress. The current main is therefore not yet declared CI-green. Physical-device acceptance remains a separate requirement.
 
-**Still not implemented:** persistent `.rpx` save/open, autosave/recovery, image import and export, an editable vector scene graph/SVG pipeline, selection masks, layer duplication/merge/clipping, advanced blend modes, pressure curves/stabilization, a full local brush library, ibis Paint QR and Photoshop ABR import, production filters/materials, customizable HUD/keyboard/gesture mappings, animation and layer-filtered timelapse.
+**Still not implemented:** persistent `.rpx` save/open, autosave/recovery, transformed image Apply/new-layer commit, flattened export, an editable vector scene graph/SVG pipeline, selection masks, layer duplication/merge/clipping, advanced blend modes, pressure curves/stabilization, a full local brush library, ibis Paint QR and Photoshop ABR import, production filters/materials, customizable HUD/keyboard/gesture mappings, animation and layer-filtered timelapse.
+
+## Current-source audit update — PRs #137–#151 and SAF picker slice (2026-12-07)
+
+The earlier audit sections are historical snapshots. The current main base for this implementation sequence is `addb5f073f0ca9c03c877a8efac7ebe7f9d92025` (PR #151 merge).
+
+- **PR #137:** adds the bounded Rust `ImageImportSession` and validated projective mapping.
+- **PR #140:** adds Android bounds-first image decode into direct, straight-alpha RGBA8 under the 64 MiB source cap.
+- **PR #145/#148:** connect the source session through JNI and render the temporary preview through the existing Rust opaque editor-frame compositor; Cancel is non-destructive and transparent render output stays unchanged.
+- **PR #144:** adds persisted editor display settings and tool-picker placement; the post-import processing preference is stored but intentionally dormant until import offers a processing action.
+- **PR #146/#147, #149/#150:** repair the JNI/R8 tests, Android Undo/Redo contract and gallery test fake following the new native APIs.
+- **PR #151:** applies the approved wolf portrait launcher icon.
+- **This SAF picker slice:** adds the system OpenDocument picker to the existing tool-selection window, decodes on a background dispatcher, passes the direct buffer into the existing Rust preview, shows filename/dimensions, and supports Cancel through the modal, top-bar Back and system Back. It does not introduce Compose canvas overlays, broad storage permissions or a persistent URI grant.
+
+### Current image-import capability boundary
+
+| Capability | Status | Scope / limitation |
+|---|---|---|
+| Projective geometry and convex-quad validation | Implemented | Rust homography foundation, tested independently of Android UI. |
+| Bounded Android image decode | Implemented | Bounds-first, local content/file URI, straight-alpha RGBA8 direct buffer, 64 MiB cap. |
+| Rust/JNI temporary preview and Cancel | Implemented | Rust owns bounded source; preview only in opaque editor frame; transparent document output, tiles and history remain unchanged. |
+| System SAF picker to Rust preview | Implemented in this slice | One local image through ACTION_OPEN_DOCUMENT; uses existing decoder; Cancel releases temporary preview. |
+| Move/scale/rotate/perspective UI | Not implemented | Must use the Rust viewport mapping; keep handles transient and non-destructive. |
+| Apply to new raster layer | Not implemented | Requires sparse tile allocation with full rollback and exactly one history entry. |
+| .rpx save/open and flattened export | Not implemented | Follow the separate persistence/export sequence in IMAGE_IMPORT_TRANSFORM_PLAN.md. |
+
+**Verification:** CI must confirm Kotlin compilation, Android instrumentation smoke coverage for the tool-picker action, and the existing Rust/JNI preview regression suite. A successful emulator run does not replace physical Android 15 acceptance.
+
+**Still not implemented:** persistent `.rpx` save/open, autosave/recovery, transformed image Apply/new-layer commit, flattened PNG/JPEG/WebP export, editable vector scene graph/SVG, selection masks, layer duplicate/merge/clipping, advanced blend modes, pressure curves/stabilization, a full local brush library, QR/ABR import, production filters/materials, customizable HUD/shortcuts/gesture mappings, animation and layer-filtered timelapse.

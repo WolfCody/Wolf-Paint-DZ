@@ -1,5 +1,11 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +34,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
+import com.dzekiwolf.wolfpaintdz.core.DocumentMode
+import com.dzekiwolf.wolfpaintdz.core.ImageImportDecoder
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class ActiveImageImportPreview(
+    val displayName: String,
+    val width: Int,
+    val height: Int,
+)
 
 private enum class EditorPanel { NONE, TOOLS, BRUSH, BRUSH_LIBRARY, LAYERS, SETTINGS }
 
@@ -51,12 +70,103 @@ fun EditorScreen(
     var touchDrawingEnabled by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
     val appContext = LocalContext.current.applicationContext
+    val coroutineScope = rememberCoroutineScope()
+    val imageImportDecoder = remember { ImageImportDecoder() }
+    var imageImportInProgress by remember(handle.raw) { mutableStateOf(false) }
+    var activeImageImportPreview by remember(handle.raw) { mutableStateOf<ActiveImageImportPreview?>(null) }
+    var imageImportError by remember(handle.raw) { mutableStateOf<String?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { selectedUri: Uri? ->
+        if (selectedUri != null && !imageImportInProgress && activeImageImportPreview == null) {
+            imageImportInProgress = true
+            imageImportError = null
+            coroutineScope.launch {
+                try {
+                    // OpenDocument grants access for this selection. The URI is not retained
+                    // after decode, so a long-lived persistable URI grant is unnecessary.
+                    val decoded = withContext(Dispatchers.IO) {
+                        val displayName = resolveImageDisplayName(appContext.contentResolver, selectedUri)
+                        Pair(
+                            displayName,
+                            imageImportDecoder.decode(appContext.contentResolver, selectedUri),
+                        )
+                    }
+                    val image = decoded.second
+                    withContext(Dispatchers.Default) {
+                        engine.beginImageImport(handle, image.width, image.height, image.rgba)
+                    }
+                    activeImageImportPreview = ActiveImageImportPreview(
+                        displayName = decoded.first,
+                        width = image.width,
+                        height = image.height,
+                    )
+                    vm.redraw()
+                } catch (cancelled: CancellationException) {
+                    // If the editor closes during the JNI handoff, release any preview
+                    // that may have been created just before coroutine cancellation.
+                    withContext(NonCancellable + Dispatchers.Default) {
+                        runCatching { engine.cancelImageImport(handle) }
+                    }
+                    throw cancelled
+                } catch (error: Exception) {
+                    imageImportError = error.message
+                        ?.takeIf(String::isNotBlank)
+                        ?: appContext.getString(R.string.image_import_generic_error)
+                } finally {
+                    imageImportInProgress = false
+                }
+            }
+        }
+    }
     val settingsStore = remember(appContext) { EditorSettingsStore(appContext) }
     var editorSettings by remember(settingsStore) { mutableStateOf(settingsStore.load()) }
     val saveEditorSettings: (EditorSettings) -> Unit = { updated ->
         editorSettings = updated
         settingsStore.save(updated)
     }
+    val openImagePicker: () -> Unit = {
+        if (!imageImportInProgress && activeImageImportPreview == null) {
+            val mode = try {
+                engine.documentInfo(handle).mode
+            } catch (error: Exception) {
+                imageImportError = error.message
+                    ?.takeIf(String::isNotBlank)
+                    ?: appContext.getString(R.string.image_import_generic_error)
+                null
+            }
+            when (mode) {
+                DocumentMode.RASTER -> {
+                    imageImportError = null
+                    imagePicker.launch(arrayOf("image/*"))
+                }
+                DocumentMode.VECTOR -> {
+                    imageImportError = appContext.getString(R.string.image_import_raster_only)
+                }
+                null -> Unit
+            }
+        }
+    }
+    val cancelImageImport: () -> Unit = {
+        coroutineScope.launch {
+            try {
+                withContext(Dispatchers.Default) { engine.cancelImageImport(handle) }
+                activeImageImportPreview = null
+                vm.redraw()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                imageImportError = error.message
+                    ?.takeIf(String::isNotBlank)
+                    ?: appContext.getString(R.string.image_import_cancel_error)
+            }
+        }
+    }
+    BackHandler(enabled = activeImageImportPreview != null) { cancelImageImport() }
+    BackHandler(enabled = imageImportInProgress) {
+        // Do not tear down the document during the synchronous native buffer copy.
+    }
+
     val titleFallback = stringResource(R.string.editor_title)
     val documentTitle = remember(engine, handle.raw, titleFallback) {
         runCatching { engine.documentName(handle).trim() }
@@ -111,7 +221,13 @@ fun EditorScreen(
             touchDrawingEnabled = touchDrawingEnabled,
             brushPanelOpen = activePanel == EditorPanel.BRUSH || activePanel == EditorPanel.BRUSH_LIBRARY,
             layersPanelOpen = activePanel == EditorPanel.LAYERS,
-            onBack = onBack,
+            onBack = {
+                when {
+                    activeImageImportPreview != null -> cancelImageImport()
+                    imageImportInProgress -> Unit
+                    else -> onBack()
+                }
+            },
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
             onOpenBrush = { activePanel = EditorPanel.BRUSH },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
@@ -214,6 +330,61 @@ fun EditorScreen(
         )
     }
 
+    if (imageImportInProgress) {
+        Dialog(onDismissRequest = {}) {
+            Surface(
+                color = EditorChromePalette.toolbar,
+                contentColor = EditorChromePalette.foreground,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    CircularProgressIndicator()
+                    Text(stringResource(R.string.image_import_loading))
+                }
+            }
+        }
+    }
+
+    activeImageImportPreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = cancelImageImport,
+            title = { Text(stringResource(R.string.image_import_preview_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(preview.displayName)
+                    Text(stringResource(
+                        R.string.image_import_dimensions,
+                        preview.width,
+                        preview.height,
+                    ))
+                    Text(stringResource(R.string.image_import_preview_note))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = cancelImageImport) {
+                    Text(stringResource(R.string.action_cancel_import))
+                }
+            },
+        )
+    }
+
+    imageImportError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { imageImportError = null },
+            title = { Text(stringResource(R.string.image_import_error_title)) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { imageImportError = null }) {
+                    Text(stringResource(R.string.action_done))
+                }
+            },
+        )
+    }
+
     CompositionLocalProvider(LocalEditorWindowColors provides editorSettings.windowColor.toPalette()) {
         when (activePanel) {
             EditorPanel.TOOLS -> ToolSelectionSheet(
@@ -222,6 +393,8 @@ fun EditorScreen(
                 pickerPosition = editorSettings.toolPickerPosition,
                 onBrushChanged = vm::setBrush,
                 onFingerDrawingChanged = { touchDrawingEnabled = it },
+                onImportImage = openImagePicker,
+                importEnabled = !imageImportInProgress && activeImageImportPreview == null,
                 onDismiss = { activePanel = EditorPanel.NONE },
             )
             EditorPanel.BRUSH -> BrushSettingsSheet(
@@ -349,7 +522,10 @@ private fun QuickBrushBar(
             IconButton(onClick = { onBrushChanged(brush.copy(eraser = !brush.eraser)) }) {
                 Text(if (brush.eraser) "▱" else "✎", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleLarge)
             }
-            IconButton(onClick = onOpenTools) {
+            IconButton(
+                onClick = onOpenTools,
+                modifier = Modifier.testTag("editor_action_tools"),
+            ) {
                 Text("☷", color = LocalEditorWindowColors.current.foreground, style = MaterialTheme.typography.titleLarge)
             }
             IconButton(
@@ -386,6 +562,8 @@ private fun ToolSelectionSheet(
     pickerPosition: ToolPickerPosition,
     onBrushChanged: (BrushState) -> Unit,
     onFingerDrawingChanged: (Boolean) -> Unit,
+    onImportImage: () -> Unit,
+    importEnabled: Boolean,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalEditorWindowColors.current
@@ -404,6 +582,8 @@ private fun ToolSelectionSheet(
                     fingerDrawingEnabled = fingerDrawingEnabled,
                     onBrushChanged = onBrushChanged,
                     onFingerDrawingChanged = onFingerDrawingChanged,
+                    onImportImage = onImportImage,
+                    importEnabled = importEnabled,
                     onDismiss = onDismiss,
                 )
             }
@@ -419,6 +599,8 @@ private fun ToolSelectionSheet(
                 fingerDrawingEnabled = fingerDrawingEnabled,
                 onBrushChanged = onBrushChanged,
                 onFingerDrawingChanged = onFingerDrawingChanged,
+                onImportImage = onImportImage,
+                importEnabled = importEnabled,
                 onDismiss = onDismiss,
             )
         }
@@ -431,6 +613,8 @@ private fun ToolSelectionContent(
     fingerDrawingEnabled: Boolean,
     onBrushChanged: (BrushState) -> Unit,
     onFingerDrawingChanged: (Boolean) -> Unit,
+    onImportImage: () -> Unit,
+    importEnabled: Boolean,
     onDismiss: () -> Unit,
 ) {
     Column(
@@ -463,6 +647,32 @@ private fun ToolSelectionContent(
             )
         }
         HorizontalDivider(color = LocalEditorWindowColors.current.border.copy(alpha = 0.72f))
+        Surface(
+            onClick = {
+                onDismiss()
+                onImportImage()
+            },
+            enabled = importEnabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("editor_action_import_image")
+                .semantics {
+                    contentDescription = stringResource(R.string.action_import_image)
+                },
+            color = LocalEditorWindowColors.current.actionSurface,
+            contentColor = LocalEditorWindowColors.current.foreground,
+            shape = RoundedCornerShape(10.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LocalEditorWindowColors.current.border),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("▧", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.action_import_image), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         Text(
             stringResource(R.string.settings_finger_behavior),
             color = LocalEditorWindowColors.current.secondary,
@@ -844,6 +1054,23 @@ private fun LayerRow(
             },
         )
     }
+}
+
+private fun resolveImageDisplayName(contentResolver: ContentResolver, uri: Uri): String {
+    val providedName = runCatching {
+        contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+    return providedName?.takeIf(String::isNotBlank)
+        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+        ?: "Image"
 }
 
 private fun brushColor(brush: BrushState): Color =

@@ -123,4 +123,15 @@
     <string name="settings_drawing_tool">Drawing tool</string>
     <string name="settings_finger_behavior">Finger behavior</string>
     <string name="settings_gesture_note">A stylus always draws. Two fingers pan, zoom and rotate the canvas.</string>
+
+    <string name="action_import_image">Import image</string>
+    <string name="action_cancel_import">Cancel import</string>
+    <string name="image_import_loading">Reading image…</string>
+    <string name="image_import_preview_title">Image preview</string>
+    <string name="image_import_dimensions">%1$d × %2$d pixels</string>
+    <string name="image_import_preview_note">This is a temporary preview. Move, scale, perspective editing and applying to a layer will be added in the next stage. You can cancel the import now.</string>
+    <string name="image_import_error_title">Image import failed</string>
+    <string name="image_import_generic_error">The selected image could not be read.</string>
+    <string name="image_import_cancel_error">The image preview could not be cancelled.</string>
+    <string name="image_import_raster_only">Image import is currently available only in raster documents.</string>
 </resources>
