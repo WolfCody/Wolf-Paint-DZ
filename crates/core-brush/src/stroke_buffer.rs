@@ -836,11 +836,37 @@ mod tests {
 
         let result = buffer.accumulate_dab_and_preview(
             &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
-        );
+        ).unwrap();
 
         assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
         assert!(buffer.reserved_bytes() <= budget);
         assert!(store.shared_tiles() > 0, "the preview should have taken a rollback snapshot");
+        buffer.cancel(&mut store);
+
+        assert_eq!(store.pixel(250, 128), before.pixel(250, 128));
+        assert_eq!(store.pixel(260, 128), before.pixel(260, 128));
+        assert_eq!(store.len(), before.len());
+    }
+
+    #[test]
+    fn memory_budget_rejects_growth_and_cancel_restores_tiles() {
+        let mut store = TileStore::new();
+        store.set_pixel(250, 128, [220, 40, 30, 255]);
+        store.set_pixel(260, 128, [30, 80, 220, 255]);
+        let before = store.snapshot();
+
+        let budget = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let mut buffer = StrokeBuffer::with_budget(budget);
+        let mut brush = Brush::default();
+        brush.size = 400.0;
+        brush.hardness = 1.0;
+
+        let result = buffer.accumulate_dab_and_preview(
+            &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
+        );
+
+        assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
+        assert!(buffer.reserved_bytes() <= budget);
         buffer.cancel(&mut store);
 
         assert_eq!(store.pixel(250, 128), before.pixel(250, 128));
