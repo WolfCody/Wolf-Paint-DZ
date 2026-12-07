@@ -131,9 +131,8 @@ impl<T> Registry<T> {
         let mut inner = self.lock();
         let index = handle.index();
         let removed = match inner.slots.get_mut(index) {
-            Some(slot) if slot.generation == handle.generation() => slot.value.take().map(|value| {
+            Some(slot) if slot.generation == handle.generation() => slot.value.take().inspect(|_| {
                 slot.generation = next_generation(slot.generation);
-                value
             }),
             _ => None,
         };
