@@ -688,6 +688,46 @@ mod tests {
     }
 
     #[test]
+    fn layer_runtime_supports_selection_metadata_order_and_safe_removal() {
+        let work_dir = temp_work_dir("layers");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        let initial = runtime.layers();
+        assert_eq!(initial.len(), 1);
+        assert!(initial[0].active);
+
+        let ink_id = runtime.add_layer("Ink").unwrap();
+        let layers = runtime.layers();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].id, ink_id);
+        assert!(layers[0].active);
+
+        runtime.rename_layer(ink_id, "Line art").unwrap();
+        runtime.set_layer_visible(ink_id, false).unwrap();
+        runtime.set_layer_opacity(ink_id, 0.45).unwrap();
+        runtime.set_layer_locked(ink_id, true).unwrap();
+        let updated = runtime.layers();
+        assert_eq!(updated[0].name, "Line art");
+        assert!(!updated[0].visible);
+        assert_eq!(updated[0].opacity, 0.45);
+        assert!(updated[0].locked);
+
+        let base_id = updated[1].id;
+        runtime.move_layer(ink_id, 0).unwrap();
+        assert_eq!(runtime.layers()[1].id, ink_id);
+        runtime.set_active_layer(base_id).unwrap();
+        assert!(runtime.layers().iter().any(|layer| layer.id == base_id && layer.active));
+
+        runtime.remove_layer(ink_id).unwrap();
+        assert_eq!(runtime.layers().len(), 1);
+        assert!(runtime.layers()[0].active);
+        assert!(runtime.remove_layer(base_id).is_err(), "the last layer must be preserved");
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn direct_session_strokes_and_undo_update_the_same_document() {
         let work_dir = temp_work_dir("stroke");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
