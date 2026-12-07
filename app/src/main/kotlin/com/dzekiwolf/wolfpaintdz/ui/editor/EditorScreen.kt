@@ -108,6 +108,12 @@ fun EditorScreen(
                 },
                 modifier = Modifier.fillMaxSize().testTag("editor_canvas_host"),
             )
+            EditorToolRail(
+                activeEraser = state.brush.eraser,
+                onSelectBrush = { vm.setBrush(state.brush.copy(eraser = false)) },
+                onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, vertical = 8.dp),
+            )
         }
 
         if (state.inputNotice == EditorNotice.StrokeMemoryLimitExceeded) {
