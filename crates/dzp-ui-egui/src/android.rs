@@ -108,13 +108,13 @@ impl DzpApp {
                                 glow::UNSIGNED_BYTE,
                                 PixelUnpackData::Slice(None),
                             );
-                            self.gl_texture_id =
-                                Some(frame.register_native_glow_texture(texture));
+                            self.gl_texture_id = Some(frame.register_native_glow_texture(texture));
                             self.gl_texture = Some(texture);
                             self.gl_texture_size = [width, height];
                         }
                         Err(error) => {
-                            self.last_error = Some(format!("OpenGL texture creation failed: {error}"));
+                            self.last_error =
+                                Some(format!("OpenGL texture creation failed: {error}"));
                             return;
                         }
                     }
@@ -166,18 +166,13 @@ impl DzpApp {
             self.last_error = None;
         } else if dirty.is_some() {
             // Host/headless fallback: egui owns the texture if no native GL context exists.
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [width as usize, height as usize],
-                pixels,
-            );
+            let image =
+                egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], pixels);
             if let Some(texture) = self.texture.as_mut() {
                 texture.set(image, TextureOptions::LINEAR);
             } else {
-                self.texture = Some(ctx.load_texture(
-                    "dzp-canvas-fallback",
-                    image,
-                    TextureOptions::LINEAR,
-                ));
+                self.texture =
+                    Some(ctx.load_texture("dzp-canvas-fallback", image, TextureOptions::LINEAR));
             }
         }
     }
