@@ -363,3 +363,20 @@ The owner has approved eventual removal of the legacy Android UI/build/JNI path 
 ### Legacy retirement
 
 The owner approved eventual removal of the legacy Kotlin/Compose/Gradle/application-JNI path only after all acceptance gates in `docs/PURE_RUST_MIGRATION.md` pass. The legacy application and workflow remain the fallback. Do not treat an existing legacy feature as a Pure Rust port until the new UI path invokes the engine and is covered by meaningful tests.
+
+
+## Pure Rust migration audit — main after PR #213 Welcome/Gallery (2026-12-07)
+
+| Feature | Current Pure Rust state |
+|---|---|
+| Welcome screen | Implemented: Start Drawing / Open Gallery |
+| In-memory document gallery | Implemented: Engine-backed list, Open and Close actions |
+| Multiple open documents | Implemented in runtime; each document retains its own DrawingSession/Undo history |
+| Lazy thumbnails | Implemented: virtualized visible rows, bounded 32-entry GPU texture cache |
+| New-document creation | Implemented for fixed 2048×2048 starter canvas; custom dimensions/name controls remain pending |
+| Persistent document storage | Not implemented; state is lost on process termination |
+| Native `.rpx` save/open, autosave and recovery | Not implemented |
+| Brush/layers/canvas baseline | Existing Pure Rust UI is wired to the current Rust session/document APIs as documented above |
+| Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved in repository; not retired |
+
+The in-memory Gallery rows represent open runtime documents, not files on disk. Do not claim a durable project library until `.rpx` persistence, recovery and lifecycle tests have landed.
