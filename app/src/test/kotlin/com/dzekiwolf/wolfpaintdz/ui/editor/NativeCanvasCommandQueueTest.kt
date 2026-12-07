@@ -168,6 +168,10 @@ class NativeCanvasCommandQueueTest {
                     CanvasInputCommand.StrokeCancel -> received += "cancel"
                     CanvasInputCommand.Undo -> received += "undo"
                     CanvasInputCommand.Redo -> received += "redo"
+                    is CanvasInputCommand.SetLayerLocked -> {
+                        received += "layer-lock"
+                        command.onApplied()
+                    }
                     is CanvasInputCommand.ViewportUpdate -> received += "viewport"
                 }
             },
