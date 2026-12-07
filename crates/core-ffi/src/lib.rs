@@ -1,7 +1,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Once, OnceLock};
+use std::sync::{Arc, Once, OnceLock};
+use core_brush::{StrokeMemoryBudget, DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES};
 use core_model::{Engine, EngineConfig, ErrorKind, Result, RpxError};
 
 pub mod drawing_session;
@@ -34,6 +35,7 @@ pub fn exception_class_for(kind: ErrorKind) -> &'static str {
 }
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
+static ACTIVE_STROKE_MEMORY_BUDGET: OnceLock<Arc<StrokeMemoryBudget>> = OnceLock::new();
 static LOGGING: Once = Once::new();
 static PANIC_HOOK: Once = Once::new();
 
@@ -47,6 +49,13 @@ pub fn init_engine(work_dir: &str) -> Result<()> {
 }
 
 pub fn engine() -> Result<&'static Engine> { ENGINE.get().ok_or(RpxError::NotInitialized) }
+
+/// Shared temporary-stroke reservation budget for all raster documents in this process.
+pub fn active_stroke_memory_budget() -> Arc<StrokeMemoryBudget> {
+    Arc::clone(ACTIVE_STROKE_MEMORY_BUDGET.get_or_init(|| {
+        Arc::new(StrokeMemoryBudget::new(DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES))
+    }))
+}
 
 pub fn version_string() -> String {
     let profile = if cfg!(debug_assertions) { "debug" } else { "release" };

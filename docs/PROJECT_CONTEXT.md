@@ -3,7 +3,7 @@
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
 **Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `ca66cecfe65a736123a131e6e3f4c38dd5f7b364`  
+**Default branch HEAD checked:** `420fcf062a043bda18e7a818d3146528cb7f6df1`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
@@ -71,11 +71,14 @@ The repository has progressed well beyond the initial Stage 2.1 baseline.
 - **PR #102:** keys EditorViewModel instances to the generational document handle.
 - **PR #103:** validates and selects the active layer atomically while holding the document/session locks.
 - **PR #104:** cancels an unfinished stroke preview before Undo/Redo, with regression tests.
+- **PR #105:** removes tracked Python bytecode and ignores interpreter cache files.
+- **PR #106:** routes Undo/Redo through the same FIFO queue as stylus samples, preserving command order.
+- **PR #107:** refreshes the source-backed implementation audit and hand-off docs through the preceding work.
 - **PR #95:** permits small color-space rounding in PixelCopy readback only; native Rust/JNI pixel checks remain exact.
 
-**Memory accounting boundary:** the 512 MiB cap counts only unique live RGBA tile payloads in one Engine. It is not a process-RSS cap: HashMap/allocator/Arc metadata, u16 coverage, render workspaces, JNI direct buffers and Android Bitmaps are separate. Pressure-driven tile eviction/spill and crash-safe recovery remain incomplete. See `docs/STAGE2_PLAN.md`.
+**Memory accounting boundary:** the Engine has a 512 MiB cap for unique live RGBA tile payloads and a separate 128 MiB atomic reservation cap for active strokes across JNI-created raster documents; each stroke retains a 64 MiB local limit. History is still 256 MiB per session. These are not process-RSS caps: map/allocator metadata, history metadata, render workspaces, JNI buffers and Android Bitmaps are not all covered. Tile spill/eviction, crash-safe recovery and an overall auxiliary-memory pressure policy remain incomplete. See `docs/STAGE2_PLAN.md`.
 
-**Current main at this refresh:** `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104 merge). [Actions run #233](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47830879678) is the current-main CI run; bootstrap and supply-chain passed, while Rust target checking and Android build/instrumentation were still running at the time of this refresh. Do not claim the production SurfaceView/PixelCopy acceptance has passed until this run completes successfully.
+**Current main at this refresh:** `420fcf062a043bda18e7a818d3146528cb7f6df1` (PR #107 merge). [Actions run #239](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47831565558) passed bootstrap, Rust host/Android target checks and supply-chain checks; Android emulator instrumentation was still running at the time of this refresh. Do not claim the production SurfaceView/PixelCopy acceptance has passed until that run completes successfully.
 
 **Earlier failure kept for traceability:** run #210 reached the real PixelCopy readback but failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95/#96 narrow the correction to a ±6/channel PixelCopy readback tolerance plus a neutrality check. JNI/Rust renderer tests continue to assert exact buffer values.
 
@@ -130,4 +133,7 @@ The editor's visual target is recorded in `docs/EDITOR_UI_REFERENCE.md`. The own
 The developer authorizes branches, commits and PR creation but **does not authorize the assistant to merge**. Never push implementation commits directly to `main`, force-push, rewrite shared history or disable CI checks. If main advances during work, reread refs and port changes safely.
 
 
-**Current open follow-up:** PR #105 removes tracked Python bytecode and adds .gitignore rules for __pycache__/ and *.py[cod]. It does not change application runtime behaviour. Its CI is pending. The historical red runs on earlier commits are not evidence that a feature has been deleted; the implementation matrix above remains the source of truth for what is and is not implemented.
+**Recent merged housekeeping and sequencing:** PR #105 removes tracked Python bytecode and ignores interpreter caches; PR #106 orders Undo/Redo through the stroke input queue; PR #107 updates the implementation audit. Historical red runs on earlier commits are not evidence that a feature has been deleted; the implementation matrix remains the source of truth for what is and is not implemented.
+
+
+**Active-stroke budget extension (this branch):** the JNI layer supplies a shared 128 MiB StrokeMemoryBudget to every raster DrawingSession. Every newly touched stroke tile acquires an atomic RAII reservation in addition to the existing 64 MiB per-stroke cap. Commit, cancel, failed allocation and session destruction release those leases. MemoryUsage includes the aggregate active-stroke bytes and configured cap. The feature is covered by cross-document contention, cancellation/commit release and concurrent overbooking tests. CI for this branch is pending; do not mark it accepted until the PR workflow passes.

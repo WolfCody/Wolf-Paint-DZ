@@ -115,3 +115,19 @@ The PixelCopy tolerance applies only to colour-managed Android readback. It is n
 - PR #105 is a housekeeping change to ignore/remove tracked Python bytecode. Its Actions run #234 is pending.
 
 No physical-device test was performed in this workflow. First-open, rotation/resize, background/resume, repeated open/close and sustained-stroke testing on the owner's Android 15 device remain outstanding.
+
+
+## Engine-wide active-stroke memory budget — implementation branch (2026-12-07)
+
+The implementation change following main commit `420fcf062a043bda18e7a818d3146528cb7f6df1` adds a shared active-stroke reservation category in addition to the existing unique tile-payload budget.
+
+- Default aggregate cap: **128 MiB** across JNI-created raster DrawingSessions in the process.
+- Existing per-stroke cap remains **64 MiB**; this new cap is not a replacement.
+- The reservation is conservative and per touched tile: high-precision u16 coverage allowance, preview/COW RGBA8 tile and fixed bookkeeping allowance.
+- StrokeMemoryBudget uses an atomic checked reservation. The RAII lease is stored in the stroke buffer and released when the stroke commits, cancels, rolls back after an error or is dropped with its session.
+- JNI maps aggregate-budget exhaustion to the existing typed ResourceLimit exception. The Rust MemoryUsage snapshot reports shared active-stroke usage and limit separately from per-session tracked bytes.
+- New Rust tests cover two independent stores sharing one allowance, re-use after cancellation and commit, and concurrent reservations that must not exceed a one-tile cap.
+
+**CI state at branch preparation:** current main Actions run #239 had passed bootstrap, Rust host tests/Android target checks and supply-chain validation; its emulator instrumentation step was still running. The PR branch must run `cargo test --workspace --locked`, Android target checks, Android APK/R8/offline checks and the existing emulator suite. No claim is made here that those branch checks have passed.
+
+**Limitations preserved:** this is not a total process-RSS cap. It does not cover every allocation in HashMaps/allocators, the 256 MiB per-session history budgets across multiple documents, retained render workspaces, Kotlin Bitmaps/direct buffers or all other native temporaries. Overall auxiliary-memory pressure handling and tile spill/recovery remain future work.
