@@ -658,7 +658,7 @@ impl EditorRuntime {
             return Ok(());
         }
         let document = self.engine.document(handle)?;
-        let mut session = if let Some(session) = self.sessions.remove(&handle) {
+        let session = if let Some(session) = self.sessions.remove(&handle) {
             session
         } else {
             let document_guard = document
@@ -718,7 +718,11 @@ impl EditorRuntime {
         let document = document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut pixels = vec![0; byte_len];
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(byte_len).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve gallery thumbnail: {error}"))
+        })?;
+        pixels.resize(byte_len, 0);
 
         if handle == self.document_handle {
             self.session
@@ -858,6 +862,50 @@ mod tests {
         assert!(runtime.has_active_stroke());
         runtime.stroke_end().unwrap();
         assert!(!runtime.has_active_stroke());
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn gallery_runtime_switches_documents_and_preserves_undo_history() {
+        let work_dir = temp_work_dir("gallery-documents");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let first = runtime.active_document_handle();
+
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_begin(48.0, 48.0, 1.0).unwrap();
+        runtime.stroke_move(80.0, 80.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+
+        let second = runtime.create_document("Second", 256, 128).unwrap();
+        assert_eq!(runtime.active_document_handle(), second);
+        assert_eq!(runtime.document_name(), "Second");
+        let documents = runtime.documents().unwrap();
+        assert_eq!(documents.len(), 2);
+        assert!(documents.iter().any(|document| document.handle == first && !document.active));
+        assert!(documents.iter().any(|document| document.handle == second && document.active));
+
+        runtime.select_document(first).unwrap();
+        assert_eq!(runtime.document_name(), "Untitled");
+        assert!(runtime.undo(), "the first document keeps its independent history");
+        runtime.select_document(second).unwrap();
+        assert_eq!(runtime.document_name(), "Second");
+
+        let thumbnail = runtime.thumbnail_rgba(first, 64, 64).unwrap();
+        assert_eq!(thumbnail.len(), 64 * 64 * 4);
+        assert!(runtime.thumbnail_rgba(first, 8192, 8192).is_err());
+
+        runtime.close_document(first).unwrap();
+        assert_eq!(runtime.documents().unwrap().len(), 1);
+        assert_eq!(runtime.active_document_handle(), second);
+
+        runtime.close_document(second).unwrap();
+        let remaining = runtime.documents().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_ne!(remaining[0].handle, second);
+        assert!(remaining[0].active);
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
