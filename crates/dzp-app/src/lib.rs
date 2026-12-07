@@ -4,6 +4,7 @@
 //! the retained CPU raster engine remains the document/pixel source of truth.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use core_brush::{Brush, BrushKind};
 use core_model::raster_layer::LayerId;
@@ -15,6 +16,20 @@ const APP_NAME: &str = "Wolf Paint DZ";
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const DEFAULT_CANVAS_SIZE: u32 = 2048;
 const MAX_SURFACE_BYTES: usize = 64 * 1024 * 1024;
+
+static APP_DATA_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+fn app_work_directory() -> PathBuf {
+    APP_DATA_DIRECTORY
+        .get()
+        .cloned()
+        .unwrap_or_else(|| {
+            std::env::var_os("TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+        })
+        .join("wolf-paint-dz")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DockTab {
@@ -182,11 +197,7 @@ pub struct DzpApp {
 impl DzpApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         apply_graphite_theme(&cc.egui_ctx);
-        let work_dir = std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("wolf-paint-dz");
-        let (engine, engine_error) = match Engine::new(EngineConfig::new(work_dir)) {
+        let (engine, engine_error) = match Engine::new(EngineConfig::new(app_work_directory())) {
             Ok(engine) => (Some(engine), None),
             Err(error) => (None, Some(error.to_string())),
         };
@@ -688,7 +699,7 @@ fn show_brush_dock(ui: &mut egui::Ui, active: &mut ActiveDocument, profile: &mut
     ui.add(Slider::new(&mut brush.spacing, 0.05..=1.0).text("Spacing"));
     ui.horizontal(|ui| {
         ui.label("Colour");
-        ui.color_edit_button_srgba_premultiplied(&mut brush.color);
+        ui.color_edit_button_srgba_unmultiplied(&mut brush.color);
     });
 }
 
@@ -958,6 +969,13 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("DZP"),
     );
+
+    let app_data = app
+        .internal_data_path()
+        .expect("Android did not provide its app-private internal data directory");
+    if APP_DATA_DIRECTORY.set(app_data.join("files")).is_err() {
+        log::warn!("Android app data directory was already initialized");
+    }
 
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
