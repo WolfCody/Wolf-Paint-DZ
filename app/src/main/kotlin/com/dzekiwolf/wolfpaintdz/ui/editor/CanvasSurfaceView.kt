@@ -1,7 +1,7 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import com.dzekiwolf.wolfpaintdz.BuildConfig
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -29,8 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * SurfaceView that asks the Rust engine to composite the layers and blits the result.
  *
  * Redraw requests are serialized and coalesced. Pixel buffers are reused while the surface
- * size stays the same. The transparency pattern is a repeated bitmap shader rather than
- * thousands of individual Canvas rectangles per frame.
+ * size stays the same. Rust supplies an opaque editor frame with a white document page and
+ * a neutral gray workspace; document pixels remain transparent in the underlying model.
  */
 class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
 
@@ -61,9 +61,8 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     private var frameWidth = 0
     private var frameHeight = 0
 
-    // The overlay is absent from non-debuggable builds.
-    private val debugHudEnabled =
-        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    // BuildConfig is deterministic across Android variants: visible in debug, absent in release.
+    private val debugHudEnabled = BuildConfig.DEBUG
     private val fpsBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(205, 18, 20, 27)
     }
@@ -214,7 +213,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
             directBuffer.clear()
             directBuffer.limit(expectedBytes)
-            engine.renderToBuffer(document, width, height, directBuffer)
+            engine.renderEditorFrameToBuffer(document, width, height, directBuffer)
 
             directBuffer.position(0)
             directBuffer.limit(expectedBytes)
@@ -237,6 +236,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                     return@synchronized
                 }
 
+                targetCanvas.drawColor(Color.rgb(128, 128, 128))
                 targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
                 if (debugHudEnabled) {

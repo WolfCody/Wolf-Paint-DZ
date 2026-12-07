@@ -225,11 +225,28 @@ impl DrawingSession {
     pub fn undo(&mut self, document: &mut Document) -> bool { self.history.undo(document) }
     pub fn redo(&mut self, document: &mut Document) -> bool { self.history.redo(document) }
 
+    /// Transparent compositor output for export-oriented callers and regression tests.
     pub fn render_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
-        render_document_to_buffer(document, &self.viewport, &mut self.render_workspace, out);
+        render_document_transparent_to_buffer(
+            document,
+            &self.viewport,
+            &mut self.render_workspace,
+            out,
+        );
     }
 
-    /// Renders a fit-to-canvas preview without changing the interactive editor viewport.
+    /// Opaque presentation frame for the interactive editor: white page, gray workspace.
+    /// The page backing is never inserted into the document's raster layers.
+    pub fn render_editor_frame_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
+        render_document_editor_frame(
+            document,
+            &self.viewport,
+            &mut self.render_workspace,
+            out,
+        );
+    }
+
+    /// Renders a fit-to-canvas editor preview without changing the interactive viewport.
     pub fn render_thumbnail_to_buffer(
         &mut self,
         document: &Document,
@@ -240,7 +257,7 @@ impl DrawingSession {
         let canvas = document.canvas();
         let mut thumbnail_viewport = Viewport::new(width, height);
         thumbnail_viewport.fit_canvas(canvas.width(), canvas.height());
-        render_document_to_buffer(
+        render_document_editor_frame(
             document,
             &thumbnail_viewport,
             &mut self.render_workspace,
@@ -249,20 +266,42 @@ impl DrawingSession {
     }
 }
 
-fn render_document_to_buffer(
+fn document_layers(
+    document: &Document,
+) -> impl Iterator<Item = (LayerId, &core_raster::TileStore, bool, f32)> {
+    document.layer_ids().iter().filter_map(|id| {
+        let meta = document.layer(*id)?;
+        let store = document.layer_store(*id)?;
+        Some((*id, store, meta.visible, meta.opacity))
+    })
+}
+
+fn render_document_transparent_to_buffer(
     document: &Document,
     viewport: &Viewport,
     workspace: &mut RenderWorkspace,
     out: &mut [u8],
 ) {
-    let layers = document.layer_ids().iter().filter_map(|id| {
-        let meta = document.layer(*id)?;
-        let store = document.layer_store(*id)?;
-        Some((*id, store, meta.visible, meta.opacity))
-    });
+    let canvas = document.canvas();
+    core_render::compositor::composite_iter(
+        document_layers(document),
+        canvas.width(),
+        canvas.height(),
+        viewport,
+        workspace,
+        out,
+    );
+}
+
+fn render_document_editor_frame(
+    document: &Document,
+    viewport: &Viewport,
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+) {
     let canvas = document.canvas();
     core_render::compositor::composite_editor_iter(
-        layers,
+        document_layers(document),
         canvas.width(),
         canvas.height(),
         viewport,
@@ -283,6 +322,30 @@ mod tests {
         let mut session = DrawingSession::new(256, 256);
         session.add_layer(layer);
         (document, session, layer)
+    }
+
+    #[test]
+    fn editor_frame_has_white_page_and_gray_workspace_while_transparent_render_stays_clear() {
+        let canvas = CanvasSize::new(128, 128).unwrap();
+        let mut document = Document::new(
+            "editor-frame-background-test",
+            DocumentMode::Raster,
+            canvas,
+        ).unwrap();
+        let layer = document.add_layer("Layer 1").unwrap();
+        let mut session = DrawingSession::new(128, 128);
+        session.add_layer(layer);
+        session.prepare_viewport(&document, 64, 48);
+
+        let mut transparent = vec![0x7Fu8; 64 * 48 * 4];
+        session.render_to_buffer(&document, &mut transparent);
+        assert!(transparent.iter().all(|byte| *byte == 0));
+
+        let mut editor = vec![0x7Fu8; 64 * 48 * 4];
+        session.render_editor_frame_to_buffer(&document, &mut editor);
+        assert_eq!(&editor[0..4], &[128, 128, 128, 255]);
+        let center = (24 * 64 + 32) * 4;
+        assert_eq!(&editor[center..center + 4], &[255, 255, 255, 255]);
     }
 
     #[test]

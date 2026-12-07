@@ -321,6 +321,54 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRend
     })
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenderEditorFrame<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    handle: jlong,
+    sw: jint,
+    sh: jint,
+    buffer: JByteBuffer<'l>,
+) {
+    run(&mut env, (), |e| {
+        let h = hnd(handle)?;
+        let width = usize::try_from(sw)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("render width must be positive".into())))?;
+        let height = usize::try_from(sh)
+            .map_err(|_| BE::Rpx(RpxError::InvalidArgument("render height must be positive".into())))?;
+        if width == 0 || height == 0 {
+            return Err(BE::Rpx(RpxError::InvalidArgument("render dimensions must be positive".into())));
+        }
+        let size = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4))
+            .filter(|bytes| *bytes <= 64 * 1024 * 1024)
+            .ok_or_else(|| BE::Rpx(RpxError::InvalidArgument("editor frame buffer exceeds 64 MiB".into())))?;
+        let capacity = e.get_direct_buffer_capacity(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("render buffer must be a direct ByteBuffer".into()))
+        })?;
+        if capacity < size {
+            return Err(BE::Rpx(RpxError::InvalidArgument(format!(
+                "render buffer is too small: {capacity} bytes, need {size}",
+            ))));
+        }
+        let address = e.get_direct_buffer_address(&buffer).map_err(|_| {
+            BE::Rpx(RpxError::InvalidArgument("render buffer has no accessible direct memory".into()))
+        })?;
+        if address.is_null() {
+            return Err(BE::Rpx(RpxError::InvalidArgument("render buffer has no accessible direct memory".into())));
+        }
+
+        // SAFETY: this ByteBuffer is a live local JNI reference for the synchronous call.
+        // Its direct capacity was checked above, size is within that capacity, and the
+        // caller must not access the buffer until this method returns.
+        let output = unsafe { std::slice::from_raw_parts_mut(address, size) };
+        with_session_document(h, |session, document| {
+            session.prepare_viewport(document, width as u32, height as u32);
+            session.render_editor_frame_to_buffer(document, output);
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeRenderThumbnail<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,

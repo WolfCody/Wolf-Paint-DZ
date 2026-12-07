@@ -29,6 +29,8 @@ class RustEngine private constructor(override val version: String) : NativeEngin
     override fun redo(h: DocumentHandle) = RustBridge.nativeRedo(h.raw)
     override fun renderToBuffer(h: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) =
         RustBridge.nativeRenderToBuffer(h.raw, screenW, screenH, buffer)
+    override fun renderEditorFrameToBuffer(h: DocumentHandle, screenW: Int, screenH: Int, buffer: ByteBuffer) =
+        RustBridge.nativeRenderEditorFrame(h.raw, screenW, screenH, buffer)
     override fun renderThumbnail(h: DocumentHandle, width: Int, height: Int, buffer: ByteBuffer) =
         RustBridge.nativeRenderThumbnail(h.raw, width, height, buffer)
     override fun viewportUpdate(
