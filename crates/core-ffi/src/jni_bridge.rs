@@ -239,7 +239,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeStro
     run(&mut env, (), |_| {
         let h = hnd(handle)?;
         with_session_document(h, |session, document| {
-            session.stroke_end(document)
+            Ok(session.stroke_end(document)?)
         })
     })
 }

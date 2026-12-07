@@ -204,6 +204,7 @@ impl StrokeBuffer {
     }
 
     /// Returns the conservative reservation already committed by this stroke.
+    #[cfg(test)]
     pub(crate) fn reserved_bytes(&self) -> usize {
         self.reserved_bytes
     }
