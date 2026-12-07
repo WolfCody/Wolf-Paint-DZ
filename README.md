@@ -6,9 +6,11 @@ DZP is an offline Android painting app. Android UI and platform integration use 
 
 ## Pure Rust migration status
 
-The Pure Rust egui/eframe + GameActivity Android path is being introduced in stages. The current main now connects an egui canvas to the Rust raster session (PR #180), but it is not yet a feature-complete replacement for the legacy editor. Stylus/palm/multitouch handling, gallery and full layers UI, image import/Apply, persistence and dirty-rectangle GL uploads remain pending.
+DZP is in a staged transition to an Android UI based on Rust, egui/eframe, winit, GameActivity and Glow. PR #182 connected the new canvas to the existing Rust raster engine; PR #188 implemented dirty-rectangle GPU transfers covering full pointer segments; PR #190 added a 64 MiB RGBA8 presentation-buffer cap and skips clean idle-frame recomposites.
 
-The legacy Kotlin/Compose/Gradle/JNI path is intentionally retained as a fallback. The project owner has approved its eventual removal only after the Pure Rust APK passes the documented feature-parity, offline/supply-chain, 16 KiB alignment, emulator and physical-device acceptance gates. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) before changing or deleting either architecture.
+This is **not yet a feature-complete replacement** for the legacy editor. The CPU compositor still renders the full viewport for dirty frames. Android ToolType stylus classification and palm rejection, complete gallery/layers UI, full brush controls, SAF import/Apply, and project save/reopen remain pending. Physical Android 15 acceptance is also outstanding.
+
+The legacy Kotlin/Compose/Gradle/JNI path remains deliberately available as a fallback. The project owner has approved its eventual removal only after the documented parity, CI, offline, 16 KiB alignment and physical-device acceptance gates pass. See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) before retiring either path.
 
 ## Current raster engine
 
