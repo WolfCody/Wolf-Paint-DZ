@@ -213,7 +213,7 @@ class EditorViewModel(
         }
     }
 
-    /** Updates UI state after the serialized input queue reports a successful native lock change. */
+    /** Called after the serialized native lock command succeeds. */
     fun confirmLayerLocked(id: Long, locked: Boolean) {
         viewModelScope.launch(Dispatchers.Default) {
             layerMutationMutex.withLock {

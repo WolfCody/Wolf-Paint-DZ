@@ -27,7 +27,7 @@ import com.dzekiwolf.wolfpaintdz.R
 import com.dzekiwolf.wolfpaintdz.core.DocumentHandle
 import com.dzekiwolf.wolfpaintdz.core.NativeEngine
 
-private enum class EditorPanel { NONE, TOOLS, BRUSH, LAYERS }
+private enum class EditorPanel { NONE, TOOLS, BRUSH, BRUSH_LIBRARY, LAYERS }
 
 @Composable
 fun EditorScreen(
@@ -47,6 +47,18 @@ fun EditorScreen(
     var inputDispatcher by remember { mutableStateOf<InputDispatcher?>(null) }
     var touchDrawingEnabled by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(EditorPanel.NONE) }
+    val titleFallback = stringResource(R.string.editor_title)
+    val documentTitle = remember(engine, handle.raw, titleFallback) {
+        runCatching { engine.documentName(handle).trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: titleFallback
+    }
+    val currentBrushColor = Color(
+        red = state.brush.r.coerceIn(0, 255) / 255f,
+        green = state.brush.g.coerceIn(0, 255) / 255f,
+        blue = state.brush.b.coerceIn(0, 255) / 255f,
+    )
 
     LaunchedEffect(state.redrawTick) { canvasView?.requestRedraw() }
     LaunchedEffect(touchDrawingEnabled) {
@@ -77,8 +89,10 @@ fun EditorScreen(
             .testTag("editor_screen_root"),
     ) {
         EditorTopBar(
+            title = documentTitle,
+            brushColor = currentBrushColor,
             touchDrawingEnabled = touchDrawingEnabled,
-            brushPanelOpen = activePanel == EditorPanel.BRUSH,
+            brushPanelOpen = activePanel == EditorPanel.BRUSH || activePanel == EditorPanel.BRUSH_LIBRARY,
             layersPanelOpen = activePanel == EditorPanel.LAYERS,
             onBack = onBack,
             onToggleTouchMode = { touchDrawingEnabled = !touchDrawingEnabled },
@@ -94,7 +108,7 @@ fun EditorScreen(
             },
         )
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
                     CanvasSurfaceView(ctx).also { view ->
@@ -122,6 +136,33 @@ fun EditorScreen(
                 onSelectEraser = { vm.setBrush(state.brush.copy(eraser = true)) },
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             )
+            // The reference layout keeps layer and colour controls visible beside the
+            // canvas on wide screens. Phones retain the existing modal-sheet workflow.
+            if (maxWidth >= 560.dp) {
+                EditorRightDock(
+                    layers = state.layers,
+                    activeLayerId = state.activeLayerId,
+                    brush = state.brush,
+                    onSelectLayer = vm::setActiveLayer,
+                    onVisibilityChanged = vm::setLayerVisible,
+                    onLockChanged = { layerId, locked ->
+                        val dispatcher = inputDispatcher
+                        if (dispatcher != null) {
+                            dispatcher.setLayerLocked(layerId, locked) {
+                                vm.confirmLayerLocked(layerId, locked)
+                            }
+                        } else {
+                            vm.setLayerLocked(layerId, locked)
+                        }
+                    },
+                    onOpacityChanged = vm::setLayerOpacity,
+                    onAddLayer = vm::addLayer,
+                    onOpenLayerManager = { activePanel = EditorPanel.LAYERS },
+                    onBrushChanged = vm::setBrush,
+                    onOpenColorSettings = { activePanel = EditorPanel.BRUSH },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
+            }
         }
 
         if (state.inputNotice != null) {
@@ -147,6 +188,7 @@ fun EditorScreen(
             onBrushChanged = vm::setBrush,
             onOpenTools = { activePanel = EditorPanel.TOOLS },
             onOpenSettings = { activePanel = EditorPanel.BRUSH },
+            onOpenBrushLibrary = { activePanel = EditorPanel.BRUSH_LIBRARY },
             onOpenLayers = { activePanel = EditorPanel.LAYERS },
         )
     }
@@ -160,6 +202,11 @@ fun EditorScreen(
             onDismiss = { activePanel = EditorPanel.NONE },
         )
         EditorPanel.BRUSH -> BrushSettingsSheet(
+            brush = state.brush,
+            onBrushChanged = vm::setBrush,
+            onDismiss = { activePanel = EditorPanel.NONE },
+        )
+        EditorPanel.BRUSH_LIBRARY -> BrushPresetLibrarySheet(
             brush = state.brush,
             onBrushChanged = vm::setBrush,
             onDismiss = { activePanel = EditorPanel.NONE },
@@ -196,6 +243,7 @@ private fun QuickBrushBar(
     onBrushChanged: (BrushState) -> Unit,
     onOpenTools: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenBrushLibrary: () -> Unit,
     onOpenLayers: () -> Unit,
 ) {
     Column(
@@ -274,6 +322,14 @@ private fun QuickBrushBar(
             }
             IconButton(onClick = onOpenTools) {
                 Text("☷", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
+            IconButton(
+                onClick = onOpenBrushLibrary,
+                modifier = Modifier.testTag("editor_brush_library_open").semantics {
+                    contentDescription = "Brush profiles"
+                },
+            ) {
+                Text("▥", color = EditorChromePalette.foreground, style = MaterialTheme.typography.titleLarge)
             }
             Box(
                 Modifier.size(30.dp)

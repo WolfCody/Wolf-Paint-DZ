@@ -1,0 +1,93 @@
+# Image import, transform and project persistence — implementation contract
+
+**Status:** design contract; Rust perspective geometry and a bounded native image-import source session are implemented. SAF decoding, on-canvas preview, transform controls, applying to a raster layer, .rpx save/open and PNG/JPEG/WebP export are not yet implemented.
+
+## Product behavior
+
+The editor will support two distinct file operations:
+
+- **Import image:** choose one local image through Android's system document picker. The image enters the document as a new raster layer, not as a Compose decoration or a second canvas.
+- **Save/export:** save the editable project as .rpx; export a flattened copy as PNG, JPEG or WebP. These are different operations and must not overwrite one another.
+
+The import flow is modal and reversible:
+
+1. The user chooses an image from the system picker.
+2. The app validates its decoded dimensions and memory cost before allocating native tiles.
+3. Rust creates an image-import session and returns an initial fit-to-canvas preview.
+4. The user can move, scale and rotate the image. A Perspective mode exposes four corner handles, matching the supplied reference interaction. Mesh deformation is a later extension, not a first-release promise.
+5. Apply commits the transformed pixels to a new raster layer as one history operation. Cancel drops the temporary image and leaves the document byte-for-byte unchanged.
+6. The new layer can be renamed, moved, hidden, locked and removed using the existing layer panel.
+
+## Architecture boundary
+
+- Android/Compose owns the system picker, file descriptors, decode lifecycle, labels and touch controls.
+- Kotlin must not draw the imported image over the SurfaceView using graphicsLayer, Image, Compose Canvas or a duplicate viewport transform.
+- Rust owns temporary image pixels, transform geometry, document-coordinate mapping, resampling, tile allocation, final layer pixels and undo/redo.
+- The current Rust Viewport remains the only authority for converting screen positions to document coordinates. Perspective corner edits are expressed in document coordinates after passing through the same viewport mapping.
+- CanvasSurfaceView continues to display only Rust frames. It may draw transient touch affordances only if those affordances are excluded from the document and export.
+- The CPU renderer remains the correctness oracle; this feature does not introduce wgpu, a Kotlin painting engine or a runtime network dependency.
+- No broad storage permission is required. Use ACTION_OPEN_DOCUMENT / ACTION_CREATE_DOCUMENT and content URIs through Storage Access Framework. The app remains offline-only.
+
+## Native transform contract
+
+The source image is a normalized unit square. A convex quadrilateral in document coordinates defines its destination. Rendering uses an inverse 3×3 projective matrix to sample source pixels for a destination pixel.
+
+Requirements:
+
+- Accept either clockwise or counter-clockwise convex quads.
+- Reject self-intersecting, concave, non-finite, near-zero-area or singular quads without mutating the document.
+- Use bilinear image sampling for previews and final rasterization; clamp only within the validated source bounds.
+- Keep alpha and convert imported straight-alpha RGBA into the document's premultiplied RGBA8 representation exactly once.
+- Enforce the existing document dimension and tile-memory budgets. Image decode size and temporary source bytes require their own explicit cap.
+- Apply must allocate tiles fallibly. Any budget or validation failure rolls back the whole import and removes the temporary session.
+- Store the final pixels in sparse 256×256 tiles. Do not retain an untracked full-canvas bitmap in Kotlin or Rust after commit.
+
+## Current native image-session milestone
+
+The first source-session primitive lives in `core-render::image_import`:
+
+- Owns a copy of decoded, top-to-bottom straight-alpha RGBA8 source bytes.
+- Rejects zero/oversized dimensions, mismatched buffer lengths and source payloads above **64 MiB** before copying.
+- Stores a validated projective mapping and accepts new convex destination quads transactionally; a rejected update leaves the previous mapping intact.
+- Samples destination document points with bilinear interpolation in premultiplied-alpha space, preventing RGB from fully transparent texels from bleeding into edge pixels.
+- Has no Android, JNI, document mutation or tile allocation. It is a temporary native model only; the preview surface and Apply/Cancel integration remain pending.
+
+This source cap is separate from the Engine tile-payload budget. Android decode code must enforce the same cap before allocating the direct transfer buffer and must provide straight-alpha RGBA8 bytes.
+
+## .rpx project format
+
+.rpx is the editable project format; PNG/JPEG/WebP are flattened exports.
+
+- Use a versioned ZIP archive with a manifest and deterministic tile entries.
+- Manifest records canvas size, color model, format version, layer IDs/order/names/visibility/lock/opacity and each layer's occupied tile coordinates.
+- Tile payloads store exact 256×256 premultiplied RGBA8 bytes; transparent/absent tiles are omitted.
+- Sort layers and tile coordinates before writing. Verify archive CRC and manifest lengths when reading.
+- Reject path traversal, duplicate entries, unknown required versions, invalid dimensions, oversized entry counts, decompression bombs and malformed tile lengths before the document becomes visible.
+- Save through a temporary local working file, flush and sync, validate the completed archive, then atomically replace the prior app-owned snapshot. SAF export copies a completed validated snapshot to the selected destination; failed copies must leave the internal snapshot intact.
+- Open is transactional: parse and validate into an isolated document, then publish a new handle only after every required entry has passed checks. A failed open must not close or alter any already-open document.
+
+## Implementation sequence
+
+1. **Native geometry:** tested projective transform math and validation, independent of Android/UI (implemented).
+2. **Native source session:** bounded straight-alpha RGBA ownership, transactional quad updates and bilinear premultiplied sampling (implemented in this change).
+3. **Image decode and native preview:** SAF picker, bounded Android decoding, direct-buffer JNI contract, Rust preview composition and cancel tests.
+4. **Transform interaction:** move/scale/rotate and perspective-corner gestures, overlays/handles, viewport-consistent input and Apply/Cancel.
+5. **Commit/history:** sparse-tile rasterization, tile-budget rollback and one-step Undo/Redo for the imported layer.
+6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
+7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
+8. **Recovery and acceptance:** autosave journal/recovery, malformed-file tests, emulator and physical-device tests on Android 15.
+
+## Required regression tests
+
+- Homography maps all four source corners exactly to the destination corners.
+- Rectangle transform reduces to affine scale/translation.
+- Trapezoid and skewed convex quads round-trip interior points through forward/inverse matrices.
+- Concave, bow-tie, degenerate, non-finite and near-singular inputs are rejected.
+- Cancel leaves layer count, tile payloads, history and active-layer selection unchanged.
+- Apply creates exactly one layer and exactly one undo unit.
+- Undo removes the imported content/layer; redo restores identical pixels and layer metadata.
+- Import exceeding image or tile memory caps leaves the document unchanged.
+- .rpx open rejects corrupt CRC, missing/duplicate entries, path traversal, invalid tile length and unsupported major version.
+- Save/open round-trips layer metadata, ordering and exact premultiplied tile bytes.
+- Exported PNG preserves transparency; JPEG uses an explicit background color.
+- SAF cancellation and provider write failures never crash the editor or destroy the previous internal snapshot.

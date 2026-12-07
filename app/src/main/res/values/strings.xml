@@ -52,6 +52,19 @@
     <string name="action_brush_settings">Brush</string>
     <string name="action_layers">Layers</string>
     <string name="brush_settings">Brush settings</string>
+    <string name="brush_library_title">Brush profiles</string>
+    <string name="brush_library_note">Choose a built-in parameter profile. Your current size and colour are kept.</string>
+    <string name="brush_library_supported_note">These profiles adjust hardness, flow and opacity. Brush textures and custom or online libraries are not available yet.</string>
+    <string name="brush_preset_soft_title">Soft edge</string>
+    <string name="brush_preset_soft_description">Gentler edge with reduced flow.</string>
+    <string name="brush_preset_balanced_title">Balanced</string>
+    <string name="brush_preset_balanced_description">A versatile profile for everyday drawing.</string>
+    <string name="brush_preset_crisp_title">Crisp edge</string>
+    <string name="brush_preset_crisp_description">Firm edge and full flow.</string>
+    <string name="brush_preset_sketch_title">Sketch flow</string>
+    <string name="brush_preset_sketch_description">A lighter pass for rough construction and sketching.</string>
+    <string name="brush_preset_wash_title">Soft wash</string>
+    <string name="brush_preset_wash_description">Lower opacity for translucent layering.</string>
     <string name="brush_tool">Tool</string>
     <string name="brush_round">Brush</string>
     <string name="brush_eraser">Eraser</string>
@@ -66,6 +79,10 @@
     <string name="layers_title">Layers</string>
     <string name="layers_empty">Add a layer to start painting.</string>
     <string name="layer_opacity">Layer opacity</string>
+    <string name="layer_hide">Hide layer</string>
+    <string name="layer_show">Show layer</string>
+    <string name="editor_active_layer">Active layer</string>
+    <string name="editor_color_wheel_description">Choose hue, saturation and brightness</string>
     <string name="layer_rename_title">Rename layer</string>
     <string name="layer_order">Order</string>
 

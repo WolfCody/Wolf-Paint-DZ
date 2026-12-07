@@ -3,6 +3,7 @@ package com.dzekiwolf.wolfpaintdz.ui.editor
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.Surface
@@ -77,6 +78,23 @@ class CanvasSurfaceViewInstrumentedTest {
             rule.onNodeWithTag("editor_tool_brush").assertExists()
             rule.onNodeWithTag("editor_tool_eraser").assertExists()
 
+            // The built-in preset library changes only BrushState parameters and is
+            // reachable from the production quick bar.
+            rule.onNodeWithTag("editor_brush_library_open").performClick()
+            rule.waitUntil(timeoutMillis = 5_000) {
+                rule.onAllNodesWithTag("editor_brush_preset_library").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onAllNodesWithTag("brush_preset_soft_edge").fetchSemanticsNodes().isNotEmpty().let {
+                assertTrue("Soft-edge preset should be listed", it)
+            }
+            rule.onNodeWithTag("brush_preset_balanced").performClick()
+            rule.waitUntil(timeoutMillis = 5_000) {
+                rule.onAllNodesWithTag("editor_brush_preset_library").fetchSemanticsNodes().isEmpty()
+            }
+            // ModalBottomSheet removes its semantics before its dim scrim has fully faded.
+            // Wait for the actual composed display to return to the undimmed workspace.
+            rule.waitForIdle()
+
             val viewTreeSnapshot = AtomicReference("")
             val surfaceFound = runCatching {
                 rule.waitUntil(timeoutMillis = 10_000) {
@@ -146,9 +164,7 @@ class CanvasSurfaceViewInstrumentedTest {
 
             // SurfaceView has its own Surface and bypasses PixelCopy(Window), so capture
             // the complete display to include the SurfaceFlinger-composited layer.
-            val screenBitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
-                "UiAutomation.takeScreenshot returned no frame"
-            }
+            val screenBitmap = awaitUnobscuredDisplaySnapshot(instrumentation, view)
             try {
                 val location = IntArray(2)
                 instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
@@ -214,20 +230,66 @@ class CanvasSurfaceViewInstrumentedTest {
      * Keep this readback check tolerant of the small color-management rounding seen on API 34
      * (for example #808080 -> #848284). The native Rust/JNI buffer tests remain exact.
      */
-    private fun assertGrayWorkspace(bitmap: Bitmap, x: Int, y: Int, label: String) {
-        val actual = bitmap.getPixel(x, y)
+    private fun awaitUnobscuredDisplaySnapshot(
+        instrumentation: android.app.Instrumentation,
+        view: CanvasSurfaceView,
+    ): Bitmap {
+        val location = IntArray(2)
+        instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
+        val sampleX = location[0] + 1
+        val sampleY = location[1] + 1
+        val deadline = SystemClock.uptimeMillis() + 5_000L
+        var lastSnapshot: Bitmap? = null
+
+        while (SystemClock.uptimeMillis() <= deadline) {
+            val snapshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
+                "UiAutomation.takeScreenshot returned no frame while waiting for the modal scrim"
+            }
+            val sampleIsInside = sampleX in 0 until snapshot.width &&
+                sampleY in 0 until snapshot.height
+            val workspaceIsVisible = sampleIsInside && isExpectedGrayWorkspace(
+                snapshot.getPixel(sampleX, sampleY),
+            )
+
+            lastSnapshot?.recycle()
+            if (workspaceIsVisible) return snapshot
+            lastSnapshot = snapshot
+            SystemClock.sleep(32L)
+        }
+
+        val lastPixel = lastSnapshot?.let { bitmap ->
+            if (sampleX in 0 until bitmap.width && sampleY in 0 until bitmap.height) {
+                bitmap.getPixel(sampleX, sampleY).toUInt().toString(16).padStart(8, '0')
+            } else {
+                "sample-out-of-bounds"
+            }
+        } ?: "no-frame"
+        lastSnapshot?.recycle()
+        throw AssertionError(
+            "Composed display remained obscured or workspace colour was incorrect after " +
+                "the brush preset sheet closed; last sampled pixel=#${lastPixel}",
+        )
+    }
+
+    private fun isExpectedGrayWorkspace(actual: Int): Boolean {
         val red = Color.red(actual)
         val green = Color.green(actual)
         val blue = Color.blue(actual)
         val tolerance = 6
+        return Color.alpha(actual) == 255 &&
+            kotlin.math.abs(red - 128) <= tolerance &&
+            kotlin.math.abs(green - 128) <= tolerance &&
+            kotlin.math.abs(blue - 128) <= tolerance &&
+            maxOf(red, green, blue) - minOf(red, green, blue) <= 4
+    }
+
+    private fun assertGrayWorkspace(bitmap: Bitmap, x: Int, y: Int, label: String) {
+        val actual = bitmap.getPixel(x, y)
+        val tolerance = 6
         assertTrue(
             "$label expected near #808080 (±$tolerance per channel, neutral gray), " +
                 "actual=#${actual.toUInt().toString(16).padStart(8, '0')}",
-            Color.alpha(actual) == 255 &&
-                kotlin.math.abs(red - 128) <= tolerance &&
-                kotlin.math.abs(green - 128) <= tolerance &&
-                kotlin.math.abs(blue - 128) <= tolerance &&
-                maxOf(red, green, blue) - minOf(red, green, blue) <= 4,
+            isExpectedGrayWorkspace(actual),
         )
     }
 

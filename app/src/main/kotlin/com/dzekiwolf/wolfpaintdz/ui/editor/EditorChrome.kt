@@ -56,6 +56,8 @@ internal object EditorChromePalette {
  */
 @Composable
 internal fun EditorTopBar(
+    title: String,
+    brushColor: Color,
     touchDrawingEnabled: Boolean,
     brushPanelOpen: Boolean,
     layersPanelOpen: Boolean,
@@ -93,7 +95,7 @@ internal fun EditorTopBar(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.editor_title),
+                    text = title,
                     color = EditorChromePalette.foreground,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -132,7 +134,8 @@ internal fun EditorTopBar(
                 onClick = onRedo,
             )
             EditorTopBarButton(
-                symbol = "☷",
+                symbol = "",
+                indicatorColor = brushColor,
                 description = stringResource(R.string.action_brush_settings),
                 selected = brushPanelOpen,
                 testTag = "editor_action_brush",
@@ -168,6 +171,7 @@ private fun EditorTopBarButton(
     description: String,
     testTag: String,
     selected: Boolean = false,
+    indicatorColor: Color? = null,
     onClick: () -> Unit,
 ) {
     val buttonColor = if (selected) {
@@ -201,13 +205,22 @@ private fun EditorTopBarButton(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = symbol,
-                color = contentColor,
-                style = MaterialTheme.typography.titleMedium,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            if (indicatorColor != null) {
+                Surface(
+                    modifier = Modifier.size(18.dp),
+                    color = indicatorColor,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, EditorChromePalette.foreground.copy(alpha = 0.86f)),
+                ) {}
+            } else {
+                Text(
+                    text = symbol,
+                    color = contentColor,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }

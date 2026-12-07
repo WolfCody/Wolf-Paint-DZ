@@ -57,6 +57,21 @@ pub fn active_stroke_memory_budget() -> Arc<StrokeMemoryBudget> {
     }))
 }
 
+/// Creates every JNI raster session with the one process-wide active-stroke budget.
+///
+/// Keep this factory as the only construction path used by JNI so a document-open
+/// refactor cannot silently fall back to the unbudgeted test constructor.
+pub(crate) fn new_native_raster_drawing_session(
+    canvas_w: u32,
+    canvas_h: u32,
+) -> drawing_session::DrawingSession {
+    drawing_session::DrawingSession::new_with_shared_stroke_budget(
+        canvas_w,
+        canvas_h,
+        active_stroke_memory_budget(),
+    )
+}
+
 pub fn version_string() -> String {
     let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
     format!("{} ({} {}, {}-bit, {} build)", core_model::ENGINE_VERSION,

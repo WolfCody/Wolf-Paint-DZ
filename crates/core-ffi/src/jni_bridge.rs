@@ -13,8 +13,8 @@ use jni::JNIEnv;
 use core_model::{CanvasSize, DocumentMode, Handle, RpxError};
 use core_brush::BrushKind;
 use crate::{
-    active_stroke_memory_budget, catch_panic, engine, exception_class, exception_class_for,
-    init_engine, version_string,
+    catch_panic, engine, exception_class, exception_class_for, init_engine,
+    new_native_raster_drawing_session, version_string,
 };
 use crate::drawing_session::DrawingSession;
 use crate::session_registry as sessions;
@@ -77,11 +77,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_core_RustBridge_nativeCrea
         if matches!(m, DocumentMode::Raster) {
             sessions::insert(
                 handle,
-                DrawingSession::new_with_shared_stroke_budget(
-                    c.width(),
-                    c.height(),
-                    active_stroke_memory_budget(),
-                ),
+                new_native_raster_drawing_session(c.width(), c.height()),
             );
         }
         Ok(handle.raw() as jlong)
