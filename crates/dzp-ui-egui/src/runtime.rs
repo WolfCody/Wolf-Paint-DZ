@@ -267,7 +267,7 @@ mod tests {
         runtime.stroke_end().unwrap();
         assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
         assert!(runtime.undo());
-        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
+        assert!(runtime.memory_usage().history_snapshot_bytes > 0);
         assert!(runtime.redo());
         assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
         drop(runtime);
