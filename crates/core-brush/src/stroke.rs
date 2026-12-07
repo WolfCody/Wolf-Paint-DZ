@@ -104,6 +104,7 @@ impl StrokeState {
 
     /// Replaces the live RGBA8 preview with one composite from the u16 coverage
     /// buffer, so the finished stroke is based on the original layer pixels.
+    /// Returns only the tiles that received committed coverage, in row-major order.
     pub fn end(
         mut self,
         store: &mut TileStore,
