@@ -66,6 +66,10 @@
     <string name="layers_title">Layers</string>
     <string name="layers_empty">Add a layer to start painting.</string>
     <string name="layer_opacity">Layer opacity</string>
+    <string name="layer_hide">Hide layer</string>
+    <string name="layer_show">Show layer</string>
+    <string name="editor_active_layer">Active layer</string>
+    <string name="editor_color_wheel_description">Choose hue, saturation and brightness</string>
     <string name="layer_rename_title">Rename layer</string>
     <string name="layer_order">Order</string>
 
