@@ -44,11 +44,17 @@ fun EditorScreen(
     LaunchedEffect(touchDrawingEnabled) {
         inputDispatcher?.touchDrawingEnabled = touchDrawingEnabled
     }
-    DisposableEffect(canvasView) {
-        onDispose { canvasView?.destroy() }
-    }
-    DisposableEffect(inputDispatcher) {
-        onDispose { inputDispatcher?.close() }
+    // AndroidView.factory assigns these after the first composition. Keying cleanup
+    // effects on either value would dispose the initial null effect as soon as the View
+    // is created, closing the dispatcher and destroying the new SurfaceView before its
+    // first frame can be posted.
+    val latestCanvasView by rememberUpdatedState(canvasView)
+    val latestInputDispatcher by rememberUpdatedState(inputDispatcher)
+    DisposableEffect(Unit) {
+        onDispose {
+            latestInputDispatcher?.close()
+            latestCanvasView?.destroy()
+        }
     }
 
     Column(
