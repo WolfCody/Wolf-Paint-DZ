@@ -309,6 +309,7 @@ fn composite_pixel(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)] // Private per-pixel hot path keeps scalar inputs explicit.
 fn composite_pixel_interpolated(
     layers: &[LayerTileCache], window: TileWindow, cw: u32, ch: u32,
     canvas_x: f32, canvas_y: f32, output_index: usize, out: &mut [u8],
@@ -432,6 +433,7 @@ fn tile_screen_bounds(
 
 /// Initialize the editor's opaque page/workspace without allocating a canvas-sized layer.
 #[inline]
+#[allow(clippy::too_many_arguments)] // The caller precomputes these offsets for the render hot path.
 fn initialize_editor_backdrop(
     cw: u32,
     ch: u32,
@@ -443,10 +445,8 @@ fn initialize_editor_backdrop(
     screen_y_offsets: &[f32],
     out: &mut [u8],
 ) {
-    for sy in 0..sh {
-        let dy = screen_y_offsets[sy];
-        for sx in 0..sw {
-            let (x_cos, x_sin) = screen_x_offsets[sx];
+    for (sy, &dy) in screen_y_offsets.iter().take(sh).enumerate() {
+        for (sx, &(x_cos, x_sin)) in screen_x_offsets.iter().take(sw).enumerate() {
             let canvas_x = x_cos - dy * sin;
             let canvas_y = x_sin + dy * cos;
             let index = (sy * sw + sx) * 4;
@@ -495,6 +495,7 @@ where
     composite_iter_with_sampling_mode(layers, cw, ch, vp, workspace, out, interpolate, false);
 }
 
+#[allow(clippy::too_many_arguments)] // Render options are intentionally explicit at this internal boundary.
 fn composite_iter_with_sampling_mode<'a, I>(
     layers: I, cw: u32, ch: u32, vp: &Viewport,
     workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
@@ -873,6 +874,7 @@ fn draw_image_import_handles(
 }
 
 /// Opaque editor frame with optional temporary image preview and Rust-side pixel interpolation.
+#[allow(clippy::too_many_arguments)] // This is the public renderer entry point; each argument is an independent input/output.
 pub fn composite_editor_iter_with_sampling<'a, I>(
     layers: I, cw: u32, ch: u32, vp: &Viewport,
     image_import: Option<&ImageImportSession>,

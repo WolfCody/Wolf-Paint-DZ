@@ -967,7 +967,7 @@ mod tests {
         );
         assert_eq!(after, before, "thumbnail rendering must not disturb editor navigation");
         assert!(
-            thumbnail.chunks_exact(4).any(|pixel| pixel[3] > 0),
+            thumbnail.as_slice().as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0),
             "the fitted preview must contain document pixels",
         );
     }

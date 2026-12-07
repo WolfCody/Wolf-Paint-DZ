@@ -58,6 +58,7 @@ impl StrokeState {
 
     /// Starts a stroke subject to an engine-wide reservation budget as well as
     /// the default per-stroke cap. All strokes created with the same budget share it.
+    #[allow(clippy::too_many_arguments)] // Mirrors the raster stroke input contract without allocating a parameter bundle.
     pub fn begin_with_shared_budget(
         x: f32,
         y: f32,
@@ -91,6 +92,7 @@ impl StrokeState {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // Shared internal constructor keeps the hot stroke setup allocation-free.
     fn begin_internal(
         x: f32,
         y: f32,
@@ -151,13 +153,13 @@ impl StrokeState {
         let distance = (dx * dx + dy * dy).sqrt();
 
         if distance <= f32::EPSILON {
-            if (pressure - self.last_pressure).abs() >= 0.02 {
-                if let Err(error) = self.buffer.accumulate_dab_and_preview(
+            if (pressure - self.last_pressure).abs() >= 0.02
+                && let Err(error) = self.buffer.accumulate_dab_and_preview(
                     store, canvas_w, canvas_h, &self.brush, x, y, pressure,
-                ) {
-                    self.rollback_after_error(store);
-                    return Err(error);
-                }
+                )
+            {
+                self.rollback_after_error(store);
+                return Err(error);
             }
             self.last_pressure = pressure;
             return Ok(());
@@ -200,8 +202,8 @@ impl StrokeState {
         canvas_w: u32,
         canvas_h: u32,
     ) -> Result<Vec<StrokeTileSnapshot>, StrokeError> {
-        if self.distance_acc > 0.001 {
-            if let Err(error) = self.buffer.accumulate_dab_and_preview(
+        if self.distance_acc > 0.001
+            && let Err(error) = self.buffer.accumulate_dab_and_preview(
                 store,
                 canvas_w,
                 canvas_h,
@@ -209,10 +211,10 @@ impl StrokeState {
                 self.last_x,
                 self.last_y,
                 self.last_pressure,
-            ) {
-                self.buffer.cancel(store);
-                return Err(error);
-            }
+            )
+        {
+            self.buffer.cancel(store);
+            return Err(error);
         }
 
         self.buffer.commit(store, &self.brush)

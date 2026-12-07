@@ -453,10 +453,10 @@ impl EditorRuntime {
         let layer_id = LayerId(id);
         self.session.remove_layer(layer_id);
         document.remove_layer(layer_id)?;
-        if self.session.active_layer_id().is_none() {
-            if let Some(fallback) = document.layer_ids().last().copied() {
-                self.session.set_active_layer(&document, fallback)?;
-            }
+        if self.session.active_layer_id().is_none()
+            && let Some(fallback) = document.layer_ids().last().copied()
+        {
+            self.session.set_active_layer(&document, fallback)?;
         }
         drop(document);
         self.mark_full_frame_dirty();
@@ -1171,7 +1171,14 @@ mod tests {
 
         let pixels = runtime.thumbnail_rgba(handle, 96, 48).unwrap();
         assert_eq!(pixels.len(), 96 * 48 * 4);
-        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            pixels
+                .as_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
         assert!(runtime.thumbnail_rgba(handle, 8192, 8192).is_err());
 
         drop(runtime);

@@ -72,7 +72,7 @@ impl StrokeMemoryBudget {
         match previous {
             Ok(_) => Ok(StrokeMemoryReservation { budget: Arc::clone(self), bytes }),
             Err(used) => Err(StrokeMemoryBudgetExceeded {
-                requested_bytes: used.checked_add(bytes).unwrap_or(usize::MAX),
+                requested_bytes: used.saturating_add(bytes),
                 budget_bytes: self.limit_bytes,
             }),
         }
@@ -378,6 +378,7 @@ impl StrokeBuffer {
         self.tiles.len()
     }
 
+    #[allow(clippy::too_many_arguments)] // The dab hot path receives explicit geometry and brush inputs to avoid temporary allocations.
     pub(crate) fn accumulate_dab_and_preview(
         &mut self,
         store: &mut TileStore,
@@ -526,12 +527,9 @@ impl StrokeBuffer {
                         }
 
                         if preview_pixels.is_none() {
-                            if !self.preview_before.contains_key(&coord) {
-                                self.preview_before.insert(
-                                    coord,
-                                    store.shared_tile(coord).cloned(),
-                                );
-                            }
+                            self.preview_before
+                                .entry(coord)
+                                .or_insert_with(|| store.shared_tile(coord).cloned());
                             preview_pixels = Some(
                                 store
                                     .try_tile_mut(coord)
