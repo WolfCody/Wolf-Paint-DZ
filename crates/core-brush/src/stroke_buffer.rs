@@ -401,7 +401,11 @@ impl StrokeBuffer {
                         }
 
                         if preview_pixels.is_none() {
-                            self.reserve_tile(coord)?;
+                            // A non-zero coverage sample may already have reserved
+                            // this tile and hold its mutable coverage entry.
+                            if coverage_tile.is_none() {
+                                self.reserve_tile(coord)?;
+                            }
                             if !self.preview_before.contains_key(&coord) {
                                 self.preview_before.insert(
                                     coord,
