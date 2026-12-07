@@ -333,7 +333,7 @@ class FilesAndUsageTests(unittest.TestCase):
             "nativeAddLayer", "nativeRemoveLayer", "nativeSetActiveLayer", "nativeSetLayerVisible",
             "nativeSetLayerOpacity", "nativeBrushSet", "nativeStrokeBegin", "nativeStrokePoints",
             "nativeStrokeEnd", "nativeStrokeCancel", "nativeUndo", "nativeRedo",
-            "nativeRenderToBuffer", "nativeRenderThumbnail", "nativeViewportUpdate",
+            "nativeRenderToBuffer", "nativeRenderEditorFrame", "nativeRenderThumbnail", "nativeViewportUpdate",
         }
         self.assertEqual(set(EXP["natives"]), expected_names)
         self.assertEqual(EXP["natives"]["nativeCreateDocument"], ("long", ["java.lang.String", "int", "int", "int"]))
@@ -342,6 +342,10 @@ class FilesAndUsageTests(unittest.TestCase):
         self.assertEqual(EXP["natives"]["nativeStrokePoints"], ("void", ["long", "float[]"]))
         self.assertEqual(
             EXP["natives"]["nativeRenderToBuffer"],
+            ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
+        )
+        self.assertEqual(
+            EXP["natives"]["nativeRenderEditorFrame"],
             ("void", ["long", "int", "int", "java.nio.ByteBuffer"]),
         )
         self.assertEqual(
