@@ -3,12 +3,10 @@ package com.dzekiwolf.wolfpaintdz.ui.editor
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -57,15 +55,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     @Volatile private var surfaceHeight = 0
 
     private val density = resources.displayMetrics.density
-    private val checkerBitmap = createCheckerBitmap()
-    private val checkerPaint = Paint().apply {
-        isFilterBitmap = false
-        shader = BitmapShader(
-            checkerBitmap,
-            Shader.TileMode.REPEAT,
-            Shader.TileMode.REPEAT,
-        )
-    }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var frameBitmap: Bitmap? = null
     private var frameDirectBuffer: ByteBuffer? = null
@@ -127,7 +116,6 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             frameDirectBuffer = null
             frameWidth = 0
             frameHeight = 0
-            if (!checkerBitmap.isRecycled) checkerBitmap.recycle()
         }
     }
 
@@ -249,7 +237,7 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
                     return@synchronized
                 }
 
-                drawCheckerboard(targetCanvas, width, height)
+                drawWorkspaceBackground(targetCanvas)
                 targetCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
                 if (debugHudEnabled) {
@@ -264,8 +252,8 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         }
     }
 
-    private fun drawCheckerboard(canvas: Canvas, width: Int, height: Int) {
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), checkerPaint)
+    private fun drawWorkspaceBackground(canvas: Canvas) {
+        canvas.drawColor(Color.rgb(128, 128, 128))
     }
 
     private fun recordRenderedFrame(frameStartedNanos: Long) {
@@ -304,17 +292,3 @@ class CanvasSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     }
 }
 
-private fun createCheckerBitmap(): Bitmap {
-    val cellSize = 20
-    val patternSize = cellSize * 2
-    val pixels = IntArray(patternSize * patternSize) { index ->
-        val x = index % patternSize
-        val y = index / patternSize
-        val cellX = x / cellSize
-        val cellY = y / cellSize
-        if ((cellX + cellY) % 2 == 0) Color.LTGRAY else Color.WHITE
-    }
-    return Bitmap.createBitmap(patternSize, patternSize, Bitmap.Config.ARGB_8888).apply {
-        setPixels(pixels, 0, patternSize, 0, 0, patternSize, patternSize)
-    }
-}
