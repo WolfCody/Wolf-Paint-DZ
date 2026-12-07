@@ -56,6 +56,10 @@ fun EditorScreen(
     // first frame can be posted.
     val latestCanvasView by rememberUpdatedState(canvasView)
     val latestInputDispatcher by rememberUpdatedState(inputDispatcher)
+    // EditorViewModel creates the initial raster layer asynchronously. Do not accept
+    // pointer input until it has published a valid active layer, otherwise an immediate
+    // first stroke can reach Rust while DrawingSession.active_layer is still None.
+    val latestInputReady = rememberUpdatedState(state.activeLayerId > 0L)
     DisposableEffect(Unit) {
         onDispose {
             latestInputDispatcher?.close()
@@ -102,7 +106,7 @@ fun EditorScreen(
                         )
                         inputDispatcher = dispatcher
                         view.setOnTouchListener { _, event ->
-                            dispatcher.dispatch(event)
+                            if (latestInputReady.value) dispatcher.dispatch(event) else true
                         }
                     }
                 },
