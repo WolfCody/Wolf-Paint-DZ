@@ -38,6 +38,8 @@ class NativeCanvasCommandQueueTest {
                     CanvasInputCommand.Redo -> "redo"
                     is CanvasInputCommand.SetLayerLocked -> "layer-lock"
                     is CanvasInputCommand.ViewportUpdate -> "viewport"
+                    is CanvasInputCommand.LoadImageImportQuad -> "load-image-quad"
+                    is CanvasInputCommand.UpdateImageImportQuadFromScreen -> "update-image-quad"
                 }
             },
             onApplied = { appliedCount += 1 },
