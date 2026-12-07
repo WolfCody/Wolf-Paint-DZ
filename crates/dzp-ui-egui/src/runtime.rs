@@ -302,6 +302,10 @@ impl EditorRuntime {
         self.last_pointer = None;
     }
 
+    pub fn has_active_stroke(&self) -> bool {
+        self.last_pointer.is_some()
+    }
+
     pub fn undo(&mut self) -> bool {
         let [width, height] = self.frame_size;
         self.mark_dirty_rect(DirtyRect {
@@ -434,9 +438,11 @@ mod tests {
         runtime.render_frame(128, 128).unwrap();
         runtime.take_dirty_rect();
         runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
         runtime.take_dirty_rect();
 
         runtime.apply_viewport_gesture(8.0, 4.0, 1.1, 0.05, 64.0, 64.0);
+        assert!(!runtime.has_active_stroke());
         runtime.stroke_end().unwrap();
         assert_eq!(
             runtime.take_dirty_rect(),
