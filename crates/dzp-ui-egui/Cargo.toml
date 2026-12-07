@@ -12,6 +12,8 @@ name = "main"
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
+core-model.workspace = true
+core-session.workspace = true
 android_logger.workspace = true
 eframe = { version = "=0.38.0", default-features = false, features = [
     "default_fonts",
