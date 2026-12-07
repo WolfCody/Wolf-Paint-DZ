@@ -87,20 +87,3 @@ jobs:
         run: |
           cargo metadata --locked --format-version 1 > /dev/null
           cargo deny check bans licenses sources
-
-  game-activity-bootstrap:
-    name: Pin AndroidX GameActivity artifact
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Download and hash the pinned AndroidX AAR
-        run: python3 scripts/prepare_game_activity.py --output "$RUNNER_TEMP/game-activity" --bootstrap
-
-      - name: Upload the one-time SHA-256 pin
-        uses: actions/upload-artifact@v7
-        with:
-          name: dzp-game-activity-sha256
-          path: crates/dzp-ui-egui/android/game-activity.sha256
-          if-no-files-found: error
