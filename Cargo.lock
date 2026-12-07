@@ -267,6 +267,7 @@ dependencies = [
  "core-history",
  "core-model",
  "core-render",
+ "core-session",
  "jni 0.21.1",
  "log",
 ]
@@ -317,6 +318,16 @@ version = "0.1.0"
 dependencies = [
  "core-model",
  "core-raster",
+]
+
+[[package]]
+name = "core-session"
+version = "0.1.0"
+dependencies = [
+ "core-brush",
+ "core-history",
+ "core-model",
+ "core-render",
 ]
 
 [[package]]
@@ -417,6 +428,18 @@ checksum = "aa37fe156f296ffe69bb2a132b513cbe06075b3f8f8157179c06f9ea7b274c05"
 dependencies = [
  "bytemuck",
  "emath",
+]
+
+[[package]]
+name = "dzp-ui-egui"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "core-model",
+ "core-session",
+ "eframe",
+ "log",
+ "winit",
 ]
 
 [[package]]
