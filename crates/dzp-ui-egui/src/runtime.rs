@@ -1,0 +1,1163 @@
+//! Direct, platform-independent bridge between the egui shell and the raster engine.
+//!
+//! The UI owns this runtime and calls the session directly. No JNI handles,
+//! command queue, Bitmap, or Kotlin adapter is involved.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use core_model::raster_layer::LayerId;
+use core_model::{
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
+};
+use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
+
+const DEFAULT_CANVAS_WIDTH: u32 = 2048;
+const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
+/// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
+const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
+
+fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
+    if width == 0 || height == 0 {
+        return Err(RpxError::InvalidArgument(
+            "render target dimensions must be positive".into(),
+        ));
+    }
+
+    let byte_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| RpxError::InvalidArgument("render target size overflow".into()))?;
+    if byte_len > budget_bytes {
+        return Err(RpxError::ResourceLimit {
+            requested_bytes: byte_len,
+            budget_bytes,
+        });
+    }
+    Ok(byte_len)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirtyRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DirtyRect {
+    fn union(self, other: Self) -> Self {
+        let left = self.x.min(other.x);
+        let top = self.y.min(other.y);
+        let right = self
+            .x
+            .saturating_add(self.width)
+            .max(other.x.saturating_add(other.width));
+        let bottom = self
+            .y
+            .saturating_add(self.height)
+            .max(other.y.saturating_add(other.height));
+        Self {
+            x: left,
+            y: top,
+            width: right.saturating_sub(left),
+            height: bottom.saturating_sub(top),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerSummary {
+    pub id: u64,
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+    pub opacity: f32,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BrushSettings {
+    pub size: f32,
+    pub hardness: f32,
+    pub opacity: f32,
+    pub flow: f32,
+    pub color: [u8; 4],
+    pub eraser: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSummary {
+    pub handle: Handle,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub layer_count: usize,
+    pub active: bool,
+}
+
+/// Owns one live raster document and its editor session for the lifetime of the UI.
+pub struct EditorRuntime {
+    // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
+    engine: Engine,
+    document_handle: Handle,
+    sessions: HashMap<Handle, DrawingSession>,
+    document: Arc<Mutex<Document>>,
+    session: DrawingSession,
+    frame_rgba: Vec<u8>,
+    frame_size: [u32; 2],
+    dirty_rect: Option<DirtyRect>,
+    active_stroke_rect: Option<DirtyRect>,
+    last_pointer: Option<(f32, f32)>,
+}
+
+fn make_session(document: &Document) -> Result<DrawingSession> {
+    let canvas = document.canvas();
+    let mut session = new_shared_raster_drawing_session(canvas.width(), canvas.height());
+    for layer in document.layer_ids().iter().copied() {
+        session.add_layer(layer);
+    }
+    if let Some(active_layer) = document.layer_ids().last().copied() {
+        session.set_active_layer(document, active_layer)?;
+    }
+    Ok(session)
+}
+
+impl EditorRuntime {
+    /// Creates a sparse 2048×2048 raster document with one editable layer.
+    pub fn new(work_dir: impl AsRef<Path>) -> Result<Self> {
+        Self::with_canvas_size(work_dir, DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)
+    }
+
+    /// Creates a standalone in-memory document with one editable raster layer.
+    pub fn with_canvas_size(
+        work_dir: impl AsRef<Path>,
+        canvas_width: u32,
+        canvas_height: u32,
+    ) -> Result<Self> {
+        let canvas = CanvasSize::new(canvas_width, canvas_height)?;
+        let engine = Engine::new(work_dir, EngineConfig::default())?;
+        let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
+        let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
+        let document = engine.document(document_handle)?;
+
+        let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
+        session.add_layer(LayerId(layer_id));
+        {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.set_active_layer(&document_guard, LayerId(layer_id))?;
+        }
+
+        Ok(Self {
+            engine,
+            document_handle,
+            sessions: HashMap::new(),
+            document,
+            session,
+            frame_rgba: Vec::new(),
+            frame_size: [0, 0],
+            dirty_rect: None,
+            active_stroke_rect: None,
+            last_pointer: None,
+        })
+    }
+
+    pub fn document_handle(&self) -> Handle {
+        self.document_handle
+    }
+
+    /// Renders the current document into a reusable opaque RGBA8 editor buffer.
+    /// The CPU compositor remains the pixel-correct reference path.
+    pub fn render_frame(&mut self, width: u32, height: u32) -> Result<()> {
+        // Reject oversized targets before dirty marking or any presentation-buffer allocation.
+        let byte_len = checked_frame_buffer_len(width, height, MAX_EDITOR_FRAME_BYTES)?;
+
+        // eframe may call `ui` on idle frames. Keep the cached CPU buffer/GL texture
+        // and skip the full CPU compositor when neither pixels nor dimensions changed.
+        if self.frame_size == [width, height] && self.dirty_rect.is_none() {
+            return Ok(());
+        }
+
+        if self.frame_size != [width, height] {
+            self.mark_full_frame_dirty();
+        }
+        if self.frame_rgba.len() != byte_len {
+            self.frame_rgba
+                .try_reserve_exact(byte_len.saturating_sub(self.frame_rgba.len()))
+                .map_err(|error| {
+                    RpxError::Internal(format!("unable to reserve editor frame: {error}"))
+                })?;
+            self.frame_rgba.resize(byte_len, 0);
+        }
+
+        let document = self.document.clone();
+        let document = document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.prepare_viewport(&document, width, height);
+        self.session
+            .render_editor_frame_to_buffer(&document, &mut self.frame_rgba);
+        self.frame_size = [width, height];
+        Ok(())
+    }
+
+    pub fn frame_rgba(&self) -> &[u8] {
+        &self.frame_rgba
+    }
+
+    pub fn frame_size(&self) -> [u32; 2] {
+        self.frame_size
+    }
+
+    /// Returns and clears the accumulated screen-space dirty rectangle.
+    pub fn take_dirty_rect(&mut self) -> Option<DirtyRect> {
+        self.dirty_rect.take()
+    }
+
+    fn mark_dirty_rect(&mut self, rect: DirtyRect) {
+        if rect.width == 0 || rect.height == 0 {
+            return;
+        }
+        self.dirty_rect = Some(match self.dirty_rect {
+            Some(current) => current.union(rect),
+            None => rect,
+        });
+    }
+
+    fn dirty_rect_around_segment(&self, from: (f32, f32), to: (f32, f32)) -> Option<DirtyRect> {
+        let [width, height] = self.frame_size;
+        if width == 0
+            || height == 0
+            || !from.0.is_finite()
+            || !from.1.is_finite()
+            || !to.0.is_finite()
+            || !to.1.is_finite()
+        {
+            return None;
+        }
+
+        // Include the full pointer segment: the brush resampler can emit several
+        // dabs between widely spaced input events.
+        let radius = (self.session.brush.size * self.session.viewport.zoom * 0.5 + 2.0)
+            .ceil()
+            .clamp(2.0, width.max(height) as f32);
+        let left = (from.0.min(to.0) - radius).floor().clamp(0.0, width as f32) as u32;
+        let top = (from.1.min(to.1) - radius)
+            .floor()
+            .clamp(0.0, height as f32) as u32;
+        let right = (from.0.max(to.0) + radius + 1.0)
+            .ceil()
+            .clamp(0.0, width as f32) as u32;
+        let bottom = (from.1.max(to.1) + radius + 1.0)
+            .ceil()
+            .clamp(0.0, height as f32) as u32;
+
+        (right > left && bottom > top).then_some(DirtyRect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+
+    fn mark_stroke_segment(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if let Some(rect) = self.dirty_rect_around_segment(from, to) {
+            self.mark_dirty_rect(rect);
+            self.active_stroke_rect = Some(match self.active_stroke_rect {
+                Some(active) => active.union(rect),
+                None => rect,
+            });
+        }
+    }
+
+    pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.stroke_cancel();
+        self.last_pointer = Some((x, y));
+        self.active_stroke_rect = None;
+        self.mark_stroke_segment((x, y), (x, y));
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = self.session.stroke_begin(&mut document, x, y, pressure);
+        drop(document);
+        if result.is_err() {
+            self.last_pointer = None;
+            self.active_stroke_rect = None;
+        }
+        result
+    }
+
+    pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        let previous = self.last_pointer.unwrap_or((x, y));
+        self.mark_stroke_segment(previous, (x, y));
+        self.last_pointer = Some((x, y));
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = self.session.stroke_move(&mut document, x, y, pressure);
+        drop(document);
+        if result.is_err() {
+            if let Some(rect) = self.active_stroke_rect.take() {
+                self.mark_dirty_rect(rect);
+            }
+            self.last_pointer = None;
+        }
+        result
+    }
+
+    pub fn stroke_end(&mut self) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = self.session.stroke_end(&mut document);
+        drop(document);
+        if let Some(rect) = self.active_stroke_rect.take() {
+            self.mark_dirty_rect(rect);
+        }
+        self.last_pointer = None;
+        result
+    }
+
+    /// Cancels any active stroke and applies a two-or-more-touch camera gesture.
+    /// Gesture deltas and pivot are expressed in physical screen pixels.
+    pub fn apply_viewport_gesture(
+        &mut self,
+        pan_x: f32,
+        pan_y: f32,
+        zoom_factor: f32,
+        rotation_radians: f32,
+        pivot_x: f32,
+        pivot_y: f32,
+    ) {
+        self.stroke_cancel();
+        self.session.viewport.apply_pan(pan_x, pan_y);
+        self.session
+            .viewport
+            .apply_zoom(zoom_factor, pivot_x, pivot_y);
+        self.session
+            .viewport
+            .apply_rotation_at(rotation_radians.to_degrees(), pivot_x, pivot_y);
+        self.active_stroke_dirty_rect = None;
+        self.mark_full_frame_dirty();
+    }
+
+    pub fn stroke_cancel(&mut self) {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.stroke_cancel(&mut document);
+        drop(document);
+        if let Some(rect) = self.active_stroke_rect.take() {
+            self.mark_dirty_rect(rect);
+        }
+        self.last_pointer = None;
+    }
+
+    /// True while the pointer that began a stroke has not yet ended or cancelled it.
+    pub fn has_active_stroke(&self) -> bool {
+        self.last_pointer.is_some()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.mark_full_frame_dirty();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.undo(&mut document)
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.mark_full_frame_dirty();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.redo(&mut document)
+    }
+
+    pub fn layers(&self) -> Vec<LayerSummary> {
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let active = self.session.active_layer_id();
+        document
+            .layer_ids()
+            .iter()
+            .rev()
+            .filter_map(|id| {
+                document.layer(*id).map(|layer| LayerSummary {
+                    id: id.0,
+                    name: layer.name.clone(),
+                    visible: layer.visible,
+                    locked: layer.locked,
+                    opacity: layer.opacity,
+                    active: active == Some(*id),
+                })
+            })
+            .collect()
+    }
+
+    pub fn add_layer(&mut self, name: &str) -> Result<u64> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = document.add_layer(name)?;
+        self.session.add_layer(id);
+        self.session.set_active_layer(&document, id)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(id.0)
+    }
+
+    pub fn remove_layer(&mut self, id: u64) -> Result<()> {
+        self.stroke_cancel();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if document.layer_ids().len() <= 1 {
+            return Err(RpxError::InvalidArgument(
+                "a document must keep at least one layer".into(),
+            ));
+        }
+        let layer_id = LayerId(id);
+        self.session.remove_layer(layer_id);
+        document.remove_layer(layer_id)?;
+        if self.session.active_layer_id().is_none() {
+            if let Some(fallback) = document.layer_ids().last().copied() {
+                self.session.set_active_layer(&document, fallback)?;
+            }
+        }
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn rename_layer(&mut self, id: u64, name: &str) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.rename_layer(LayerId(id), name)
+    }
+
+    pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
+        let layer_id = LayerId(id);
+        if self.session.active_layer_id() != Some(layer_id) {
+            self.stroke_cancel();
+        }
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.set_active_layer(&document, layer_id)
+    }
+
+    pub fn set_layer_visible(&mut self, id: u64, visible: bool) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.set_layer_visible(LayerId(id), visible)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn set_layer_opacity(&mut self, id: u64, opacity: f32) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.set_layer_opacity(LayerId(id), opacity)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn set_layer_locked(&mut self, id: u64, locked: bool) -> Result<()> {
+        let layer_id = LayerId(id);
+        if locked && self.session.active_layer_id() == Some(layer_id) {
+            self.stroke_cancel();
+        }
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session
+            .set_layer_locked(&mut document, layer_id, locked)
+    }
+
+    pub fn move_layer(&mut self, id: u64, target_index: usize) -> Result<()> {
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.move_layer(LayerId(id), target_index)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    pub fn brush_settings(&self) -> BrushSettings {
+        let brush = &self.session.brush;
+        BrushSettings {
+            size: brush.size,
+            hardness: brush.hardness,
+            opacity: brush.opacity,
+            flow: brush.flow,
+            color: brush.color,
+            eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
+        }
+    }
+
+    pub fn set_brush_settings(&mut self, settings: BrushSettings) -> Result<()> {
+        if !settings.size.is_finite()
+            || !(1.0..=512.0).contains(&settings.size)
+            || !settings.hardness.is_finite()
+            || !(0.0..=1.0).contains(&settings.hardness)
+            || !settings.opacity.is_finite()
+            || !(0.0..=1.0).contains(&settings.opacity)
+            || !settings.flow.is_finite()
+            || !(0.0..=1.0).contains(&settings.flow)
+        {
+            return Err(RpxError::InvalidArgument(
+                "brush settings are outside supported ranges".into(),
+            ));
+        }
+
+        self.stroke_cancel();
+        let brush = &mut self.session.brush;
+        brush.size = settings.size;
+        brush.hardness = settings.hardness;
+        brush.opacity = settings.opacity;
+        brush.flow = settings.flow;
+        brush.color = settings.color;
+        brush.kind = if settings.eraser {
+            core_brush::BrushKind::Eraser
+        } else {
+            core_brush::BrushKind::Round
+        };
+        Ok(())
+    }
+
+    /// Five curated profiles: Soft, Balanced, Crisp, Sketch and Wash.
+    pub fn apply_brush_profile(&mut self, profile: usize) -> Result<()> {
+        let (size, hardness, opacity, flow) = match profile {
+            0 => (28.0, 0.28, 0.88, 0.48),
+            1 => (20.0, 0.76, 1.00, 0.86),
+            2 => (14.0, 1.00, 1.00, 1.00),
+            3 => (7.0, 0.84, 0.78, 0.38),
+            4 => (36.0, 0.34, 0.52, 0.54),
+            _ => {
+                return Err(RpxError::InvalidArgument("unknown brush profile".into()));
+            }
+        };
+        let mut settings = self.brush_settings();
+        settings.size = size;
+        settings.hardness = hardness;
+        settings.opacity = opacity;
+        settings.flow = flow;
+        settings.eraser = false;
+        self.set_brush_settings(settings)
+    }
+
+    pub fn set_eraser_enabled(&mut self, enabled: bool) {
+        self.stroke_cancel();
+        self.session.brush.kind = if enabled {
+            core_brush::BrushKind::Eraser
+        } else {
+            core_brush::BrushKind::Round
+        };
+    }
+
+    pub fn active_document_handle(&self) -> Handle {
+        self.document_handle
+    }
+
+    /// Lists all open in-memory documents. Thumbnail pixels are generated separately
+    /// so the gallery can request them only for visible cards.
+    pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
+        let mut summaries = Vec::new();
+        for handle in self.engine.open_documents() {
+            let document = self.engine.document(handle)?;
+            let document = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let canvas = document.canvas();
+            summaries.push(DocumentSummary {
+                handle,
+                name: document.name().to_owned(),
+                width: canvas.width(),
+                height: canvas.height(),
+                layer_count: document.layer_ids().len(),
+                active: handle == self.document_handle,
+            });
+        }
+        Ok(summaries)
+    }
+
+    /// Creates a new in-memory document and makes it the active editor document.
+    pub fn create_document(&mut self, name: &str, width: u32, height: u32) -> Result<Handle> {
+        let canvas = CanvasSize::new(width, height)?;
+        let handle = self
+            .engine
+            .create_document(name, DocumentMode::Raster, canvas)?;
+        let layer_id = match self.engine.add_layer(handle, "Layer 1".to_owned()) {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let document = match self.engine.document(handle) {
+            Ok(document) => document,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let mut session = new_shared_raster_drawing_session(width, height);
+        session.add_layer(LayerId(layer_id));
+        {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Err(error) = session.set_active_layer(&document_guard, LayerId(layer_id)) {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        }
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions.insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(handle)
+    }
+
+    /// Switches to an open document while retaining its independent Undo/Redo session.
+    pub fn select_document(&mut self, handle: Handle) -> Result<()> {
+        if handle == self.document_handle {
+            return Ok(());
+        }
+        let document = self.engine.document(handle)?;
+        let session = if let Some(session) = self.sessions.remove(&handle) {
+            session
+        } else {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            make_session(&document_guard)?
+        };
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions
+            .insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(())
+    }
+
+    /// Closes an in-memory document. At least one document remains open so the
+    /// editor always has a valid active document if the user returns from the gallery.
+    pub fn close_document(&mut self, handle: Handle) -> Result<()> {
+        let open = self.engine.open_documents();
+        if !open.contains(&handle) {
+            return Err(RpxError::InvalidHandle(handle.raw()));
+        }
+
+        if open.len() == 1 && handle == self.document_handle {
+            let canvas = {
+                let document = self
+                    .document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                document.canvas()
+            };
+            self.create_document("Untitled", canvas.width(), canvas.height())?;
+        } else if handle == self.document_handle {
+            let next = open
+                .into_iter()
+                .find(|candidate| *candidate != handle)
+                .ok_or(RpxError::InvalidHandle(handle.raw()))?;
+            self.select_document(next)?;
+        }
+
+        self.sessions.remove(&handle);
+        self.engine.close_document(handle)
+    }
+
+    /// Renders a bounded thumbnail for a gallery card. The caller should invoke
+    /// this only for visible rows; inactive documents reuse their retained session.
+    pub fn thumbnail_rgba(&mut self, handle: Handle, width: u32, height: u32) -> Result<Vec<u8>> {
+        let byte_len = checked_frame_buffer_len(width, height, MAX_THUMBNAIL_BYTES)?;
+        let document = self.engine.document(handle)?;
+        let document = document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(byte_len).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve gallery thumbnail: {error}"))
+        })?;
+        pixels.resize(byte_len, 0);
+
+        if handle == self.document_handle {
+            self.session
+                .render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        } else if let Some(session) = self.sessions.get_mut(&handle) {
+            session.render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        } else {
+            let mut session = make_session(&document)?;
+            session.render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        }
+        Ok(pixels)
+    }
+
+    fn reset_presentation(&mut self) {
+        self.frame_rgba.clear();
+        self.frame_size = [0, 0];
+        self.dirty_rect = None;
+        self.active_stroke_rect = None;
+        self.last_pointer = None;
+    }
+
+    pub fn memory_usage(&self) -> MemoryUsage {
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut usage = self.session.memory_usage(&document);
+        usage.history_snapshot_bytes = core_session::history_memory_usage_bytes();
+        usage
+    }
+
+    pub fn document_name(&self) -> String {
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        document.name().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_work_dir(label: &str) -> std::path::PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("dzp-runtime-{label}-{stamp}"))
+    }
+
+    #[test]
+    fn presentation_buffer_budget_accepts_the_limit_and_rejects_larger_frames() {
+        let budget = MAX_EDITOR_FRAME_BYTES;
+        assert_eq!(checked_frame_buffer_len(4096, 4096, budget), Ok(budget));
+
+        let error = checked_frame_buffer_len(4097, 4096, budget).unwrap_err();
+        assert_eq!(
+            error,
+            RpxError::ResourceLimit {
+                requested_bytes: 4097 * 4096 * 4,
+                budget_bytes: budget,
+            }
+        );
+    }
+
+    #[test]
+    fn oversized_frame_is_rejected_before_buffer_allocation_or_dirty_marking() {
+        let work_dir = temp_work_dir("frame-budget");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        let error = runtime.render_frame(8192, 8192).unwrap_err();
+        assert_eq!(
+            error,
+            RpxError::ResourceLimit {
+                requested_bytes: 8192 * 8192 * 4,
+                budget_bytes: MAX_EDITOR_FRAME_BYTES,
+            }
+        );
+        assert!(runtime.frame_rgba().is_empty());
+        assert_eq!(runtime.frame_size(), [0, 0]);
+        assert_eq!(runtime.take_dirty_rect(), None);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn clean_same_size_frame_is_not_marked_dirty_again() {
+        let work_dir = temp_work_dir("idle-frame");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(80, 60).unwrap();
+        assert!(runtime.take_dirty_rect().is_some());
+
+        let before = runtime.frame_rgba().to_vec();
+        runtime.render_frame(80, 60).unwrap();
+
+        assert_eq!(runtime.frame_rgba(), before.as_slice());
+        assert_eq!(runtime.take_dirty_rect(), None);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn ending_or_cancelling_a_live_stroke_keeps_its_dirty_region() {
+        let work_dir = temp_work_dir("stroke-finish-dirty");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let preview = runtime.take_dirty_rect().unwrap();
+        runtime.stroke_end().unwrap();
+        assert_eq!(runtime.take_dirty_rect(), Some(preview));
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let preview = runtime.take_dirty_rect().unwrap();
+        runtime.stroke_cancel();
+        assert_eq!(runtime.take_dirty_rect(), Some(preview));
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn active_stroke_state_tracks_begin_end_and_cancel() {
+        let work_dir = temp_work_dir("active-state");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        assert!(!runtime.has_active_stroke());
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.stroke_cancel();
+        assert!(!runtime.has_active_stroke());
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.stroke_end().unwrap();
+        assert!(!runtime.has_active_stroke());
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn gallery_runtime_switches_documents_and_preserves_undo_history() {
+        let work_dir = temp_work_dir("gallery-documents");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let first = runtime.active_document_handle();
+
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_begin(48.0, 48.0, 1.0).unwrap();
+        runtime.stroke_move(80.0, 80.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+
+        let second = runtime.create_document("Second", 256, 128).unwrap();
+        assert_eq!(runtime.active_document_handle(), second);
+        assert_eq!(runtime.document_name(), "Second");
+        let documents = runtime.documents().unwrap();
+        assert_eq!(documents.len(), 2);
+        assert!(
+            documents
+                .iter()
+                .any(|document| document.handle == first && !document.active)
+        );
+        assert!(
+            documents
+                .iter()
+                .any(|document| document.handle == second && document.active)
+        );
+
+        runtime.select_document(first).unwrap();
+        assert_eq!(runtime.document_name(), "Untitled");
+        assert!(
+            runtime.undo(),
+            "the first document keeps its independent history"
+        );
+        runtime.select_document(second).unwrap();
+        assert_eq!(runtime.document_name(), "Second");
+
+        let thumbnail = runtime.thumbnail_rgba(first, 64, 64).unwrap();
+        assert_eq!(thumbnail.len(), 64 * 64 * 4);
+        assert!(runtime.thumbnail_rgba(first, 8192, 8192).is_err());
+
+        runtime.close_document(first).unwrap();
+        assert_eq!(runtime.documents().unwrap().len(), 1);
+        assert_eq!(runtime.active_document_handle(), second);
+
+        runtime.close_document(second).unwrap();
+        let remaining = runtime.documents().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_ne!(remaining[0].handle, second);
+        assert!(remaining[0].active);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_creates_a_sparse_document_and_renders_the_white_page() {
+        let work_dir = temp_work_dir("render");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(80, 60).unwrap();
+        let frame = runtime.frame_rgba();
+        assert_eq!(frame.len(), 80 * 60 * 4);
+        assert_eq!(&frame[0..4], &[128, 128, 128, 255]);
+        let center = (30 * 80 + 40) * 4;
+        assert_eq!(&frame[center..center + 4], &[255, 255, 255, 255]);
+        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
+        assert_eq!(runtime.document_name(), "Untitled");
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn stroke_dirty_rect_is_bounded_to_the_brush_region() {
+        let work_dir = temp_work_dir("dirty");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        assert_eq!(
+            runtime.take_dirty_rect(),
+            Some(DirtyRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128
+            }),
+        );
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        let dirty = runtime.take_dirty_rect().unwrap();
+        assert!(dirty.width < 128 && dirty.height < 128);
+        assert!(dirty.x <= 64 && dirty.y <= 64);
+        assert!(dirty.x + dirty.width > 64);
+        assert!(dirty.y + dirty.height > 64);
+        runtime.stroke_cancel();
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn long_pointer_segments_cover_interpolated_dabs_and_cancel_restoration() {
+        let work_dir = temp_work_dir("long-segment");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+
+        runtime.stroke_begin(8.0, 64.0, 1.0).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_move(120.0, 64.0, 1.0).unwrap();
+        let dirty = runtime.take_dirty_rect().unwrap();
+        assert!(dirty.x <= 8);
+        assert!(dirty.x + dirty.width > 120);
+        assert!(dirty.width > 100);
+
+        runtime.stroke_cancel();
+        let restored = runtime.take_dirty_rect().unwrap();
+        assert!(restored.x <= 8);
+        assert!(restored.x + restored.width > 120);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn second_touch_camera_gesture_cancels_live_stroke_and_marks_full_frame_dirty() {
+        let work_dir = temp_work_dir("gesture");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.take_dirty_rect();
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
+        runtime.take_dirty_rect();
+
+        runtime.apply_viewport_gesture(8.0, 4.0, 1.1, 0.05, 64.0, 64.0);
+        assert!(!runtime.has_active_stroke());
+        runtime.stroke_end().unwrap();
+        assert_eq!(
+            runtime.take_dirty_rect(),
+            Some(DirtyRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128
+            }),
+        );
+        assert_eq!(runtime.memory_usage().engine_tile_payload_bytes, 0);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn layer_runtime_supports_selection_metadata_order_and_safe_removal() {
+        let work_dir = temp_work_dir("layers");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        let initial = runtime.layers();
+        assert_eq!(initial.len(), 1);
+        assert!(initial[0].active);
+
+        let ink_id = runtime.add_layer("Ink").unwrap();
+        let layers = runtime.layers();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].id, ink_id);
+        assert!(layers[0].active);
+
+        runtime.rename_layer(ink_id, "Line art").unwrap();
+        runtime.set_layer_visible(ink_id, false).unwrap();
+        runtime.set_layer_opacity(ink_id, 0.45).unwrap();
+        runtime.set_layer_locked(ink_id, true).unwrap();
+        let updated = runtime.layers();
+        assert_eq!(updated[0].name, "Line art");
+        assert!(!updated[0].visible);
+        assert_eq!(updated[0].opacity, 0.45);
+        assert!(updated[0].locked);
+
+        let base_id = updated[1].id;
+        runtime.move_layer(ink_id, 0).unwrap();
+        assert_eq!(runtime.layers()[1].id, ink_id);
+        runtime.set_active_layer(base_id).unwrap();
+        assert!(
+            runtime
+                .layers()
+                .iter()
+                .any(|layer| layer.id == base_id && layer.active)
+        );
+
+        runtime.remove_layer(ink_id).unwrap();
+        assert_eq!(runtime.layers().len(), 1);
+        assert!(runtime.layers()[0].active);
+        assert!(
+            runtime.remove_layer(base_id).is_err(),
+            "the last layer must be preserved"
+        );
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn brush_profiles_and_settings_are_validated_and_editable() {
+        let work_dir = temp_work_dir("brush");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        for profile in 0..5 {
+            runtime.apply_brush_profile(profile).unwrap();
+            let settings = runtime.brush_settings();
+            assert!((1.0..=512.0).contains(&settings.size));
+            assert!((0.0..=1.0).contains(&settings.hardness));
+            assert!((0.0..=1.0).contains(&settings.opacity));
+            assert!((0.0..=1.0).contains(&settings.flow));
+            assert!(!settings.eraser);
+        }
+        assert!(runtime.apply_brush_profile(5).is_err());
+
+        let mut settings = runtime.brush_settings();
+        settings.size = 42.0;
+        settings.hardness = 0.5;
+        settings.opacity = 0.7;
+        settings.flow = 0.3;
+        settings.color = [20, 40, 60, 255];
+        settings.eraser = true;
+        runtime.set_brush_settings(settings).unwrap();
+        assert_eq!(runtime.brush_settings(), settings);
+
+        settings.hardness = f32::NAN;
+        assert!(runtime.set_brush_settings(settings).is_err());
+        runtime.set_eraser_enabled(false);
+        assert!(!runtime.brush_settings().eraser);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn direct_session_strokes_and_undo_update_the_same_document() {
+        let work_dir = temp_work_dir("stroke");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
+        assert!(runtime.undo());
+        assert!(runtime.memory_usage().history_snapshot_bytes > 0);
+        assert!(runtime.redo());
+        assert!(runtime.memory_usage().engine_tile_payload_bytes > 0);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+    #[test]
+    fn document_store_keeps_multiple_documents_on_one_engine_and_tile_budget() {
+        let work_dir = temp_work_dir("document-store");
+        let store = DocumentStore::new(&work_dir).unwrap();
+        let first = store.create_document("Sketch", 128, 96).unwrap();
+        let second = store.create_document("Colors", 256, 192).unwrap();
+
+        let rows = store.list_documents().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].handle, first);
+        assert_eq!(rows[0].name, "Sketch");
+        assert_eq!((rows[0].width, rows[0].height), (128, 96));
+        assert_eq!(rows[1].handle, second);
+        assert_eq!(rows[1].layer_count, 1);
+
+        let first_runtime = store.open_runtime(first).unwrap();
+        let second_runtime = store.open_runtime(second).unwrap();
+        assert!(Arc::ptr_eq(&first_runtime._engine, &second_runtime._engine));
+        assert_eq!(store.tile_memory_budget_bytes(), 512 * 1024 * 1024);
+
+        drop(first_runtime);
+        drop(second_runtime);
+        store.close_document(first).unwrap();
+        assert_eq!(store.list_documents().unwrap().len(), 1);
+        store.close_document(second).unwrap();
+        assert!(store.list_documents().unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn document_store_generates_bounded_lazy_thumbnail_pixels() {
+        let work_dir = temp_work_dir("document-thumbnail");
+        let store = DocumentStore::new(&work_dir).unwrap();
+        let handle = store.create_document("Thumbnail", 256, 128).unwrap();
+        let pixels = store.render_thumbnail(handle, 96, 48).unwrap();
+        assert_eq!(pixels.len(), 96 * 48 * 4);
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(store.render_thumbnail(handle, 513, 48).is_err());
+        store.close_document(handle).unwrap();
+        drop(store);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn closing_a_document_invalidates_its_generational_handle() {
+        let work_dir = temp_work_dir("document-close");
+        let store = DocumentStore::new(&work_dir).unwrap();
+        let handle = store.create_document("Close me", 64, 64).unwrap();
+        store.close_document(handle).unwrap();
+        assert!(store.open_runtime(handle).is_err());
+        assert!(store.render_thumbnail(handle, 32, 32).is_err());
+        drop(store);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+}

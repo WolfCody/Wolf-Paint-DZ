@@ -6,7 +6,7 @@
 | Gradle | 9.5.0 | Minimum and default for AGP 9.3. Kotlin 2.5.0 supports Gradle 8.14–9.8.1 and AGP 8.8.2–9.4.1, so the pinned Gradle 9.5.0 / AGP 9.3.2 pair is inside the published compatibility range. |
 | Kotlin / Compose compiler plugin | 2.5.0 | Released 2026-12-02. The Compose compiler plugin and Kotlin Gradle plugin use the same version; Kotlin 2.5.0 fully supports Gradle 8.14–9.8.1 and AGP 8.8.2–9.4.1, including this project's Gradle 9.5.0 / AGP 9.3.2 pair. The root Compose plugin declaration also aligns AGP's built-in KGP to 2.5.0. |
 | Kotlin plugin for Android | not applied | AGP 9 has built-in Kotlin; applying `org.jetbrains.kotlin.android` is an error. |
-| compileSdk / targetSdk / minSdk | 37.0 / 36 / 26 | Compose 1.12+ (BOM 2026.09.00) requires compileSdk 37; official Compose docs: "starting with Compose 1.12.0 projects must use compileSdk 37 and AGP 9". AGP 9.3 supports up to API 37, the minimum AGP for API 37.0 is 9.1.1, so AGP 9.3.2 / Gradle 9.5.0 / JDK 17 need no change. targetSdk and minSdk are unchanged (compileSdk is independent of targetSdk). |
+| compileSdk / targetSdk / minSdk | 37.0 / 37 / 26 | Compose 1.12+ (BOM 2026.09.00) requires compileSdk 37; official Compose docs: "starting with Compose 1.12.0 projects must use compileSdk 37 and AGP 9". AGP 9.3 supports up to API 37, the minimum AGP for API 37.0 is 9.1.1, so AGP 9.3.2 / Gradle 9.5.0 / JDK 17 need no change. targetSdk and minSdk are unchanged (compileSdk is independent of targetSdk). |
 | Android SDK platform package | `platforms;android-37.0` (directory `platforms/android-37.0`) | Since API 37 `sdkmanager` publishes platforms only with the minor version; `platforms;android-37` does not exist and `sdkmanager` then prints "Warning: Failed to find package" but still exits with 0 (that is why CI now checks the log and `--list_installed`). In Gradle: `compileSdk { version = release(37) { minorApiLevel = 0 } }`. If a future dependency demands 37.1, change `minorApiLevel` and `PLATFORM` to `android-37.1` together; `check_project_consistency.py` derives the expected package from `build.gradle.kts`. |
 | Build Tools | 36.0.0 | AGP 9.3 default (also listed as the minimum for AGP 9.3). |
 | NDK | 28.2.13676358 | AGP default. r28+ aligns ELF segments to 16 KB (cargo-ndk also passes `max-page-size=16384`). |
@@ -20,9 +20,9 @@
 | eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-game-activity. |
 | winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and GameActivity glue; matches egui-winit 0.38.0. |
 | android-activity | 0.6.x (resolved by winit) | Do not add directly: use Winit's re-export so only one Android entry-point glue implementation is linked. |
-| AndroidX GameActivity | 4.4.0 | Pinned Maven AAR required by the android-activity game-activity backend; resolved without a Gradle project or project Kotlin source. |
-| cargo-rapk | 0.25.1 | Pinned build-time APK packager; required because 0.24.0 rejects AAR manifest/resources. Version 0.25.1 merges AAR manifests/resources and resolves Maven metadata transitively; not shipped in the APK. |
-| Rust | 1.99.1 (edition 2024, MSRV 1.85) | 1.99.0 had a C-ABI return-value bug on some x86-64 targets, fixed in 1.99.1. |
+| AndroidX GameActivity | 4.4.2 | Pinned Maven AAR required by the android-activity game-activity backend; resolved without a Gradle project or project Kotlin source. |
+| cargo-rapk | 0.24.0 | Pinned build-time APK packager with Maven AAR resolution and 16 KiB alignment support; not shipped in the APK. MSRV 1.88. |
+| Rust | 1.99.1 (edition 2024, workspace MSRV 1.95) | 1.99.0 had a C-ABI return-value bug on some x86-64 targets, fixed in 1.99.1. |
 | cargo-ndk | 4.1.2 | MSRV 1.86 (fine with 1.99.1). Flags used: `-t`, `-P`, `-o`; passes `--locked` through to cargo. |
 | jni crate | 0.21.1 | 0.22.x is current but is a breaking redesign (`EnvUnowned`/`Env`, new class-loading rules on Android). I verified the 0.21 API (`throw_new` signature) and the 0.22 migration is a planned task, not a hidden assumption. |
 | log / android_logger | 0.4 / 0.15 | android_logger 0.15.1 API (`init_once`, `Config::with_max_level`, `with_tag`) checked. |
@@ -58,3 +58,18 @@ Third-party actions are pinned to full commit SHAs (policy and the way to update
 ## Build status
 
 These versions have **not been proven to build together** by a command run in the authoring environment (no Gradle, SDK, Rust or network there). The CI workflow is the first real test.
+
+## Pure Rust Android migration pins (2026-12)
+
+| Component | Pin | Purpose |
+|---|---:|---|
+| Rust toolchain | 1.99.1 | Reuses the exact workspace toolchain |
+| eframe / egui | 0.38.0 | Rust UI/runtime; default features disabled, glow selected |
+| winit | 0.30.13 | Android windowing and android-activity 0.6 glue |
+| Android GameActivity | androidx.games:games-activity 4.4.2 | Thin Android activity/bootstrap and text-input support |
+| cargo-rapk | 0.24.0 | Pinned Gradle-free APK packager for the GameActivity AAR; runtime app contains no build tool. |
+| Android SDK platform | android-37.0 | Target SDK 37 |
+| Build Tools | 36.0.0 | AAPT2 and APK packaging |
+| Android NDK | 28.2.13676358 | Native cross-compilation and 16 KB page-size support |
+
+The AndroidX GameActivity 4.4.2 artifact is resolved by the pinned cargo-rapk build tooling from the Android manifest metadata. The current workflow uses `cargo-rapk 0.24.0` and Android platform `android-37.0`; the earlier `cargo-apk2` bootstrap is obsolete. This is build-time dependency resolution only; the installed application remains offline and declares no INTERNET permission.

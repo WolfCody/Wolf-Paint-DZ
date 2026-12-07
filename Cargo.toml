@@ -6,6 +6,7 @@ members = [
   "crates/core-brush",
   "crates/core-history",
   "crates/core-render",
+  "crates/core-session",
   "crates/core-ffi",
   "crates/dzp-ui-egui",
 ]
@@ -13,7 +14,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 publish = false
 
 [workspace.dependencies]
@@ -22,16 +23,18 @@ core-raster  = { path = "crates/core-raster" }
 core-brush   = { path = "crates/core-brush" }
 core-history = { path = "crates/core-history" }
 core-render  = { path = "crates/core-render" }
+core-session = { path = "crates/core-session" }
 jni          = "0.21.1"
 log          = "0.4"
 android_logger = "0.15"
 
-# Debug APKs keep assertions and debug symbols, but the native painting engine
-# must not run with Rust's default opt-level=0 during interactive drawing.
+# Keep the mobile renderer explicit: no wgpu, telemetry, HTTP or system-font discovery.
+eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "glow"] }
+winit = { version = "=0.30.13", default-features = false }
+
 [profile.dev]
 opt-level = 2
 
-# Keep native dependencies optimized as well in debug builds.
 [profile.dev.package."*"]
 opt-level = 2
 

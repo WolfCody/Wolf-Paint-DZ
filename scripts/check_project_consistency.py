@@ -397,8 +397,13 @@ def check_hardening():
         if sha not in read("docs/VERSIONS.md") or tag not in read("docs/VERSIONS.md"):
             errors.append(f"docs/VERSIONS.md must list the pinned action {tag} ({sha})")
 
+    lock_errors: list[str] = []
     if (ROOT / "Cargo.lock").is_file():
-        lock_errors, _ = check_lock_policy.check(read("Cargo.lock"), read("deny.toml"))
+        # Cargo.lock contains all targets; only cargo-deny and the target-aware CLI
+        # decide whether a platform-specific package belongs in the Android app.
+        lock_errors, _ = check_lock_policy.check(
+            read("Cargo.lock"), read("deny.toml"), set()
+        )
         errors.extend(lock_errors)
     ci_doc = read("docs/CI.md") if (ROOT / "docs/CI.md").is_file() else ""
     for phrase in ("A deny-list is not a proof", "What the offline checks do and do not prove", "fixed list of well-known"):

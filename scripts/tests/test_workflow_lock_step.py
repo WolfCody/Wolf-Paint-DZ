@@ -1,5 +1,5 @@
 """Runs the bootstrap step 'Cargo.lock matches the workspace crates' with a fake `cargo` and the real
-scripts/check_lock_change.py: a stale lock may be refreshed only for workspace crates."""
+scripts/check_lock_change.py: new registry packages are allowed only with approved source and checksum integrity."""
 import os
 import subprocess
 import tempfile
@@ -76,13 +76,14 @@ class LockStepTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((updates, lock), (1, WITH_RASTER))
         self.assertIn("::warning::Cargo.lock is out of date", result.stdout)
-        self.assertIn("workspace crate added or changed: core-raster", result.stdout)
+        self.assertIn("Cargo.lock refresh is controlled (no change)", result.stdout)
 
-    def test_update_that_touches_a_third_party_package_fails_the_step(self):
-        result, updates, _ = run_step(BASE, WITH_LOG, good=WITH_LOG)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(updates, 1)
-        self.assertIn("third-party package added", result.stdout)
+    def test_third_party_package_addition_passes_with_registry_checksum(self):
+        result, updates, lock = run_step(BASE, WITH_LOG, good=WITH_LOG)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((updates, lock), (1, WITH_LOG))
+        self.assertIn("note: third-party package added: log", result.stdout)
+        self.assertIn("Cargo.lock refresh is controlled", result.stdout)
 
     def test_lock_that_is_still_stale_after_the_update_fails(self):
         result, _, _ = run_step(BASE, WITH_RASTER, good="version = 4\n# something else\n")

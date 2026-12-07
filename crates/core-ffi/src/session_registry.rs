@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use core_model::handle::Handle;
-use crate::drawing_session::DrawingSession;
+use core_session::DrawingSession;
 
 static SESSIONS: Mutex<Option<HashMap<u64, DrawingSession>>> = Mutex::new(None);
 

@@ -131,6 +131,10 @@ impl DrawingSession {
         if self.active_layer.is_none() { self.active_layer = Some(id); }
     }
 
+    pub fn active_layer_id(&self) -> Option<LayerId> {
+        self.active_layer
+    }
+
     /// Selects an existing raster layer while the caller holds the document lock.
     ///
     /// Keeping validation and the session update inside the same document critical
@@ -957,9 +961,9 @@ mod tests {
     }
 
     #[test]
-    fn native_raster_session_factory_reuses_the_process_wide_stroke_budget() {
-        let first = crate::new_native_raster_drawing_session(256, 256);
-        let second = crate::new_native_raster_drawing_session(256, 256);
+    fn shared_raster_session_factory_reuses_the_process_wide_stroke_budget() {
+        let first = crate::new_shared_raster_drawing_session(256, 256);
+        let second = crate::new_shared_raster_drawing_session(256, 256);
 
         let first_budget = first
             .active_stroke_memory_budget
@@ -972,7 +976,7 @@ mod tests {
 
         assert!(
             std::sync::Arc::ptr_eq(first_budget, second_budget),
-            "all JNI raster documents must reserve against the same process-wide budget",
+            "all raster documents must reserve against the same process-wide budget",
         );
     }
 

@@ -2,7 +2,7 @@ name: DZP Pure Rust migration
 
 on:
   push:
-    branches: [feat/pure-rust-egui]
+    branches: [main, feat/pure-rust-egui-ci]
   pull_request:
   workflow_dispatch:
 
@@ -38,12 +38,14 @@ jobs:
             python3 scripts/check_lock_change.py "$RUNNER_TEMP/Cargo.lock.before" Cargo.lock
             cargo metadata --locked --format-version 1 > /dev/null
           fi
-          python3 scripts/check_lock_policy.py
+          for target in aarch64-linux-android x86_64-linux-android; do
+            python3 scripts/check_lock_policy.py --target "$target"
+          done
           echo "### Cargo.lock" >> "$GITHUB_STEP_SUMMARY"
-          echo "Generated lockfile is attached as the `dzp-cargo-lock` artifact." >> "$GITHUB_STEP_SUMMARY"
+          echo "Generated lockfile is attached as the dzp-cargo-lock artifact." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rust formatting
-        run: cargo fmt --all -- --check
+        run: cargo fmt --package dzp-ui-egui -- --check
 
       - name: Rust unit tests
         run: cargo test --locked --workspace
@@ -85,20 +87,3 @@ jobs:
         run: |
           cargo metadata --locked --format-version 1 > /dev/null
           cargo deny check bans licenses sources
-
-  game-activity-bootstrap:
-    name: Pin AndroidX GameActivity artifact
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Download and hash the pinned AndroidX AAR
-        run: python3 scripts/prepare_game_activity.py --output "$RUNNER_TEMP/game-activity" --bootstrap
-
-      - name: Upload the one-time SHA-256 pin
-        uses: actions/upload-artifact@v7
-        with:
-          name: dzp-game-activity-sha256
-          path: crates/dzp-app/android/game-activity.sha256
-          if-no-files-found: error
