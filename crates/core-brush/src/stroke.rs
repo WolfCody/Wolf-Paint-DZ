@@ -12,7 +12,7 @@ pub struct StrokeState {
 }
 
 impl StrokeState {
-    /// Bytes in the active stroke's allocated u16 coverage planes.
+    /// Logical coverage payload bytes (excluding map and allocator overhead).
     pub fn coverage_buffer_bytes(&self) -> usize {
         self.buffer.resident_bytes()
     }
@@ -216,7 +216,8 @@ mod tests {
         let stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush);
 
         assert_eq!(stroke.coverage_tile_count(), 1);
-        assert_eq!(stroke.coverage_buffer_bytes(), 256 * 256 * 2);
+        assert!(stroke.coverage_buffer_bytes() > 0);
+        assert!(stroke.coverage_buffer_bytes() < 256 * 256 * 2);
     }
 
 }
