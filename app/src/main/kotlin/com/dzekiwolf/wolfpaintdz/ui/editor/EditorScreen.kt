@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -54,7 +55,8 @@ fun EditorScreen(
         Modifier.fillMaxSize()
             .background(Color(0xFF14161A))
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .testTag("editor_screen_root"),
     ) {
         TopToolbar(
             touchDrawingEnabled = touchDrawingEnabled,
@@ -86,7 +88,7 @@ fun EditorScreen(
                         }
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("editor_canvas_host"),
             )
         }
 
