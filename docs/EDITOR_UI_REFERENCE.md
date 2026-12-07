@@ -1,0 +1,72 @@
+# DZP editor workspace — visual reference and acceptance criteria
+
+**Status:** implementation baseline in branch `feat/ibis-style-editor-workspace-2026-12-07`; final Android device validation is still required.  
+**Primary reference:** the two screenshots supplied by the project owner on 2026-12-07.
+
+## Product intent
+
+The editor should feel like a practical mobile drawing workspace, not a black fullscreen page with controls detached from the document. Use the first supplied screenshot as the layout reference and the second supplied screenshot as the regression example.
+
+The target is inspired by the separation of workspace, document canvas and tool controls in ibis Paint X. DZP is its own editor: reproduce the useful interaction model, not ibisPaint artwork, branding, assets or proprietary code.
+
+## Canvas and workspace contract
+
+- Default new raster document remains **2048 × 2048 px**, a square canvas. This is already the default in `NewDocumentDialog.kt`; dimension presets remain user-selectable.
+- The visible document page is white by default: **`#FFFFFF`**.
+- The workspace outside the document bounds is neutral gray: **`#808080`** (RGB 128, 128, 128).
+- The white document backing is a **display/compositing background**, not a dense white raster layer and not pre-filled pixels. It must not allocate tiles across the canvas or be included in the future transparent-image export path.
+- Paint layers remain transparent and sparse. Transparent strokes are previewed over the white page. Pan, zoom and rotation move the page and its contents together.
+- The canvas is fitted and centred the first time the editor viewport is prepared. Later surface resizes must preserve the user's current pan, zoom and rotation.
+- The workspace colour and document background are separate concepts. Future settings may let users change either independently; the initial target is the fixed default above.
+
+## Editor layout
+
+1. **Top action row:** undo and redo at the left; currently implemented editor-wide actions at the right (brush settings, finger draw/pan mode, layers and back).
+2. **Central viewport:** takes the remaining height. It shows the full page where possible, with visible gray space around it. It must remain the dominant area and receive stylus/touch input.
+3. **Brush controls:** two compact horizontal controls immediately above the bottom tool row:
+   - brush diameter in document pixels, with a readable numeric value and decrement/increment buttons;
+   - brush opacity as a percentage, also with a readable value and decrement/increment buttons.
+4. **Bottom tool row:** current brush/eraser toggle, current colour swatch and brush settings access; layers are on the right.
+5. Controls must remain touch-sized and adapt to portrait/landscape, display density, edge-to-edge insets and narrow devices. Avoid a fixed canvas screen-size assumption.
+
+The initial UI does not claim that selection, rulers, shapes, import, export, filters or a full ibisPaint tool palette are implemented. Add visible controls only when they have real behavior.
+
+## Input and viewport behavior
+
+- Stylus/eraser input has priority over finger contacts.
+- Finger drawing remains enabled by default; the existing toggle switches one-finger input between drawing and navigation.
+- Two fingers navigate the viewport (pan, zoom and rotate).
+- Drawing coordinates must continue to be converted through the Rust viewport. Do not add a second Kotlin-side transform or move pixel/document ownership into Compose.
+- Brush sliders and panels must not intercept stylus input intended for the canvas.
+
+## Architecture constraints
+
+- Rust remains the sole owner of document pixels, raster layers, brush rasterization, history and viewport transforms.
+- Kotlin/Compose owns editor layout and Android lifecycle only.
+- The editor-only white/gray backing is applied after transparent layer compositing. It is not stored in document tiles. Generic transparent compositing must remain available for future PNG export and other output formats.
+- Keep the CPU renderer as the reference implementation. Do not introduce a GPU backend or a Kotlin drawing engine as part of this UI task.
+- Keep the app offline; no network permission, cloud, analytics, ads or runtime network dependency.
+
+## Ibis Paint X reference research
+
+The official ibisPaint site documents the canvas-screen background as a way to make the boundary between the artwork and the surrounding workspace easier to see. It also documents a separate canvas background colour setting. These are distinct from the transparent drawing layers.
+
+- [ibisPaint official new-feature notes — canvas screen background colour](https://ibispaint.com/newFeature.jsp?lang=en)
+- [ibisPaint official new-feature notes — canvas background colour](https://ibispaint.com/newFeature.jsp?lang=enEdit%3Alookforthegearandusethattoselectthedifferentpens.)
+- [ibisPaint official tutorials — introduction, toolbar and layers](https://ibispaint.com/lecture/index.jsp?lang=en&no=0)
+- [Example editor workspace published on ibisPaint](https://ibispaint.com/art/384626914/)
+
+These references support the general workspace/page separation and tool organization. The exact colours and layout priority in this document come from the project owner's screenshots.
+
+## Acceptance checklist
+
+- [ ] On opening a new blank 2048 × 2048 raster document, the page is visibly white and the surrounding workspace is `#808080`; no full-screen black frame is shown.
+- [ ] The page is centred and fitted initially in both portrait and landscape.
+- [ ] The white page stays attached to the viewport during pan, pinch zoom and rotation.
+- [ ] A transparent or partially transparent brush stroke is visible over white without changing the source alpha semantics of the raster layer.
+- [ ] The background presentation allocates no canvas-sized white tile set.
+- [ ] The generic compositor still returns transparent pixels for export-oriented callers.
+- [ ] Brush size and opacity values are readable and directly adjustable from the bottom controls.
+- [ ] Undo/redo, brush/eraser, colour/settings, layers and back controls all perform their advertised actions.
+- [ ] Android instrumentation or physical-device testing confirms stylus input reaches the canvas and is not blocked by the surrounding UI.
+- [ ] Verify on the project owner's Android device; emulator or host Rust tests alone do not prove physical-device rendering or input behavior.
