@@ -957,9 +957,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_raster_session_factory_reuses_the_process_wide_stroke_budget() {
-        let first = crate::new_shared_raster_drawing_session(256, 256);
-        let second = crate::new_shared_raster_drawing_session(256, 256);
+    fn native_raster_session_factory_reuses_the_process_wide_stroke_budget() {
+        let first = crate::new_native_raster_drawing_session(256, 256);
+        let second = crate::new_native_raster_drawing_session(256, 256);
 
         let first_budget = first
             .active_stroke_memory_budget
@@ -972,7 +972,7 @@ mod tests {
 
         assert!(
             std::sync::Arc::ptr_eq(first_budget, second_budget),
-            "all raster documents must reserve against the same process-wide budget",
+            "all JNI raster documents must reserve against the same process-wide budget",
         );
     }
 
