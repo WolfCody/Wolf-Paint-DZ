@@ -1124,58 +1124,70 @@ mod tests {
         std::fs::remove_dir_all(work_dir).unwrap();
     }
     #[test]
-    fn document_store_keeps_multiple_documents_on_one_engine_and_tile_budget() {
-        let work_dir = temp_work_dir("document-store");
-        let store = DocumentStore::new(&work_dir).unwrap();
-        let first = store.create_document("Sketch", 128, 96).unwrap();
-        let second = store.create_document("Colors", 256, 192).unwrap();
+    fn editor_runtime_gallery_documents_share_the_engine_tile_budget() {
+        let work_dir = temp_work_dir("gallery-engine-budget");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let first = runtime.active_document_handle();
+        let second = runtime.create_document("Colors", 128, 128).unwrap();
 
-        let rows = store.list_documents().unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].handle, first);
-        assert_eq!(rows[0].name, "Sketch");
-        assert_eq!((rows[0].width, rows[0].height), (128, 96));
-        assert_eq!(rows[1].handle, second);
-        assert_eq!(rows[1].layer_count, 1);
+        let first_document = runtime.engine.document(first).unwrap();
+        let first_layer = first_document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .layer_ids()[0]
+            .0;
+        let second_document = runtime.engine.document(second).unwrap();
+        let second_layer = second_document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .layer_ids()[0]
+            .0;
 
-        let first_runtime = store.open_runtime(first).unwrap();
-        let second_runtime = store.open_runtime(second).unwrap();
-        assert!(Arc::ptr_eq(&first_runtime._engine, &second_runtime._engine));
-        assert_eq!(store.tile_memory_budget_bytes(), 512 * 1024 * 1024);
+        runtime.engine.set_pixel(first, first_layer, 1, 1, 0xFFFF_0000).unwrap();
+        runtime.engine.set_pixel(second, second_layer, 2, 2, 0xFF00_FF00).unwrap();
 
-        drop(first_runtime);
-        drop(second_runtime);
-        store.close_document(first).unwrap();
-        assert_eq!(store.list_documents().unwrap().len(), 1);
-        store.close_document(second).unwrap();
-        assert!(store.list_documents().unwrap().is_empty());
-        drop(store);
+        assert_eq!(runtime.documents().unwrap().len(), 2);
+        assert_eq!(runtime.engine.tile_memory_budget_bytes(), 512 * 1024 * 1024);
+        assert!(runtime.engine.tile_memory_used_bytes() > 0);
+        assert!(
+            runtime.engine.tile_memory_used_bytes() <= runtime.engine.tile_memory_budget_bytes()
+        );
+
+        drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 
     #[test]
-    fn document_store_generates_bounded_lazy_thumbnail_pixels() {
-        let work_dir = temp_work_dir("document-thumbnail");
-        let store = DocumentStore::new(&work_dir).unwrap();
-        let handle = store.create_document("Thumbnail", 256, 128).unwrap();
-        let pixels = store.render_thumbnail(handle, 96, 48).unwrap();
+    fn editor_runtime_generates_bounded_thumbnails_for_open_documents() {
+        let work_dir = temp_work_dir("gallery-thumbnail");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let handle = runtime.create_document("Thumbnail", 256, 128).unwrap();
+
+        let pixels = runtime.thumbnail_rgba(handle, 96, 48).unwrap();
         assert_eq!(pixels.len(), 96 * 48 * 4);
         assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
-        assert!(store.render_thumbnail(handle, 513, 48).is_err());
-        store.close_document(handle).unwrap();
-        drop(store);
+        assert!(runtime.thumbnail_rgba(handle, 8192, 8192).is_err());
+
+        drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 
     #[test]
     fn closing_a_document_invalidates_its_generational_handle() {
-        let work_dir = temp_work_dir("document-close");
-        let store = DocumentStore::new(&work_dir).unwrap();
-        let handle = store.create_document("Close me", 64, 64).unwrap();
-        store.close_document(handle).unwrap();
-        assert!(store.open_runtime(handle).is_err());
-        assert!(store.render_thumbnail(handle, 32, 32).is_err());
-        drop(store);
+        let work_dir = temp_work_dir("gallery-document-close");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
+        let handle = runtime.active_document_handle();
+
+        runtime.close_document(handle).unwrap();
+
+        assert!(runtime.engine.document(handle).is_err());
+        assert!(runtime.select_document(handle).is_err());
+        let remaining = runtime.documents().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_ne!(remaining[0].handle, handle);
+        assert!(remaining[0].active);
+
+        drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 }
