@@ -248,6 +248,11 @@ impl EditorRuntime {
     pub fn stroke_cancel(&mut self) {
         let mut document = self.document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.stroke_cancel(&mut document);
+        self.stroke_active = false;
+    }
+
+    pub fn has_active_stroke(&self) -> bool {
+        self.stroke_active
     }
 
     pub fn undo(&mut self) -> bool {
