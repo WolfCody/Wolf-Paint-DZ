@@ -212,6 +212,17 @@ impl Document {
         self.stores.values().map(|store| store.len() as u64).sum()
     }
 
+    /// Logical pixel-storage bytes held by the document's layer stores.
+    ///
+    /// Copy-on-write tiles shared with history snapshots are counted here and
+    /// in history accounting as well; this is a conservative budget estimate,
+    /// not a unique-allocation or process-RSS measurement.
+    pub fn resident_tile_bytes(&self) -> usize {
+        self.stores.values()
+            .map(TileStore::resident_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
     pub fn set_layer_visible(&mut self, id: crate::raster_layer::LayerId, visible: bool) -> Result<()> {
         let layer = self.layer_mut(id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
@@ -365,4 +376,18 @@ mod tests {
         assert_eq!(doc.tiles_allocated(), 0);
         assert!(doc.layer(layer).is_none());
     }
+    #[test]
+    fn resident_tile_bytes_sum_sparse_layer_storage() {
+        let mut doc = Document::new("memory-accounting", DocumentMode::Raster, canvas(8000, 8000)).unwrap();
+        let first = doc.add_layer("First").unwrap();
+        let second = doc.add_layer("Second").unwrap();
+
+        doc.set_pixel(first.0, 10, 10, 0xFFFF_0000).unwrap();
+        doc.set_pixel(first.0, 300, 10, 0xFF00_FF00).unwrap();
+        doc.set_pixel(second.0, 10, 300, 0xFF00_00FF).unwrap();
+
+        assert_eq!(doc.tiles_allocated(), 3);
+        assert_eq!(doc.resident_tile_bytes(), 3 * 256 * 1024);
+    }
+
 }
