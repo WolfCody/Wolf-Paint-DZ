@@ -460,4 +460,19 @@ mod tests {
         paint_dab(&mut store, 768, 768, &brush, 256.0, 256.0, 1.0);
         assert!(store.is_empty());
     }
+    #[test]
+    fn transparent_brush_color_does_not_allocate_or_copy_tiles() {
+        let mut store = TileStore::new();
+        store.set_pixel(20, 20, [180, 40, 90, 255]);
+        let before = store.snapshot();
+
+        let mut brush = Brush::default();
+        brush.color = [255, 0, 0, 0];
+        paint_dab(&mut store, 256, 256, &brush, 20.0, 20.0, 1.0);
+
+        assert_eq!(store.pixel(20, 20), before.pixel(20, 20));
+        assert_eq!(store.shared_tiles(), 1, "transparent paint must not trigger COW");
+        assert_eq!(store.len(), 1);
+    }
+
 }
