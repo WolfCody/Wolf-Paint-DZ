@@ -66,4 +66,19 @@
     <string name="layers_title">Слои</string>
     <string name="layers_empty">Добавьте слой, чтобы начать рисовать.</string>
     <string name="layer_opacity">Непрозрачность слоя</string>
+
+    <string name="welcome_title">DZP wolf Paint</string>
+    <string name="welcome_gallery">Моя галерея</string>
+    <string name="gallery_title_count">Моя галерея (%1$d)</string>
+    <string name="gallery_selected_count">Выбрано: %1$d</string>
+    <string name="gallery_local_count">Автономно • открытых документов: %1$d</string>
+    <string name="action_back">Назад</string>
+    <string name="action_select">Выбрать</string>
+    <string name="action_done">Готово</string>
+    <string name="action_info">Инфо</string>
+    <string name="action_close_selected">Закрыть</string>
+    <string name="document_preview">Предпросмотр: %1$s</string>
+    <string name="thumbnail_unavailable">Предпросмотр недоступен</string>
+    <string name="thumbnail_vector">Векторный режим</string>
+    <string name="document_local_note">Сейчас документы существуют только в текущем сеансе приложения. Локальное сохранение и открытие проектов появятся позже.</string>
 </resources>

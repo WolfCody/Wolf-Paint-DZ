@@ -130,4 +130,45 @@ class RustBridgeInstrumentedTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         RustEngine.create(File(context.filesDir, "engine-test"))
     }
+    @Test
+    fun rustThumbnailRendererUsesCallerOwnedDirectBuffer() {
+        val handle = engine.createDocument("Thumbnail", DocumentMode.RASTER, 128, 96)
+        val layer = engine.addLayer(handle, "Paint")
+        val width = 64
+        val height = 64
+        val buffer = ByteBuffer.allocateDirect(width * height * 4)
+        try {
+            engine.setActiveLayer(handle, layer)
+            engine.brushSet(handle, 42f, 1f, 1f, 1f, 30, 150, 240, false)
+            engine.strokeBegin(handle, 64f, 48f, 1f)
+            engine.strokeEnd(handle)
+
+            for (index in 0 until buffer.capacity()) buffer.put(index, 0x55.toByte())
+            engine.renderThumbnail(handle, width, height, buffer)
+
+            assertTrue(buffer.isDirect)
+            assertTrue(
+                "thumbnail should contain the document's paint",
+                (0 until buffer.capacity()).any { buffer.get(it).toInt() != 0 },
+            )
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
+    @Test
+    fun thumbnailRendererRejectsHeapAndUndersizedBuffers() {
+        val handle = engine.createDocument("Thumbnail buffers", DocumentMode.RASTER, 32, 32)
+        try {
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.renderThumbnail(handle, 8, 8, ByteBuffer.allocate(8 * 8 * 4))
+            }
+            assertThrows(RpxNativeException.InvalidArgument::class.java) {
+                engine.renderThumbnail(handle, 8, 8, ByteBuffer.allocateDirect(8 * 8 * 4 - 1))
+            }
+        } finally {
+            engine.closeDocument(handle)
+        }
+    }
+
 }
