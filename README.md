@@ -26,7 +26,7 @@ The editor includes a compact canvas tool rail with two working tools (brush and
 This is an early raster foundation, not yet a full Ibis Paint replacement. The current limits are important:
 
 - Native document save/reopen and the `.rpx` project format are not implemented yet.
-- The Android `ImageImportDecoder` can read local content/file URIs into a bounded direct straight-alpha RGBA8 buffer (64 MiB cap). A picker action, persistable-grant flow, JNI/Rust preview, Apply/Cancel and layer/history commit are not wired yet.
+- The editor now opens Android's system image picker from its tool selector, decodes local content URIs into a bounded 64 MiB straight-alpha RGBA8 buffer and sends the source to the Rust-owned temporary preview rendered through SurfaceView. Cancel drops the preview without touching document tiles/history; drawing is paused while it is active. Perspective handles, transform gestures, Apply into a new raster layer and a single Undo/Redo commit are still being implemented. The URI is decoded immediately and no persistent grant is retained.
 - Vector mode is currently a document-mode flag; there is no editable vector scene graph.
 - The tool rail intentionally exposes only the implemented brush and eraser; fill, smudge, eyedropper, selection, shapes, text and vector tools are not yet working tools.
 - Layer rename, reordering and functional edit locking are implemented. Layer duplication, merge, clipping, masks, selection operations and advanced blend modes remain future work.

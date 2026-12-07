@@ -1,5 +1,6 @@
 package com.dzekiwolf.wolfpaintdz.ui.editor
 
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,6 +102,15 @@ internal sealed interface CanvasInputCommand {
     data class StrokePoints(val points: FloatArray) : CanvasInputCommand
     data object StrokeEnd : CanvasInputCommand
     data object StrokeCancel : CanvasInputCommand
+    data class BeginImageImport(
+        val width: Int,
+        val height: Int,
+        val rgba: ByteBuffer,
+        val onComplete: (Throwable?) -> Unit,
+    ) : CanvasInputCommand
+    data class CancelImageImport(
+        val onComplete: (Throwable?) -> Unit,
+    ) : CanvasInputCommand
     data object Undo : CanvasInputCommand
     data object Redo : CanvasInputCommand
     data class SetLayerLocked(

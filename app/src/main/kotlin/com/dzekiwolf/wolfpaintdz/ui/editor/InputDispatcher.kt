@@ -24,6 +24,17 @@ class InputDispatcher(
 ) {
     var touchDrawingEnabled: Boolean = touchDrawingEnabled
 
+    /**
+     * False while the Rust image-import preview owns the canvas. Finger navigation
+     * remains available; stylus/finger drawing is paused until the preview is cancelled.
+     */
+    var drawingEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) cancelAll()
+        }
+
     private var disposed = false
 
     private val commandQueue = NativeCanvasCommandQueue(
@@ -54,6 +65,28 @@ class InputDispatcher(
         submit(CanvasInputCommand.SetLayerLocked(layerId, locked, onApplied))
     }
 
+    /**
+     * Stops the active stroke, then creates the Rust preview behind all previously
+     * accepted pointer commands. Returns false only when the queue is already closed.
+     */
+    fun beginImageImport(
+        width: Int,
+        height: Int,
+        rgba: java.nio.ByteBuffer,
+        onComplete: (Throwable?) -> Unit,
+    ): Boolean {
+        drawingEnabled = false
+        val accepted = commandQueue.submit(
+            CanvasInputCommand.BeginImageImport(width, height, rgba, onComplete),
+        )
+        if (!accepted) drawingEnabled = true
+        return accepted
+    }
+
+    /** Cancels the preview in the same command stream as strokes and viewport input. */
+    fun cancelImageImport(onComplete: (Throwable?) -> Unit): Boolean =
+        commandQueue.submit(CanvasInputCommand.CancelImageImport(onComplete))
+
     private fun applyNativeCommand(command: CanvasInputCommand) {
         when (command) {
             is CanvasInputCommand.StrokeBegin ->
@@ -62,6 +95,24 @@ class InputDispatcher(
                 engine.strokePoints(handle, command.points)
             CanvasInputCommand.StrokeEnd -> engine.strokeEnd(handle)
             CanvasInputCommand.StrokeCancel -> engine.strokeCancel(handle)
+            is CanvasInputCommand.BeginImageImport -> {
+                try {
+                    engine.beginImageImport(handle, command.width, command.height, command.rgba)
+                    command.onComplete(null)
+                } catch (error: Exception) {
+                    command.onComplete(error)
+                    throw error
+                }
+            }
+            is CanvasInputCommand.CancelImageImport -> {
+                try {
+                    engine.cancelImageImport(handle)
+                    command.onComplete(null)
+                } catch (error: Exception) {
+                    command.onComplete(error)
+                    throw error
+                }
+            }
             CanvasInputCommand.Undo -> engine.undo(handle)
             CanvasInputCommand.Redo -> engine.redo(handle)
             is CanvasInputCommand.SetLayerLocked -> {
@@ -149,6 +200,8 @@ class InputDispatcher(
         val stylus = isStylus(event, index)
 
         if (stylus) {
+            // A temporary image preview owns the canvas until Cancel.
+            if (!drawingEnabled) return true
             // If a finger stroke was underway, the pen takes over immediately.
             if (drawingPointerId != null) submit(CanvasInputCommand.StrokeCancel)
             beginDrawing(event, index, pointerId)
@@ -169,7 +222,7 @@ class InputDispatcher(
             drawingToolType = null
         }
 
-        if (event.pointerCount == 1 && touchDrawingEnabled) {
+        if (event.pointerCount == 1 && touchDrawingEnabled && drawingEnabled) {
             beginDrawing(event, index, pointerId)
         } else {
             setNavigationBaseline(event, (0 until event.pointerCount).toList())
