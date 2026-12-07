@@ -44,6 +44,11 @@ class InputDispatcher(
         }
     }
 
+    /** Enqueue history actions behind all pointer samples already submitted by this dispatcher. */
+    fun undo() = submit(CanvasInputCommand.Undo)
+
+    fun redo() = submit(CanvasInputCommand.Redo)
+
     private fun applyNativeCommand(command: CanvasInputCommand) {
         when (command) {
             is CanvasInputCommand.StrokeBegin ->
@@ -52,6 +57,8 @@ class InputDispatcher(
                 engine.strokePoints(handle, command.points)
             CanvasInputCommand.StrokeEnd -> engine.strokeEnd(handle)
             CanvasInputCommand.StrokeCancel -> engine.strokeCancel(handle)
+            CanvasInputCommand.Undo -> engine.undo(handle)
+            CanvasInputCommand.Redo -> engine.redo(handle)
             is CanvasInputCommand.ViewportUpdate -> engine.viewportUpdate(
                 handle = handle,
                 panX = command.panX,
