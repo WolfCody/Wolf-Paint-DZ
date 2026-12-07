@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,7 +63,7 @@ class CanvasSurfaceViewInstrumentedTest {
                 val handle = engine.openDocuments().firstOrNull { it !in previouslyOpen }
                 if (handle != null) newHandle.set(handle)
                 handle != null &&
-                    rule.onAllNodesWithTag("document_card").fetchSemanticsNodes().isNotEmpty()
+                    rule.onAllNodesWithText(documentName).fetchSemanticsNodes().isNotEmpty()
             }
 
             // The card merges its name and click action into one semantics node.
