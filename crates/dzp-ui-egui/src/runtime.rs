@@ -76,6 +76,16 @@ pub struct LayerSummary {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BrushSettings {
+    pub size: f32,
+    pub hardness: f32,
+    pub opacity: f32,
+    pub flow: f32,
+    pub color: [u8; 4],
+    pub eraser: bool,
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -464,6 +474,80 @@ impl EditorRuntime {
         Ok(())
     }
 
+    pub fn brush_settings(&self) -> BrushSettings {
+        let brush = &self.session.brush;
+        BrushSettings {
+            size: brush.size,
+            hardness: brush.hardness,
+            opacity: brush.opacity,
+            flow: brush.flow,
+            color: brush.color,
+            eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
+        }
+    }
+
+    pub fn set_brush_settings(&mut self, settings: BrushSettings) -> Result<()> {
+        if !settings.size.is_finite()
+            || !(1.0..=512.0).contains(&settings.size)
+            || !settings.hardness.is_finite()
+            || !(0.0..=1.0).contains(&settings.hardness)
+            || !settings.opacity.is_finite()
+            || !(0.0..=1.0).contains(&settings.opacity)
+            || !settings.flow.is_finite()
+            || !(0.0..=1.0).contains(&settings.flow)
+        {
+            return Err(RpxError::InvalidArgument(
+                "brush settings are outside supported ranges".into(),
+            ));
+        }
+
+        self.stroke_cancel();
+        let brush = &mut self.session.brush;
+        brush.size = settings.size;
+        brush.hardness = settings.hardness;
+        brush.opacity = settings.opacity;
+        brush.flow = settings.flow;
+        brush.color = settings.color;
+        brush.kind = if settings.eraser {
+            core_brush::BrushKind::Eraser
+        } else {
+            core_brush::BrushKind::Round
+        };
+        Ok(())
+    }
+
+    /// Five curated profiles: Soft, Balanced, Crisp, Sketch and Wash.
+    pub fn apply_brush_profile(&mut self, profile: usize) -> Result<()> {
+        let (size, hardness, opacity, flow) = match profile {
+            0 => (28.0, 0.28, 0.88, 0.48),
+            1 => (20.0, 0.76, 1.00, 0.86),
+            2 => (14.0, 1.00, 1.00, 1.00),
+            3 => (7.0, 0.84, 0.78, 0.38),
+            4 => (36.0, 0.34, 0.52, 0.54),
+            _ => {
+                return Err(RpxError::InvalidArgument(
+                    "unknown brush profile".into(),
+                ));
+            }
+        };
+        let mut settings = self.brush_settings();
+        settings.size = size;
+        settings.hardness = hardness;
+        settings.opacity = opacity;
+        settings.flow = flow;
+        settings.eraser = false;
+        self.set_brush_settings(settings)
+    }
+
+    pub fn set_eraser_enabled(&mut self, enabled: bool) {
+        self.stroke_cancel();
+        self.session.brush.kind = if enabled {
+            core_brush::BrushKind::Eraser
+        } else {
+            core_brush::BrushKind::Round
+        };
+    }
+
     pub fn memory_usage(&self) -> MemoryUsage {
         let document = self
             .document
@@ -714,6 +798,41 @@ mod tests {
         assert_eq!(runtime.layers().len(), 1);
         assert!(runtime.layers()[0].active);
         assert!(runtime.remove_layer(base_id).is_err(), "the last layer must be preserved");
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn brush_profiles_and_settings_are_validated_and_editable() {
+        let work_dir = temp_work_dir("brush");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        for profile in 0..5 {
+            runtime.apply_brush_profile(profile).unwrap();
+            let settings = runtime.brush_settings();
+            assert!((1.0..=512.0).contains(&settings.size));
+            assert!((0.0..=1.0).contains(&settings.hardness));
+            assert!((0.0..=1.0).contains(&settings.opacity));
+            assert!((0.0..=1.0).contains(&settings.flow));
+            assert!(!settings.eraser);
+        }
+        assert!(runtime.apply_brush_profile(5).is_err());
+
+        let mut settings = runtime.brush_settings();
+        settings.size = 42.0;
+        settings.hardness = 0.5;
+        settings.opacity = 0.7;
+        settings.flow = 0.3;
+        settings.color = [20, 40, 60, 255];
+        settings.eraser = true;
+        runtime.set_brush_settings(settings).unwrap();
+        assert_eq!(runtime.brush_settings(), settings);
+
+        settings.hardness = f32::NAN;
+        assert!(runtime.set_brush_settings(settings).is_err());
+        runtime.set_eraser_enabled(false);
+        assert!(!runtime.brush_settings().eraser);
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
