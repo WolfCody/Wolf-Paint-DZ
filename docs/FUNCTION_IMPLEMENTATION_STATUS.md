@@ -1,8 +1,8 @@
 # Wolf Paint DZ — function implementation status
 
 **Audit date:** 2026-12-07  
-**Audited base:** `main` at `ba3af7f91f43b3aacb220d2801040cc1d01ab464` (PR #97 merge)  
-**Latest CI at audit time:** [Actions run #221](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47828244587), associated with the audited commit; final Android emulator result pending at the time of this update.  
+**Audited base:** `main` at `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104 merge)  
+**Latest CI at audit time:** [Actions run #233](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47830879678), associated with this base; Android/Rust jobs were still running when this audit refresh began.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
 This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
@@ -22,7 +22,7 @@ This is an implementation audit, not a claim that the full product specification
 | Native graphics engine | Implemented | Rust workspace behind JNI; opaque document handles and typed native errors. |
 | Offline policy | Implemented in CI | Debug/release merged manifests and APK permission checks reject `android.permission.INTERNET`; dependency and supply-chain checks run in CI. This is a build-time verification, not proof that every future dependency remains harmless without re-running CI. |
 | GPU rendering | Not implemented | CPU renderer is the reference. No production `wgpu` presenter is enabled. |
-| Render surface | Implemented; pending device validation | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. PRs #89–#92 add first-frame and PixelCopy regression coverage and address the initial lifecycle/screen-coordinate failures. |
+| Render surface | Implemented; pending device validation | Rust renders into caller-owned direct memory; Android presents through a reusable `SurfaceView`/Bitmap path. PRs #89–#101 add first-frame and PixelCopy regression coverage. PR #91 fixes premature Compose disposal; PR #92 fixes UI-thread coordinate sampling; PR #95/#96 scope colour tolerance to PixelCopy readback. Latest end-to-end CI result remains pending on Actions #233. |
 
 ## Raster drawing
 
@@ -33,7 +33,7 @@ This is an implementation audit, not a claim that the full product specification
 | Basic brush | Implemented | Round brush with size, hardness, opacity, flow, dab spacing and pressure interpolation/resampling. |
 | Eraser | Implemented | Uses the same raster stroke pipeline with erase behaviour. |
 | Stroke precision | Implemented | Sparse/dense high-precision u16 coverage with live RGBA8 preview and commit-on-release; stroke cancellation restores the COW snapshot. |
-| Undo/redo | Implemented | Tile-level snapshots and bounded history (256 MiB per session). |
+| Undo/redo | Implemented | Tile-level snapshots and bounded history (256 MiB per session). PR #104 cancels an unfinished live stroke before Undo/Redo so its preview cannot overwrite the history result; regression tests cover both commands. |
 | Raster layers | Partial | Add/remove, active layer, visibility and opacity work. Rename, duplicate, reorder, lock, merge, clipping, masks and advanced blend modes are not yet implemented. |
 | Colour selection | Partial | RGB sliders and a small fixed swatch palette exist. A colour wheel, HSB controls, user palettes and history of recent colours are not implemented. |
 | Input | Partial | Stylus/eraser priority, finger draw toggle, batched MotionEvent samples and two-finger pan/zoom/rotation exist. Physical stylus pressure/tilt/button ranges and latency have not been measured; configurable pressure curves and palm rejection are not complete. |
@@ -107,3 +107,19 @@ Actions run #210 passed bootstrap, supply-chain checks, Rust host tests/Android 
 ## Verification note — main commit ba3af7f
 
 Actions run #210 passed bootstrap, supply-chain checks, Rust host tests/Android target checks, debug/release APK construction, merged-manifest/APK offline checks, 16 KB native alignment, JNI export validation and R8 rules. Its production PixelCopy instrumentation failed because API 34 returned `#848284` for a nominal `#808080` neutral workspace pixel. PR #95/#96 scope a small colour-management tolerance to the PixelCopy readback assertion only; native Rust/JNI renderer pixel tests remain exact. Actions run #221 on commit `ba3af7f91f43b3aacb220d2801040cc1d01ab464` is the current follow-up CI run and was still in progress when this audit snapshot was refreshed. The CI emulator result and physical Android 15 acceptance must remain separate claims.
+
+
+## Audit update — PRs #98–#104 (2026-12-07)
+
+The audited base includes the following additional merged work:
+
+- **PR #99:** repairs the production PixelCopy test assertions; it does not change the raster document model.
+- **PR #100:** adds the owner-supplied WebP editor references and synchronizes audit/context documentation.
+- **PR #101:** adds the production navigation → editor → SurfaceView presentation test path, including PixelCopy and display capture.
+- **PR #102:** scopes each editor ViewModel to the generational document handle so switching documents cannot reuse stale editor state.
+- **PR #103:** validates and changes the active Rust layer under the document/session critical section, preventing a concurrent layer removal from leaving a stale active-layer ID.
+- **PR #104:** cancels a live preview before Undo/Redo and adds regression tests for both commands.
+
+No PR in this range implements .rpx persistence, vector editing, selection/masks, advanced brush import, the 60-filter pipeline, customizable HUD, configurable keyboard shortcuts, animation or timelapse. Those requirements remain explicitly **Not implemented** in this audit; they were not silently dropped or replaced by placeholders.
+
+**CI qualification:** older Actions runs #225 and #227 failed while compiling the PixelCopy instrumentation source (`:app:compileDebugAndroidTestKotlin`), before an emulator assertion could establish runtime behaviour. Actions #233 is the first current-main run after PR #104 and must finish successfully before the new source state is called CI-green. Physical Android 15 acceptance remains separate.

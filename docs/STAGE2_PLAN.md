@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `ba3af7f91f43b3aacb220d2801040cc1d01ab464` (PR #97). [Actions run #221](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47828244587) is the follow-up CI run; its final result was pending at this update.
+**Status snapshot:** 2026-12-07, `main` at `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104). [Actions run #233](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47830879678) is the current-main verification run; its final result was pending at this update.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
@@ -83,3 +83,8 @@ The offline promise is enforced by several checks described in `docs/CI.md`. A s
 ## GPU gate G1
 
 A GPU presenter remains optional until the same test scenes match the CPU oracle within ±1 per channel on the emulator and the physical test device, including rotation and background/resume cycles. Software-rendered results must not be used as evidence of hardware GPU performance.
+
+
+## Follow-up status — PRs #102–#104
+
+PR #102 scopes editor ViewModels by generational document handle. PR #103 makes Rust active-layer selection atomic with document validation. PR #104 cancels an in-progress stroke before Undo/Redo so the pending preview cannot restore stale tiles after history changes. Their implementation is present on the audited main base. The full persistence/vector/advanced-tool roadmap remains unchanged; see docs/FUNCTION_IMPLEMENTATION_STATUS.md for the complete status matrix.

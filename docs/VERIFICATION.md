@@ -101,3 +101,17 @@ PR #87 was merged into `main` by the repository owner.
 | #221 | Main commit `ba3af7f91f43b3aacb220d2801040cc1d01ab464` after PR #97 | Bootstrap passed; Rust, supply-chain and Android jobs had not completed when this log was refreshed. |
 
 The PixelCopy tolerance applies only to colour-managed Android readback. It is not a workaround for the Rust renderer, and must not be copied into exact native/JNI tests. A successful emulator run still does not replace physical acceptance on the owner's Android 15 phone.
+
+
+## Verification update — through PR #104 (2026-12-07)
+
+**Audited main:** `ca66cecfe65a736123a131e6e3f4c38dd5f7b364` (PR #104 merge).
+
+- PR #99 repaired the PixelCopy instrumentation helper after earlier compile errors in the test source.
+- PR #101 added the production navigation-to-SurfaceView presentation test.
+- PR #102, #103 and #104 add document-scoped ViewModel state, atomic active-layer selection, and safe Undo/Redo during a live stroke respectively. Rust host tests and Android target checks passed in their corresponding CI job snapshots; final full workflow acceptance is tracked on the current main run.
+- Actions #225 and #227 are historical failures from earlier PixelCopy test-source revisions. Both failed at `:app:compileDebugAndroidTestKotlin`; they did not reach the PixelCopy assertions. The error output included invalid Kotlin syntax in the test helper. Do not use these results as proof that the renderer itself failed, but do not erase them from the verification history.
+- Actions #233 is the current-main run after PR #104. At the time of this entry its bootstrap and supply-chain jobs had passed; Rust target checking and Android build/instrumentation were still running.
+- PR #105 is a housekeeping change to ignore/remove tracked Python bytecode. Its Actions run #234 is pending.
+
+No physical-device test was performed in this workflow. First-open, rotation/resize, background/resume, repeated open/close and sustained-stroke testing on the owner's Android 15 device remain outstanding.
