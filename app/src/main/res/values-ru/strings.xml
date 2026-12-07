@@ -66,6 +66,10 @@
     <string name="layers_title">Слои</string>
     <string name="layers_empty">Добавьте слой, чтобы начать рисовать.</string>
     <string name="layer_opacity">Непрозрачность слоя</string>
+    <string name="layer_hide">Скрыть слой</string>
+    <string name="layer_show">Показать слой</string>
+    <string name="editor_active_layer">Активный слой</string>
+    <string name="editor_color_wheel_description">Выбор оттенка, насыщенности и яркости</string>
     <string name="layer_rename_title">Переименовать слой</string>
     <string name="layer_order">Порядок</string>
 
