@@ -36,7 +36,7 @@ interface NativeEngine {
     fun cancelImageImport(handle: DocumentHandle)
 
     @Throws(RpxNativeException::class) fun undo(handle: DocumentHandle): Boolean
-    @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle)
+    @Throws(RpxNativeException::class) fun redo(handle: DocumentHandle): Boolean
 
     /**
      * Renders premultiplied RGBA8 pixels into caller-owned direct memory.
