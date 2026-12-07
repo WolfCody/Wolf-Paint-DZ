@@ -20,11 +20,15 @@ const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 // in a dense u16 array. The dirty-index list is retained in both modes so commit never
 // scans all 65,536 entries for a tiny mark.
 const DENSE_COVERAGE_THRESHOLD: usize = 2048;
+const DIRTY_WORDS: usize = TILE_PIXELS / u64::BITS as usize;
 
 #[derive(Clone)]
 enum CoverageValues {
     Sparse(HashMap<u16, u16>),
-    Dense(Box<[u16]>),
+    Dense {
+        pixels: Box<[u16]>,
+        dirty_bits: Box<[u64]>,
+    },
 }
 
 impl Default for CoverageValues {
@@ -36,32 +40,26 @@ impl Default for CoverageValues {
 #[derive(Clone, Default)]
 struct CoverageTile {
     values: CoverageValues,
-    dirty_indices: Vec<u16>,
 }
 
 impl CoverageTile {
     #[inline]
     fn accumulate(&mut self, index: u16, sample: u16) {
         let promote_to_dense = match &mut self.values {
-            CoverageValues::Sparse(values) => {
-                match values.get_mut(&index) {
-                    Some(previous) => {
-                        *previous = accumulate_coverage(*previous, sample);
-                        false
-                    }
-                    None => {
-                        values.insert(index, sample);
-                        self.dirty_indices.push(index);
-                        values.len() >= DENSE_COVERAGE_THRESHOLD
-                    }
+            CoverageValues::Sparse(values) => match values.get_mut(&index) {
+                Some(previous) => {
+                    *previous = accumulate_coverage(*previous, sample);
+                    false
                 }
-            }
-            CoverageValues::Dense(values) => {
-                let previous = &mut values[index as usize];
-                if *previous == 0 {
-                    self.dirty_indices.push(index);
+                None => {
+                    values.insert(index, sample);
+                    values.len() >= DENSE_COVERAGE_THRESHOLD
                 }
-                *previous = accumulate_coverage(*previous, sample);
+            },
+            CoverageValues::Dense { pixels, dirty_bits } => {
+                let index = index as usize;
+                dirty_bits[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
+                pixels[index] = accumulate_coverage(pixels[index], sample);
                 false
             }
         };
@@ -72,33 +70,40 @@ impl CoverageTile {
     }
 
     #[inline]
+    #[cfg(test)]
     fn get(&self, index: u16) -> u16 {
         match &self.values {
             CoverageValues::Sparse(values) => values.get(&index).copied().unwrap_or(0),
-            CoverageValues::Dense(values) => values[index as usize],
+            CoverageValues::Dense { pixels, .. } => pixels[index as usize],
         }
     }
 
+    #[cfg(test)]
     fn is_dense(&self) -> bool {
-        matches!(&self.values, CoverageValues::Dense(_))
+        matches!(&self.values, CoverageValues::Dense { .. })
     }
 
+    #[cfg(test)]
     fn dirty_count(&self) -> usize {
-        self.dirty_indices.len()
+        match &self.values {
+            CoverageValues::Sparse(values) => values.len(),
+            CoverageValues::Dense { dirty_bits, .. } => {
+                dirty_bits.iter().map(|word| word.count_ones() as usize).sum()
+            }
+        }
     }
 
     /// Allocated payload/capacity estimate for this tile.
     /// Sparse-map bucket/control metadata and allocator headers are excluded.
     fn allocated_bytes(&self) -> usize {
-        let value_bytes = match &self.values {
+        match &self.values {
             CoverageValues::Sparse(values) => values.capacity()
                 .saturating_mul(std::mem::size_of::<(u16, u16)>()),
-            CoverageValues::Dense(values) => values.len()
-                .saturating_mul(std::mem::size_of::<u16>()),
-        };
-        value_bytes.saturating_add(
-            self.dirty_indices.capacity().saturating_mul(std::mem::size_of::<u16>())
-        )
+            CoverageValues::Dense { pixels, dirty_bits } => pixels
+                .len()
+                .saturating_mul(std::mem::size_of::<u16>())
+                .saturating_add(dirty_bits.len().saturating_mul(std::mem::size_of::<u64>())),
+        }
     }
 
     fn promote_to_dense(&mut self) {
@@ -108,14 +113,42 @@ impl CoverageTile {
         );
         match previous {
             CoverageValues::Sparse(sparse) => {
-                let mut dense = vec![0u16; TILE_PIXELS].into_boxed_slice();
+                let mut pixels = vec![0u16; TILE_PIXELS].into_boxed_slice();
+                let mut dirty_bits = vec![0u64; DIRTY_WORDS].into_boxed_slice();
                 for (index, coverage) in sparse {
-                    dense[index as usize] = coverage;
+                    let index = index as usize;
+                    pixels[index] = coverage;
+                    dirty_bits[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
                 }
-                self.values = CoverageValues::Dense(dense);
+                self.values = CoverageValues::Dense { pixels, dirty_bits };
             }
-            dense @ CoverageValues::Dense(_) => {
+            dense @ CoverageValues::Dense { .. } => {
                 self.values = dense;
+            }
+        }
+    }
+
+    /// Visit each covered pixel once. Sparse tiles enumerate map entries; dense
+    /// tiles enumerate set bits and never scan their zero-coverage cells.
+    fn for_each_nonzero(&self, mut visit: impl FnMut(usize, u16)) {
+        match &self.values {
+            CoverageValues::Sparse(values) => {
+                for (&index, &coverage) in values {
+                    if coverage > 0 {
+                        visit(index as usize, coverage);
+                    }
+                }
+            }
+            CoverageValues::Dense { pixels, dirty_bits } => {
+                for (word_index, &word) in dirty_bits.iter().enumerate() {
+                    let mut remaining = word;
+                    while remaining != 0 {
+                        let bit = remaining.trailing_zeros() as usize;
+                        let index = word_index * u64::BITS as usize + bit;
+                        visit(index, pixels[index]);
+                        remaining &= remaining - 1;
+                    }
+                }
             }
         }
     }
@@ -347,13 +380,8 @@ impl StrokeBuffer {
             let tile = store.tile_mut(coord);
             let pixels = tile.as_bytes_mut();
 
-            for index in coverage.dirty_indices.iter().copied() {
-                let coverage_value = coverage.get(index);
-                if coverage_value == 0 {
-                    continue;
-                }
-
-                let offset = index as usize * 4;
+            coverage.for_each_nonzero(|index, coverage_value| {
+                let offset = index * 4;
                 let destination = [
                     pixels[offset],
                     pixels[offset + 1],
@@ -384,7 +412,7 @@ impl StrokeBuffer {
                 };
 
                 pixels[offset..offset + 4].copy_from_slice(&output);
-            }
+            });
         }
     }
 }
@@ -510,6 +538,29 @@ mod tests {
         assert_eq!(tile.get(DENSE_COVERAGE_THRESHOLD as u16), 0);
 
         // Dense commits still visit only the pixels recorded in the dirty list.
+        tile.accumulate(0, 20_000);
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert!(tile.get(0) > 20_000);
+    }
+
+
+    #[test]
+    fn dense_coverage_uses_compact_dirty_bitset_and_preserves_values() {
+        let mut tile = CoverageTile::default();
+        for index in 0..DENSE_COVERAGE_THRESHOLD {
+            tile.accumulate(index as u16, 20_000);
+        }
+
+        assert!(tile.is_dense());
+        assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
+        assert_eq!(tile.get(0), 20_000);
+        assert_eq!(tile.get((DENSE_COVERAGE_THRESHOLD - 1) as u16), 20_000);
+        assert_eq!(tile.get(DENSE_COVERAGE_THRESHOLD as u16), 0);
+        assert!(
+            tile.allocated_bytes() < TILE_PIXELS * std::mem::size_of::<u16>() * 2,
+            "dense dirty bitset should be far smaller than a second u16 index plane",
+        );
+
         tile.accumulate(0, 20_000);
         assert_eq!(tile.dirty_count(), DENSE_COVERAGE_THRESHOLD);
         assert!(tile.get(0) > 20_000);
