@@ -245,8 +245,25 @@ impl DrawingSession {
         }
     }
 
-    pub fn undo(&mut self, document: &mut Document) -> bool { self.history.undo(document) }
-    pub fn redo(&mut self, document: &mut Document) -> bool { self.history.redo(document) }
+    /// Cancels any live preview before swapping document tiles through history.
+    ///
+    /// Undo can be triggered from the toolbar while a stylus is still down. Leaving
+    /// the preview alive would let its later commit restore pre-stroke tiles over the
+    /// history result. Trailing input samples/end events become no-ops after cancellation.
+    pub fn undo(&mut self, document: &mut Document) -> bool {
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        self.history.undo(document)
+    }
+
+    /// Redo has the same live-preview hazard as undo; discard an unfinished stroke first.
+    pub fn redo(&mut self, document: &mut Document) -> bool {
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        self.history.redo(document)
+    }
 
     /// Transparent compositor output for export-oriented callers and regression tests.
     pub fn render_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
@@ -390,6 +407,47 @@ mod tests {
         assert!(session.redo(&mut document));
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+    }
+
+    #[test]
+    fn undo_cancels_live_preview_before_swapping_history_tiles() {
+        let (mut document, mut session, layer) = setup();
+
+        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
+        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+
+        assert_eq!(document.layer_store(layer).unwrap().pixel(80, 80)[3], 255);
+        assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
+
+        assert!(session.undo(&mut document));
+        session.stroke_end(&mut document).unwrap();
+
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 0, "undo must remove the committed stroke");
+        assert_eq!(store.pixel(120, 120)[3], 0, "the unfinished preview must be cancelled");
+        assert!(session.redo(&mut document));
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 255, "redo restores only the committed stroke");
+        assert_eq!(store.pixel(120, 120)[3], 0);
+    }
+
+    #[test]
+    fn redo_cancels_live_preview_before_restoring_future_tiles() {
+        let (mut document, mut session, layer) = setup();
+
+        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        session.stroke_end(&mut document).unwrap();
+        assert!(session.undo(&mut document));
+        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+
+        assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
+        assert!(session.redo(&mut document));
+        session.stroke_end(&mut document).unwrap();
+
+        let store = document.layer_store(layer).unwrap();
+        assert_eq!(store.pixel(80, 80)[3], 255, "redo restores the saved stroke");
+        assert_eq!(store.pixel(120, 120)[3], 0, "redo must cancel the unfinished preview");
     }
 
     #[test]
