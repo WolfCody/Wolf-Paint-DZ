@@ -75,6 +75,7 @@ impl StrokeState {
     }
 
     /// Internal constructor used by budget-focused tests and by the public constructor.
+    #[cfg(test)]
     pub(crate) fn begin_with_budget(
         x: f32,
         y: f32,
