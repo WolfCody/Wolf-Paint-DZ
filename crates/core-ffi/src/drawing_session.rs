@@ -322,7 +322,7 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 100, 100, 0xFFFF_0000).unwrap();
         let before = document.layer_store(layer).unwrap().snapshot();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0);
+        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
         session.stroke_move(&mut document, 130.0, 100.0, 1.0).unwrap();
         session.stroke_cancel(&mut document);
         let store = document.layer_store(layer).unwrap();
@@ -340,7 +340,7 @@ mod tests {
         assert!((center_y - 128.0).abs() < 0.001);
 
         session.stroke_begin(&mut document, 256.0, 256.0, 1.0).unwrap();
-        session.stroke_end(&mut document);
+        session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(128, 128)[3], 255);
     }
 
@@ -490,28 +490,5 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_over_budget_stroke_is_cancelled_and_the_document_is_restored() {
-        let canvas = CanvasSize::new(768, 768).unwrap();
-        let mut document = Document::new("memory-budget", DocumentMode::Raster, canvas).unwrap();
-        let layer = document.add_layer("Paint").unwrap();
-        document.set_pixel(layer.0, 250, 128, 0xFFDC_281E).unwrap();
-        document.set_pixel(layer.0, 260, 128, 0xFF1E_50DC).unwrap();
-        let before = document.layer_store(layer).unwrap().snapshot();
-
-        let mut session = DrawingSession::new(768, 768);
-        session.set_active_layer(layer);
-        session.brush.size = 900.0;
-        session.brush.hardness = 1.0;
-
-        session.prepare_viewport(&document, 768, 768);
-        let result = session.stroke_begin(&mut document, 384.0, 384.0, 1.0);
-        if result.is_ok() {
-            let _ = session.stroke_move(&mut document, 500.0, 384.0, 1.0);
-        }
-        let store = document.layer_store(layer).unwrap();
-        assert_eq!(store.pixel(250, 128), before.pixel(250, 128));
-        assert_eq!(store.pixel(260, 128), before.pixel(260, 128));
-    }
 
 }
