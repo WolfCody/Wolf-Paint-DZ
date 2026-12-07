@@ -190,7 +190,18 @@ class CanvasSurfaceViewInstrumentedTest {
                         left + view.width <= screenBitmap.width &&
                         top + view.height <= screenBitmap.height,
                 )
-                assertGrayWorkspace(screenBitmap, left + 1, top + 1, "composed display corner")
+                // The production editor overlays its translucent top bar across the
+                // SurfaceView's top edge. Sample the left workspace at mid-height instead:
+                // it remains outside the centred document and avoids the top bar, left tool
+                // rail, bottom quick controls and right dock.
+                val workspaceSampleX = left + 1
+                val workspaceSampleY = top + view.height / 2
+                assertGrayWorkspace(
+                    screenBitmap,
+                    workspaceSampleX,
+                    workspaceSampleY,
+                    "composed display workspace outside editor overlays",
+                )
                 assertWhitePage(screenBitmap, centerX, centerY, "composed display center")
             } finally {
                 screenBitmap.recycle()
@@ -244,8 +255,11 @@ class CanvasSurfaceViewInstrumentedTest {
     ): Bitmap {
         val location = IntArray(2)
         instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
+        // The top edge of SurfaceView is intentionally covered by the translucent
+        // EditorTopBar in the production Box overlay. The left edge at mid-height lies
+        // outside the centred white page and avoids all fixed editor controls.
         val sampleX = location[0] + 1
-        val sampleY = location[1] + 1
+        val sampleY = location[1] + view.height / 2
         val deadline = SystemClock.uptimeMillis() + 5_000L
         var lastSnapshot: Bitmap? = null
 

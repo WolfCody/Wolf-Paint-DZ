@@ -111,3 +111,10 @@ Current main is `2ab98765a943dcc0691326fdc711037905fef783` after PR #163.
 - Current-main Actions run [#367](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47880855452) and PR #163 validation are still subject to completion. Do not mark main CI-green until the new Rust and Android jobs pass.
 
 PR #161 retains the new HW/SW Surface backend indication on the debug HUD. This remains unmeasured on the physical device; the user's 0–20 FPS concern still needs R/C/S readings and sustained drawing observations on Android 15.
+
+
+## Latest main CI finding — run #376 (2026-12-07)
+
+Main run [#376](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47882726768) passed Bootstrap, supply-chain, Rust host tests/Clippy/Android-target checks, Kotlin unit tests and R8 validation. One emulator display-capture test failed after the editor layout changed from a vertically stacked top bar/canvas to a full-size SurfaceView with translucent Compose overlays. The test sampled the SurfaceView's top-left display pixel, which is now intentionally covered by the translucent top bar (`#3a4350`); PixelCopy of the SurfaceView itself still verified the gray workspace and white Rust canvas. PR #170 moves the display-level workspace sample to the left edge at mid-height, outside the centered page and away from fixed editor controls. This corrects the test's screen-coordinate assumption; it does not change the renderer or UI.
+
+The PR #170 emulator run must pass before current main is treated as green. The Apply/new-layer work remains uncommitted until this baseline is repaired and verified.

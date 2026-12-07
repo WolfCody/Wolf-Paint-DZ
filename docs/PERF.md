@@ -64,3 +64,8 @@ Main Actions run [#357](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/4
 ## Latest verification notes
 
 Main has merged PR #162 (f32/f64 round-trip tolerance) and PR #163 (Compose padding overload plus exhaustive queue-test cases). The next Rust run exposed a separate test setup issue: the rejected-quad assertion referenced the original pre-round-trip Quad instead of the last successfully accepted transformed Quad. PR #165 corrects that test oracle without altering production geometry or renderer behavior. Main Actions #367 and PR #165's own CI must complete before marking the current source green.
+
+
+## Display-level verification note — PR #170 (2026-12-07)
+
+Main run #376 passed Rust, Android target, unit tests and R8 checks but failed one PixelCopy/UiAutomation display assertion. Surface buffer assertions passed. The display capture sampled the SurfaceView's top-left corner, which is covered by the current translucent `EditorTopBar` overlay. PR #170 moves this sample to the left edge at vertical midpoint, an unobstructed workspace point outside the centered document. This is a test-coordinate correction, not evidence of a renderer failure or a measured FPS change.

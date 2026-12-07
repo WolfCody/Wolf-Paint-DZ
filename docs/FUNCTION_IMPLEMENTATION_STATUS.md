@@ -239,3 +239,8 @@ See `docs/IMAGE_IMPORT_TRANSFORM_PLAN.md` for the importer boundary and `docs/PE
 ## Current-source test repair — PR #165 (2026-12-07)
 
 The Rust round-trip test now validates the screen-to-document mapping with a 0.001 tolerance. A follow-on assertion was still comparing after a rejected update against the pre-round-trip `Quad`, even though the successful f32 screen round-trip had already committed a slightly different valid f64 quad. PR #165 records that accepted round-tripped quad as `last_valid`, then confirms the rejected self-intersecting update leaves it exactly unchanged. No runtime code or validation threshold changes.
+
+
+## Emulator display-test correction — PR #170 (2026-12-07)
+
+Main run #376's only failing check was `CanvasSurfaceViewInstrumentedTest.productionEditorShowsGrayWorkspaceAndWhiteRustCanvasOnTheActualDisplay`. Surface PixelCopy passed; the UiAutomation display sample was taken at `top + 1`, a location covered by the translucent editor top bar after the editor became a Box overlay. The observed `#3a4350` is the expected toolbar composite, not the Rust workspace color. PR #170 samples the left workspace at mid-height (`left + 1`, `top + view.height / 2`) for both the wait predicate and final assertion. Rust rendering and production SurfaceView code are untouched.
