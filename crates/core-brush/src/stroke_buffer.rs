@@ -408,7 +408,7 @@ impl StrokeBuffer {
     /// Applies u16 coverage over the original tile bytes and returns one before-snapshot
     /// for each tile that received committed coverage.
     pub(crate) fn commit(
-        mut self,
+        self,
         store: &mut TileStore,
         brush: &Brush,
     ) -> Vec<StrokeTileSnapshot> {
