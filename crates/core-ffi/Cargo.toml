@@ -15,6 +15,7 @@ core-model.workspace = true
 core-brush.workspace = true
 core-history.workspace = true
 core-render.workspace = true
+core-session.workspace = true
 jni.workspace = true
 log.workspace = true
 
