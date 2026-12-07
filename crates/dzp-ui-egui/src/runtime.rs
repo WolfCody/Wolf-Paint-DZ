@@ -768,7 +768,9 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.memory_usage(&document)
+        let mut usage = self.session.memory_usage(&document);
+        usage.history_snapshot_bytes = core_session::history_memory_usage_bytes();
+        usage
     }
 
     pub fn document_name(&self) -> String {
