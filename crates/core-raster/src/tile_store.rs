@@ -72,6 +72,27 @@ impl TileStore {
         Arc::make_mut(self.tiles.entry(coord).or_insert_with(|| Arc::new(Tile::transparent())))
     }
 
+    /// Fallible copy-on-write tile access for operations with an explicit memory budget.
+    pub fn try_tile_mut(
+        &mut self,
+        coord: TileCoord,
+    ) -> Result<&mut Tile, std::collections::TryReserveError> {
+        if !self.tiles.contains_key(&coord) {
+            self.tiles.try_reserve(1)?;
+            let tile = Arc::new(Tile::try_transparent()?);
+            self.tiles.insert(coord, tile);
+        } else {
+            let must_copy = self.tiles.get(&coord).is_some_and(|tile| Arc::strong_count(tile) > 1);
+            if must_copy {
+                let copy = self.tiles.get(&coord).expect("tile exists").try_clone()?;
+                self.tiles.insert(coord, Arc::new(copy));
+            }
+        }
+
+        Ok(Arc::get_mut(self.tiles.get_mut(&coord).expect("tile was inserted"))
+            .expect("fallible COW must leave one strong tile reference"))
+    }
+
     /// Stores a tile (for example when undo restores one); returns the tile it replaced.
     pub fn insert(&mut self, coord: TileCoord, tile: Arc<Tile>) -> Option<Arc<Tile>> {
         self.tiles.insert(coord, tile)
