@@ -86,10 +86,112 @@ pub struct BrushSettings {
     pub eraser: bool,
 }
 
+
+/// Metadata for one document shown in the gallery. Pixel thumbnails are generated
+/// only when a corresponding gallery cell is visible and are cached by the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalleryDocument {
+    pub handle: Handle,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub allocated_tiles: u64,
+    pub layer_count: usize,
+}
+
+/// One Engine per application. Every open document shares its 512 MiB unique-tile
+/// allocation budget and the same generational document registry.
+#[derive(Clone)]
+pub struct DocumentStore {
+    engine: Arc<Engine>,
+}
+
+impl DocumentStore {
+    pub fn new(work_dir: impl AsRef<Path>) -> Result<Self> {
+        let engine = Engine::new(EngineConfig::new(work_dir.as_ref().to_path_buf()))?;
+        Ok(Self { engine: Arc::new(engine) })
+    }
+
+    pub fn create_document(
+        &self,
+        name: &str,
+        canvas_width: u32,
+        canvas_height: u32,
+    ) -> Result<Handle> {
+        let canvas = CanvasSize::new(canvas_width, canvas_height)?;
+        let handle = self.engine.create_document(name, DocumentMode::Raster, canvas)?;
+        if let Err(error) = self.engine.add_layer(handle, "Layer 1".to_owned()) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        Ok(handle)
+    }
+
+    pub fn list_documents(&self) -> Result<Vec<GalleryDocument>> {
+        let handles = self.engine.open_documents();
+        let mut rows = Vec::with_capacity(handles.len());
+        for handle in handles {
+            let document = self.engine.document(handle)?;
+            let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let canvas = document.canvas();
+            rows.push(GalleryDocument {
+                handle,
+                name: document.name().to_owned(),
+                width: canvas.width(),
+                height: canvas.height(),
+                allocated_tiles: document.tiles_allocated(),
+                layer_count: document.layer_ids().len(),
+            });
+        }
+        Ok(rows)
+    }
+
+    pub fn open_runtime(&self, handle: Handle) -> Result<EditorRuntime> {
+        EditorRuntime::from_shared_engine(Arc::clone(&self.engine), handle)
+    }
+
+    pub fn close_document(&self, handle: Handle) -> Result<()> {
+        self.engine.close_document(handle)
+    }
+
+    pub fn tile_memory_used_bytes(&self) -> usize {
+        self.engine.tile_memory_used_bytes()
+    }
+
+    pub fn tile_memory_budget_bytes(&self) -> usize {
+        self.engine.tile_memory_budget_bytes()
+    }
+
+    /// Render a small opaque preview. Call only for visible gallery cells and cache
+    /// the result; dimensions are hard-limited to 512×512 (1 MiB RGBA8).
+    pub fn render_thumbnail(&self, handle: Handle, width: u32, height: u32) -> Result<Vec<u8>> {
+        const MAX_EDGE: u32 = 512;
+        const MAX_BYTES: usize = 1024 * 1024;
+        if width == 0 || height == 0 || width > MAX_EDGE || height > MAX_EDGE {
+            return Err(RpxError::InvalidArgument(
+                "thumbnail dimensions must be between 1 and 512 pixels".into(),
+            ));
+        }
+        let byte_len = checked_frame_buffer_len(width, height, MAX_BYTES)?;
+        let document = self.engine.document(handle)?;
+        let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let canvas = document.canvas();
+
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(byte_len)
+            .map_err(|error| RpxError::Internal(format!("unable to reserve thumbnail: {error}")))?;
+        pixels.resize(byte_len, 0);
+
+        let mut session = new_shared_raster_drawing_session(canvas.width(), canvas.height());
+        session.render_thumbnail_to_buffer(&document, width, height, &mut pixels);
+        Ok(pixels)
+    }
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
-    _engine: Engine,
+    _engine: Arc<Engine>,
     _document_handle: Handle,
     document: Arc<Mutex<Document>>,
     session: DrawingSession,
@@ -106,24 +208,34 @@ impl EditorRuntime {
         Self::with_canvas_size(work_dir, DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)
     }
 
-    /// Testable constructor; the canvas itself remains sparse until pixels are painted.
+    /// Testable standalone constructor. Apps with multiple documents should
+    /// create one DocumentStore and open every runtime through that store.
     pub fn with_canvas_size(
         work_dir: impl AsRef<Path>,
         canvas_width: u32,
         canvas_height: u32,
     ) -> Result<Self> {
-        let engine = Engine::new(EngineConfig::new(work_dir.as_ref().to_path_buf()))?;
-        let canvas = CanvasSize::new(canvas_width, canvas_height)?;
-        let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
-        let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
-        let document = engine.document(document_handle)?;
+        let store = DocumentStore::new(work_dir)?;
+        let handle = store.create_document("Untitled", canvas_width, canvas_height)?;
+        store.open_runtime(handle)
+    }
+
+    fn from_shared_engine(engine: Arc<Engine>, handle: Handle) -> Result<Self> {
+        let document = engine.document(handle)?;
+        let (canvas_width, canvas_height, layer_ids) = {
+            let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let canvas = guard.canvas();
+            (canvas.width(), canvas.height(), guard.layer_ids().to_vec())
+        };
 
         let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
-        session.add_layer(LayerId(layer_id));
+        for layer_id in layer_ids {
+            session.add_layer(layer_id);
+        }
 
         Ok(Self {
             _engine: engine,
-            _document_handle: document_handle,
+            _document_handle: handle,
             document,
             session,
             frame_rgba: Vec::new(),
@@ -132,6 +244,10 @@ impl EditorRuntime {
             active_stroke_rect: None,
             last_pointer: None,
         })
+    }
+
+    pub fn document_handle(&self) -> Handle {
+        self._document_handle
     }
 
     /// Renders the current document into a reusable opaque RGBA8 editor buffer.
@@ -861,4 +977,60 @@ mod tests {
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
+    #[test]
+    fn document_store_keeps_multiple_documents_on_one_engine_and_tile_budget() {
+        let work_dir = temp_work_dir("document-store");
+        let store = DocumentStore::new(&work_dir).unwrap();
+        let first = store.create_document("Sketch", 128, 96).unwrap();
+        let second = store.create_document("Colors", 256, 192).unwrap();
+
+        let rows = store.list_documents().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].handle, first);
+        assert_eq!(rows[0].name, "Sketch");
+        assert_eq!((rows[0].width, rows[0].height), (128, 96));
+        assert_eq!(rows[1].handle, second);
+        assert_eq!(rows[1].layer_count, 1);
+
+        let first_runtime = store.open_runtime(first).unwrap();
+        let second_runtime = store.open_runtime(second).unwrap();
+        assert!(Arc::ptr_eq(&first_runtime._engine, &second_runtime._engine));
+        assert_eq!(store.tile_memory_budget_bytes(), 512 * 1024 * 1024);
+
+        drop(first_runtime);
+        drop(second_runtime);
+        store.close_document(first).unwrap();
+        assert_eq!(store.list_documents().unwrap().len(), 1);
+        store.close_document(second).unwrap();
+        assert!(store.list_documents().unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn document_store_generates_bounded_lazy_thumbnail_pixels() {
+        let work_dir = temp_work_dir("document-thumbnail");
+        let store = DocumentStore::new(&work_dir).unwrap();
+        let handle = store.create_document("Thumbnail", 256, 128).unwrap();
+        let pixels = store.render_thumbnail(handle, 96, 48).unwrap();
+        assert_eq!(pixels.len(), 96 * 48 * 4);
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(store.render_thumbnail(handle, 513, 48).is_err());
+        store.close_document(handle).unwrap();
+        drop(store);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn closing_a_document_invalidates_its_generational_handle() {
+        let work_dir = temp_work_dir("document-close");
+        let store = DocumentStore::new(&work_dir).unwrap();
+        let handle = store.create_document("Close me", 64, 64).unwrap();
+        store.close_document(handle).unwrap();
+        assert!(store.open_runtime(handle).is_err());
+        assert!(store.render_thumbnail(handle, 32, 32).is_err());
+        drop(store);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
 }
