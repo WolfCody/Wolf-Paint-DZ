@@ -335,8 +335,9 @@ impl StrokeBuffer {
     }
 
     /// Applies the accumulated u16 mask to the pre-stroke document once.
-    pub(crate) fn commit(self, store: &mut TileStore, brush: &Brush) {
+    pub(crate) fn commit(self, store: &mut TileStore, brush: &Brush) -> Vec<TileCoord> {
         let erase = matches!(brush.kind, BrushKind::Eraser);
+        let mut committed_coords = Vec::with_capacity(self.tiles.len());
 
         for (coord, coverage) in self.tiles {
             if erase && !store.contains(coord) {
@@ -385,7 +386,11 @@ impl StrokeBuffer {
 
                 pixels[offset..offset + 4].copy_from_slice(&output);
             }
+            committed_coords.push(coord);
         }
+
+        committed_coords.sort_unstable_by_key(|coord| (coord.y, coord.x));
+        committed_coords
     }
 }
 
@@ -421,7 +426,7 @@ mod tests {
         );
 
         store = TileStore::new();
-        buffer.commit(&mut store, &brush);
+        let _committed_tiles = buffer.commit(&mut store, &brush);
 
         let alpha = store.pixel(20, 20)[3];
         assert!((80..=90).contains(&alpha), "expected accumulated alpha near 85, got {alpha}");
@@ -576,8 +581,8 @@ mod tests {
             }
         }
 
-        sparse_buffer.commit(&mut sparse_store, &brush);
-        dense_buffer.commit(&mut dense_store, &brush);
+        let _sparse_committed = sparse_buffer.commit(&mut sparse_store, &brush);
+        let _dense_committed = dense_buffer.commit(&mut dense_store, &brush);
 
         for y in 0..256 {
             for x in 0..256 {
