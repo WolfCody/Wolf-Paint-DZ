@@ -150,3 +150,17 @@ The PR #170 emulator run must pass before current main is treated as green. The 
 **CI qualification:** migration PRs have had repeated red runs. The most recent source must be rechecked against its own Actions run; no physical Android 15 acceptance or final Pure Rust APK parity is claimed here. See the per-run status in GitHub Actions rather than copying historical run states from earlier addenda.
 
 See [`PURE_RUST_MIGRATION.md`](PURE_RUST_MIGRATION.md) for the complete retirement checklist and no-regression policy.
+
+## Current-main refresh — PRs #178–#181 and Pure Rust migration gates (2026-12-07)
+
+**Reviewed main:** `8f7cc57b25e9bb93564aea5f4b172d76e32edfd2` after PR #180 and PR #181. This addendum supersedes earlier statements about the migration being only a blank egui shell.
+
+- **PR #178:** moved `DrawingSession` into the new platform-independent `core-session` crate. `core-ffi` and its JNI bridge remain for the legacy app.
+- **PR #180:** added `EditorRuntime` in `crates/dzp-ui-egui/src/runtime.rs` and connected the egui Android surface to the existing document/session/brush/history code. The current slice creates a sparse 2048×2048 raster document and starter layer, handles basic finger drag through the Rust brush session, offers Undo/Redo and basic brush/finger/panel controls, and reports FPS plus memory categories.
+- The runtime contains a `DirtyRect` accumulator, but the current egui surface still obtains a full CPU-composited viewport buffer and uploads/replaces the full egui texture when redrawing. This must not be described as `glTexSubImage2D` dirty-region rendering.
+- Input is not yet stylus-complete: the egui canvas currently supplies pressure 1.0 for primary pointer drag. Real stylus classification/pressure, palm rejection, second-contact cancellation and two-finger camera gestures remain to be implemented and tested.
+- Full gallery/lazy thumbnails, complete layer UI, SAF import/transform/Apply and persistent save/reopen are still not ported to the Pure Rust path.
+- **PR #182** is open at this snapshot and proposes further egui runtime/presenter work; do not count it as merged until its exact head and CI are verified.
+- The old Kotlin/Compose/Gradle app, JNI bridge and legacy checks remain in main as the fallback. The owner has approved their eventual removal only after the acceptance gates in `PURE_RUST_MIGRATION.md` pass.
+
+**CI qualification:** post-merge and migration Actions have shown repeated failures during the transition. The current source must be checked against the latest main push and PR checks; this addendum does not declare main CI-green or claim physical Android 15 acceptance.
