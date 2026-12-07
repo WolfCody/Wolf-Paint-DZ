@@ -13,6 +13,7 @@ pub mod exception_class {
     pub const CANVAS_TOO_LARGE: &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$CanvasTooLarge";
     pub const INVALID_HANDLE:   &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$InvalidHandle";
     pub const NOT_INITIALIZED:  &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$NotInitialized";
+    pub const RESOURCE_LIMIT:   &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$ResourceLimit";
     pub const UNSUPPORTED:      &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$Unsupported";
     pub const IO:               &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$Io";
     pub const INTERNAL:         &str = "com/dzekiwolf/wolfpaintdz/core/RpxNativeException$Internal";
@@ -25,6 +26,7 @@ pub fn exception_class_for(kind: ErrorKind) -> &'static str {
         ErrorKind::CanvasTooLarge  => exception_class::CANVAS_TOO_LARGE,
         ErrorKind::InvalidHandle   => exception_class::INVALID_HANDLE,
         ErrorKind::NotInitialized  => exception_class::NOT_INITIALIZED,
+        ErrorKind::ResourceLimit   => exception_class::RESOURCE_LIMIT,
         ErrorKind::Unsupported     => exception_class::UNSUPPORTED,
         ErrorKind::Io              => exception_class::IO,
         ErrorKind::Internal        => exception_class::INTERNAL,
