@@ -1,6 +1,6 @@
 # Stage 2 plan: raster editor
 
-**Status snapshot:** 2026-12-07, `main` at `870089a8354b8f7a459dee1d74cd7591811430f9` (PR #92).
+**Status snapshot:** 2026-12-07, `main` at `fb21727e401a2b83aa31eb7cb475095e15e62f19` (PR #96). [Actions run #219](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47828139758) is the follow-up verification run; the final Android emulator result was pending when this snapshot was updated.
 
 The original Stage 2 plan is no longer a list of future work: the repository already contains an integrated Rust raster editor foundation. This document now distinguishes implemented capabilities from incomplete acceptance work. Source and tests are authoritative where this plan and code differ.
 
