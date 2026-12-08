@@ -120,7 +120,6 @@ pub struct HistoryPushError {
     pub budget_bytes: usize,
 }
 
-#[derive(Debug)]
 enum HistoryEntry {
     Tiles(StrokeEntry),
     CreatedLayer(DocumentLayerSnapshot),
