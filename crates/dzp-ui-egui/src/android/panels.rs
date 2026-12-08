@@ -145,7 +145,7 @@ impl DzpApp {
             core_brush::BrushTip::Watercolor => "Wash tip · soft edge with subtle paper-like grain",
             core_brush::BrushTip::Smudge => {
                 "Smudge tip · samples and redistributes colour under the dab"
-            },
+            }
         });
         ui.small("Wet pigment mixing, pressure tilt and additive glow are not simulated yet.");
     }
