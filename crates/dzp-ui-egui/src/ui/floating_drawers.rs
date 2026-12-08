@@ -4,7 +4,7 @@ use eframe::egui::{self, Align2, Color32, Id, Order, Pos2, Rect, Ui, Vec2};
 pub const PHONE_MAX_WIDTH: f32 = 600.0;
 
 pub fn is_phone(ctx: &egui::Context) -> bool {
-    ctx.screen_rect().width() < PHONE_MAX_WIDTH
+    ctx.content_rect().width() < PHONE_MAX_WIDTH
 }
 
 /// Shows a compact foreground drawer. The closure owns the actual panel controls.
