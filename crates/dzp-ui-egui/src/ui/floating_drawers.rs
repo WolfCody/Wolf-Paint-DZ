@@ -69,7 +69,7 @@ pub fn show_floating_drawer(
 
     let response = egui::Area::new(Id::new(id))
         .order(Order::Foreground)
-        .anchor(anchor, offset)
+        .default_pos(initial_pos)
         .movable(true)
         .show(ctx, |ui| {
             egui::Frame::default()
