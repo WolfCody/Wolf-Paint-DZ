@@ -205,6 +205,58 @@ impl DzpApp {
         self.show_color_picker = false;
     }
 
+    fn apply_drawer_result(
+        &mut self,
+        kind: crate::floating_windows::FloatingWindowKind,
+        rect: egui::Rect,
+        action: crate::ui::floating_drawers::DrawerAction,
+        open: &mut bool,
+    ) {
+        if action == crate::ui::floating_drawers::DrawerAction::Close {
+            *open = false;
+        }
+        if let Some(windows) = &mut self.floating_windows {
+            match action {
+                crate::ui::floating_drawers::DrawerAction::Collapse => windows.collapse(kind),
+                crate::ui::floating_drawers::DrawerAction::Expand => windows.expand(kind),
+                crate::ui::floating_drawers::DrawerAction::Close => windows.set_visible(kind, false),
+                crate::ui::floating_drawers::DrawerAction::None => {}
+            }
+            windows.set_rect(
+                kind,
+                crate::floating_windows::WindowRect {
+                    x: rect.min.x,
+                    y: rect.min.y,
+                    width: rect.width(),
+                    height: rect.height(),
+                },
+            );
+        }
+    }
+
+    fn sync_window_rect(
+        &mut self,
+        kind: crate::floating_windows::FloatingWindowKind,
+        rect: egui::Rect,
+    ) {
+        if let Some(windows) = &mut self.floating_windows {
+            if rect.height() < 64.0 {
+                windows.collapse(kind);
+            } else {
+                windows.expand(kind);
+            }
+            windows.set_rect(
+                kind,
+                crate::floating_windows::WindowRect {
+                    x: rect.min.x,
+                    y: rect.min.y,
+                    width: rect.width(),
+                    height: rect.height(),
+                },
+            );
+        }
+    }
+
     fn record_result(&mut self, result: core_model::Result<()>) {
         if let Err(error) = result {
             self.last_error = Some(error.to_string());
@@ -423,12 +475,22 @@ impl DzpApp {
                 }
                 DockAction::OpenColorPicker => {
                     self.show_color_picker = !self.show_color_picker;
+                    if self.show_color_picker {
+                        self.show_brush = false;
+                        self.show_layers = false;
+                    }
                 }
                 DockAction::ToggleLayers => {
                     self.show_layers = !self.show_layers;
+                    if self.show_layers {
+                        self.show_brush = false;
+                        self.show_color_picker = false;
+                    }
                 }
                 DockAction::OpenBrushSettings => {
                     self.show_brush = true;
+                    self.show_layers = false;
+                    self.show_color_picker = false;
                 }
                 DockAction::ResetZoom => {
                     self.runtime.set_viewport_zoom(1.0);
@@ -474,94 +536,119 @@ impl DzpApp {
             );
         }
 
+        let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
+        let drawer_anchor = if self.left_handed {
+            egui::Align2::RIGHT_TOP
+        } else {
+            egui::Align2::LEFT_TOP
+        };
+        let drawer_offset = if self.left_handed {
+            egui::vec2(-8.0, 60.0)
+        } else {
+            egui::vec2(8.0, 60.0)
+        };
+        let drawer_width = (safe_area_rect.width() * 0.56).clamp(180.0, 320.0);
+
         // All three tool windows are independent. egui owns their interactive
         // chrome; the platform-independent model supplies tested geometry and
         // keeps the hit-test/z-order contract aligned with canvas input routing.
         if self.show_brush {
             let mut open = self.show_brush;
+            let kind = crate::floating_windows::FloatingWindowKind::BrushSettings;
             let state = self
                 .floating_windows
                 .as_ref()
-                .and_then(|windows| {
-                    windows.window(crate::floating_windows::FloatingWindowKind::BrushSettings)
-                })
+                .and_then(|windows| windows.window(kind))
                 .copied();
-            let default_pos = state.map_or_else(
-                || egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0),
-                |window| egui::pos2(window.rect.x, window.rect.y),
-            );
-            let default_size = state.map_or(egui::vec2(220.0, 320.0), |window| {
-                egui::vec2(window.rect.width, window.rect.height)
-            });
-            let response = egui::Window::new("Brush settings")
-                .id(egui::Id::new("dzp-brush-window"))
-                .open(&mut open)
-                .default_pos(default_pos)
-                .default_size(default_size)
-                .min_size(egui::vec2(180.0, 120.0))
-                .max_size(egui::vec2(420.0, 640.0))
-                .constrain_to(safe_area_rect)
-                .resizable(true)
-                .collapsible(true)
-                .show(ui.ctx(), |ui| self.show_brush_panel(ui));
-            if let (Some(response), Some(windows)) = (response, &mut self.floating_windows) {
-                let rect = response.response.rect;
-                windows.set_rect(
-                    crate::floating_windows::FloatingWindowKind::BrushSettings,
-                    crate::floating_windows::WindowRect {
-                        x: rect.min.x,
-                        y: rect.min.y,
-                        width: rect.width(),
-                        height: rect.height(),
-                    },
+            if phone_layout {
+                let collapsed = state.is_some_and(|window| window.collapsed);
+                let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
+                    ui.ctx(),
+                    safe_area_rect,
+                    "dzp-brush-window",
+                    "Brush settings",
+                    drawer_anchor,
+                    drawer_offset,
+                    drawer_width,
+                    collapsed,
+                    |ui| self.show_brush_panel(ui),
                 );
+                self.apply_drawer_result(kind, rect, action, &mut open);
+            } else {
+                let default_pos = state.map_or_else(
+                    || egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0),
+                    |window| egui::pos2(window.rect.x, window.rect.y),
+                );
+                let default_size = state.map_or(egui::vec2(220.0, 320.0), |window| {
+                    egui::vec2(window.rect.width, window.rect.height)
+                });
+                let response = egui::Window::new("Brush settings")
+                    .id(egui::Id::new("dzp-brush-window"))
+                    .open(&mut open)
+                    .default_pos(default_pos)
+                    .default_size(default_size)
+                    .min_size(egui::vec2(180.0, 120.0))
+                    .max_size(egui::vec2(420.0, 640.0))
+                    .constrain_to(safe_area_rect)
+                    .resizable(true)
+                    .collapsible(true)
+                    .show(ui.ctx(), |ui| self.show_brush_panel(ui));
+                if let Some(response) = response {
+                    self.sync_window_rect(kind, response.response.rect);
+                }
             }
             self.show_brush = open;
         }
 
         if self.show_layers {
             let mut open = self.show_layers;
+            let kind = crate::floating_windows::FloatingWindowKind::Layers;
             let state = self
                 .floating_windows
                 .as_ref()
-                .and_then(|windows| {
-                    windows.window(crate::floating_windows::FloatingWindowKind::Layers)
-                })
+                .and_then(|windows| windows.window(kind))
                 .copied();
-            let default_pos = state.map_or_else(
-                || {
-                    egui::pos2(
-                        (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
-                        safe_area_rect.top() + 60.0,
-                    )
-                },
-                |window| egui::pos2(window.rect.x, window.rect.y),
-            );
-            let default_size = state.map_or(egui::vec2(220.0, 380.0), |window| {
-                egui::vec2(window.rect.width, window.rect.height)
-            });
-            let response = egui::Window::new("Layers")
-                .id(egui::Id::new("dzp-layers-window"))
-                .open(&mut open)
-                .default_pos(default_pos)
-                .default_size(default_size)
-                .min_size(egui::vec2(180.0, 160.0))
-                .max_size(egui::vec2(360.0, 720.0))
-                .constrain_to(safe_area_rect)
-                .resizable(true)
-                .collapsible(true)
-                .show(ui.ctx(), |ui| self.show_layer_panel(ui));
-            if let (Some(response), Some(windows)) = (response, &mut self.floating_windows) {
-                let rect = response.response.rect;
-                windows.set_rect(
-                    crate::floating_windows::FloatingWindowKind::Layers,
-                    crate::floating_windows::WindowRect {
-                        x: rect.min.x,
-                        y: rect.min.y,
-                        width: rect.width(),
-                        height: rect.height(),
-                    },
+            if phone_layout {
+                let collapsed = state.is_some_and(|window| window.collapsed);
+                let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
+                    ui.ctx(),
+                    safe_area_rect,
+                    "dzp-layers-window",
+                    "Layers",
+                    drawer_anchor,
+                    drawer_offset,
+                    drawer_width,
+                    collapsed,
+                    |ui| self.show_layer_panel(ui),
                 );
+                self.apply_drawer_result(kind, rect, action, &mut open);
+            } else {
+                let default_pos = state.map_or_else(
+                    || {
+                        egui::pos2(
+                            (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
+                            safe_area_rect.top() + 60.0,
+                        )
+                    },
+                    |window| egui::pos2(window.rect.x, window.rect.y),
+                );
+                let default_size = state.map_or(egui::vec2(220.0, 380.0), |window| {
+                    egui::vec2(window.rect.width, window.rect.height)
+                });
+                let response = egui::Window::new("Layers")
+                    .id(egui::Id::new("dzp-layers-window"))
+                    .open(&mut open)
+                    .default_pos(default_pos)
+                    .default_size(default_size)
+                    .min_size(egui::vec2(180.0, 160.0))
+                    .max_size(egui::vec2(360.0, 720.0))
+                    .constrain_to(safe_area_rect)
+                    .resizable(true)
+                    .collapsible(true)
+                    .show(ui.ctx(), |ui| self.show_layer_panel(ui));
+                if let Some(response) = response {
+                    self.sync_window_rect(kind, response.response.rect);
+                }
             }
             self.show_layers = open;
         }
@@ -569,53 +656,58 @@ impl DzpApp {
         if self.show_color_picker {
             let mut open = self.show_color_picker;
             let mut settings = self.runtime.brush_settings();
-            let old_color = settings.color;
             let mut color = settings.color;
             let mut changed = false;
+            let kind = crate::floating_windows::FloatingWindowKind::Color;
             let state = self
                 .floating_windows
                 .as_ref()
-                .and_then(|windows| {
-                    windows.window(crate::floating_windows::FloatingWindowKind::Color)
-                })
+                .and_then(|windows| windows.window(kind))
                 .copied();
-            let default_pos = state.map_or_else(
-                || {
-                    egui::pos2(
-                        (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
-                        (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top()),
-                    )
-                },
-                |window| egui::pos2(window.rect.x, window.rect.y),
-            );
-            let default_size = state.map_or(egui::vec2(320.0, 470.0), |window| {
-                egui::vec2(window.rect.width, window.rect.height)
-            });
-            let response = egui::Window::new("Color")
-                .id(egui::Id::new("dzp-color-window"))
-                .open(&mut open)
-                .default_pos(default_pos)
-                .default_size(default_size)
-                .min_size(egui::vec2(220.0, 300.0))
-                .max_size(egui::vec2(420.0, 620.0))
-                .constrain_to(safe_area_rect)
-                .resizable(true)
-                .collapsible(true)
-                .show(ui.ctx(), |ui| {
-                    changed = color_picker::show(ui, &mut color, self.previous_color);
+            if phone_layout {
+                let collapsed = state.is_some_and(|window| window.collapsed);
+                let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
+                    ui.ctx(),
+                    safe_area_rect,
+                    "dzp-color-window",
+                    "Color",
+                    drawer_anchor,
+                    drawer_offset,
+                    drawer_width,
+                    collapsed,
+                    |ui| {
+                        changed = color_picker::show(ui, &mut color, self.previous_color);
+                    },
+                );
+                self.apply_drawer_result(kind, rect, action, &mut open);
+            } else {
+                let default_pos = state.map_or_else(
+                    || {
+                        egui::pos2(
+                            (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
+                            (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top()),
+                        )
+                    },
+                    |window| egui::pos2(window.rect.x, window.rect.y),
+                );
+                let default_size = state.map_or(egui::vec2(320.0, 470.0), |window| {
+                    egui::vec2(window.rect.width, window.rect.height)
                 });
-            if let Some(response) = response {
-                let rect = response.response.rect;
-                if let Some(windows) = &mut self.floating_windows {
-                    windows.set_rect(
-                        crate::floating_windows::FloatingWindowKind::Color,
-                        crate::floating_windows::WindowRect {
-                            x: rect.min.x,
-                            y: rect.min.y,
-                            width: rect.width(),
-                            height: rect.height(),
-                        },
-                    );
+                let response = egui::Window::new("Color")
+                    .id(egui::Id::new("dzp-color-window"))
+                    .open(&mut open)
+                    .default_pos(default_pos)
+                    .default_size(default_size)
+                    .min_size(egui::vec2(220.0, 300.0))
+                    .max_size(egui::vec2(420.0, 620.0))
+                    .constrain_to(safe_area_rect)
+                    .resizable(true)
+                    .collapsible(true)
+                    .show(ui.ctx(), |ui| {
+                        changed = color_picker::show(ui, &mut color, self.previous_color);
+                    });
+                if let Some(response) = response {
+                    self.sync_window_rect(kind, response.response.rect);
                 }
             }
             if changed || color != settings.color {
@@ -688,7 +780,7 @@ impl DzpApp {
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
-                let response = ui.allocate_response(available, Sense::hover());
+                let response = ui.allocate_response(available, Sense::click_and_drag());
                 let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
                 if let Some(size) = rail_preview_size {
                     brush_preview = Some((size, response.rect.center()));
