@@ -291,27 +291,50 @@ impl DzpApp {
         }
 
         let active_stroke = self.runtime.has_active_stroke();
-        let (position, pressed, down, released, pressure) = ui.input(|input| {
-            let pressure = input
-                .events
-                .iter()
-                .rev()
-                .find_map(|event| match event {
-                    egui::Event::Touch {
-                        force: Some(force), ..
-                    } => Some(*force),
-                    _ => None,
-                })
-                .unwrap_or(1.0)
-                .clamp(0.05, 1.0);
-            (
-                input.pointer.interact_pos(),
-                input.pointer.button_pressed(egui::PointerButton::Primary),
-                input.pointer.button_down(egui::PointerButton::Primary),
-                input.pointer.button_released(egui::PointerButton::Primary),
-                pressure,
-            )
+        // Android touch is represented by egui::Event::Touch. Do not rely only
+        // on the mouse-compatible PointerState projection: some Android/winit
+        // combinations deliver touch phases without a primary-button edge.
+        let (position, pressed, down, released, cancelled, pressure) = ui.input(|input| {
+            let touch_sample = input.events.iter().rev().find_map(|event| match event {
+                egui::Event::Touch {
+                    phase, pos, force, ..
+                } => Some((*phase, *pos, *force)),
+                _ => None,
+            });
+
+            if let Some((phase, position, force)) = touch_sample {
+                let pressure = force.unwrap_or(1.0).clamp(0.05, 1.0);
+                match phase {
+                    egui::TouchPhase::Start => {
+                        (Some(position), true, true, false, false, pressure)
+                    }
+                    egui::TouchPhase::Move => {
+                        (Some(position), false, true, false, false, pressure)
+                    }
+                    egui::TouchPhase::End => {
+                        (Some(position), false, false, true, false, pressure)
+                    }
+                    egui::TouchPhase::Cancel => {
+                        (Some(position), false, false, true, true, pressure)
+                    }
+                }
+            } else {
+                (
+                    input.pointer.interact_pos(),
+                    input.pointer.button_pressed(egui::PointerButton::Primary),
+                    input.pointer.button_down(egui::PointerButton::Primary),
+                    input.pointer.button_released(egui::PointerButton::Primary),
+                    false,
+                    1.0,
+                )
+            }
         });
+        if cancelled {
+            self.cancel_canvas_pointer_stroke();
+            ui.ctx().request_repaint();
+            return;
+        }
+
         let Some(position) = position else {
             if released {
                 self.canvas_input_gate.finish();
@@ -363,19 +386,8 @@ impl DzpApp {
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
 
-        if active_stroke && !response.hovered() {
-            self.cancel_canvas_pointer_stroke();
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        if !response.hovered() {
-            if import_active && self.import_drag.is_some() {
-                self.import_drag = None;
-                ui.ctx().request_repaint();
-            }
-            return;
-        }
+        // The contact origin is latched by CanvasInputGate. Once a stroke owns
+        // the canvas, hover/layer changes must not silently cancel touch input.
 
         if import_active {
             if pressed {
