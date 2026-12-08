@@ -9,10 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use core_brush::{PointerAction, PointerToolType};
 use eframe::egui::Context;
-use jni::{
-    EnvUnowned,
-    objects::JClass,
-};
+use jni::{EnvUnowned, objects::JClass};
 
 const MAX_PENDING_SAMPLES: usize = 512;
 
@@ -45,10 +42,12 @@ static PENDING: OnceLock<Mutex<PendingSamples>> = OnceLock::new();
 static UI_CONTEXT: OnceLock<Mutex<Option<Context>>> = OnceLock::new();
 
 fn pending_slot() -> &'static Mutex<PendingSamples> {
-    PENDING.get_or_init(|| Mutex::new(PendingSamples {
-        samples: VecDeque::with_capacity(MAX_PENDING_SAMPLES),
-        overflowed: false,
-    }))
+    PENDING.get_or_init(|| {
+        Mutex::new(PendingSamples {
+            samples: VecDeque::with_capacity(MAX_PENDING_SAMPLES),
+            overflowed: false,
+        })
+    })
 }
 
 fn context_slot() -> &'static Mutex<Option<Context>> {
@@ -110,15 +109,15 @@ pub(crate) fn take_samples() -> (bool, Vec<NativePointerSample>) {
 
 fn decode_action(action: i32) -> Option<PointerAction> {
     match action {
-        0 | 5 => Some(PointerAction::Down),         // ACTION_DOWN / POINTER_DOWN
-        1 | 6 => Some(PointerAction::Up),            // ACTION_UP / POINTER_UP
-        2 => Some(PointerAction::Move),              // ACTION_MOVE
-        3 => Some(PointerAction::Cancel),            // ACTION_CANCEL
-        7 => Some(PointerAction::HoverMove),         // ACTION_HOVER_MOVE
-        9 => Some(PointerAction::HoverEnter),        // ACTION_HOVER_ENTER
-        10 => Some(PointerAction::HoverExit),         // ACTION_HOVER_EXIT
-        11 => Some(PointerAction::ButtonPress),      // ACTION_BUTTON_PRESS
-        12 => Some(PointerAction::ButtonRelease),    // ACTION_BUTTON_RELEASE
+        0 | 5 => Some(PointerAction::Down),  // ACTION_DOWN / POINTER_DOWN
+        1 | 6 => Some(PointerAction::Up),    // ACTION_UP / POINTER_UP
+        2 => Some(PointerAction::Move),      // ACTION_MOVE
+        3 => Some(PointerAction::Cancel),    // ACTION_CANCEL
+        7 => Some(PointerAction::HoverMove), // ACTION_HOVER_MOVE
+        9 => Some(PointerAction::HoverEnter), // ACTION_HOVER_ENTER
+        10 => Some(PointerAction::HoverExit), // ACTION_HOVER_EXIT
+        11 => Some(PointerAction::ButtonPress), // ACTION_BUTTON_PRESS
+        12 => Some(PointerAction::ButtonRelease), // ACTION_BUTTON_RELEASE
         _ => None,
     }
 }
