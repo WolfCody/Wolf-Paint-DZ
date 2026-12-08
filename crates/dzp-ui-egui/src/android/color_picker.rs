@@ -1,6 +1,6 @@
 //! Touch-friendly HSV hue ring and barycentric saturation/value triangle.
 
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, Color32, Pos2, Sense, Shape, Stroke, Ui, Vec2};
 
 const RING_SEGMENTS: usize = 180;
 const TRIANGLE_STEPS: usize = 40;
@@ -68,7 +68,7 @@ fn hue_color(h: f32) -> Color32 {
 
 fn triangle_vertices(center: Pos2, radius: f32, hue: f32) -> [Pos2; 3] {
     let angle = hue.to_radians();
-    let hue_angle = angle;
+    let hue_angle = angle - std::f32::consts::FRAC_PI_2;
     let white_angle = angle - std::f32::consts::TAU / 3.0;
     let black_angle = angle + std::f32::consts::TAU / 3.0;
     [
@@ -78,7 +78,7 @@ fn triangle_vertices(center: Pos2, radius: f32, hue: f32) -> [Pos2; 3] {
     ]
 }
 
-fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
+fn barycentric_raw(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     let v0 = b - a;
     let v1 = c - a;
     let v2 = p - a;
@@ -91,21 +91,28 @@ fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     if denom.abs() <= f32::EPSILON {
         return [1.0, 0.0, 0.0];
     }
-    let wb = ((d11 * d20 - d01 * d21) / denom).clamp(0.0, 1.0);
-    let wc = ((d00 * d21 - d01 * d20) / denom).clamp(0.0, 1.0);
-    let sum = wb + wc;
-    let (wb, wc) = if sum > 1.0 {
-        (wb / sum, wc / sum)
-    } else {
-        (wb, wc)
-    };
+    let wb = (d11 * d20 - d01 * d21) / denom;
+    let wc = (d00 * d21 - d01 * d20) / denom;
     [1.0 - wb - wc, wb, wc]
+}
+
+fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
+    let mut weights = barycentric_raw(p, a, b, c);
+    for weight in &mut weights {
+        *weight = weight.max(0.0);
+    }
+    let sum = weights.iter().sum::<f32>();
+    if sum <= f32::EPSILON {
+        [1.0, 0.0, 0.0]
+    } else {
+        weights.map(|weight| weight / sum)
+    }
 }
 
 fn closest_triangle_point(p: Pos2, vertices: [Pos2; 3]) -> Pos2 {
     let [a, b, c] = vertices;
-    let weights = barycentric(p, a, b, c);
-    if weights.iter().all(|w| *w >= 0.0) {
+    let weights = barycentric_raw(p, a, b, c);
+    if weights.iter().all(|w| *w >= -1.0e-5) {
         return p;
     }
     let project = |p: Pos2, a: Pos2, b: Pos2| {
@@ -310,9 +317,10 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     }
 
     let vertices = triangle_vertices(center, triangle_radius, hsv.h);
-    let tri_point = vertices[0] * (1.0 - hsv.s * hsv.v)
-        + vertices[1] * (hsv.s * hsv.v)
-        + vertices[2] * (1.0 - hsv.v);
+    let tri_point = center
+        + (vertices[0] - center) * (1.0 - hsv.s * hsv.v)
+        + (vertices[1] - center) * (hsv.s * hsv.v)
+        + (vertices[2] - center) * (1.0 - hsv.v);
     draw_handle(
         ui,
         center + Vec2::angled((hsv.h - 90.0).to_radians()) * ring_mid,
@@ -360,6 +368,29 @@ mod tests {
                     "{rgb:?} -> {hsv:?} -> {actual:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn triangle_clamps_outside_points_to_the_nearest_edge() {
+        let center = Pos2::ZERO;
+        let vertices = triangle_vertices(center, 100.0, 0.0);
+        let outside = Pos2::new(0.0, -180.0);
+        let projected = closest_triangle_point(outside, vertices);
+        let weights = barycentric_raw(projected, vertices[0], vertices[1], vertices[2]);
+        assert!(weights.iter().all(|weight| *weight >= -1.0e-5));
+        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1.0e-4);
+        assert!(projected.distance(outside) > 0.0);
+    }
+
+    #[test]
+    fn triangle_pure_hue_vertex_tracks_hue_ring_handle() {
+        let center = Pos2::ZERO;
+        for hue in [0.0, 90.0, 180.0, 270.0] {
+            let vertices = triangle_vertices(center, 100.0, hue);
+            let ring_direction = Vec2::angled((hue - 90.0).to_radians());
+            let triangle_direction = (vertices[1] - center).normalized();
+            assert!((ring_direction - triangle_direction).length() < 1.0e-5);
         }
     }
 
