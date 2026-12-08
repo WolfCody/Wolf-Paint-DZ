@@ -1,4 +1,4 @@
-use crate::brush::{Brush, BrushKind};
+use crate::brush::{Brush, BrushKind, BrushTip};
 use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
 use core_raster::{TileBudgetExceeded, TileCoord, TileStore, TILE_SIZE};
 
@@ -31,12 +31,18 @@ pub fn paint_dab(
     }
 
     let erase = matches!(brush.kind, BrushKind::Eraser);
+    // Smudge samples the existing premultiplied canvas colour at the dab centre
+    // before any destination pixels are changed.
     let source = if erase {
         None
     } else {
-        let color = core_raster::premultiply(brush.color);
-        // A transparent source cannot change the destination. Avoid allocating
-        // tiles for a brush color that has no visible contribution.
+        let color = if brush.tip == BrushTip::Smudge {
+            let sample_x = cx.floor().clamp(0.0, cw.saturating_sub(1) as f32) as u32;
+            let sample_y = cy.floor().clamp(0.0, ch.saturating_sub(1) as f32) as u32;
+            store.pixel(sample_x, sample_y)
+        } else {
+            core_raster::premultiply(brush.color)
+        };
         if color[3] == 0 {
             return Ok(());
         }
@@ -53,6 +59,8 @@ pub fn paint_dab(
     let soft_start = radius * hardness;
     let soft_start_squared = soft_start * soft_start;
     let soft_edge_width = radius - soft_start;
+    let (angle_sin, angle_cos) = brush.angle_degrees.to_radians().sin_cos();
+    let chisel_minor_radius = (radius * 0.28).max(0.5);
 
     let Some(tile_range) = TileRange::covering(clip) else {
         return Ok(());
@@ -87,17 +95,58 @@ pub fn paint_dab(
                     let dx = px as f32 - cx;
                     let dy = py as f32 - cy;
                     let distance_squared = dx * dx + dy * dy;
-                    if distance_squared > radius_squared {
-                        continue;
-                    }
-
-                    // The hard interior always has full geometric coverage.
-                    // Avoid sqrt there; hardness=1 performs no per-pixel sqrt.
-                    let edge_alpha = if distance_squared <= soft_start_squared {
-                        1.0
+                    let normalized_distance = if brush.tip == BrushTip::Chisel {
+                        let rotated_x = dx * angle_cos + dy * angle_sin;
+                        let rotated_y = -dx * angle_sin + dy * angle_cos;
+                        let ellipse = rotated_x * rotated_x / radius_squared
+                            + rotated_y * rotated_y
+                                / (chisel_minor_radius * chisel_minor_radius);
+                        if ellipse > 1.0 {
+                            continue;
+                        }
+                        ellipse.sqrt()
                     } else {
-                        let distance = distance_squared.sqrt();
-                        1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                        if distance_squared > radius_squared {
+                            continue;
+                        }
+                        distance_squared.sqrt() / radius
+                    };
+
+                    // Deterministic screen-space grain: no texture allocation,
+                    // random state, or per-frame asset lookup is required.
+                    let grain_hash = (px.wrapping_mul(0x9E37_79B9)
+                        ^ py.wrapping_mul(0x85EB_CA6B))
+                        .rotate_left(13);
+                    let grain = (grain_hash >> 24) as f32 / 255.0;
+                    let edge_alpha = match brush.tip {
+                        BrushTip::Airbrush => {
+                            let falloff = 1.0 - normalized_distance;
+                            falloff * falloff
+                        }
+                        BrushTip::Pencil => {
+                            let base = if normalized_distance <= hardness {
+                                1.0
+                            } else {
+                                (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                            };
+                            base * (0.72 + grain * 0.28)
+                        }
+                        BrushTip::Watercolor => {
+                            let base = if normalized_distance <= hardness {
+                                1.0
+                            } else {
+                                (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                            };
+                            base * (0.82 + grain * 0.18)
+                        }
+                        BrushTip::Round | BrushTip::Chisel | BrushTip::Smudge => {
+                            let distance = normalized_distance * radius;
+                            if distance <= soft_start {
+                                1.0
+                            } else {
+                                1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                            }
+                        }
                     };
                     let coverage = (edge_alpha * alpha_base * 255.0)
                         .round()
