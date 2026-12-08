@@ -32,8 +32,6 @@ winit = { version = "=0.30.13", default-features = false, features = [
 ] }
 
 [package.metadata.android]
-# Store native libraries uncompressed for direct mmap from a 16 KiB-aligned APK.
-extract_native_libs = false
 java_sources = "android/java"
 package = "com.dzekiwolf.wolfpaintdz"
 build_targets = ["aarch64-linux-android"]
@@ -47,6 +45,8 @@ target_sdk_version = 37
 [package.metadata.android.application]
 label = "DZP — Dzek Wolf Paint"
 icon = "@drawable/ic_launcher_wolf"
+# Store native libraries uncompressed for direct mmap from a 16 KiB-aligned APK.
+extract_native_libs = false
 
 [[package.metadata.android.application.activity]]
 name = "com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
