@@ -1,6 +1,7 @@
 //! Brush and layer editor panels.
 
 use super::*;
+use crate::ui::icon::{VectorIcon, icon_button_sized};
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
@@ -95,6 +96,7 @@ impl DzpApp {
         let mut rename_commit = None;
         let mut finish_rename = false;
         let mut reorder = None;
+        let mut duplicate_layer = None;
 
         ui.horizontal(|ui| {
             ui.heading("Layers");
@@ -134,6 +136,13 @@ impl DzpApp {
                                     .clicked()
                                 {
                                     lock_change = Some((layer.id, !layer.locked));
+                                }
+                                if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                                    .on_hover_text("Duplicate layer")
+                                    .clicked()
+                                {
+                                    duplicate_layer =
+                                        Some((layer.id, format!("{} copy", layer.name)));
                                 }
                                 if ui.button("✎").on_hover_text("Rename").clicked() {
                                     rename_start = Some((layer.id, layer.name.clone()));
@@ -187,6 +196,12 @@ impl DzpApp {
         if add_layer {
             let name = format!("Layer {}", layers.len() + 1);
             match self.runtime.add_layer(&name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+        if let Some((id, name)) = duplicate_layer {
+            match self.runtime.duplicate_layer(id, &name) {
                 Ok(_) => self.last_error = None,
                 Err(error) => self.last_error = Some(error.to_string()),
             }

@@ -11,6 +11,7 @@ pub enum VectorIcon {
     Layers,
     Settings,
     Finger,
+    Duplicate,
 }
 
 /// A high-contrast icon control with a 48×48 dp touch target.
@@ -205,6 +206,20 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                 ],
                 Stroke::new(3.0, color),
             );
+        }
+        VectorIcon::Duplicate => {
+            let offset = width * 0.18;
+            let size = vec2(width * 0.58, height * 0.58);
+            let back = Rect::from_min_size(
+                pos2(rect.left() + offset, rect.top() + offset),
+                size,
+            );
+            let front = Rect::from_min_size(
+                pos2(rect.left() + width * 0.08, rect.top() + height * 0.28),
+                size,
+            );
+            painter.rect_stroke(back, 2.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(front, 2.0, stroke, egui::StrokeKind::Middle);
         }
     }
 }

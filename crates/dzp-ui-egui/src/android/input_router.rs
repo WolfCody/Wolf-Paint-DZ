@@ -72,10 +72,9 @@ impl DzpApp {
                     self.cancel_canvas_pointer_stroke();
                 }
                 let started_on_canvas = inside_canvas
-                    && self
-                        .floating_windows
-                        .as_ref()
-                        .is_none_or(|windows| windows.canvas_input_allowed(pointer_position.x, pointer_position.y))
+                    && self.floating_windows.as_ref().is_none_or(|windows| {
+                        windows.canvas_input_allowed(pointer_position.x, pointer_position.y)
+                    })
                     && !touch::started_over_widget(
                         ui.ctx(),
                         pointer_position,
