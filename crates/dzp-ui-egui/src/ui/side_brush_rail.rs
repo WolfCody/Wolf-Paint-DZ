@@ -30,7 +30,7 @@ pub struct RailResult {
 /// Draws the floating size/opacity rail and returns changes for the editor controller.
 pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut RailState) -> RailResult {
     let screen = safe_rect;
-    let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 54.0 };
+    let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 64.0 };
     let y = screen.center().y - 164.0;
     let mut result = RailResult::default();
 
