@@ -16,6 +16,7 @@ use winit::platform::android::activity::AndroidApp;
 
 mod image_picker;
 mod project_file_picker;
+mod touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
@@ -158,6 +159,8 @@ struct DzpApp {
     import_display_name: String,
     import_layer_name: String,
     import_drag: Option<ImportDragState>,
+    canvas_input_gate: touch::CanvasInputGate,
+    focus_restore: Option<(bool, bool)>,
 }
 
 impl DzpApp {
@@ -234,6 +237,8 @@ impl DzpApp {
             import_display_name: String::new(),
             import_layer_name: String::new(),
             import_drag: None,
+            canvas_input_gate: touch::CanvasInputGate::default(),
+            focus_restore: None,
         })
     }
 
@@ -1370,6 +1375,21 @@ impl DzpApp {
         }
     }
 
+    fn enter_canvas_focus(&mut self) {
+        if self.focus_restore.is_none() {
+            self.focus_restore = Some((self.show_layers, self.show_brush));
+            self.show_layers = false;
+            self.show_brush = false;
+        }
+    }
+
+    fn leave_canvas_focus(&mut self) {
+        if let Some((show_layers, show_brush)) = self.focus_restore.take() {
+            self.show_layers = show_layers;
+            self.show_brush = show_brush;
+        }
+    }
+
     fn cancel_canvas_pointer_stroke(&mut self) {
         if self.runtime.has_active_stroke() {
             self.runtime.stroke_cancel();
@@ -1379,6 +1399,8 @@ impl DzpApp {
         self.last_native_pointer_time_ns = None;
         self.stroke_filter.reset();
         self.restore_hardware_eraser();
+        self.canvas_input_gate.finish();
+        self.leave_canvas_focus();
     }
 
     fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
@@ -1418,7 +1440,13 @@ impl DzpApp {
 
         match sample.action {
             PointerAction::Down => {
-                if self.import_preview_active || !inside_canvas {
+                let started_on_canvas = inside_canvas
+                    && !touch::started_over_widget(ui.ctx(), pointer_position, response.layer_id);
+                if !self.canvas_input_gate.begin(started_on_canvas) {
+                    return;
+                }
+                if self.import_preview_active {
+                    self.canvas_input_gate.finish();
                     return;
                 }
                 if self.runtime.has_active_stroke() {
@@ -1437,6 +1465,7 @@ impl DzpApp {
                     Ok(()) => {
                         self.active_pointer_tool = Some(sample.tool);
                         self.active_native_pointer_id = Some(sample.pointer_id);
+                        self.enter_canvas_focus();
                         ui.ctx().request_repaint();
                     }
                     Err(error) => {
@@ -1447,7 +1476,9 @@ impl DzpApp {
                 }
             }
             PointerAction::Move => {
-                if self.active_native_pointer_id != Some(sample.pointer_id) {
+                if !self.canvas_input_gate.owns_canvas()
+                    || self.active_native_pointer_id != Some(sample.pointer_id)
+                {
                     return;
                 }
                 if !inside_canvas {
@@ -1468,7 +1499,10 @@ impl DzpApp {
                 }
             }
             PointerAction::Up => {
-                if self.active_native_pointer_id != Some(sample.pointer_id) {
+                if !self.canvas_input_gate.owns_canvas()
+                    || self.active_native_pointer_id != Some(sample.pointer_id)
+                {
+                    self.canvas_input_gate.finish();
                     return;
                 }
                 let result = if inside_canvas {
@@ -1487,6 +1521,8 @@ impl DzpApp {
                 self.last_native_pointer_time_ns = None;
                 self.stroke_filter.reset();
                 self.restore_hardware_eraser();
+                self.canvas_input_gate.finish();
+                self.leave_canvas_focus();
                 if let Err(error) = result {
                     self.last_error = Some(error.to_string());
                 }
@@ -1498,6 +1534,8 @@ impl DzpApp {
                 {
                     self.cancel_canvas_pointer_stroke();
                     ui.ctx().request_repaint();
+                } else if sample.action == PointerAction::Cancel {
+                    self.canvas_input_gate.finish();
                 }
             }
             PointerAction::HoverEnter
@@ -1623,6 +1661,9 @@ impl DzpApp {
             )
         });
         let Some(position) = position else {
+            if released {
+                self.canvas_input_gate.finish();
+            }
             if released && active_stroke {
                 if let Err(error) = self.runtime.stroke_end() {
                     self.last_error = Some(error.to_string());
@@ -1639,6 +1680,23 @@ impl DzpApp {
             }
             return;
         };
+
+        if pressed {
+            let started_on_canvas = response.rect.contains(position)
+                && !touch::started_over_widget(ui.ctx(), position, response.layer_id);
+            if !self.canvas_input_gate.begin(started_on_canvas) {
+                if released {
+                    self.canvas_input_gate.finish();
+                }
+                return;
+            }
+        }
+        if !self.canvas_input_gate.owns_canvas() {
+            if released {
+                self.canvas_input_gate.finish();
+            }
+            return;
+        }
 
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
@@ -1739,6 +1797,7 @@ impl DzpApp {
             let result = self.runtime.stroke_begin(x, y, pressure);
             if result.is_ok() {
                 self.active_pointer_tool = Some(PointerToolType::Finger);
+                self.enter_canvas_focus();
             }
             result
         } else if down {
@@ -1762,6 +1821,8 @@ impl DzpApp {
             };
             self.active_pointer_tool = None;
             self.stroke_filter.reset();
+            self.canvas_input_gate.finish();
+            self.leave_canvas_focus();
             finish
         } else {
             return;
@@ -1810,6 +1871,7 @@ impl DzpApp {
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        touch::apply_touch_style(ui.ctx(), ui.available_width());
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
