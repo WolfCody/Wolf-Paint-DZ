@@ -113,7 +113,7 @@ This is not yet the full feature. Transform gestures now update the temporary qu
 5. **Commit/history:** add Apply after transform interaction is validated. Rasterize into sparse tiles with complete tile-budget rollback and exactly one new layer / one Undo-Redo unit. Keep Cancel non-destructive.
 6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
 7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
-8. **Recovery and acceptance:** autosave journal/recovery, malformed-file tests, emulator and physical-device tests on Android 15.
+8. **Recovery and acceptance:** atomic RPX autosave/recovery and malformed-file tests are implemented; append-only WAL, emulator/physical-device tests and Android 15 acceptance remain pending.
 
 ## Required regression tests
 
@@ -164,11 +164,11 @@ The bridge used by the image picker is a small Java/JNI platform adapter, not th
 3. Android bounded decode, OpenDocument picker, Rust preview and Cancel — implemented.
 4. Move, perspective-corner editing and two-finger scale/rotation — implemented in the Pure Rust UI.
 5. Apply into a sparse raster layer with transactional allocation and one Undo/Redo entry — implemented; retain regression tests for success and failure paths.
-6. Versioned .rpx archive save/open with transactional loading — next persistence milestone.
-7. Flattened PNG/JPEG/WebP export through SAF — pending after project persistence contracts are defined.
-8. Autosave journal, crash recovery, corruption tests and Android acceptance — pending.
+6. Versioned .rpx archive save/open with transactional loading — implemented in core-model and connected to the app-private Saved Projects UI.
+7. SAF project-file import/export and flattened PNG/JPEG/WebP export — pending; the current NativeActivity picker is wired for image import only.
+8. Debounced atomic RPX autosave and startup crash recovery — implemented and covered by restart/corruption tests. Append-only WAL journaling and physical Android 15 acceptance remain pending.
 
-Do not carry forward the earlier statements that steps 3–5 are wholly pending. The current next product milestone is persistent editable projects, not a second implementation of image Apply.
+Do not carry forward the earlier statements that steps 3–5 are wholly pending. The next product milestone is external SAF project-file interchange and flattened image export, followed by hardware stylus/palm validation; do not reimplement the already-connected app-private RPX store or image Apply.
 
 ## Current implementation addendum — NativeActivity, Apply and RPX (2026-12-08)
 
@@ -178,6 +178,6 @@ Earlier milestones in this document are historical snapshots. The active Pure Ru
 
 **Implemented:** RPX v1 save/open in `core-model`/Engine. It uses deterministic ZIP32 stored-only entries, bounded manifest parsing, CRC checks, strict archive paths, atomic file replacement, and candidate-only document publication. Tile restoration reserves the Engine-wide 512 MiB budget. The Pure Rust app-private gallery supports saving and opening RPX files.
 
-**Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. Merged PR #270 repairs the restore-match syntax detected by the main CI run; exact-head CI must still pass.
+**Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. Merged PRs #270 and #277 repair startup recovery parsing and ensure corrupt-autosave fallback clears stale recovery state. Exact-head CI and Android device acceptance remain separate gates.
 
 Current app-private Save is separate from SAF export; flattened PNG/JPEG/WebP export, raster-to-vector conversion, and vector/animation RPX content are not included. RPX v1 is raster-only.
