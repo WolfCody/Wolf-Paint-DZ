@@ -688,7 +688,7 @@ impl DzpApp {
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
-                let response = ui.allocate_response(available, Sense::hover());
+                let response = ui.allocate_response(available, Sense::click_and_drag());
                 let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
                 if let Some(size) = rail_preview_size {
                     brush_preview = Some((size, response.rect.center()));
