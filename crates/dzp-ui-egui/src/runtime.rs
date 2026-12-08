@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
+use core_brush::BrushTip;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
     RecoveryJournal, RecoverySnapshot, Result, RpxError,
@@ -93,6 +94,8 @@ pub struct BrushSettings {
     pub opacity: f32,
     pub flow: f32,
     pub color: [u8; 4],
+    pub tip: BrushTip,
+    pub angle_degrees: f32,
     pub eraser: bool,
 }
 
@@ -1252,6 +1255,8 @@ impl EditorRuntime {
             opacity: brush.opacity,
             flow: brush.flow,
             color: brush.color,
+            tip: brush.tip,
+            angle_degrees: brush.angle_degrees,
             eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
         }
     }
@@ -1265,6 +1270,8 @@ impl EditorRuntime {
             || !(0.0..=1.0).contains(&settings.opacity)
             || !settings.flow.is_finite()
             || !(0.0..=1.0).contains(&settings.flow)
+            || !settings.angle_degrees.is_finite()
+            || !(-180.0..=180.0).contains(&settings.angle_degrees)
         {
             return Err(RpxError::InvalidArgument(
                 "brush settings are outside supported ranges".into(),
@@ -1278,6 +1285,8 @@ impl EditorRuntime {
         brush.opacity = settings.opacity;
         brush.flow = settings.flow;
         brush.color = settings.color;
+        brush.tip = settings.tip;
+        brush.angle_degrees = settings.angle_degrees;
         brush.kind = if settings.eraser {
             core_brush::BrushKind::Eraser
         } else {
