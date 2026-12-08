@@ -12,6 +12,7 @@ pub enum VectorIcon {
     Settings,
     Finger,
     Duplicate,
+    Fullscreen,
 }
 
 /// A high-contrast icon control with a 48×48 dp touch target.
@@ -217,6 +218,35 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             );
             painter.rect_stroke(back, 2.0, stroke, egui::StrokeKind::Middle);
             painter.rect_stroke(front, 2.0, stroke, egui::StrokeKind::Middle);
+        }
+        VectorIcon::Fullscreen => {
+            let inset = width * 0.12;
+            let length = width * 0.25;
+            let left = rect.left() + inset;
+            let right = rect.right() - inset;
+            let top = rect.top() + inset;
+            let bottom = rect.bottom() - inset;
+            for (corner_x, corner_y, direction_x, direction_y) in [
+                (left, top, 1.0, 1.0),
+                (right, top, -1.0, 1.0),
+                (left, bottom, 1.0, -1.0),
+                (right, bottom, -1.0, -1.0),
+            ] {
+                painter.line_segment(
+                    [
+                        pos2(corner_x, corner_y + direction_y * length),
+                        pos2(corner_x, corner_y),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        pos2(corner_x, corner_y),
+                        pos2(corner_x + direction_x * length, corner_y),
+                    ],
+                    stroke,
+                );
+            }
         }
     }
 }
