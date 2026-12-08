@@ -1426,6 +1426,36 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_layer_is_one_atomic_undo_redo_action() {
+        let (mut document, mut session, base_layer) = setup();
+        document.set_pixel(base_layer.0, 7, 9, 0xFFFF_0000).unwrap();
+
+        let duplicate = session
+            .duplicate_layer(&mut document, base_layer, "Layer 1 copy")
+            .unwrap();
+        assert_eq!(document.layer_ids(), &[base_layer, duplicate]);
+        assert_eq!(session.active_layer_id(), Some(duplicate));
+        assert_eq!(document.layer(duplicate).unwrap().name, "Layer 1 copy");
+        assert_eq!(
+            document.layer_store(duplicate).unwrap().pixel(7, 9),
+            [255, 0, 0, 255]
+        );
+
+        assert!(session.undo(&mut document));
+        assert!(document.layer(duplicate).is_none());
+        assert_eq!(document.layer_ids(), &[base_layer]);
+        assert_eq!(session.active_layer_id(), Some(base_layer));
+
+        assert!(session.redo(&mut document));
+        assert_eq!(document.layer_ids(), &[base_layer, duplicate]);
+        assert_eq!(
+            document.layer_store(duplicate).unwrap().pixel(7, 9),
+            [255, 0, 0, 255]
+        );
+        assert_eq!(session.active_layer_id(), Some(duplicate));
+    }
+
+    #[test]
     fn applying_import_creates_one_layer_and_one_atomic_undo_redo_action() {
         let (mut document, mut session, base_layer) = setup();
         let source = [
