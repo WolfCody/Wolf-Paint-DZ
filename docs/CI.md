@@ -12,7 +12,7 @@ The `pure-rust-android` job performs these steps in order:
 1. Checks out the repository and installs the pinned Rust toolchain, Android SDK platform 37, Build Tools 36.0.0 and NDK 28.2.13676358. SDK installation is bounded to three attempts; each attempt verifies the platform JAR, required Build Tools executables, exact NDK revision and ARM64 clang/clang++ toolchain. Only the pinned incomplete package directories and SDK temporary directories are cleared between attempts. License acceptance errors fail immediately.
 2. Installs only the `aarch64-linux-android` Rust target and configures the Android NDK ARM64 linker.
 3. Requires the committed lockfile using `cargo metadata --locked` and fetches the ARM64 dependency graph.
-4. Runs `cargo fmt`, `cargo test --locked --workspace` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
+4. Runs `cargo fmt --all -- --check`, `cargo test --locked --workspace` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
 5. Runs `cargo xtask check-offline`; repository and APK validation is implemented in the Rust `xtask` crate, not Python.
 6. Runs `cargo check --package dzp-ui-egui --target aarch64-linux-android --locked` and checks the Android dependency graph with `cargo-deny`.
 7. Installs the pinned `cargo-rapk` version and creates an ephemeral CI signing key. The key is not a production signing identity.
@@ -42,7 +42,6 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo xtask check-offline
 cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
 cargo deny check bans licenses sources
-cargo xtask check-offline
 CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build \
   --package dzp-ui-egui --target aarch64-linux-android --release
 ```
