@@ -28,7 +28,10 @@ impl DzpApp {
 
         ui.separator();
         let original_category = if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
-            self.brush_profile / 3
+            CATEGORIES
+                .iter()
+                .position(|name| *name == BUILTIN_BRUSH_PRESETS[self.brush_profile].category)
+                .unwrap_or(0)
         } else {
             0
         };
@@ -39,8 +42,12 @@ impl DzpApp {
             }
         });
 
+        let first_in_category = BUILTIN_BRUSH_PRESETS
+            .iter()
+            .position(|preset| preset.category == CATEGORIES[category])
+            .unwrap_or(0);
         let mut selected = if category != original_category {
-            category * 3
+            first_in_category
         } else if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
             self.brush_profile
         } else {
@@ -49,7 +56,7 @@ impl DzpApp {
         let mut profile_changed = category != original_category;
         ui.horizontal_wrapped(|ui| {
             for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
-                if index / 3 == category
+                if preset.category == CATEGORIES[category]
                     && ui.selectable_value(&mut selected, index, preset.name).changed()
                 {
                     profile_changed = true;
