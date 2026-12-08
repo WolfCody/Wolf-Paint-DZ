@@ -359,13 +359,13 @@ impl DzpApp {
                         }
                         Action::ToggleFullscreen => {
                             self.fullscreen = !self.fullscreen;
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                                self.fullscreen,
-                            ));
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                                    self.fullscreen,
+                                ));
                         }
                     }
                 }
-
             });
 
         let dock_layers = self.runtime.layers();
@@ -700,10 +700,7 @@ impl DzpApp {
                 &mut rail_state,
             );
             if rail.size_changed || rail.opacity_changed {
-                crate::ui::side_brush_rail::apply_rail_to_brush(
-                    &mut brush_settings,
-                    &rail_state,
-                );
+                crate::ui::side_brush_rail::apply_rail_to_brush(&mut brush_settings, &rail_state);
                 self.record_result(self.runtime.set_brush_settings(brush_settings));
             }
             if let Some(action) = rail.action {
