@@ -1,7 +1,7 @@
 #![cfg(target_os = "android")]
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
@@ -15,6 +15,101 @@ use crate::runtime::EditorRuntime;
 use image_picker::ImagePickerEvent;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
+const MAX_SAVED_PROJECTS: usize = 64;
+const MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN: usize = 512;
+
+#[derive(Debug, Clone)]
+struct SavedProject {
+    path: PathBuf,
+    name: String,
+    size_bytes: u64,
+}
+
+fn is_internal_project_snapshot_name(stem: &str) -> bool {
+    stem.strip_prefix("project-")
+        .and_then(|id| id.parse::<u64>().ok())
+        .is_some_and(|id| id > 0)
+}
+
+fn list_saved_projects(
+    directory: &Path,
+    legacy_internal_directory: &Path,
+) -> std::io::Result<Vec<SavedProject>> {
+    let mut projects = Vec::new();
+    for (candidate_directory, is_legacy) in [
+        (directory, false),
+        (legacy_internal_directory, true),
+    ] {
+        let entries = match std::fs::read_dir(candidate_directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+
+        for entry in entries.take(MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN) {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if !path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("rpx"))
+            {
+                continue;
+            }
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("Untitled project")
+                .to_owned();
+            // Older app-private saves lived beside internal project-{id}.rpx
+            // recovery snapshots. Keep legacy user files visible without
+            // exposing the runtime's canonical snapshots as duplicate cards.
+            if is_legacy && is_internal_project_snapshot_name(&name) {
+                continue;
+            }
+            let metadata = entry.metadata()?;
+            projects.push(SavedProject {
+                path,
+                name,
+                size_bytes: metadata.len(),
+            });
+        }
+    }
+
+    projects.sort_by(|left, right| {
+        left.name
+            .to_ascii_lowercase()
+            .cmp(&right.name.to_ascii_lowercase())
+    });
+    projects.truncate(MAX_SAVED_PROJECTS);
+    Ok(projects)
+}
+
+/// Converts a UI-provided title into a single safe app-private .rpx filename stem.
+fn safe_project_stem(value: &str) -> String {
+    let mut stem = String::with_capacity(value.len().min(64));
+    let mut pending_dash = false;
+    for character in value.chars().take(64) {
+        if character.is_ascii_alphanumeric() || character == '_' {
+            if pending_dash && !stem.is_empty() {
+                stem.push('-');
+            }
+            pending_dash = false;
+            stem.push(character);
+        } else if character.is_whitespace() || character == '-' {
+            pending_dash = true;
+        }
+    }
+    let stem = stem.trim_matches('-');
+    if stem.is_empty() {
+        "untitled-project".to_owned()
+    } else {
+        stem.to_owned()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppScreen {
@@ -32,6 +127,12 @@ struct ImportDragState {
 
 struct DzpApp {
     runtime: EditorRuntime,
+    project_dir: PathBuf,
+    legacy_project_dir: PathBuf,
+    project_paths: HashMap<u64, PathBuf>,
+    show_saved_projects: bool,
+    show_save_dialog: bool,
+    save_file_name: String,
     screen: AppScreen,
     thumbnail_cache: HashMap<u64, TextureHandle>,
     texture: Option<TextureHandle>,
@@ -63,6 +164,13 @@ impl DzpApp {
         work_dir: PathBuf,
         android_app: AndroidApp,
     ) -> Result<Self, core_model::RpxError> {
+        let legacy_project_dir = work_dir.join("projects");
+        let project_dir = work_dir.join("saved-projects");
+        std::fs::create_dir_all(&project_dir).map_err(|error| {
+            core_model::RpxError::Io(format!(
+                "unable to create app-private saved-project directory: {error}"
+            ))
+        })?;
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
@@ -84,6 +192,12 @@ impl DzpApp {
         image_picker::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
             runtime,
+            project_dir,
+            legacy_project_dir,
+            project_paths: HashMap::new(),
+            show_saved_projects: false,
+            show_save_dialog: false,
+            save_file_name: "Untitled".to_owned(),
             screen: AppScreen::Welcome,
             thumbnail_cache: HashMap::new(),
             texture: None,
@@ -115,7 +229,135 @@ impl DzpApp {
             self.last_error = Some(format!("Autosave failed: {error}"));
         }
         if let Some(delay) = self.runtime.autosave_delay() {
-            context.request_repaint_after(delay.max(Duration::from_millis(16)));
+            context.request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
+        }
+    }
+
+    fn render_save_dialog(&mut self, context: &egui::Context) {
+        if !self.show_save_dialog {
+            return;
+        }
+
+        let mut window_open = self.show_save_dialog;
+        let mut save_requested = false;
+        let mut cancel_requested = false;
+        egui::Window::new("Save project")
+            .id(egui::Id::new("dzp-save-project-dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .show(context, |ui| {
+                ui.label("Project filename (saved as .rpx)");
+                ui.text_edit_singleline(&mut self.save_file_name);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        save_requested = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel_requested = true;
+                    }
+                });
+            });
+        self.show_save_dialog = window_open && !cancel_requested;
+
+        if !save_requested {
+            return;
+        }
+
+        let stem = safe_project_stem(&self.save_file_name);
+        let destination = self.project_dir.join(format!("{stem}.rpx"));
+        let handle = self.runtime.active_document_handle().raw();
+        let is_current_file = self
+            .project_paths
+            .get(&handle)
+            .is_some_and(|current| current == &destination);
+        if destination.exists() && !is_current_file {
+            self.last_error =
+                Some("A saved project already uses that filename. Choose another name.".to_owned());
+            self.show_save_dialog = true;
+            return;
+        }
+
+        match self.runtime.save_active_document_rpx(&destination) {
+            Ok(()) => {
+                self.project_paths.insert(handle, destination);
+                self.thumbnail_cache.clear();
+                self.last_error = None;
+                self.show_save_dialog = false;
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                self.show_save_dialog = true;
+            }
+        }
+    }
+
+    fn show_saved_projects_window(&mut self, context: &egui::Context) {
+        if !self.show_saved_projects {
+            return;
+        }
+
+        let projects = match list_saved_projects(&self.project_dir, &self.legacy_project_dir) {
+            Ok(projects) => projects,
+            Err(error) => {
+                self.last_error = Some(format!("Unable to list saved projects: {error}"));
+                Vec::new()
+            }
+        };
+        let mut window_open = self.show_saved_projects;
+        let mut selected_project = None;
+
+        egui::Window::new("Saved .rpx projects")
+            .id(egui::Id::new("dzp-saved-projects-window"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(360.0)
+            .open(&mut window_open)
+            .show(context, |ui| {
+                if projects.is_empty() {
+                    ui.label("No saved projects yet. Save a canvas from the editor.");
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(360.0)
+                        .show(ui, |ui| {
+                            for project in &projects {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.strong(&project.name);
+                                        ui.label(format!(
+                                            "{} KiB",
+                                            project.size_bytes.div_ceil(1024)
+                                        ));
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("Open").clicked() {
+                                                selected_project = Some(project.path.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.separator();
+                            }
+                        });
+                }
+            });
+        self.show_saved_projects = window_open;
+
+        if let Some(path) = selected_project {
+            match self.runtime.open_document_rpx(&path) {
+                Ok(handle) => {
+                    self.project_paths.insert(handle.raw(), path);
+                    self.thumbnail_cache.clear();
+                    self.last_error = None;
+                    self.show_saved_projects = false;
+                    self.screen = AppScreen::Editor;
+                }
+                Err(error) => {
+                    self.last_error = Some(format!("Unable to open RPX project: {error}"));
+                }
+            }
         }
     }
 
@@ -397,6 +639,9 @@ impl DzpApp {
                         if ui.button("+ New document").clicked() {
                             create_new = true;
                         }
+                        if ui.button("Open .rpx").clicked() {
+                            self.show_saved_projects = true;
+                        }
                     });
                 });
             });
@@ -543,6 +788,8 @@ impl DzpApp {
                 );
             });
 
+        self.show_saved_projects_window(ui.ctx());
+
         if create_new {
             self.new_document_name = format!("Untitled {}", documents.len() + 1);
             self.new_canvas_width = "2048".to_owned();
@@ -622,6 +869,7 @@ impl DzpApp {
             match self.runtime.close_document(handle) {
                 Ok(()) => {
                     self.thumbnail_cache.remove(&handle.raw());
+                    self.project_paths.remove(&handle.raw());
                     self.last_error = None;
                 }
                 Err(error) => self.last_error = Some(error.to_string()),
@@ -1041,18 +1289,18 @@ impl eframe::App for DzpApp {
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
                     if ui
-                        .add_enabled(
-                            !self.import_preview_active,
-                            egui::Button::new("Save project"),
-                        )
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Save .rpx"))
                         .clicked()
                     {
-                        match self.runtime.save_active_document() {
-                            Ok(()) => self.last_error = None,
-                            Err(error) => {
-                                self.last_error = Some(format!("Save failed: {error}"));
-                            }
-                        }
+                        let handle = self.runtime.active_document_handle().raw();
+                        self.save_file_name = self
+                            .project_paths
+                            .get(&handle)
+                            .and_then(|path| path.file_stem())
+                            .and_then(|stem| stem.to_str())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| safe_project_stem(&self.runtime.document_name()));
+                        self.show_save_dialog = true;
                     }
                     if ui
                         .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
@@ -1102,6 +1350,7 @@ impl eframe::App for DzpApp {
             return;
         }
 
+        self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
         if self.show_brush && ui.available_width() >= 560.0 {

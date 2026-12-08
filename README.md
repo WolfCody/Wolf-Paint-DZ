@@ -8,28 +8,28 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed 
 
 ## Pure Rust status
 
-Reviewed source: `main` at `8d9356484bfe424733acfe07cd38162f319fe9aa` (2026-12-08, after PRs #264–#266). Recheck the exact latest Actions runs before calling CI green.
+Reviewed source: `main` at `8d9356484bfe424733acfe07cd38162f319fe9aa`; PR #268 fixes the RPX recovery branch syntax exposed by the post-merge workspace check.
 
 | Area | Pure Rust status |
 |---|---|
 | Android entry | `dzp-ui-egui`, eframe/egui, winit, Android NativeActivity and Glow; idle `ControlFlow::Wait` |
 | Raster engine | Reuses `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
-| Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture with dirty-rectangle `glTexSubImage2D`; CPU still recomposites the full viewport on a dirty frame |
-| Gallery | Welcome/Gallery/Editor flow; runtime-backed create/list/select/close, per-document session/history, lazy visible-row thumbnails and a bounded texture cache; saved projects restore from app-private storage |
+| Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor both update only the accumulated dirty rectangle; GLES uses `glTexSubImage2D` |
+| Gallery | Durable local `.rpx` project list plus in-memory open-document sessions; create/list/select/close, custom canvas name/dimensions, lazy visible-row thumbnails and 32-entry texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
 | Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
-| Image import | NativeActivity SAF picker shim, bounded 64 MiB RGBA8 decode, Rust-owned transform preview, corner/move and two-touch transforms, Cancel and atomic Apply into one raster-layer/Undo operation |
+| Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
 | Input | Finger-drawing toggle, egui touch force when supplied, basic two-touch pan/zoom/rotation and cancel on recognised second contact |
-| Persistence | Versioned RPX v1 save/open, app-private project snapshots, debounced full-RPX autosave and restart recovery; autosave is not an append-only WAL |\n| Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
+| Persistence | Versioned `.rpx` v1 project archive, validated ZIP32 stored entries, manifest/tile CRC checks, atomic save/open, debounced autosave and startup recovery from the newest valid local snapshot |
+| Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
 
 ### Still incomplete or not accepted
 
-- User-selected SAF `.rpx` Open/Save As and flattened PNG/JPEG/WebP export. Current project files and recovery snapshots are app-private.
 - Android `ToolType::Stylus` classification, verified hardware pressure/tilt/buttons and palm rejection; broader pointer-priority and multitouch edge-case handling.
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
-- Incremental tile-local CPU compositing. Dirty rectangles currently constrain GPU upload size, not CPU compositor work.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
-- Incremental append-only tile/operation WAL and recovery replay; current autosaves are complete atomic RPX snapshots.\n- Further UI module separation; `android.rs` is still a large UI/controller source file.
+- Further UI module separation; `android.rs` is still a large UI/controller source file.
+- SAF export to a user-selected external destination and flattened PNG/JPEG/WebP export; current `.rpx` Save UI writes to app-private project storage.
 
 ## Legacy Android fallback (preserved, not yet retired)
 
