@@ -152,7 +152,7 @@ fn check_apk(path: &Path) -> Result<(), String> {
         if entry.method != 0 || entry.compressed_size != entry.uncompressed_size {
             return Err(format!("native library is compressed instead of stored: {}", entry.name));
         }
-        if entry.data_offset % PAGE_SIZE != 0 {
+        if entry.data_offset % (PAGE_SIZE as usize) != 0 {
             return Err(format!(
                 "{} data offset {:#x} is not 16 KiB aligned",
                 entry.name, entry.data_offset
@@ -416,7 +416,7 @@ fn check_offline(root: &Path) -> Result<(), String> {
         "HttpURLConnection", "okhttp3", "WebView",
     ];
     let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
+    collect_files(root, &mut files)?;
     let mut errors = Vec::new();
     for path in files.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "rs")) {
         if path.starts_with(root.join("crates/xtask")) {
