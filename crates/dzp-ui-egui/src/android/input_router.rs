@@ -60,14 +60,6 @@ impl DzpApp {
             return;
         }
 
-        self.last_status = Some(format!(
-            "Pen · {:.0}% · tilt {:.0}° · orientation {:.0}° · buttons 0x{:x}",
-            sample.pressure * 100.0,
-            sample.tilt.to_degrees(),
-            sample.orientation.to_degrees(),
-            sample.button_state
-        ));
-
         let pointer_position = egui::pos2(sample.x / pixels_per_point, sample.y / pixels_per_point);
         let inside_canvas = response.rect.contains(pointer_position);
         let canvas_x = sample.x - response.rect.min.x * pixels_per_point;

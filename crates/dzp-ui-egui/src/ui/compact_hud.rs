@@ -14,7 +14,7 @@ pub struct MemorySummary {
     pub history_mib: usize,
 }
 
-/// Paints a two-line diagnostic chip in the lower-left corner.
+/// Paints a compact two-line diagnostic chip in the lower-left corner.
 pub fn paint_compact_hud(
     painter: &egui::Painter,
     canvas_rect: Rect,

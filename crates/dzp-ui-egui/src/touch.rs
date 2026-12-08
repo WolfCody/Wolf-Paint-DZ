@@ -95,8 +95,14 @@ pub(crate) fn started_over_widget(
         .into_iter()
         .any(|rect| rect != canvas_rect && rect.contains(position));
 
+    // egui 0.38 exposes these as egui_wants_pointer_input/is_pointer_over_egui;
+    // they are the current equivalents of wants_pointer_input/is_pointer_over_area.
+    let egui_claims_pointer = ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui();
+
     match ctx.layer_id_at(position) {
         Some(layer) if layer != canvas_layer => true,
+        // Controls can share the CentralPanel layer with the canvas, so their
+        // hit rectangles must be checked even when layer_id_at returns canvas_layer.
         Some(_) => widget_hit,
         None => widget_hit || ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui(),
     }
