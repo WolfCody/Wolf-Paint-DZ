@@ -220,6 +220,9 @@ impl DzpApp {
             core_brush::BrushTip::Pencil => "Graphite tip · deterministic grain pattern",
             core_brush::BrushTip::Airbrush => "Airbrush tip · soft radial falloff",
             core_brush::BrushTip::Watercolor => "Wash tip · soft edge with subtle paper-like grain",
+            core_brush::BrushTip::Spray => "Spray tip · deterministic sparse particles",
+            core_brush::BrushTip::DryBrush => "Dry brush tip · broken, canvas-anchored grain",
+            core_brush::BrushTip::Marker => "Marker tip · broad, even felt-tip coverage",
             core_brush::BrushTip::Smudge => {
                 "Smudge tip · samples and redistributes colour under the dab"
             }
