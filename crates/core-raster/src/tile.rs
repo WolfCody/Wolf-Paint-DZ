@@ -27,24 +27,32 @@ pub fn premultiply(straight: Rgba) -> Rgba {
 /// would overflow the small stacks of Android worker threads.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tile {
-    data: Box<[u8]>,
+    data: Vec<u8>,
 }
 
 impl Tile {
     /// A fully transparent tile (all bytes zero).
     pub fn transparent() -> Tile {
         Tile {
-            data: vec![0u8; TILE_BYTES].into_boxed_slice(),
+            data: vec![0u8; TILE_BYTES],
         }
     }
 
     /// Builds a tile from exactly [`TILE_BYTES`] bytes (for example read from disk); `None` for any other length.
     pub fn from_bytes(bytes: &[u8]) -> Option<Tile> {
-        if bytes.len() == TILE_BYTES {
-            Some(Tile { data: bytes.into() })
-        } else {
-            None
+        Self::try_from_bytes(bytes).ok().flatten()
+    }
+
+    /// Fallible copy of an exact tile payload. The owned allocation is reserved
+    /// before copying so project-file loading can report auxiliary-memory failure.
+    pub fn try_from_bytes(bytes: &[u8]) -> Result<Option<Tile>, std::collections::TryReserveError> {
+        if bytes.len() != TILE_BYTES {
+            return Ok(None);
         }
+        let mut data = Vec::new();
+        data.try_reserve_exact(TILE_BYTES)?;
+        data.extend_from_slice(bytes);
+        Ok(Some(Tile { data }))
     }
 
     fn index(x: u32, y: u32) -> Option<usize> {
