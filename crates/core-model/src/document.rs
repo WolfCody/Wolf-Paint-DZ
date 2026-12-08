@@ -222,13 +222,15 @@ impl Document {
 
     /// Retains an immutable COW snapshot of a layer without changing the document.
     pub fn snapshot_layer(&self, id: LayerId) -> Result<DocumentLayerSnapshot> {
-        let metadata = self.layers.get(&id).cloned()
-            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        let metadata = self.layers.get(&id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?
+            .try_clone()?;
         let index = self.layer_index(id)
             .ok_or_else(|| RpxError::Internal(format!("layer {} has no order entry", id.0)))?;
         let store = self.stores.get(&id)
             .ok_or_else(|| RpxError::Internal(format!("layer {} has no tile store", id.0)))?
-            .snapshot();
+            .try_snapshot()
+            .map_err(|error| RpxError::Internal(format!("unable to snapshot layer {} tile index: {error}", id.0)))?;
         Ok(DocumentLayerSnapshot { metadata, index, store })
     }
 
@@ -257,7 +259,7 @@ impl Document {
         let restore_index = snapshot.index.min(self.layer_order.len());
         let next_layer_id = id.0.checked_add(1)
             .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
-        let mut metadata = LayerMeta::new(id, &snapshot.metadata.name)?;
+        let mut metadata = snapshot.metadata.try_clone()?;
         if !snapshot.metadata.opacity.is_finite() || !(0.0..=1.0).contains(&snapshot.metadata.opacity) {
             return Err(RpxError::InvalidArgument("layer snapshot opacity is invalid".into()));
         }
@@ -273,7 +275,8 @@ impl Document {
         self.layer_order.try_reserve(1).map_err(|error| {
             RpxError::Internal(format!("unable to reserve restored layer order: {error}"))
         })?;
-        let store = snapshot.store.snapshot();
+        let store = snapshot.store.try_snapshot()
+            .map_err(|error| RpxError::Internal(format!("unable to restore layer {} tile index: {error}", id.0)))?;
         self.layers.insert(id, metadata);
         self.stores.insert(id, store);
         self.layer_order.insert(restore_index, id);

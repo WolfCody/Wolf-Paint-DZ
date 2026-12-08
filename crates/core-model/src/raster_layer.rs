@@ -25,6 +25,22 @@ impl LayerMeta {
         })
     }
 
+    /// Clones the metadata while reporting allocation failure for its name.
+    pub fn try_clone(&self) -> Result<Self> {
+        let mut name = String::new();
+        name.try_reserve(self.name.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve layer-name snapshot: {error}"))
+        })?;
+        name.push_str(&self.name);
+        Ok(Self {
+            id: self.id,
+            name,
+            visible: self.visible,
+            locked: self.locked,
+            opacity: self.opacity,
+        })
+    }
+
     pub fn rename(&mut self, name: &str) -> Result<()> {
         self.name = Self::validated_name(name)?;
         Ok(())
