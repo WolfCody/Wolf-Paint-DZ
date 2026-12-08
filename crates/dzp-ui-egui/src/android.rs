@@ -241,7 +241,7 @@ impl DzpApp {
         let mut save_requested = false;
         let mut cancel_requested = false;
         egui::Window::new("Save project")
-            .id(egui::Id::new("dzp-save-project-dialog"))
+            .id(egui::Id::unique("dzp-save-project-dialog"))
             .collapsible(false)
             .resizable(false)
             .open(&mut window_open)
@@ -308,7 +308,7 @@ impl DzpApp {
         let mut open_from_device = false;
 
         egui::Window::new("Saved .rpx projects")
-            .id(egui::Id::new("dzp-saved-projects-window"))
+            .id(egui::Id::unique("dzp-saved-projects-window"))
             .collapsible(false)
             .resizable(true)
             .default_width(360.0)
@@ -551,20 +551,6 @@ impl DzpApp {
             }
             ProjectFileEvent::PngExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::JpegExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::WebpExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
                 self.file_transfer_in_progress = false;
                 self.last_error = None;
                 self.last_status = Some(format!("Exported {display_name}"));
@@ -608,7 +594,7 @@ impl DzpApp {
         let mut apply = false;
         let mut cancel = false;
         egui::Window::new("Import image")
-            .id(egui::Id::new("dzp-image-import-panel"))
+            .id(egui::Id::unique("dzp-image-import-panel"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::LEFT_TOP, [12.0, 72.0])
@@ -852,7 +838,6 @@ impl DzpApp {
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
         let mut create_new = false;
-        let mut open_project_from_device = false;
         let mut open_document = None;
         let mut close_document = None;
         let mut open_external = false;
@@ -1043,7 +1028,7 @@ impl DzpApp {
         let mut cancel_dialog = false;
         if dialog_open {
             egui::Window::new("Create canvas")
-                .id(egui::Id::new("dzp-create-canvas-dialog"))
+                .id(egui::Id::unique("dzp-create-canvas-dialog"))
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut dialog_open)
