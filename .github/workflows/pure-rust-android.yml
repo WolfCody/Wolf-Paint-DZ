@@ -66,22 +66,55 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          # Disable pipefail only for the license prompt so the expected SIGPIPE
+          # from `yes` does not hide sdkmanager's actual exit status.
           set +o pipefail
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          LICENSE_STATUS=$?
           set -o pipefail
+          if (( LICENSE_STATUS != 0 )); then
+            echo "::error::Android SDK license acceptance failed"
+            exit "$LICENSE_STATUS"
+          fi
 
           PACKAGES=("platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}")
-          "$SDKMANAGER" "${PACKAGES[@]}"
-          INSTALLED="$("$SDKMANAGER" --list_installed 2>/dev/null)"
-          for package in "${PACKAGES[@]}"; do
-            printf '%s\n' "$INSTALLED" | grep -qF "$package" || {
-              echo "::error::Android SDK package not installed: $package"
-              exit 1
-            }
+          SDK_READY=false
+          for attempt in 1 2 3; do
+            echo "Installing Android SDK packages (attempt $attempt/3)"
+            if "$SDKMANAGER" "${PACKAGES[@]}"; then
+              INSTALLED="$("$SDKMANAGER" --list_installed 2>/dev/null)"
+              ALL_INSTALLED=true
+              for package in "${PACKAGES[@]}"; do
+                if ! printf '%s\n' "$INSTALLED" | grep -qF "$package"; then
+                  echo "::warning::Android SDK package not installed: $package"
+                  ALL_INSTALLED=false
+                fi
+              done
+
+              if [[ "$ALL_INSTALLED" == true ]] \
+                && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
+                && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" \
+                && test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}"; then
+                SDK_READY=true
+                break
+              fi
+            else
+              echo "::warning::sdkmanager failed during package installation"
+            fi
+
+            # sdkmanager can leave a partial NDK directory after a truncated
+            # archive. Remove only that incomplete version before retrying;
+            # the next attempt must pass the same package and executable checks.
+            rm -rf "${ANDROID_HOME}/ndk/${NDK_VERSION}"
+            if (( attempt < 3 )); then
+              sleep $((attempt * 5))
+            fi
           done
-          test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
-          test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign"
-          test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}"
+
+          if [[ "$SDK_READY" != true ]]; then
+            echo "::error::Android SDK/NDK installation did not pass verification after 3 attempts"
+            exit 1
+          fi
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
 
