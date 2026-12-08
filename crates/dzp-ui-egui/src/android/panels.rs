@@ -6,9 +6,13 @@ use core_brush::BUILTIN_BRUSH_PRESETS;
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
-        const CATEGORIES: [&str; 4] = ["Pen", "Pencil", "Airbrush", "Paint & Mix"];
+        const CATEGORIES: [&str; 8] = [
+            "Pen", "Pencil", "Airbrush", "Paint & Mix",
+            "Marker", "Ink", "Texture", "Special",
+        ];
 
         ui.heading("Brush library");
+        ui.label("48 built-in brush recipes · size and colour are preserved");
 
         let mut stabilizer = self.stabilizer_level;
         if ui
@@ -36,11 +40,15 @@ impl DzpApp {
             0
         };
         let mut category = original_category;
-        ui.horizontal_wrapped(|ui| {
-            for (index, name) in CATEGORIES.iter().enumerate() {
-                ui.selectable_value(&mut category, index, *name);
-            }
-        });
+        egui::ScrollArea::horizontal()
+            .id_salt("dzp-brush-categories")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (index, name) in CATEGORIES.iter().enumerate() {
+                        ui.selectable_value(&mut category, index, *name);
+                    }
+                });
+            });
 
         let first_in_category = BUILTIN_BRUSH_PRESETS
             .iter()
@@ -54,17 +62,29 @@ impl DzpApp {
             usize::MAX
         };
         let mut profile_changed = category != original_category;
-        ui.horizontal_wrapped(|ui| {
-            for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
-                if preset.category == CATEGORIES[category]
-                    && ui
-                        .selectable_value(&mut selected, index, preset.name)
-                        .changed()
-                {
-                    profile_changed = true;
-                }
-            }
-        });
+        egui::ScrollArea::vertical()
+            .id_salt("dzp-brush-presets")
+            .max_height(220.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.columns(2, |columns| {
+                    for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
+                        if preset.category != CATEGORIES[category] {
+                            continue;
+                        }
+                        let column = index % 2;
+                        let response = columns[column]
+                            .add_sized(
+                                [columns[column].available_width(), 42.0],
+                                egui::Button::selectable(selected == index, preset.name),
+                            );
+                        if response.clicked() {
+                            selected = index;
+                            profile_changed = true;
+                        }
+                    }
+                });
+            });
 
         if profile_changed && selected < BUILTIN_BRUSH_PRESETS.len() {
             self.brush_profile = selected;
