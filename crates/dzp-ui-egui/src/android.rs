@@ -219,7 +219,9 @@ impl DzpApp {
             match action {
                 crate::ui::floating_drawers::DrawerAction::Collapse => windows.collapse(kind),
                 crate::ui::floating_drawers::DrawerAction::Expand => windows.expand(kind),
-                crate::ui::floating_drawers::DrawerAction::Close => windows.set_visible(kind, false),
+                crate::ui::floating_drawers::DrawerAction::Close => {
+                    windows.set_visible(kind, false)
+                }
                 crate::ui::floating_drawers::DrawerAction::None => {}
             }
             windows.set_rect(
