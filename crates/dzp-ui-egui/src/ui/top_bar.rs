@@ -13,6 +13,7 @@ pub enum TopBarAction {
     ExportJpeg,
     ExportWebp,
     ToggleDebugHud,
+    ToggleHandedness,
     ToggleRailSide,
     Undo,
     Redo,
@@ -21,8 +22,6 @@ pub enum TopBarAction {
     ToggleBrushSettings,
     ToggleLayers,
     OpenColorPicker,
-    ToggleHandedness,
-    ToggleFingerDrawing,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,10 +35,10 @@ pub struct TopBarState {
     pub color: Color32,
     pub show_handedness: bool,
     pub left_handed: bool,
-    pub finger_drawing: bool,
+    pub color: Color32,
 }
 
-/// Draws one horizontally clipped row. The controller executes returned actions.
+/// Draws one horizontally scrollable 52 dp row. The controller executes actions.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
 
@@ -53,6 +52,12 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     actions.push(TopBarAction::Gallery);
                 }
                 ui.menu_button("📁", |ui| {
+                    let enabled = state.can_edit;
+                    if ui.add_enabled(enabled, egui::Button::new("Save .rpx")).clicked() {
+                        actions.push(TopBarAction::Save);
+                        ui.close();
+                    }
+                    if ui.add_enabled(enabled, egui::Button::new("Save As .rpx…")).clicked() {
                     if ui.add_enabled(state.can_edit, egui::Button::new("Save .rpx")).clicked() {
                         actions.push(TopBarAction::Save);
                         ui.close();
@@ -98,6 +103,9 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         actions.push(TopBarAction::ToggleDebugHud);
                         ui.close();
                     }
+                    let mut left_handed = state.left_handed;
+                    if ui.checkbox(&mut left_handed, "Left-handed layout").changed() {
+                        actions.push(TopBarAction::ToggleHandedness);
                     let mut rail_left = state.rail_left;
                     if ui.checkbox(&mut rail_left, "Brush rail on left").changed() {
                         actions.push(TopBarAction::ToggleRailSide);
@@ -120,17 +128,19 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 {
                     actions.push(TopBarAction::Eraser);
                 }
-                if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
-                    actions.push(TopBarAction::ToggleFingerDrawing);
-                }
                 if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
                     actions.push(TopBarAction::ToggleBrushSettings);
                 }
                 if icon_button(ui, VectorIcon::Layers, false, true).clicked() {
                     actions.push(TopBarAction::ToggleLayers);
                 }
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
                 if ui.is_rect_visible(rect) {
+                    ui.painter().circle_filled(rect.center(), 18.0, state.color);
+                    ui.painter().circle_stroke(
+                        rect.center(),
+                        18.0,
                     ui.painter().circle_filled(rect.center(), 15.0, state.color);
                     ui.painter().circle_stroke(
                         rect.center(),
@@ -140,9 +150,6 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 }
                 if response.clicked() {
                     actions.push(TopBarAction::OpenColorPicker);
-                }
-                if state.show_handedness && ui.add_sized(egui::vec2(48.0, 48.0), egui::Button::new(if state.left_handed { "L" } else { "R" })).on_hover_text("Move brush rail to the other side").clicked() {
-                    actions.push(TopBarAction::ToggleHandedness);
                 }
             });
         });

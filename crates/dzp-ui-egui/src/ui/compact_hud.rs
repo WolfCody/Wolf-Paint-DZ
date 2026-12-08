@@ -14,7 +14,7 @@ pub struct MemorySummary {
     pub history_mib: usize,
 }
 
-/// Paints a two-line, non-interactive diagnostic chip in the lower-left corner.
+/// Paints a two-line diagnostic chip in the lower-left corner.
 pub fn paint_compact_hud(
     painter: &egui::Painter,
     canvas_rect: Rect,
@@ -35,8 +35,12 @@ pub fn paint_compact_hud(
         egui::StrokeKind::Middle,
     );
 
+    let surface = timings
+        .surface_ms
+        .map_or_else(|| "—".to_owned(), |value| format!("{value:.1}"));
     let first = format!(
         "FPS: {:.0} | R/C/S: {:.1}/{:.1}/{} ms",
+        fps, timings.render_ms, timings.copy_ms, surface
         fps,
         timings.render_ms,
         timings.copy_ms,

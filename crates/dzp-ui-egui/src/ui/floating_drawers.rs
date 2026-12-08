@@ -7,7 +7,9 @@ pub fn is_phone(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < PHONE_MAX_WIDTH
 }
 
-/// Shows a compact foreground drawer. The closure owns the actual panel controls.
+/// Shows a compact foreground drawer without a full-screen modal scrim.
+/// A press outside the drawer dismisses it; canvas-focus restoration is handled
+/// by the editor's existing CanvasInputGate/focus_restore state.
 pub fn show_floating_drawer(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -18,23 +20,14 @@ pub fn show_floating_drawer(
     width: f32,
     add_contents: impl FnOnce(&mut Ui),
 ) -> (Rect, bool) {
-    let mut close = false;
+    let mut close_button = false;
     let mut drawer_rect = Rect::NOTHING;
-    let backdrop_clicked = egui::Area::new(Id::new((id, "backdrop")))
-        .order(Order::Foreground)
-        .fixed_pos(safe_rect.min)
-        .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(safe_rect.size(), egui::Sense::click());
-            ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(112));
-            response
-        })
-        .inner
-        .clicked();
+
     egui::Area::new(Id::new(id))
         .order(Order::Foreground)
         .anchor(anchor, offset)
         .show(ctx, |ui| {
-            egui::Frame::default()
+            let frame_response = egui::Frame::default()
                 .fill(Color32::from_rgba_unmultiplied(25, 31, 40, 238))
                 .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(30)))
                 .corner_radius(14.0)
@@ -44,15 +37,23 @@ pub fn show_floating_drawer(
                     ui.horizontal(|ui| {
                         ui.strong(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            close = ui.small_button("×").clicked();
+                            close_button = ui.small_button("×").clicked();
                         });
                     });
                     ui.separator();
                     add_contents(ui);
                 });
-            drawer_rect = ui.min_rect();
+            drawer_rect = frame_response.response.rect;
         });
 
+    let outside_pressed = ctx.input(|input| {
+        input.pointer.any_pressed()
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|position| safe_rect.contains(position) && !drawer_rect.contains(position))
+    });
+    (drawer_rect, close_button || outside_pressed)
     let pointer_outside = ctx.input(|input| {
         input.pointer.button_clicked(egui::PointerButton::Primary)
             && input

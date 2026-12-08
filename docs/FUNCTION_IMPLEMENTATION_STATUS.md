@@ -507,3 +507,10 @@ Do not delete the Kotlin/Compose app, Gradle project/wrapper, `core-ffi` or lega
 - **Follow-up refactor:** a separate branch extracts the remaining SAF project exchange and directory scanning into `android/persistence.rs`, and moves the NativeActivity entry/event-loop setup into `android/lifecycle.rs`. It preserves the current `DzpApp` state and rendering/input semantics.
 
 The legacy-only/not-yet-implemented function rows elsewhere in this document remain outstanding; PRs #339/#340 do not implement selection masks, advanced brush libraries/import, vector/SVG editing, production filters/materials, customizable command/HUD/gesture mapping, animation or timelapse. Keep `app/`, Gradle and `core-ffi` until the full retirement gates pass.
+
+
+### Mobile-first egui editor layout — 2026-12-08
+
+The Pure Rust editor uses the one-row icon top bar, vertical Size/Opacity rail on phones and tablets, compact phone drawers with outside-tap dismissal and canvas-focus restoration, tablet side panels, a dedicated colour drawer and an opt-in two-line HUD. The existing `CanvasInputGate` owns pointer-start arbitration and latches UI ownership through release. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md).
+
+Render and texture-transfer durations are measured; EGL swap timing is unavailable from the eframe callback and is displayed as unavailable. Exact-head CI and physical-device validation remain separate gates.

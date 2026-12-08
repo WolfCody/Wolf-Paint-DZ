@@ -11,16 +11,18 @@ impl DzpApp {
 
     fn enter_canvas_focus(&mut self) {
         if self.focus_restore.is_none() {
-            self.focus_restore = Some((self.show_layers, self.show_brush));
+            self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
             self.show_layers = false;
             self.show_brush = false;
+            self.show_color_picker = false;
         }
     }
 
     fn leave_canvas_focus(&mut self) {
-        if let Some((show_layers, show_brush)) = self.focus_restore.take() {
+        if let Some((show_layers, show_brush, show_color_picker)) = self.focus_restore.take() {
             self.show_layers = show_layers;
             self.show_brush = show_brush;
+            self.show_color_picker = show_color_picker;
         }
     }
 
@@ -428,6 +430,7 @@ impl DzpApp {
         }
 
         if !self.finger_drawing && !active_stroke {
+            self.leave_canvas_focus();
             return;
         }
 

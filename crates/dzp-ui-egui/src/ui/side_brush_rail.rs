@@ -145,6 +145,9 @@ pub fn vertical_brush_slider(
             accent,
         );
         let radius = if response.dragged() { 11.0 } else { 8.5 };
+        ui.painter().circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
+        ui.painter().circle_stroke(
+            pos2(center_x, thumb_y),
         ui.painter()
             .circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
@@ -178,6 +181,24 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
     settings.size = state.brush_size;
     settings.opacity = state.opacity;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{norm_to_value, value_to_norm};
+
+    #[test]
+    fn logarithmic_slider_round_trips_midpoint() {
+        let normalized = value_to_norm(16.0, 1.0, 256.0, true);
+        assert!((normalized - 0.5).abs() < 0.0001);
+        assert!((norm_to_value(normalized, 1.0, 256.0, true) - 16.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn linear_slider_clamps_to_its_range() {
+        assert_eq!(norm_to_value(-1.0, 0.0, 1.0, false), 0.0);
+        assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
+    }
 }
 
 #[cfg(test)]
