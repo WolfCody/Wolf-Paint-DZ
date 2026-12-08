@@ -573,7 +573,7 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 ### Closed PRs that were not merged
 
 - **PR #436** is closed without merge. Its two intended changes are superseded by the current implementation: android.rs now restores stored drawer positions from FloatingWindowManager, and ui/floating_drawers.rs uses a dedicated title-bar drag with a 400 ms hold rather than making the entire panel movable. The layer panel uses a dedicated drag grip, so its buttons are not nested in the drag source. No cherry-pick of #436 is required based on the current source.
-- **PR #365** is an older five-profile compatibility adjustment. The current UI selects from the 48-entry BUILTIN_BRUSH_PRESETS table directly; its old five-profile mapping is not the active brush-library path.
+- **PR #365** is an older five-profile compatibility adjustment. The current UI selects from the 64-entry `BUILTIN_BRUSH_PRESETS` table directly; its old five-profile mapping is not the active brush-library path.
 - **PRs #355/#357** contain earlier brush-rail preview adjustments. The current main has the rail, brush preview renderer and preview calls; their older patch is not a missing feature.
 - **PR #361** is an earlier drawer interaction/UI patch. Current main has the mobile drawer component, outside-tap handling, stored positions and canvas input ownership; the closed PR should not be merged wholesale.
 - **PR #352** is an earlier module ownership refactor. Current main already has decomposed Android panel/input/render modules; the old broad patch is not a safe cherry-pick.
