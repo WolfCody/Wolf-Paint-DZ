@@ -12,64 +12,40 @@ pub const BYTES_PER_PIXEL: u64 = 4;
 pub const MAX_NAME_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DocumentMode {
-    Raster,
-    Vector,
-}
+pub enum DocumentMode { Raster, Vector }
 
 impl DocumentMode {
     pub fn to_wire(self) -> i32 {
-        match self {
-            DocumentMode::Raster => 0,
-            DocumentMode::Vector => 1,
-        }
+        match self { DocumentMode::Raster => 0, DocumentMode::Vector => 1 }
     }
     pub fn from_wire(value: i32) -> Result<Self> {
         match value {
             0 => Ok(Self::Raster),
             1 => Ok(Self::Vector),
-            other => Err(RpxError::InvalidArgument(format!(
-                "unknown document mode {other}"
-            ))),
+            other => Err(RpxError::InvalidArgument(format!("unknown document mode {other}"))),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TileGrid {
-    pub tiles_x: u32,
-    pub tiles_y: u32,
-}
+pub struct TileGrid { pub tiles_x: u32, pub tiles_y: u32 }
 
 impl TileGrid {
-    pub fn total(&self) -> u64 {
-        u64::from(self.tiles_x) * u64::from(self.tiles_y)
-    }
+    pub fn total(&self) -> u64 { u64::from(self.tiles_x) * u64::from(self.tiles_y) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CanvasSize {
-    width: u32,
-    height: u32,
-}
+pub struct CanvasSize { width: u32, height: u32 }
 
 impl CanvasSize {
     pub fn new(width: u32, height: u32) -> Result<Self> {
         if width == 0 || height == 0 {
-            return Err(RpxError::InvalidArgument(
-                "canvas width and height must be positive".into(),
-            ));
+            return Err(RpxError::InvalidArgument("canvas width and height must be positive".into()));
         }
         let pixels = u64::from(width) * u64::from(height);
-        if width > MAX_CANVAS_DIMENSION
-            || height > MAX_CANVAS_DIMENSION
-            || pixels > MAX_CANVAS_PIXELS
-        {
+        if width > MAX_CANVAS_DIMENSION || height > MAX_CANVAS_DIMENSION || pixels > MAX_CANVAS_PIXELS {
             return Err(RpxError::CanvasTooLarge {
-                width,
-                height,
-                max_dimension: MAX_CANVAS_DIMENSION,
-                max_pixels: MAX_CANVAS_PIXELS,
+                width, height, max_dimension: MAX_CANVAS_DIMENSION, max_pixels: MAX_CANVAS_PIXELS,
             });
         }
         Ok(Self { width, height })
@@ -83,18 +59,10 @@ impl CanvasSize {
         Self::new(width, height)
     }
 
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-    pub fn pixel_count(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height)
-    }
-    pub fn dense_rgba_bytes(&self) -> u64 {
-        self.pixel_count() * BYTES_PER_PIXEL
-    }
+    pub fn width(&self) -> u32 { self.width }
+    pub fn height(&self) -> u32 { self.height }
+    pub fn pixel_count(&self) -> u64 { u64::from(self.width) * u64::from(self.height) }
+    pub fn dense_rgba_bytes(&self) -> u64 { self.pixel_count() * BYTES_PER_PIXEL }
     pub fn tile_grid(&self) -> TileGrid {
         TileGrid {
             tiles_x: self.width.div_ceil(TILE_SIZE),
@@ -152,8 +120,7 @@ pub struct Document {
     canvas: CanvasSize,
     next_layer_id: u64,
     pub layer_order: Vec<crate::raster_layer::LayerId>,
-    pub layers:
-        std::collections::HashMap<crate::raster_layer::LayerId, crate::raster_layer::LayerMeta>,
+    pub layers: std::collections::HashMap<crate::raster_layer::LayerId, crate::raster_layer::LayerMeta>,
     stores: std::collections::HashMap<crate::raster_layer::LayerId, TileStore>,
     tile_memory_budget: Option<Arc<TileMemoryBudget>>,
 }
@@ -183,9 +150,7 @@ impl Document {
     ) -> Result<Self> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(RpxError::InvalidArgument(
-                "document name must not be empty".into(),
-            ));
+            return Err(RpxError::InvalidArgument("document name must not be empty".into()));
         }
         if name.chars().count() > MAX_NAME_CHARS {
             return Err(RpxError::InvalidArgument(format!(
@@ -209,15 +174,9 @@ impl Document {
         })
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-    pub fn mode(&self) -> DocumentMode {
-        self.mode
-    }
-    pub fn canvas(&self) -> CanvasSize {
-        self.canvas
-    }
+    pub fn name(&self) -> &str { &self.name }
+    pub fn mode(&self) -> DocumentMode { self.mode }
+    pub fn canvas(&self) -> CanvasSize { self.canvas }
 
     /// Makes a fallible copy-on-write candidate for atomic recovery replay.
     /// Tile payloads remain shared until a recovered delta replaces them.
@@ -229,18 +188,14 @@ impl Document {
         name.push_str(&self.name);
 
         let mut layer_order = Vec::new();
-        layer_order
-            .try_reserve_exact(self.layer_order.len())
-            .map_err(|error| {
-                RpxError::Internal(format!("unable to reserve recovery layer order: {error}"))
-            })?;
+        layer_order.try_reserve_exact(self.layer_order.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer order: {error}"))
+        })?;
         layer_order.extend_from_slice(&self.layer_order);
 
         let mut layers = std::collections::HashMap::new();
         layers.try_reserve(self.layers.len()).map_err(|error| {
-            RpxError::Internal(format!(
-                "unable to reserve recovery layer metadata: {error}"
-            ))
+            RpxError::Internal(format!("unable to reserve recovery layer metadata: {error}"))
         })?;
         for (id, metadata) in &self.layers {
             layers.insert(*id, metadata.try_clone()?);
@@ -252,10 +207,7 @@ impl Document {
         })?;
         for (id, store) in &self.stores {
             let snapshot = store.try_snapshot().map_err(|error| {
-                RpxError::Internal(format!(
-                    "unable to snapshot recovery tiles for layer {}: {error}",
-                    id.0
-                ))
+                RpxError::Internal(format!("unable to snapshot recovery tiles for layer {}: {error}", id.0))
             })?;
             stores.insert(*id, snapshot);
         }
@@ -279,9 +231,7 @@ impl Document {
         // metadata/order containers explicitly so allocation failure is returned
         // before semantic document state is mutated.
         let id = LayerId(self.next_layer_id);
-        let next_layer_id = self
-            .next_layer_id
-            .checked_add(1)
+        let next_layer_id = self.next_layer_id.checked_add(1)
             .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
         let meta = LayerMeta::new(id, name)?;
 
@@ -309,43 +259,30 @@ impl Document {
     /// Duplicates a layer using copy-on-write tile storage and inserts the copy above it.
     /// The duplicate preserves visibility, lock state and opacity but receives a fresh stable ID.
     pub fn duplicate_layer(&mut self, id: LayerId, name: &str) -> Result<LayerId> {
-        let source = self
-            .layers
-            .get(&id)
-            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
-        let source_index = self
-            .layer_index(id)
-            .ok_or_else(|| RpxError::Internal(format!("layer {} has no order entry", id.0)))?;
+        let source = self.layers.get(&id).ok_or_else(|| {
+            RpxError::InvalidArgument(format!("layer {} not found", id.0))
+        })?;
+        let source_index = self.layer_index(id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} has no order entry", id.0))
+        })?;
         let mut metadata = source.try_clone()?;
-        let store = self
-            .stores
-            .get(&id)
-            .ok_or_else(|| RpxError::Internal(format!("layer {} has no tile store", id.0)))?
-            .try_snapshot()
-            .map_err(|error| {
-                RpxError::Internal(format!(
-                    "unable to snapshot layer {} for duplication: {error}",
-                    id.0
-                ))
-            })?;
+        let store = self.stores.get(&id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} has no tile store", id.0))
+        })?.try_snapshot().map_err(|error| {
+            RpxError::Internal(format!("unable to snapshot layer {} for duplication: {error}", id.0))
+        })?;
 
         let duplicate_id = LayerId(self.next_layer_id);
-        let next_layer_id = self
-            .next_layer_id
-            .checked_add(1)
+        let next_layer_id = self.next_layer_id.checked_add(1)
             .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
         metadata.id = duplicate_id;
         metadata.rename(name)?;
 
         self.layers.try_reserve(1).map_err(|error| {
-            RpxError::Internal(format!(
-                "unable to reserve duplicated layer metadata: {error}"
-            ))
+            RpxError::Internal(format!("unable to reserve duplicated layer metadata: {error}"))
         })?;
         self.stores.try_reserve(1).map_err(|error| {
-            RpxError::Internal(format!(
-                "unable to reserve duplicated layer storage: {error}"
-            ))
+            RpxError::Internal(format!("unable to reserve duplicated layer storage: {error}"))
         })?;
         self.layer_order.try_reserve(1).map_err(|error| {
             RpxError::Internal(format!("unable to reserve duplicated layer order: {error}"))
@@ -365,64 +302,36 @@ impl Document {
 
     /// Returns the current bottom-to-top index of a layer.
     pub fn layer_index(&self, id: LayerId) -> Option<usize> {
-        self.layer_order
-            .iter()
-            .position(|candidate| *candidate == id)
+        self.layer_order.iter().position(|candidate| *candidate == id)
     }
 
     /// Retains an immutable COW snapshot of a layer without changing the document.
     pub fn snapshot_layer(&self, id: LayerId) -> Result<DocumentLayerSnapshot> {
-        let metadata = self
-            .layers
-            .get(&id)
+        let metadata = self.layers.get(&id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?
             .try_clone()?;
-        let index = self
-            .layer_index(id)
+        let index = self.layer_index(id)
             .ok_or_else(|| RpxError::Internal(format!("layer {} has no order entry", id.0)))?;
-        let store = self
-            .stores
-            .get(&id)
+        let store = self.stores.get(&id)
             .ok_or_else(|| RpxError::Internal(format!("layer {} has no tile store", id.0)))?
             .try_snapshot()
-            .map_err(|error| {
-                RpxError::Internal(format!(
-                    "unable to snapshot layer {} tile index: {error}",
-                    id.0
-                ))
-            })?;
-        Ok(DocumentLayerSnapshot {
-            metadata,
-            index,
-            store,
-        })
+            .map_err(|error| RpxError::Internal(format!("unable to snapshot layer {} tile index: {error}", id.0)))?;
+        Ok(DocumentLayerSnapshot { metadata, index, store })
     }
 
     /// Removes a layer and moves its complete current state into a snapshot.
     pub fn take_layer_snapshot(&mut self, id: LayerId) -> Result<DocumentLayerSnapshot> {
-        let index = self
-            .layer_index(id)
+        let index = self.layer_index(id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
         if !self.layers.contains_key(&id) || !self.stores.contains_key(&id) {
-            return Err(RpxError::Internal(format!(
-                "layer {} is missing metadata or tile storage",
-                id.0
-            )));
+            return Err(RpxError::Internal(format!("layer {} is missing metadata or tile storage", id.0)));
         }
-        let metadata = self
-            .layers
-            .remove(&id)
+        let metadata = self.layers.remove(&id)
             .ok_or_else(|| RpxError::Internal(format!("layer {} metadata disappeared", id.0)))?;
-        let store = self
-            .stores
-            .remove(&id)
+        let store = self.stores.remove(&id)
             .ok_or_else(|| RpxError::Internal(format!("layer {} tile store disappeared", id.0)))?;
         self.layer_order.remove(index);
-        Ok(DocumentLayerSnapshot {
-            metadata,
-            index,
-            store,
-        })
+        Ok(DocumentLayerSnapshot { metadata, index, store })
     }
 
     /// Restores a layer snapshot at its original document order without reusing IDs.
@@ -430,30 +339,20 @@ impl Document {
     pub fn restore_layer_snapshot(&mut self, snapshot: &DocumentLayerSnapshot) -> Result<()> {
         let id = snapshot.metadata.id;
         if self.layers.contains_key(&id) || self.stores.contains_key(&id) {
-            return Err(RpxError::InvalidArgument(format!(
-                "layer {} already exists",
-                id.0
-            )));
+            return Err(RpxError::InvalidArgument(format!("layer {} already exists", id.0)));
         }
         let restore_index = snapshot.index.min(self.layer_order.len());
-        let next_layer_id =
-            id.0.checked_add(1)
-                .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
+        let next_layer_id = id.0.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
         let mut metadata = snapshot.metadata.try_clone()?;
-        if !snapshot.metadata.opacity.is_finite()
-            || !(0.0..=1.0).contains(&snapshot.metadata.opacity)
-        {
-            return Err(RpxError::InvalidArgument(
-                "layer snapshot opacity is invalid".into(),
-            ));
+        if !snapshot.metadata.opacity.is_finite() || !(0.0..=1.0).contains(&snapshot.metadata.opacity) {
+            return Err(RpxError::InvalidArgument("layer snapshot opacity is invalid".into()));
         }
         metadata.visible = snapshot.metadata.visible;
         metadata.locked = snapshot.metadata.locked;
         metadata.opacity = snapshot.metadata.opacity;
         self.layers.try_reserve(1).map_err(|error| {
-            RpxError::Internal(format!(
-                "unable to reserve restored layer metadata: {error}"
-            ))
+            RpxError::Internal(format!("unable to reserve restored layer metadata: {error}"))
         })?;
         self.stores.try_reserve(1).map_err(|error| {
             RpxError::Internal(format!("unable to reserve restored layer storage: {error}"))
@@ -461,12 +360,8 @@ impl Document {
         self.layer_order.try_reserve(1).map_err(|error| {
             RpxError::Internal(format!("unable to reserve restored layer order: {error}"))
         })?;
-        let store = snapshot.store.try_snapshot().map_err(|error| {
-            RpxError::Internal(format!(
-                "unable to restore layer {} tile index: {error}",
-                id.0
-            ))
-        })?;
+        let store = snapshot.store.try_snapshot()
+            .map_err(|error| RpxError::Internal(format!("unable to restore layer {} tile index: {error}", id.0)))?;
         self.layers.insert(id, metadata);
         self.stores.insert(id, store);
         self.layer_order.insert(restore_index, id);
@@ -476,9 +371,7 @@ impl Document {
 
     /// Renames a layer after validating and trimming its new name.
     pub fn rename_layer(&mut self, id: crate::raster_layer::LayerId, name: &str) -> Result<()> {
-        let layer = self
-            .layers
-            .get_mut(&id)
+        let layer = self.layers.get_mut(&id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
         layer.rename(name)
     }
@@ -492,10 +385,7 @@ impl Document {
         id: crate::raster_layer::LayerId,
         target_index: usize,
     ) -> Result<()> {
-        let current_index = self
-            .layer_order
-            .iter()
-            .position(|layer| *layer == id)
+        let current_index = self.layer_order.iter().position(|layer| *layer == id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
         if target_index >= self.layer_order.len() {
             return Err(RpxError::InvalidArgument(format!(
@@ -510,23 +400,15 @@ impl Document {
         Ok(())
     }
 
-    pub fn layer(
-        &self,
-        id: crate::raster_layer::LayerId,
-    ) -> Option<&crate::raster_layer::LayerMeta> {
+    pub fn layer(&self, id: crate::raster_layer::LayerId) -> Option<&crate::raster_layer::LayerMeta> {
         self.layers.get(&id)
     }
 
-    pub fn layer_mut(
-        &mut self,
-        id: crate::raster_layer::LayerId,
-    ) -> Option<&mut crate::raster_layer::LayerMeta> {
+    pub fn layer_mut(&mut self, id: crate::raster_layer::LayerId) -> Option<&mut crate::raster_layer::LayerMeta> {
         self.layers.get_mut(&id)
     }
 
-    pub fn layer_ids(&self) -> &[crate::raster_layer::LayerId] {
-        &self.layer_order
-    }
+    pub fn layer_ids(&self) -> &[crate::raster_layer::LayerId] { &self.layer_order }
 
     pub fn layer_store(&self, id: crate::raster_layer::LayerId) -> Option<&TileStore> {
         self.stores.get(&id)
@@ -553,13 +435,10 @@ impl Document {
             )));
         }
         if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
-            return Err(RpxError::InvalidArgument(
-                "project layer opacity is invalid".into(),
-            ));
+            return Err(RpxError::InvalidArgument("project layer opacity is invalid".into()));
         }
-        let next_layer_id = id.0.checked_add(1).ok_or_else(|| {
-            RpxError::InvalidArgument("project layer ID space is exhausted".into())
-        })?;
+        let next_layer_id = id.0.checked_add(1)
+            .ok_or_else(|| RpxError::InvalidArgument("project layer ID space is exhausted".into()))?;
         let mut metadata = LayerMeta::new(id, name)?;
         metadata.visible = visible;
         metadata.locked = locked;
@@ -631,14 +510,10 @@ impl Document {
     /// Returns false for coordinates outside the canvas; invalid layers are errors.
     pub fn set_pixel(&mut self, layer_id: u64, px: u32, py: u32, argb: u32) -> Result<bool> {
         let id = crate::raster_layer::LayerId(layer_id);
-        let layer = self
-            .layers
-            .get(&id)
+        let layer = self.layers.get(&id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {layer_id} not found")))?;
         if layer.locked {
-            return Err(RpxError::InvalidArgument(format!(
-                "layer {layer_id} is locked"
-            )));
+            return Err(RpxError::InvalidArgument(format!("layer {layer_id} is locked")));
         }
         if px >= self.canvas.width() || py >= self.canvas.height() {
             return Ok(false);
@@ -681,8 +556,7 @@ impl Document {
     /// in history accounting as well; this is a conservative budget estimate,
     /// not a unique-allocation or process-RSS measurement.
     pub fn resident_tile_bytes(&self) -> usize {
-        self.stores
-            .values()
+        self.stores.values()
             .map(TileStore::resident_bytes)
             .fold(0usize, usize::saturating_add)
     }
@@ -696,30 +570,18 @@ impl Document {
             .map(|budget| (budget.used_bytes(), budget.limit_bytes()))
     }
 
-    pub fn set_layer_visible(
-        &mut self,
-        id: crate::raster_layer::LayerId,
-        visible: bool,
-    ) -> Result<()> {
-        let layer = self
-            .layer_mut(id)
+    pub fn set_layer_visible(&mut self, id: crate::raster_layer::LayerId, visible: bool) -> Result<()> {
+        let layer = self.layer_mut(id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
         layer.visible = visible;
         Ok(())
     }
 
-    pub fn set_layer_opacity(
-        &mut self,
-        id: crate::raster_layer::LayerId,
-        opacity: f32,
-    ) -> Result<()> {
+    pub fn set_layer_opacity(&mut self, id: crate::raster_layer::LayerId, opacity: f32) -> Result<()> {
         if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
-            return Err(RpxError::InvalidArgument(
-                "layer opacity must be finite and between 0 and 1".into(),
-            ));
+            return Err(RpxError::InvalidArgument("layer opacity must be finite and between 0 and 1".into()));
         }
-        let layer = self
-            .layer_mut(id)
+        let layer = self.layer_mut(id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
         layer.opacity = opacity;
         Ok(())
@@ -727,13 +589,8 @@ impl Document {
 
     /// Prevents painting and direct pixel writes to this layer until it is unlocked.
     /// Locking is metadata-only and never changes existing pixels.
-    pub fn set_layer_locked(
-        &mut self,
-        id: crate::raster_layer::LayerId,
-        locked: bool,
-    ) -> Result<()> {
-        let layer = self
-            .layer_mut(id)
+    pub fn set_layer_locked(&mut self, id: crate::raster_layer::LayerId, locked: bool) -> Result<()> {
+        let layer = self.layer_mut(id)
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
         layer.locked = locked;
         Ok(())
@@ -759,9 +616,7 @@ impl Document {
 mod tests {
     use super::*;
 
-    fn canvas(w: u32, h: u32) -> CanvasSize {
-        CanvasSize::new(w, h).unwrap()
-    }
+    fn canvas(w: u32, h: u32) -> CanvasSize { CanvasSize::new(w, h).unwrap() }
 
     #[test]
     fn canvas_8000_square_matches_the_spec_numbers() {
@@ -774,8 +629,11 @@ mod tests {
 
     #[test]
     fn locked_layer_rejects_direct_pixel_writes_without_changing_existing_pixels() {
-        let mut document =
-            Document::new("locked-layer-test", DocumentMode::Raster, canvas(32, 32)).unwrap();
+        let mut document = Document::new(
+            "locked-layer-test",
+            DocumentMode::Raster,
+            canvas(32, 32),
+        ).unwrap();
         let layer = document.add_layer("Protected").unwrap();
 
         document.set_pixel(layer.0, 4, 5, 0xFFFF_0000).unwrap();
@@ -788,10 +646,7 @@ mod tests {
             Err(RpxError::InvalidArgument(message)) if message.contains("locked")
         ));
         assert_eq!(document.layer_store(layer).unwrap().pixel(4, 5), before);
-        assert_eq!(
-            document.layer_store(layer).unwrap().pixel(6, 7),
-            [0, 0, 0, 0]
-        );
+        assert_eq!(document.layer_store(layer).unwrap().pixel(6, 7), [0, 0, 0, 0]);
 
         document.set_layer_locked(layer, false).unwrap();
         document.set_pixel(layer.0, 6, 7, 0xFF00_FF00).unwrap();
@@ -817,22 +672,10 @@ mod tests {
 
     #[test]
     fn rejects_zero_and_oversized_canvas() {
-        assert!(matches!(
-            CanvasSize::new(0, 10),
-            Err(RpxError::InvalidArgument(_))
-        ));
-        assert!(matches!(
-            CanvasSize::new(10, 0),
-            Err(RpxError::InvalidArgument(_))
-        ));
-        assert!(matches!(
-            CanvasSize::new(MAX_CANVAS_DIMENSION + 1, 1),
-            Err(RpxError::CanvasTooLarge { .. })
-        ));
-        assert!(matches!(
-            CanvasSize::new(u32::MAX, u32::MAX),
-            Err(RpxError::CanvasTooLarge { .. })
-        ));
+        assert!(matches!(CanvasSize::new(0, 10), Err(RpxError::InvalidArgument(_))));
+        assert!(matches!(CanvasSize::new(10, 0), Err(RpxError::InvalidArgument(_))));
+        assert!(matches!(CanvasSize::new(MAX_CANVAS_DIMENSION + 1, 1), Err(RpxError::CanvasTooLarge { .. })));
+        assert!(matches!(CanvasSize::new(u32::MAX, u32::MAX), Err(RpxError::CanvasTooLarge { .. })));
     }
 
     #[test]
@@ -840,22 +683,13 @@ mod tests {
         let c = CanvasSize::new(MAX_CANVAS_DIMENSION, MAX_CANVAS_DIMENSION - 1).unwrap();
         assert_eq!(c.pixel_count(), 32_768 * 32_767);
         assert!(c.pixel_count() < MAX_CANVAS_PIXELS);
-        assert!(matches!(
-            CanvasSize::new(MAX_CANVAS_DIMENSION, MAX_CANVAS_DIMENSION + 1),
-            Err(RpxError::CanvasTooLarge { .. })
-        ));
+        assert!(matches!(CanvasSize::new(MAX_CANVAS_DIMENSION, MAX_CANVAS_DIMENSION + 1), Err(RpxError::CanvasTooLarge { .. })));
     }
 
     #[test]
     fn from_signed_rejects_negative_values() {
-        assert!(matches!(
-            CanvasSize::from_signed(-1, 10),
-            Err(RpxError::InvalidArgument(_))
-        ));
-        assert!(matches!(
-            CanvasSize::from_signed(10, i32::MIN),
-            Err(RpxError::InvalidArgument(_))
-        ));
+        assert!(matches!(CanvasSize::from_signed(-1, 10), Err(RpxError::InvalidArgument(_))));
+        assert!(matches!(CanvasSize::from_signed(10, i32::MIN), Err(RpxError::InvalidArgument(_))));
         assert_eq!(CanvasSize::from_signed(10, 20).unwrap().width(), 10);
     }
 
@@ -864,14 +698,8 @@ mod tests {
         for mode in [DocumentMode::Raster, DocumentMode::Vector] {
             assert_eq!(DocumentMode::from_wire(mode.to_wire()).unwrap(), mode);
         }
-        assert!(matches!(
-            DocumentMode::from_wire(2),
-            Err(RpxError::InvalidArgument(_))
-        ));
-        assert!(matches!(
-            DocumentMode::from_wire(-1),
-            Err(RpxError::InvalidArgument(_))
-        ));
+        assert!(matches!(DocumentMode::from_wire(2), Err(RpxError::InvalidArgument(_))));
+        assert!(matches!(DocumentMode::from_wire(-1), Err(RpxError::InvalidArgument(_))));
     }
 
     #[test]
@@ -915,10 +743,7 @@ mod tests {
         let layer = doc.add_layer("Paint").unwrap();
         assert_eq!(doc.set_pixel(layer.0, 10, 20, 0x80_FF0000), Ok(true));
         assert_eq!(doc.tiles_allocated(), 1);
-        assert_eq!(
-            doc.layer_store(layer).unwrap().pixel(10, 20),
-            [128, 0, 0, 128]
-        );
+        assert_eq!(doc.layer_store(layer).unwrap().pixel(10, 20), [128, 0, 0, 128]);
         assert_eq!(doc.info().tiles_allocated, 1);
     }
 
@@ -936,12 +761,7 @@ mod tests {
     }
     #[test]
     fn resident_tile_bytes_sum_sparse_layer_storage() {
-        let mut doc = Document::new(
-            "memory-accounting",
-            DocumentMode::Raster,
-            canvas(8000, 8000),
-        )
-        .unwrap();
+        let mut doc = Document::new("memory-accounting", DocumentMode::Raster, canvas(8000, 8000)).unwrap();
         let first = doc.add_layer("First").unwrap();
         let second = doc.add_layer("Second").unwrap();
 
@@ -963,24 +783,14 @@ mod tests {
 
         assert!(doc.rename_layer(id, "   ").is_err());
         assert!(doc.rename_layer(id, "bad\nname").is_err());
-        assert!(
-            doc.rename_layer(
-                id,
-                &"x".repeat(crate::raster_layer::MAX_LAYER_NAME_CHARS + 1)
-            )
-            .is_err()
-        );
+        assert!(doc.rename_layer(id, &"x".repeat(crate::raster_layer::MAX_LAYER_NAME_CHARS + 1)).is_err());
         assert_eq!(doc.layer(id).unwrap().name, "Clean line");
-        assert!(
-            doc.rename_layer(crate::raster_layer::LayerId(u64::MAX), "Missing")
-                .is_err()
-        );
+        assert!(doc.rename_layer(crate::raster_layer::LayerId(u64::MAX), "Missing").is_err());
     }
 
     #[test]
     fn duplicate_layer_copies_metadata_and_pixels_with_copy_on_write_isolation() {
-        let mut doc =
-            Document::new("duplicate-layer", DocumentMode::Raster, canvas(64, 64)).unwrap();
+        let mut doc = Document::new("duplicate-layer", DocumentMode::Raster, canvas(64, 64)).unwrap();
         let source = doc.add_layer("Original").unwrap();
         doc.set_pixel(source.0, 12, 18, 0x80_FF0000).unwrap();
         doc.set_layer_visible(source, false).unwrap();
@@ -1003,20 +813,13 @@ mod tests {
 
         doc.set_layer_locked(duplicate, false).unwrap();
         doc.set_pixel(duplicate.0, 12, 18, 0xFF_0000FF).unwrap();
-        assert_eq!(
-            doc.layer_store(source).unwrap().pixel(12, 18),
-            [128, 0, 0, 128]
-        );
-        assert_eq!(
-            doc.layer_store(duplicate).unwrap().pixel(12, 18),
-            [0, 0, 255, 255]
-        );
+        assert_eq!(doc.layer_store(source).unwrap().pixel(12, 18), [128, 0, 0, 128]);
+        assert_eq!(doc.layer_store(duplicate).unwrap().pixel(12, 18), [0, 0, 255, 255]);
     }
 
     #[test]
     fn duplicate_layer_rejects_missing_source_and_invalid_name_without_mutation() {
-        let mut doc =
-            Document::new("duplicate-errors", DocumentMode::Raster, canvas(16, 16)).unwrap();
+        let mut doc = Document::new("duplicate-errors", DocumentMode::Raster, canvas(16, 16)).unwrap();
         let source = doc.add_layer("Original").unwrap();
         assert!(doc.duplicate_layer(LayerId(u64::MAX), "Copy").is_err());
         assert!(doc.duplicate_layer(source, "  ").is_err());
@@ -1036,23 +839,14 @@ mod tests {
 
         doc.move_layer(bottom, 2).unwrap();
         assert_eq!(doc.layer_ids(), &[middle, top, bottom]);
-        assert_eq!(
-            doc.layer_store(bottom).unwrap().pixel(1, 1),
-            [255, 0, 0, 255]
-        );
-        assert_eq!(
-            doc.layer_store(middle).unwrap().pixel(2, 2),
-            [0, 255, 0, 255]
-        );
+        assert_eq!(doc.layer_store(bottom).unwrap().pixel(1, 1), [255, 0, 0, 255]);
+        assert_eq!(doc.layer_store(middle).unwrap().pixel(2, 2), [0, 255, 0, 255]);
         assert_eq!(doc.layer_store(top).unwrap().pixel(3, 3), [0, 0, 255, 255]);
 
         doc.move_layer(bottom, 2).unwrap(); // same index is a no-op
         assert_eq!(doc.layer_ids(), &[middle, top, bottom]);
         assert!(doc.move_layer(bottom, 3).is_err());
-        assert!(
-            doc.move_layer(crate::raster_layer::LayerId(u64::MAX), 0)
-                .is_err()
-        );
+        assert!(doc.move_layer(crate::raster_layer::LayerId(u64::MAX), 0).is_err());
     }
 
     #[test]
@@ -1068,4 +862,5 @@ mod tests {
         assert_eq!(doc.layer(last).unwrap().name, "Layer 299");
         assert_eq!(doc.layer_store(last).unwrap().len(), 0);
     }
+
 }
