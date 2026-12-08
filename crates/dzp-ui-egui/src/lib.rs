@@ -13,9 +13,9 @@ pub(crate) mod touch;
 mod android;
 #[cfg(target_os = "android")]
 mod android_input;
-#[cfg(target_os = "android")]
-pub mod ui;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod image_export;
 pub(crate) mod png_export;
 pub(crate) mod project_paths;
+#[cfg(target_os = "android")]
+pub mod ui;
