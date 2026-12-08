@@ -7,7 +7,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use winit::platform::android::activity::AndroidApp;
-use egui::Context;
+use eframe::egui::Context;
 use jni::{
     errors::ThrowRuntimeExAndDefault,
     objects::{JByteBuffer, JClass, JString},
@@ -80,7 +80,7 @@ pub(crate) fn launch(app: &AndroidApp) {
             jni::bind_java_type! {
                 WolfPaintActivity => "com.dzekiwolf.wolfpaintdz.WolfPaintGameActivity"
             }
-            let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
+                let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
             let activity = unsafe {
                 env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)?
             };

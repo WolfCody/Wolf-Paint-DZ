@@ -9,7 +9,10 @@ use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
+mod image_picker;
+
 use crate::runtime::EditorRuntime;
+use image_picker::ImagePickerEvent;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 
@@ -18,6 +21,13 @@ enum AppScreen {
     Welcome,
     Gallery,
     Editor,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ImportDragState {
+    pointer_start: [f32; 2],
+    base_quad: [f32; 8],
+    corner: Option<usize>,
 }
 
 struct DzpApp {
@@ -40,12 +50,18 @@ struct DzpApp {
     new_document_name: String,
     new_canvas_width: String,
     new_canvas_height: String,
+    android_app: AndroidApp,
+    import_preview_active: bool,
+    import_display_name: String,
+    import_layer_name: String,
+    import_drag: Option<ImportDragState>,
 }
 
 impl DzpApp {
     fn new(
         context: &eframe::CreationContext<'_>,
         work_dir: PathBuf,
+        android_app: AndroidApp,
     ) -> Result<Self, core_model::RpxError> {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(25, 30, 37);
@@ -62,6 +78,7 @@ impl DzpApp {
             style.spacing.item_spacing = egui::vec2(12.0, 10.0);
         });
 
+        image_picker::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
             runtime: EditorRuntime::new(work_dir)?,
             screen: AppScreen::Welcome,
@@ -82,7 +99,89 @@ impl DzpApp {
             new_document_name: "Untitled".to_owned(),
             new_canvas_width: "2048".to_owned(),
             new_canvas_height: "2048".to_owned(),
+            android_app,
+            import_preview_active: false,
+            import_display_name: String::new(),
+            import_layer_name: String::new(),
+            import_drag: None,
         })
+    }
+
+    fn poll_image_picker_events(&mut self, ctx: &egui::Context) {
+        if let Some(event) = image_picker::take_event() {
+            match event {
+                ImagePickerEvent::Picked {
+                    width,
+                    height,
+                    rgba,
+                    display_name,
+                } => match self.runtime.begin_image_import_owned(width, height, rgba) {
+                    Ok(()) => {
+                        self.import_display_name = display_name.clone();
+                        self.import_layer_name = display_name;
+                        self.import_preview_active = true;
+                        self.import_drag = None;
+                        self.last_error = None;
+                    }
+                    Err(error) => self.last_error = Some(error.to_string()),
+                },
+                ImagePickerEvent::Failed(message) => self.last_error = Some(message),
+                ImagePickerEvent::Cancelled => {}
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn show_import_preview_panel(&mut self, ctx: &egui::Context) {
+        if !self.import_preview_active {
+            return;
+        }
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Import image")
+            .id(egui::Id::new("dzp-image-import-panel"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::LEFT_TOP, [12.0, 72.0])
+            .show(ctx, |ui| {
+                ui.label(&self.import_display_name);
+                ui.label("Drag the image to move it. Drag a corner handle to change perspective.");
+                ui.label("Two fingers move, scale and rotate the preview.");
+                ui.separator();
+                ui.label("New raster layer name");
+                ui.text_edit_singleline(&mut self.import_layer_name);
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if cancel {
+            self.runtime.cancel_image_import();
+            self.import_preview_active = false;
+            self.import_drag = None;
+            self.last_error = None;
+        } else if apply {
+            match self.runtime.apply_image_import(&self.import_layer_name) {
+                Ok(_) => {
+                    self.import_preview_active = false;
+                    self.import_drag = None;
+                    self.show_layers = true;
+                    self.last_error = None;
+                }
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+    }
+
+    fn update_import_quad(&mut self, points: [f32; 8]) {
+        match self.runtime.update_image_import_quad_from_screen(points) {
+            Ok(()) => self.last_error = None,
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
     }
 
     fn update_canvas_texture(
@@ -712,23 +811,43 @@ impl DzpApp {
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
-        let gesture = ui.input(|input| input.multi_touch());
-        if let Some(gesture) = gesture {
+        let import_active = self.import_preview_active;
+
+        if let Some(gesture) = ui.input(|input| input.multi_touch()) {
             if response.rect.contains(gesture.center_pos) {
-                let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
-                let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
-                self.runtime.apply_viewport_gesture(
-                    gesture.translation_delta.x * pixels_per_point,
-                    gesture.translation_delta.y * pixels_per_point,
-                    gesture.zoom_delta,
-                    gesture.rotation_delta,
-                    pivot_x,
-                    pivot_y,
-                );
+                if import_active {
+                    if let Ok(mut points) = self.runtime.image_import_quad_screen() {
+                        let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
+                        let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
+                        let zoom = gesture.zoom_delta.clamp(0.05, 20.0);
+                        let angle = gesture.rotation_delta;
+                        let (sin, cos) = angle.sin_cos();
+                        for point in points.chunks_exact_mut(2) {
+                            let dx = point[0] - pivot_x;
+                            let dy = point[1] - pivot_y;
+                            point[0] = pivot_x
+                                + gesture.translation_delta.x * pixels_per_point
+                                + zoom * (dx * cos - dy * sin);
+                            point[1] = pivot_y
+                                + gesture.translation_delta.y * pixels_per_point
+                                + zoom * (dx * sin + dy * cos);
+                        }
+                        self.update_import_quad(points);
+                    }
+                } else {
+                    let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
+                    let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
+                    self.runtime.apply_viewport_gesture(
+                        gesture.translation_delta.x * pixels_per_point,
+                        gesture.translation_delta.y * pixels_per_point,
+                        gesture.zoom_delta,
+                        gesture.rotation_delta,
+                        pivot_x,
+                        pivot_y,
+                    );
+                }
                 ui.ctx().request_repaint();
             } else if self.runtime.has_active_stroke() {
-                // A second contact outside the canvas still cancels the live
-                // stroke, but does not route the panel's gesture into the camera.
                 self.runtime.stroke_cancel();
                 ui.ctx().request_repaint();
             }
@@ -736,12 +855,6 @@ impl DzpApp {
         }
 
         let active_stroke = self.runtime.has_active_stroke();
-        if (!self.finger_drawing && !active_stroke)
-            || !(response.hovered() || response.dragged() || active_stroke)
-        {
-            return;
-        }
-
         let (position, pressed, down, released, pressure) = ui.input(|input| {
             let pressure = input
                 .events
@@ -771,10 +884,71 @@ impl DzpApp {
                 }
                 ui.ctx().request_repaint();
             }
+            if released {
+                self.import_drag = None;
+            }
             return;
         };
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
+
+        if import_active {
+            if pressed {
+                let Ok(points) = self.runtime.image_import_quad_screen() else {
+                    return;
+                };
+                let mut nearest = None;
+                let mut nearest_distance = f32::INFINITY;
+                for index in 0..4 {
+                    let dx = points[index * 2] - x;
+                    let dy = points[index * 2 + 1] - y;
+                    let distance = dx * dx + dy * dy;
+                    if distance < nearest_distance {
+                        nearest_distance = distance;
+                        nearest = Some(index);
+                    }
+                }
+                let corner = (nearest_distance <= (48.0 * pixels_per_point).powi(2))
+                    .then_some(nearest.unwrap_or(0));
+                self.import_drag = Some(ImportDragState {
+                    pointer_start: [x, y],
+                    base_quad: points,
+                    corner,
+                });
+            }
+
+            if down || released {
+                if let Some(drag) = self.import_drag {
+                    let dx = x - drag.pointer_start[0];
+                    let dy = y - drag.pointer_start[1];
+                    let mut points = drag.base_quad;
+                    match drag.corner {
+                        Some(corner) => {
+                            points[corner * 2] += dx;
+                            points[corner * 2 + 1] += dy;
+                        }
+                        None => {
+                            for point in points.chunks_exact_mut(2) {
+                                point[0] += dx;
+                                point[1] += dy;
+                            }
+                        }
+                    }
+                    self.update_import_quad(points);
+                }
+            }
+            if released {
+                self.import_drag = None;
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        if (!self.finger_drawing && !active_stroke)
+            || !(response.hovered() || response.dragged() || active_stroke)
+        {
+            return;
+        }
         let result = if pressed {
             self.runtime.stroke_begin(x, y, pressure)
         } else if down {
@@ -784,7 +958,6 @@ impl DzpApp {
         } else {
             return;
         };
-
         if let Err(error) = result {
             self.last_error = Some(error.to_string());
         } else {
@@ -795,6 +968,7 @@ impl DzpApp {
 
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.poll_image_picker_events(ui.ctx());
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
@@ -829,13 +1003,20 @@ impl eframe::App for DzpApp {
                         RichText::new(self.runtime.document_name())
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
-                    if ui.button("Undo").clicked() {
+                    if ui.add_enabled(!self.import_preview_active, egui::Button::new("Undo")).clicked() {
                         self.runtime.undo();
                         ui.ctx().request_repaint();
                     }
-                    if ui.button("Redo").clicked() {
+                    if ui.add_enabled(!self.import_preview_active, egui::Button::new("Redo")).clicked() {
                         self.runtime.redo();
                         ui.ctx().request_repaint();
+                    }
+                    if ui.add_enabled(!self.import_preview_active, egui::Button::new("Undo")).clicked() {
+                        self.runtime.undo();
+                        ui.ctx().request_repaint();
+                    }
+                    if !self.import_preview_active && ui.button("Import image").clicked() {
+                        image_picker::launch(&self.android_app);
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
                     if ui.button("Brush").clicked() {
@@ -857,10 +1038,17 @@ impl eframe::App for DzpApp {
             });
 
         if return_to_gallery {
+            if self.import_preview_active {
+                self.runtime.cancel_image_import();
+                self.import_preview_active = false;
+                self.import_drag = None;
+            }
             self.screen = AppScreen::Gallery;
             self.thumbnail_cache.clear();
             return;
         }
+
+        self.show_import_preview_panel(ui.ctx());
 
         if self.show_brush && ui.available_width() >= 560.0 {
             egui::Panel::left("dzp-brush-settings")
@@ -1001,6 +1189,7 @@ pub fn android_main(app: AndroidApp) {
         .expect("failed to create Android GameActivity event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
 
+    let app_for_ui = app.clone();
     let options = eframe::NativeOptions {
         android_app: Some(app),
         renderer: eframe::Renderer::Glow,
@@ -1011,7 +1200,7 @@ pub fn android_main(app: AndroidApp) {
         options,
         Box::new(move |context| {
             Ok(Box::new(
-                DzpApp::new(context, work_dir.clone())
+                DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
                     .expect("failed to initialize DZP raster runtime"),
             ))
         }),
