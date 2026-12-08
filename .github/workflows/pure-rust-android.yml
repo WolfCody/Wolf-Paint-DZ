@@ -6,7 +6,9 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - ".github/workflows/pure-rust-android.yml"
+      - ".github/workflows/**"
+      - "README.md"
+      - "docs/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -104,7 +106,7 @@ jobs:
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$AARCH64_CC"
           } >> "$GITHUB_ENV"
 
-      - name: Verify committed lockfile and fetch Android dependencies
+      - name: Verify committed lockfile and fetch ARM64 Android dependencies
         run: |
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
@@ -161,7 +163,7 @@ jobs:
 
           # cargo-rapk 0.25.1 does not expose Cargo's --locked flag. The
           # committed lockfile was validated with --locked and both Android
-          # target graphs were fetched above. Build offline and make Cargo.lock
+          # target graph was fetched above. Build offline and make Cargo.lock
           # read-only so the nested cargo build cannot rewrite it.
           LOCK_SHA256="$(sha256sum Cargo.lock | cut -d' ' -f1)"
           LOCK_MODE="$(stat -c '%a' Cargo.lock)"
