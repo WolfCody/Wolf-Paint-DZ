@@ -412,8 +412,8 @@ mod tests {
                 (black - center).angle(),
             ];
             for index in 0..3 {
-                let gap = (angles[(index + 1) % 3] - angles[index])
-                    .rem_euclid(std::f32::consts::TAU);
+                let gap =
+                    (angles[(index + 1) % 3] - angles[index]).rem_euclid(std::f32::consts::TAU);
                 assert!((gap - std::f32::consts::TAU / 3.0).abs() < 1.0e-5);
             }
         }
