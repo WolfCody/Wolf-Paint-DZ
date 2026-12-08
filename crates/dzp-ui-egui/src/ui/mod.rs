@@ -3,6 +3,7 @@
 //! Components are deliberately presentation-only. The Android app/controller
 //! translates their returned actions into existing EditorRuntime operations.
 
+pub mod bottom_dock;
 pub mod brush_preview;
 pub mod compact_hud;
 pub mod floating_drawers;
