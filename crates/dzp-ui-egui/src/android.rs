@@ -79,8 +79,10 @@ impl DzpApp {
         });
 
         image_picker::register_ui_context(context.egui_ctx.clone());
+        let runtime = EditorRuntime::new(work_dir)?;
+        let startup_warning = runtime.startup_warning().map(str::to_owned);
         Ok(Self {
-            runtime: EditorRuntime::new(work_dir)?,
+            runtime,
             screen: AppScreen::Welcome,
             thumbnail_cache: HashMap::new(),
             texture: None,
@@ -90,7 +92,7 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             fps: 0.0,
-            last_error: None,
+            last_error: startup_warning,
             show_layers: false,
             rename_layer: None,
             show_brush: false,
@@ -404,7 +406,7 @@ impl DzpApp {
                 }
 
                 ui.label(
-                    RichText::new("Stored in memory for this session")
+                    RichText::new("Projects are stored locally. Recent edits are autosaved for crash recovery.")
                         .small()
                         .color(Color32::from_rgb(132, 146, 160)),
                 );
@@ -494,6 +496,18 @@ impl DzpApp {
                                             "{} × {}  ·  {} layers",
                                             document.width, document.height, document.layer_count
                                         ));
+                                        let (status, color) = if document.recovered {
+                                            ("RECOVERED", Color32::from_rgb(230, 188, 110))
+                                        } else if document.saved {
+                                            ("SAVED", Color32::from_rgb(132, 177, 153))
+                                        } else {
+                                            ("AUTOSAVED", Color32::from_rgb(151, 168, 183))
+                                        };
+                                        ui.label(
+                                            RichText::new(status)
+                                                .small()
+                                                .color(color),
+                                        );
                                         ui.horizontal(|ui| {
                                             if ui.button("Open").clicked() {
                                                 open_document = Some(document.handle);
@@ -970,6 +984,13 @@ impl DzpApp {
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
+        match self.runtime.autosave_if_due() {
+            Ok(_) => {}
+            Err(error) => self.last_error = Some(format!("Autosave failed: {error}")),
+        }
+        if let Some(delay) = self.runtime.autosave_delay() {
+            ui.ctx().request_repaint_after(delay);
+        }
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
@@ -988,6 +1009,7 @@ impl eframe::App for DzpApp {
         }
 
         let mut return_to_gallery = false;
+        let mut save_document = false;
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
@@ -1004,6 +1026,12 @@ impl eframe::App for DzpApp {
                         RichText::new(self.runtime.document_name())
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Save"))
+                        .clicked()
+                    {
+                        save_document = true;
+                    }
                     if ui
                         .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
                         .clicked()
@@ -1039,6 +1067,13 @@ impl eframe::App for DzpApp {
                     ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
+
+        if save_document {
+            match self.runtime.save_active_document() {
+                Ok(()) => self.last_error = None,
+                Err(error) => self.last_error = Some(format!("Save failed: {error}")),
+            }
+        }
 
         if return_to_gallery {
             if self.import_preview_active {
