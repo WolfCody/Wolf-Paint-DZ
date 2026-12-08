@@ -1,8 +1,9 @@
 name: Pure Rust Android APK
+# One workflow, one Android target, one distributable APK.
 
 on:
   push:
-    branches: [main]
+    branches: [main, pure-rust-only-release]
   pull_request:
     branches: [main]
     paths:
@@ -15,9 +16,6 @@ on:
       - "deny.toml"
       - ".cargo/**"
       - "crates/**"
-      - "scripts/check_pure_rust_apk.py"
-      - "scripts/check_lock_policy.py"
-      - "scripts/verify-apk-permissions.sh"
       - "docs/VERSIONS.md"
   workflow_dispatch:
 
@@ -123,7 +121,7 @@ jobs:
 
       - name: Verify Android-target dependency policy
         run: |
-          python3 scripts/check_lock_policy.py --target aarch64-linux-android
+          cargo xtask check-offline
           cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
           cargo deny check bans licenses sources
 
@@ -193,9 +191,9 @@ jobs:
             find target -maxdepth 6 -type f -name '*.apk' -print | sort
             exit 1
           fi
-          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
-            scripts/verify-apk-permissions.sh "$APK"
-          python3 scripts/check_pure_rust_apk.py "$APK" --max-size-mib 48 --expected-abi arm64-v8a
+          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
+          cargo xtask check-manifest "$APK" "$AAPT2"
+          cargo xtask check-apk "$APK"
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" -c -P 16 -v 4 "$APK"
           echo "DZP_PURE_RUST_APK=$APK" >> "$GITHUB_ENV"
           echo "### Pure Rust APK" >> "$GITHUB_STEP_SUMMARY"

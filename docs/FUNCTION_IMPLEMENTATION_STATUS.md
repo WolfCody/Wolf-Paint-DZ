@@ -1,5 +1,27 @@
 # Wolf Paint DZ — function implementation status
 
+## Authoritative audit — Pure Rust migration branch, 2026-12-08
+
+This section is the current source-of-truth for pure-rust-only-release. All dated matrices and PR notes below it are historical snapshots from earlier stages and must not be used as current implementation claims.
+
+| Area | Current state | Evidence / remaining gate |
+|---|---|---|
+| Android application/build | Pure Rust only | app/, Kotlin/Compose sources, Gradle files and Gradle workflow removed from this branch. |
+| Legacy engine JNI | Removed | core-ffi and its old RustBridge JNI exports removed from the workspace and lockfile. |
+| CI pipeline | One workflow | Only pure-rust-android.yml; one ARM64 release APK, no x86_64 APK build and no Gradle build. Exact branch CI has not yet been verified green. |
+| Python tooling | Removed | scripts/ and all Python checks/tests removed; Rust xtask now performs offline source, APK ABI/size/ELF and manifest checks; cargo-deny checks dependency policy. |
+| Remaining Java | One platform adapter | WolfPaintNativeActivity.java still provides SAF result callbacks, raw MotionEvent metadata and window insets. Zero-Java completion is not yet achieved. |
+| Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. |
+| Gallery / RPX / autosave / recovery | Implemented in Rust | App-private projects, versioned RPX persistence, WAL recovery and multi-document UI. |
+| Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock; duplicate/merge/masks/advanced blend modes remain unimplemented. |
+| Brush profiles | Implemented subset | Five parameter profiles and editable size/hardness/opacity/flow/colour; exact legacy parity must be tested. |
+| Custom texture brushes / .ipcfg import | Not implemented | Wait for the clean-settings .ipcfg sample before defining the format; do not guess the binary schema. |
+| Stylus and palm rejection | Code present; device acceptance pending | MotionEvent data is routed to Rust; physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
+| Release packaging | Checks implemented; CI pending | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. Actual APK size and final build status require a green run on this branch head. |
+
+Retirement is not yet 100% complete: the Java platform adapter is the remaining non-Rust source. The branch is intentionally not described as zero-Java or release-accepted until that adapter is replaced and the exact branch workflow passes.
+
+
 > **Current source snapshot:** main `422531ee22f5481b64304201e167bf9a66ac766f` (2026-12-08). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits. The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
 
 **Audit date:** 2026-12-08  
@@ -245,7 +267,7 @@ The Rust round-trip test now validates the screen-to-document mapping with a 0.0
 Main run #376's only failing check was `CanvasSurfaceViewInstrumentedTest.productionEditorShowsGrayWorkspaceAndWhiteRustCanvasOnTheActualDisplay`. Surface PixelCopy passed; the UiAutomation display sample was taken at `top + 1`, a location covered by the translucent editor top bar after the editor became a Box overlay. The observed `#3a4350` is the expected toolbar composite, not the Rust workspace color. PR #170 samples the left workspace at mid-height (`left + 1`, `top + view.height / 2`) for both the wait predicate and final assertion. Rust rendering and production SurfaceView code are untouched.
 
 
-## Current migration audit — Pure Rust Android transition (2026-12-07)
+## Historical migration audit — Pure Rust Android transition (2026-12-07)
 
 This is an addendum to the earlier Kotlin/Compose implementation audit. It records migration status separately so existing features are not mistaken for already-ported egui functionality.
 
@@ -269,7 +291,7 @@ The owner has approved full retirement of the legacy Android UI/build/JNI path *
 
 Do not downgrade an existing feature from implemented to removed simply because its new UI control is not yet wired. Track its state as “preserved in legacy path; Pure Rust port pending” until the new implementation passes its gate.
 
-## Pure Rust migration audit — current main after PR #180 (2026-12-07)
+## Historical Pure Rust migration audit — main after PR #180 (2026-12-07)
 
 This current-source addendum separates existing legacy functionality from features that have actually been connected to the Pure Rust Android UI.
 
@@ -302,7 +324,7 @@ The raster core and its memory budgets are product invariants. Every migration s
 
 
 
-## Pure Rust migration audit — current main after PR #190 (2026-12-07)
+## Historical Pure Rust migration audit — main after PR #190 (2026-12-07)
 
 This table distinguishes implementation already connected to the new egui path from functionality retained only in the legacy app.
 

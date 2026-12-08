@@ -13,7 +13,7 @@ The `pure-rust-android` job performs these steps in order:
 2. Installs only the `aarch64-linux-android` Rust target and configures the Android NDK ARM64 linker.
 3. Requires the committed lockfile using `cargo metadata --locked` and fetches the ARM64 dependency graph.
 4. Runs `cargo fmt`, `cargo test --locked --workspace` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
-5. Runs the current repository policy-test scripts. These are build-time CI tooling, not code shipped in the APK; their Rust replacement is still a migration task.
+5. Runs `cargo xtask check-offline`; repository and APK validation is implemented in the Rust `xtask` crate, not Python.
 6. Runs `cargo check --package dzp-ui-egui --target aarch64-linux-android --locked` and checks the Android dependency graph with `cargo-deny`.
 7. Installs the pinned `cargo-rapk` version and creates an ephemeral CI signing key. The key is not a production signing identity.
 8. Builds exactly one distributable APK:
@@ -39,13 +39,15 @@ cargo fetch --locked --target aarch64-linux-android
 cargo fmt --package dzp-ui-egui -- --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo xtask check-offline
 cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
 cargo deny check bans licenses sources
+cargo xtask check-offline
 CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build \
   --package dzp-ui-egui --target aarch64-linux-android --release
 ```
 
-The workflow still invokes Python-based policy/APK validation files under `scripts/`. Removing those files is not complete until their checks have equivalent Rust implementations and the workflow is updated to run those Rust checks. Likewise, the repository still contains a small Java NativeActivity adapter used for Android SAF, MotionEvent metadata and window-inset callbacks; it is platform integration code, not the retired Kotlin/Compose application, and must be replaced before claiming a repository with zero Java source files.
+The Python `scripts/` directory and the old `core-ffi` JNI bridge have been removed. Their active lock/dependency policy is enforced by `cargo-deny`; offline source, APK ELF/ABI/size and manifest validation is implemented by `cargo xtask`. The repository still contains one Java NativeActivity adapter used for Android SAF, MotionEvent metadata and window-inset callbacks. It is not a second app or Gradle target, but it must be replaced before claiming a repository with zero Java source files. The Rust `check-project` gate is intentionally not enabled until that last adapter is ported.
 
 ## Release acceptance
 
