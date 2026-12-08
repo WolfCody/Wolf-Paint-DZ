@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
-    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, RecoveryJournal,
-    RecoverySnapshot, Result, RpxError, MAX_JOURNAL_RECORD_BYTES,
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
+    RecoveryJournal, RecoverySnapshot, Result, RpxError,
 };
 use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
 
@@ -1932,9 +1932,11 @@ mod tests {
         let documents = restored.documents().unwrap();
         assert_eq!(documents.len(), 1);
         assert!(!documents[0].recovered);
-        assert!(restored
-            .startup_warning()
-            .is_some_and(|warning| warning.contains("journal") && warning.contains("rejected")));
+        assert!(
+            restored
+                .startup_warning()
+                .is_some_and(|warning| warning.contains("journal") && warning.contains("rejected"))
+        );
         let pixels = restored
             .thumbnail_rgba(documents[0].handle, 64, 48)
             .unwrap();
