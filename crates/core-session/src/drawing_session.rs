@@ -628,13 +628,12 @@ impl DrawingSession {
             let Some(store) = document.layer_store_mut(stroke.layer) else {
                 return Ok(());
             };
-            stroke.state.move_to(
-                canvas_x,
-                canvas_y,
+            stroke.state.move_to_with_zoom(
+                [canvas_x, canvas_y],
                 pressure,
                 store,
-                canvas.width(),
-                canvas.height(),
+                [canvas.width(), canvas.height()],
+                self.viewport.zoom,
             )
         };
 
