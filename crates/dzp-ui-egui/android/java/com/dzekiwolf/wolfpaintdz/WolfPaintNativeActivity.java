@@ -164,7 +164,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private void copyProjectToStaging(Uri uri) {
         File staged = null;
         try {
-            String displayName = queryDisplayName(uri, "Imported project");
+            String displayName = queryDisplayName(uri, "Imported project.rpx");
             if (!displayName.toLowerCase(Locale.ROOT).endsWith(".rpx")) {
                 throw new IOException("Choose an RPX project file (.rpx)");
             }
