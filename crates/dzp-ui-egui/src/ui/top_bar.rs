@@ -1,6 +1,6 @@
-use eframe::egui::{self, Color32, Ui};
+use eframe::egui::{self, Color32, Ui, vec2};
 
-use super::icon::{VectorIcon, icon_button};
+use super::icon::{VectorIcon, icon_button_sized};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
@@ -8,12 +8,12 @@ pub enum TopBarAction {
     Save,
     SaveAs,
     OpenProject,
-    ExportRpx,
     ImportImage,
     ExportPng,
     ExportJpeg,
     ExportWebp,
     ToggleDebugHud,
+    ToggleHandedness,
     Undo,
     Redo,
     Brush,
@@ -21,7 +21,6 @@ pub enum TopBarAction {
     ToggleBrushSettings,
     ToggleLayers,
     OpenColorPicker,
-    ToggleHandedness,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -31,135 +30,131 @@ pub struct TopBarState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub debug_hud: bool,
-    pub color: Color32,
-    pub show_handedness: bool,
     pub left_handed: bool,
+    pub color: Color32,
 }
 
-/// Draws one horizontally clipped row. The controller executes returned actions.
+/// One fixed-height toolbar row. Secondary controls use 40 dp targets to keep
+/// the complete tool set visible on narrow phones; Undo/Redo retain 48 dp.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing.x = 2.0;
+    spacing.button_padding = vec2(2.0, 2.0);
+    spacing.interact_size = vec2(40.0, 40.0);
 
-    egui::ScrollArea::horizontal()
-        .id_salt("dzp-mobile-top-bar-scroll")
-        .auto_shrink([false, true])
-        .max_height(52.0)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if icon_button(ui, VectorIcon::Gallery, false, true).clicked() {
-                    actions.push(TopBarAction::Gallery);
-                }
-                ui.menu_button("▱", |ui| {
-                    let enabled = state.can_edit;
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Save .rpx"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::Save);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Save As .rpx"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::SaveAs);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::OpenProject);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Export project as RPX…"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::ExportRpx);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Import image"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::ImportImage);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Export PNG"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::ExportPng);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Export JPEG"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::ExportJpeg);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Export WebP"))
-                        .clicked()
-                    {
-                        actions.push(TopBarAction::ExportWebp);
-                        ui.close();
-                    }
-                    ui.separator();
-                    let mut debug_hud = state.debug_hud;
-                    if ui.checkbox(&mut debug_hud, "Debug HUD").changed() {
-                        actions.push(TopBarAction::ToggleDebugHud);
-                        ui.close();
-                    }
-                });
-                if icon_button(ui, VectorIcon::Undo, false, state.can_undo).clicked() {
-                    actions.push(TopBarAction::Undo);
-                }
-                if icon_button(ui, VectorIcon::Redo, false, state.can_redo).clicked() {
-                    actions.push(TopBarAction::Redo);
-                }
-                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit)
-                    .clicked()
-                {
-                    actions.push(TopBarAction::Brush);
-                }
-                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit)
-                    .clicked()
-                {
-                    actions.push(TopBarAction::Eraser);
-                }
-                if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
-                    actions.push(TopBarAction::ToggleBrushSettings);
-                }
-                if icon_button(ui, VectorIcon::Layers, false, true).clicked() {
-                    actions.push(TopBarAction::ToggleLayers);
-                }
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(40.0, 48.0), egui::Sense::click());
-                if ui.is_rect_visible(rect) {
-                    ui.painter().circle_filled(rect.center(), 15.0, state.color);
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        15.0,
-                        egui::Stroke::new(1.5, Color32::WHITE),
-                    );
-                }
-                if response.clicked() {
-                    actions.push(TopBarAction::OpenColorPicker);
-                }
-                if state.show_handedness
-                    && ui
-                        .small_button(if state.left_handed { "L" } else { "R" })
-                        .on_hover_text("Move brush rail to the other side")
-                        .clicked()
-                {
-                    actions.push(TopBarAction::ToggleHandedness);
-                }
-            });
+    ui.horizontal(|ui| {
+        if icon_button_sized(ui, VectorIcon::Gallery, false, true, 40.0).clicked() {
+            actions.push(TopBarAction::Gallery);
+        }
+
+        ui.menu_button("📁", |ui| {
+            let enabled = state.can_edit;
+            if ui
+                .add_enabled(enabled, egui::Button::new("Save .rpx"))
+                .clicked()
+            {
+                actions.push(TopBarAction::Save);
+                ui.close();
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Save As .rpx…"))
+                .clicked()
+            {
+                actions.push(TopBarAction::SaveAs);
+                ui.close();
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
+                .clicked()
+            {
+                actions.push(TopBarAction::OpenProject);
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .add_enabled(enabled, egui::Button::new("Import image"))
+                .clicked()
+            {
+                actions.push(TopBarAction::ImportImage);
+                ui.close();
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Export PNG"))
+                .clicked()
+            {
+                actions.push(TopBarAction::ExportPng);
+                ui.close();
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Export JPEG"))
+                .clicked()
+            {
+                actions.push(TopBarAction::ExportJpeg);
+                ui.close();
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Export WebP"))
+                .clicked()
+            {
+                actions.push(TopBarAction::ExportWebp);
+                ui.close();
+            }
+            ui.separator();
+            let mut debug_hud = state.debug_hud;
+            if ui.checkbox(&mut debug_hud, "Debug HUD").changed() {
+                actions.push(TopBarAction::ToggleDebugHud);
+                ui.close();
+            }
+            let mut left_handed = state.left_handed;
+            if ui
+                .checkbox(&mut left_handed, "Left-handed layout")
+                .changed()
+            {
+                actions.push(TopBarAction::ToggleHandedness);
+                ui.close();
+            }
         });
+
+        if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 48.0).clicked() {
+            actions.push(TopBarAction::Undo);
+        }
+        if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 48.0).clicked() {
+            actions.push(TopBarAction::Redo);
+        }
+
+        // A single segmented tool slot switches between Brush and Eraser.
+        // This avoids two separate 48 dp controls on a narrow phone.
+        let tool_icon = if state.eraser_active {
+            VectorIcon::Eraser
+        } else {
+            VectorIcon::Brush
+        };
+        if icon_button_sized(ui, tool_icon, true, state.can_edit, 40.0).clicked() {
+            actions.push(if state.eraser_active {
+                TopBarAction::Brush
+            } else {
+                TopBarAction::Eraser
+            });
+        }
+
+        if icon_button_sized(ui, VectorIcon::Settings, false, true, 40.0).clicked() {
+            actions.push(TopBarAction::ToggleBrushSettings);
+        }
+        if icon_button_sized(ui, VectorIcon::Layers, false, true, 40.0).clicked() {
+            actions.push(TopBarAction::ToggleLayers);
+        }
+
+        let (rect, response) = ui.allocate_exact_size(vec2(40.0, 40.0), egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            ui.painter().circle_filled(rect.center(), 15.0, state.color);
+            ui.painter()
+                .circle_stroke(rect.center(), 15.0, egui::Stroke::new(1.5, Color32::WHITE));
+        }
+        if response.clicked() {
+            actions.push(TopBarAction::OpenColorPicker);
+        }
+    });
 
     actions
 }

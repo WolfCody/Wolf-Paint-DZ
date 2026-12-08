@@ -1,4 +1,5 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorIcon {
@@ -15,8 +16,25 @@ pub enum VectorIcon {
 
 /// A high-contrast icon control with a 48×48 dp touch target.
 pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -> Response {
+    icon_button_sized(ui, icon, active, enabled, 48.0)
+}
+
+/// A compact icon control for dense toolbars. The caller chooses the hit target;
+/// Undo/Redo keep the full 48 dp target while secondary actions use 40 dp.
+pub fn icon_button_sized(
+    ui: &mut Ui,
+    icon: VectorIcon,
+    active: bool,
+    enabled: bool,
+    size: f32,
+) -> Response {
+    let size = if size.is_finite() {
+        size.max(32.0)
+    } else {
+        48.0
+    };
     let (rect, response) = ui.allocate_exact_size(
-        vec2(48.0, 48.0),
+        vec2(size, size),
         if enabled {
             Sense::click()
         } else {
@@ -40,11 +58,10 @@ pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -
         } else {
             visuals.text_color()
         };
-
-        ui.painter().rect_filled(rect, 11.0, background);
-        paint_icon(ui.painter(), rect.shrink(13.0), icon, foreground);
+        ui.painter().rect_filled(rect, 10.0, background);
+        let inset = (size * 0.27).clamp(9.0, 13.0);
+        paint_icon(ui.painter(), rect.shrink(inset), icon, foreground);
     }
-
     response
 }
 
@@ -96,18 +113,17 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             );
             painter.line_segment([start, pos2(end.x, start.y)], stroke);
             painter.line_segment([pos2(end.x, start.y), end], stroke);
-            let tip = pos2(start.x, start.y);
             painter.line_segment(
                 [
-                    tip,
-                    pos2(tip.x + direction * width * 0.22, tip.y - height * 0.20),
+                    start,
+                    pos2(start.x + direction * width * 0.22, start.y - height * 0.20),
                 ],
                 stroke,
             );
             painter.line_segment(
                 [
-                    tip,
-                    pos2(tip.x + direction * width * 0.22, tip.y + height * 0.20),
+                    start,
+                    pos2(start.x + direction * width * 0.22, start.y + height * 0.20),
                 ],
                 stroke,
             );
@@ -194,6 +210,3 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
         }
     }
 }
-
-#[allow(dead_code)]
-fn _point_type_anchor(_: Pos2) {}

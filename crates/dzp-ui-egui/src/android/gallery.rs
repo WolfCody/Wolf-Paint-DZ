@@ -3,7 +3,7 @@
 use super::*;
 
 impl DzpApp {
-    fn show_welcome(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_welcome(&mut self, ui: &mut egui::Ui) {
         let mut next_screen = None;
         let mut open_external = false;
         egui::Panel::top("dzp-welcome-top")
@@ -70,7 +70,7 @@ impl DzpApp {
     }
 
     #[rustfmt::skip]
-    fn show_gallery(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_gallery(&mut self, ui: &mut egui::Ui) {
         let documents = match self.runtime.documents() {
             Ok(documents) => documents,
             Err(error) => {
