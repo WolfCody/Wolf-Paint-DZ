@@ -87,7 +87,10 @@ struct DzpApp {
     import_layer_name: String,
     import_drag: Option<ImportDragState>,
     canvas_input_gate: touch::CanvasInputGate,
-    focus_restore: Option<(bool, bool)>,
+    focus_restore: Option<(bool, bool, bool)>,
+    show_color_picker: bool,
+    frame_render_ms: f32,
+    frame_copy_ms: f32,
     left_handed: bool,
     touch_style_phone: Option<bool>,
     debug_hud: bool,
@@ -169,10 +172,36 @@ impl DzpApp {
             import_drag: None,
             canvas_input_gate: touch::CanvasInputGate::default(),
             focus_restore: None,
+            show_color_picker: false,
+            frame_render_ms: 0.0,
+            frame_copy_ms: 0.0,
             left_handed: false,
             touch_style_phone: None,
-            debug_hud: true,
+            debug_hud: false,
         })
+    }
+
+    fn dismiss_drawer_after_outside_tap(
+        &mut self,
+        context: &egui::Context,
+        safe_rect: egui::Rect,
+        drawer_rect: egui::Rect,
+    ) {
+        let position = context.input(|input| input.pointer.interact_pos());
+        let outside = position.is_some_and(|position| !drawer_rect.contains(position));
+        let canvas_tap = outside
+            && position.is_some_and(|position| {
+                position.y >= safe_rect.top() + 52.0
+                    && position.y <= safe_rect.bottom()
+                    && position.x >= safe_rect.left() + 64.0
+                    && position.x <= safe_rect.right() - 64.0
+            });
+        if canvas_tap && self.focus_restore.is_none() {
+            self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
+        }
+        self.show_layers = false;
+        self.show_brush = false;
+        self.show_color_picker = false;
     }
 
     fn record_result(&mut self, result: core_model::Result<()>) {
@@ -252,23 +281,8 @@ impl DzpApp {
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading(
-                        RichText::new("DZP")
-                            .strong()
-                            .color(Color32::from_rgb(205, 216, 225)),
-                    );
-                    ui.label(
-                        RichText::new(self.runtime.document_name())
-                            .color(Color32::from_rgb(151, 168, 183)),
-                    );
-                    if safe_area_rect.width() >= 600.0 {
-                        if let Some(status) = &self.last_status {
-                            ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
-                        }
-                    }
-                });
-
+                ui.set_min_height(52.0);
+                ui.set_max_height(52.0);
                 let brush = self.runtime.brush_settings();
                 let actions = crate::ui::top_bar::show_top_bar(
                     ui,
@@ -278,19 +292,17 @@ impl DzpApp {
                         can_undo: true,
                         can_redo: true,
                         debug_hud: self.debug_hud,
+                        left_handed: self.left_handed,
                         color: Color32::from_rgba_unmultiplied(
                             brush.color[0], brush.color[1], brush.color[2], brush.color[3],
                         ),
-                        show_handedness: safe_area_rect.width() >= 600.0,
-                        left_handed: self.left_handed,
-                        finger_drawing: self.finger_drawing,
                     },
                 );
                 for action in actions {
                     use crate::ui::top_bar::TopBarAction as Action;
                     match action {
                         Action::Gallery => return_to_gallery = true,
-                        Action::Save | Action::SaveAs => {
+                        Action::Save => {
                             let handle = self.runtime.active_document_handle().raw();
                             self.save_file_name = self
                                 .project_paths
@@ -301,13 +313,14 @@ impl DzpApp {
                                 .unwrap_or_else(|| self.runtime.suggested_project_file_name());
                             self.show_save_dialog = true;
                         }
+                        Action::SaveAs => export_rpx = true,
                         Action::OpenProject => self.begin_open_project_from_device(),
-                        Action::ExportRpx => export_rpx = true,
                         Action::ImportImage => image_picker::launch(&self.android_app),
                         Action::ExportPng => self.export_active_canvas_as_png(),
                         Action::ExportJpeg => self.export_active_canvas_as_jpeg(),
                         Action::ExportWebp => self.export_active_canvas_as_webp(),
                         Action::ToggleDebugHud => self.debug_hud = !self.debug_hud,
+                        Action::ToggleHandedness => self.left_handed = !self.left_handed,
                         Action::Undo => {
                             self.runtime.undo();
                             ui.ctx().request_repaint();
@@ -318,73 +331,38 @@ impl DzpApp {
                         }
                         Action::Brush => {
                             self.runtime.set_eraser_enabled(false);
+                            self.show_brush = false;
                             self.show_layers = false;
-                            self.show_brush = true;
+                            self.show_color_picker = false;
                         }
                         Action::Eraser => {
                             self.runtime.set_eraser_enabled(true);
+                            self.show_brush = false;
                             self.show_layers = false;
-                            self.show_brush = true;
+                            self.show_color_picker = false;
                         }
                         Action::ToggleBrushSettings => {
                             self.show_brush = !self.show_brush;
-                            if self.show_brush { self.show_layers = false; }
-                        }
-                        Action::OpenColorPicker => {
-                            self.show_brush = true;
-                            self.show_layers = false;
+                            if self.show_brush {
+                                self.show_layers = false;
+                                self.show_color_picker = false;
+                            }
                         }
                         Action::ToggleLayers => {
                             self.show_layers = !self.show_layers;
-                            if self.show_layers { self.show_brush = false; }
+                            if self.show_layers {
+                                self.show_brush = false;
+                                self.show_color_picker = false;
+                            }
                         }
-                        Action::ToggleHandedness => self.left_handed = !self.left_handed,
-                        Action::ToggleFingerDrawing => self.finger_drawing = !self.finger_drawing,
+                        Action::OpenColorPicker => {
+                            self.show_color_picker = !self.show_color_picker;
+                            if self.show_color_picker {
+                                self.show_brush = false;
+                                self.show_layers = false;
+                            }
+                        }
                     }
-                }
-
-                ui.separator();
-                let mut zoom = self.runtime.viewport_zoom();
-                let mut zoom_changed = false;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("ZOOM")
-                            .strong()
-                            .color(Color32::from_rgb(232, 82, 91)),
-                    );
-                    if ui.small_button("−").clicked() {
-                        zoom = (zoom / 1.2).clamp(1.0 / 1024.0, 64.0);
-                        zoom_changed = true;
-                    }
-                    let zoom_response = ui.add_sized(
-                        egui::vec2(132.0, 48.0),
-                        egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
-                            .logarithmic(true)
-                            .show_value(false)
-                            .trailing_fill(true),
-                    );
-                    zoom_changed |= zoom_response.changed();
-                    if ui.small_button("+").clicked() {
-                        zoom = (zoom * 1.2).clamp(1.0 / 1024.0, 64.0);
-                        zoom_changed = true;
-                    }
-                    ui.label(RichText::new(format!("{:.0}%", zoom * 100.0)).monospace());
-                    if safe_area_rect.width() >= 600.0 {
-                        ui.add_sized(
-                            egui::vec2(110.0, 48.0),
-                            egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
-                                .show_value(false)
-                                .text("Panel"),
-                        );
-                    }
-                    if ui.small_button("100%").clicked() {
-                        zoom = 1.0;
-                        zoom_changed = true;
-                    }
-                });
-                if zoom_changed {
-                    self.runtime.set_viewport_zoom(zoom);
-                    ui.ctx().request_repaint();
                 }
             });
 
@@ -407,7 +385,7 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        if self.show_brush && ui.available_width() >= 900.0 {
+        if self.show_brush && ui.available_width() >= 600.0 {
             egui::Panel::left("dzp-brush-settings")
                 .default_size(230.0)
                 .min_size(190.0)
@@ -420,20 +398,27 @@ impl DzpApp {
                 )))
                 .show(ui, |ui| self.show_brush_panel(ui));
         } else if self.show_brush {
-            let (_, close) = crate::ui::floating_drawers::show_floating_drawer(
+            let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
                 ui.ctx(),
                 safe_area_rect,
                 "dzp-brush-drawer",
                 "Brush settings",
-                egui::Align2::CENTER_BOTTOM,
-                egui::vec2(0.0, -8.0),
-                (safe_area_rect.width() - 24.0).min(480.0),
+                egui::Align2::RIGHT_TOP,
+                egui::vec2(-12.0, 62.0),
+                (safe_area_rect.width() - 24.0).min(260.0),
                 |ui| self.show_brush_panel(ui),
             );
-            if close { self.show_brush = false; }
+            if close {
+                let position = ui.ctx().input(|input| input.pointer.interact_pos());
+                if position.is_some_and(|position| drawer_rect.contains(position)) {
+                    self.show_brush = false;
+                } else {
+                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                }
+            }
         }
 
-        if self.show_layers && ui.available_width() >= 900.0 {
+        if self.show_layers && ui.available_width() >= 600.0 {
             egui::Panel::right("dzp-layers")
                 .default_size(240.0)
                 .min_size(190.0)
@@ -446,7 +431,7 @@ impl DzpApp {
                 )))
                 .show(ui, |ui| self.show_layer_panel(ui));
         } else if self.show_layers {
-            let (_, close) = crate::ui::floating_drawers::show_floating_drawer(
+            let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
                 ui.ctx(),
                 safe_area_rect,
                 "dzp-layers-drawer",
@@ -456,7 +441,52 @@ impl DzpApp {
                 (safe_area_rect.width() - 24.0).min(480.0),
                 |ui| self.show_layer_panel(ui),
             );
-            if close { self.show_layers = false; }
+            if close {
+                let position = ui.ctx().input(|input| input.pointer.interact_pos());
+                if position.is_some_and(|position| drawer_rect.contains(position)) {
+                    self.show_layers = false;
+                } else {
+                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                }
+            }
+        }
+
+        if self.show_color_picker {
+            let mut settings = self.runtime.brush_settings();
+            let mut color = Color32::from_rgba_unmultiplied(
+                settings.color[0],
+                settings.color[1],
+                settings.color[2],
+                settings.color[3],
+            );
+            let mut changed = false;
+            let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
+                ui.ctx(),
+                safe_area_rect,
+                "dzp-color-picker-drawer",
+                "Color",
+                egui::Align2::RIGHT_TOP,
+                egui::vec2(-12.0, 62.0),
+                (safe_area_rect.width() - 24.0).min(260.0),
+                |ui| {
+                    changed = ui.color_edit_button_srgba(&mut color).changed();
+                    ui.label(format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()));
+                },
+            );
+            if changed {
+                settings.color = color.to_array();
+                if let Err(error) = self.runtime.set_brush_settings(settings) {
+                    self.last_error = Some(error.to_string());
+                }
+            }
+            if close {
+                let position = ui.ctx().input(|input| input.pointer.interact_pos());
+                if position.is_some_and(|position| drawer_rect.contains(position)) {
+                    self.show_color_picker = false;
+                } else {
+                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                }
+            }
         }
 
         egui::CentralPanel::default()
@@ -493,17 +523,18 @@ impl DzpApp {
                         response.rect,
                         self.fps,
                         &memory,
-                        self.panel_opacity,
+                        self.frame_render_ms,
+                        self.frame_copy_ms,
                     );
                 }
-                if safe_area_rect.width() >= 600.0 && !self.runtime.has_active_stroke() {
+                if !self.runtime.has_active_stroke() {
                     let mut settings = self.runtime.brush_settings();
                     let mut rail_state = crate::ui::side_brush_rail::RailState {
                         brush_size: settings.size,
                         opacity: settings.opacity,
                         zoom: self.runtime.viewport_zoom(),
                         finger_drawing: self.finger_drawing,
-                        left_side: self.left_handed,
+                        left_side: !self.left_handed,
                     };
                     let rail_result = crate::ui::side_brush_rail::show_side_brush_rail(
                         ui.ctx(),
@@ -518,11 +549,20 @@ impl DzpApp {
                         }
                     }
                     if let Some(size) = rail_result.preview_size {
-                        let radius = (size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
-                        ui.painter().circle_stroke(
+                        let preview_settings = self.runtime.brush_settings();
+                        let color = Color32::from_rgba_unmultiplied(
+                            preview_settings.color[0],
+                            preview_settings.color[1],
+                            preview_settings.color[2],
+                            preview_settings.color[3],
+                        );
+                        crate::ui::brush_preview::paint_brush_preview(
+                            ui.painter(),
                             response.rect.center(),
-                            radius,
-                            egui::Stroke::new(1.5, Color32::WHITE),
+                            size,
+                            self.runtime.viewport_zoom(),
+                            preview_settings.opacity,
+                            color,
                         );
                         ui.ctx().request_repaint();
                     }
