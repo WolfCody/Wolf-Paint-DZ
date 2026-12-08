@@ -103,7 +103,6 @@ struct DzpApp {
     touch_style_phone: Option<bool>,
     debug_hud: bool,
     fullscreen: bool,
-    previous_color: [u8; 4],
     last_tool_tap: Option<Instant>,
 }
 
@@ -196,7 +195,6 @@ impl DzpApp {
             touch_style_phone: None,
             debug_hud: false,
             fullscreen: false,
-            previous_color: [0, 0, 0, 255],
             last_tool_tap: None,
         })
     }
@@ -620,8 +618,8 @@ impl DzpApp {
                     );
                 }
             }
-            if changed || color.to_array() != settings.color {
-                let next_color = color.to_array();
+            if changed || color != settings.color {
+                let next_color = color;
                 if next_color != settings.color {
                     self.previous_color = settings.color;
                 }
