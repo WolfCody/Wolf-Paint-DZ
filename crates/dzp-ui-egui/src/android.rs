@@ -550,16 +550,6 @@ impl DzpApp {
         }
 
         let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
-        let drawer_anchor = if self.left_handed {
-            egui::Align2::RIGHT_TOP
-        } else {
-            egui::Align2::LEFT_TOP
-        };
-        let drawer_offset = if self.left_handed {
-            egui::vec2(-8.0, 60.0)
-        } else {
-            egui::vec2(8.0, 60.0)
-        };
         let drawer_width = (safe_area_rect.width() * 0.56).clamp(180.0, 320.0);
 
         // All three tool windows are independent. egui owns their interactive
@@ -580,8 +570,17 @@ impl DzpApp {
                     safe_area_rect,
                     "dzp-brush-window",
                     "Brush settings",
-                    drawer_anchor,
-                    drawer_offset,
+                    state.map_or_else(
+                        || egui::pos2(
+                            if self.left_handed {
+                                safe_area_rect.right() - drawer_width - 8.0
+                            } else {
+                                safe_area_rect.left() + 8.0
+                            },
+                            safe_area_rect.top() + 60.0,
+                        ),
+                        |window| egui::pos2(window.rect.x, window.rect.y),
+                    ),
                     drawer_width,
                     collapsed,
                     |ui| self.show_brush_panel(ui),
@@ -628,8 +627,17 @@ impl DzpApp {
                     safe_area_rect,
                     "dzp-layers-window",
                     "Layers",
-                    drawer_anchor,
-                    drawer_offset,
+                    state.map_or_else(
+                        || egui::pos2(
+                            if self.left_handed {
+                                safe_area_rect.right() - drawer_width - 8.0
+                            } else {
+                                safe_area_rect.left() + 8.0
+                            },
+                            (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top() + 60.0),
+                        ),
+                        |window| egui::pos2(window.rect.x, window.rect.y),
+                    ),
                     drawer_width,
                     collapsed,
                     |ui| self.show_layer_panel(ui),
