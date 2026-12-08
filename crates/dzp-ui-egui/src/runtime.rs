@@ -243,11 +243,12 @@ impl EditorRuntime {
             let has_autosave = autosave_files.contains_key(&id);
             let prefer_autosave =
                 has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
-            let recovered = prefer_autosave;
+            let mut recovered = prefer_autosave;
             let loaded = if prefer_autosave {
                 match engine.open_rpx(&autosave_path) {
                     Ok(handle) => Some(handle),
                     Err(autosave_error) if has_project => {
+                        recovered = false;
                         warnings.push(format!(
                             "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
                         ));
@@ -1545,6 +1546,44 @@ mod tests {
 
         drop(recovered);
         std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_newer_autosave_falls_back_to_project_without_recovered_badge() {
+        let work_dir = temp_work_dir("corrupt-autosave-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime.autosave_document(handle).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        fs::write(&storage.autosave_path, b"not a valid RPX archive").unwrap();
+        assert!(autosave_is_newer(
+            &storage.project_path,
+            &storage.autosave_path
+        ));
+        drop(runtime);
+
+        let restored = EditorRuntime::new(&work_dir).unwrap();
+        let summary = restored
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.handle == restored.active_document_handle())
+            .expect("the canonical project should be used as fallback");
+        assert!(summary.saved);
+        assert!(!summary.recovered);
+        assert!(
+            restored
+                .startup_warning()
+                .is_some_and(|warning| warning.contains("could not be restored"))
+        );
+        assert!(!storage.autosave_path.exists());
+
+        drop(restored);
+        fs::remove_dir_all(work_dir).unwrap();
     }
 
     #[test]
