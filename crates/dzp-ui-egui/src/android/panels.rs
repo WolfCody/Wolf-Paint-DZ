@@ -206,5 +206,4 @@ impl DzpApp {
             self.record_result(result);
         }
     }
-
 }
