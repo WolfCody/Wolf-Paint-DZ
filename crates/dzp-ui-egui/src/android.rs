@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::android_input::{self, NativePointerSample};
-use core_brush::{OneEuroConfig, OneEuroFilter2D};
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
+use core_brush::{OneEuroConfig, OneEuroFilter2D};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::platform::android::activity::AndroidApp;
