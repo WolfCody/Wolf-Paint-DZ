@@ -541,7 +541,7 @@ impl DzpApp {
                     .inner_margin(egui::Margin::same(4));
                 let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
                     ui.dnd_drag_source(
-                        egui::Id::new(("dzp-layer-row", layer.id)),
+                        egui::Id::unique(("dzp-layer-row", layer.id)),
                         layer.id,
                         |ui| {
                             ui.horizontal(|ui| {
