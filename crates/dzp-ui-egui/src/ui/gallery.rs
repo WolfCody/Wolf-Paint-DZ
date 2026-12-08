@@ -1,6 +1,7 @@
 //! Welcome and in-memory/persistent gallery screen rendering.
 
 use super::*;
+use eframe::egui::TextureOptions;
 
 impl DzpApp {
     fn show_welcome(&mut self, ui: &mut egui::Ui) {
@@ -52,7 +53,7 @@ impl DzpApp {
                     }
                     if ui
                         .add_enabled(
-                            !self.file_transfer_in_progress,
+                            !self.ui.file_transfer_in_progress,
                             egui::Button::new("Open .rpx project…"),
                         )
                         .clicked()
@@ -62,7 +63,7 @@ impl DzpApp {
                 });
             });
         if let Some(screen) = next_screen {
-            self.screen = screen;
+            self.ui.screen = screen;
         }
         if open_external {
             self.begin_open_project_from_device();
@@ -74,11 +75,11 @@ impl DzpApp {
         let documents = match self.runtime.documents() {
             Ok(documents) => documents,
             Err(error) => {
-                self.last_error = Some(error.to_string());
+                self.ui.last_error = Some(error.to_string());
                 Vec::new()
             }
         };
-        self.thumbnail_cache
+        self.ui.thumbnail_cache
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
         let mut create_new = false;
@@ -101,11 +102,11 @@ impl DzpApp {
                             create_new = true;
                         }
                         if ui.button("Saved projects").clicked() {
-                            self.show_saved_projects = true;
+                            self.ui.show_saved_projects = true;
                         }
                         if ui
                             .add_enabled(
-                                !self.file_transfer_in_progress,
+                                !self.ui.file_transfer_in_progress,
                                 egui::Button::new("Open from device"),
                             )
                             .clicked()
@@ -135,7 +136,7 @@ impl DzpApp {
                         .small()
                         .color(Color32::from_rgb(132, 146, 160)),
                 );
-                if let Some(error) = &self.last_error {
+                if let Some(error) = &self.ui.last_error {
                     ui.colored_label(Color32::from_rgb(255, 150, 150), error);
                 }
                 ui.label(
@@ -153,8 +154,8 @@ impl DzpApp {
                 };
                 let row_count = documents.len().div_ceil(columns);
                 let runtime = &mut self.runtime;
-                let cache = &mut self.thumbnail_cache;
-                let last_error = &mut self.last_error;
+                let cache = &mut self.ui.thumbnail_cache;
+                let last_error = &mut self.ui.last_error;
 
                 egui::ScrollArea::vertical().show_rows(
                     ui,
@@ -265,13 +266,13 @@ impl DzpApp {
         }
 
         if create_new {
-            self.new_document_name = format!("Untitled {}", documents.len() + 1);
-            self.new_canvas_width = "2048".to_owned();
-            self.new_canvas_height = "2048".to_owned();
-            self.show_new_document_dialog = true;
+            self.ui.new_document_name = format!("Untitled {}", documents.len() + 1);
+            self.ui.new_canvas_width = "2048".to_owned();
+            self.ui.new_canvas_height = "2048".to_owned();
+            self.ui.show_new_document_dialog = true;
         }
 
-        let mut dialog_open = self.show_new_document_dialog;
+        let mut dialog_open = self.ui.show_new_document_dialog;
         let mut create_request = None;
         let mut create_error = None;
         let mut cancel_dialog = false;
@@ -283,19 +284,19 @@ impl DzpApp {
                 .open(&mut dialog_open)
                 .show(ui.ctx(), |ui| {
                     ui.label("Document name");
-                    ui.text_edit_singleline(&mut self.new_document_name);
+                    ui.text_edit_singleline(&mut self.ui.new_document_name);
                     ui.horizontal(|ui| {
                         ui.label("Width");
-                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_width).desired_width(88.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.ui.new_canvas_width).desired_width(88.0));
                         ui.label("Height");
-                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_height).desired_width(88.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.ui.new_canvas_height).desired_width(88.0));
                     });
                     ui.label("Canvas dimensions are validated by the document engine.");
                     ui.horizontal(|ui| {
                         if ui.button("Create canvas").clicked() {
-                            let name = self.new_document_name.trim().to_owned();
-                            let width = self.new_canvas_width.trim().parse::<u32>();
-                            let height = self.new_canvas_height.trim().parse::<u32>();
+                            let name = self.ui.new_document_name.trim().to_owned();
+                            let width = self.ui.new_canvas_width.trim().parse::<u32>();
+                            let height = self.ui.new_canvas_height.trim().parse::<u32>();
                             if name.is_empty() {
                                 create_error = Some("Document name must not be empty".to_owned());
                             } else {
@@ -314,39 +315,39 @@ impl DzpApp {
         if cancel_dialog {
             dialog_open = false;
         }
-        self.show_new_document_dialog = dialog_open;
+        self.ui.show_new_document_dialog = dialog_open;
         if let Some(error) = create_error {
-            self.last_error = Some(error);
+            self.ui.last_error = Some(error);
         }
         if let Some((name, width, height)) = create_request {
             match self.runtime.create_document(&name, width, height) {
                 Ok(_) => {
-                    self.thumbnail_cache.clear();
-                    self.last_error = None;
-                    self.show_new_document_dialog = false;
-                    self.screen = AppScreen::Editor;
+                    self.ui.thumbnail_cache.clear();
+                    self.ui.last_error = None;
+                    self.ui.show_new_document_dialog = false;
+                    self.ui.screen = AppScreen::Editor;
                 }
-                Err(error) => self.last_error = Some(error.to_string()),
+                Err(error) => self.ui.last_error = Some(error.to_string()),
             }
         }
         if let Some(handle) = open_document {
             match self.runtime.select_document(handle) {
                 Ok(()) => {
-                    self.thumbnail_cache.clear();
-                    self.last_error = None;
-                    self.screen = AppScreen::Editor;
+                    self.ui.thumbnail_cache.clear();
+                    self.ui.last_error = None;
+                    self.ui.screen = AppScreen::Editor;
                 }
-                Err(error) => self.last_error = Some(error.to_string()),
+                Err(error) => self.ui.last_error = Some(error.to_string()),
             }
         }
         if let Some(handle) = close_document {
             match self.runtime.close_document(handle) {
                 Ok(()) => {
-                    self.thumbnail_cache.remove(&handle.raw());
+                    self.ui.thumbnail_cache.remove(&handle.raw());
                     self.project_paths.remove(&handle.raw());
-                    self.last_error = None;
+                    self.ui.last_error = None;
                 }
-                Err(error) => self.last_error = Some(error.to_string()),
+                Err(error) => self.ui.last_error = Some(error.to_string()),
             }
         }
     }

@@ -61,7 +61,7 @@ pub(crate) fn register_ui_context(context: Context) {
     }
 }
 
-fn request_repaint() {
+pub(crate) fn request_repaint() {
     let context = match context_slot().lock() {
         Ok(slot) => slot.clone(),
         Err(poisoned) => poisoned.into_inner().clone(),
@@ -71,7 +71,7 @@ fn request_repaint() {
     }
 }
 
-fn enqueue(sample: NativePointerSample) {
+pub(crate) fn enqueue(sample: NativePointerSample) {
     match pending_slot().lock() {
         Ok(mut pending) => {
             if !pending.overflowed {
@@ -133,42 +133,6 @@ fn decode_tool(tool_type: i32) -> PointerToolType {
         4 => PointerToolType::Eraser,
         _ => PointerToolType::Unknown,
     }
-}
-
-/// Cancels all tracked stylus pointers when Android removes window focus.
-/// The synthetic sample is handled on the normal egui thread with other input.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnPointerFocusLost<
-    'local,
->(
-    _unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) {
-    enqueue(NativePointerSample {
-        action: PointerAction::Cancel,
-        pointer_id: -1,
-        tool: PointerToolType::Stylus,
-        x: 0.0,
-        y: 0.0,
-        pressure: 0.0,
-        tilt: 0.0,
-        orientation: 0.0,
-        button_state: 0,
-        event_time_nanos: 0,
-    });
-}
-
-/// Requests a repaint when NativeActivity's content rect changes after
-/// applying system-bar, cutout or IME insets. Winit currently exposes the new
-/// content rect but does not turn ContentRectChanged into a window event.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWindowInsetsChanged<
-    'local,
->(
-    _unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) {
-    request_repaint();
 }
 
 /// Receives one pointer sample from the NativeActivity Java event mirror.

@@ -6,10 +6,10 @@ use std::path::Path;
 impl DzpApp {
     fn process_autosave(&mut self, context: &egui::Context) {
         if let Err(error) = self.runtime.autosave_if_due() {
-            self.last_error = Some(format!("Autosave failed: {error}"));
+            self.ui.last_error = Some(format!("Autosave failed: {error}"));
         }
         if let Some(warning) = self.runtime.take_persistence_warning() {
-            self.last_error = Some(warning);
+            self.ui.last_error = Some(warning);
         }
         if let Some(delay) = self.runtime.autosave_delay() {
             context.request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
@@ -17,11 +17,11 @@ impl DzpApp {
     }
 
     fn render_save_dialog(&mut self, context: &egui::Context) {
-        if !self.show_save_dialog {
+        if !self.ui.show_save_dialog {
             return;
         }
 
-        let mut window_open = self.show_save_dialog;
+        let mut window_open = self.ui.show_save_dialog;
         let mut save_requested = false;
         let mut cancel_requested = false;
         egui::Window::new("Save project")
@@ -31,7 +31,7 @@ impl DzpApp {
             .open(&mut window_open)
             .show(context, |ui| {
                 ui.label("Project filename (saved as .rpx)");
-                ui.text_edit_singleline(&mut self.save_file_name);
+                ui.text_edit_singleline(&mut self.ui.save_file_name);
                 ui.horizontal(|ui| {
                     if ui.button("Save").clicked() {
                         save_requested = true;
@@ -41,13 +41,13 @@ impl DzpApp {
                     }
                 });
             });
-        self.show_save_dialog = window_open && !cancel_requested;
+        self.ui.show_save_dialog = window_open && !cancel_requested;
 
         if !save_requested {
             return;
         }
 
-        let stem = safe_project_stem(&self.save_file_name);
+        let stem = safe_project_stem(&self.ui.save_file_name);
         let destination = self.project_dir.join(format!("{stem}.rpx"));
         let handle = self.runtime.active_document_handle().raw();
         let is_current_file = self
@@ -55,39 +55,39 @@ impl DzpApp {
             .get(&handle)
             .is_some_and(|current| current == &destination);
         if destination.exists() && !is_current_file {
-            self.last_error =
+            self.ui.last_error =
                 Some("A saved project already uses that filename. Choose another name.".to_owned());
-            self.show_save_dialog = true;
+            self.ui.show_save_dialog = true;
             return;
         }
 
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
                 self.project_paths.insert(handle, destination);
-                self.thumbnail_cache.clear();
-                self.last_error = None;
-                self.show_save_dialog = false;
+                self.ui.thumbnail_cache.clear();
+                self.ui.last_error = None;
+                self.ui.show_save_dialog = false;
             }
             Err(error) => {
-                self.last_error = Some(error.to_string());
-                self.show_save_dialog = true;
+                self.ui.last_error = Some(error.to_string());
+                self.ui.show_save_dialog = true;
             }
         }
     }
 
     fn show_saved_projects_window(&mut self, context: &egui::Context) {
-        if !self.show_saved_projects {
+        if !self.ui.show_saved_projects {
             return;
         }
 
         let projects = match list_saved_projects(&self.project_dir, &self.legacy_project_dir) {
             Ok(projects) => projects,
             Err(error) => {
-                self.last_error = Some(format!("Unable to list saved projects: {error}"));
+                self.ui.last_error = Some(format!("Unable to list saved projects: {error}"));
                 Vec::new()
             }
         };
-        let mut window_open = self.show_saved_projects;
+        let mut window_open = self.ui.show_saved_projects;
         let mut selected_project = None;
         let mut open_from_device = false;
 
@@ -100,7 +100,7 @@ impl DzpApp {
             .show(context, |ui| {
                 if ui
                     .add_enabled(
-                        !self.file_transfer_in_progress,
+                        !self.ui.file_transfer_in_progress,
                         egui::Button::new("Open .rpx from device…"),
                     )
                     .clicked()
@@ -137,9 +137,9 @@ impl DzpApp {
                         });
                 }
             });
-        self.show_saved_projects = window_open;
+        self.ui.show_saved_projects = window_open;
         if open_from_device {
-            self.show_saved_projects = false;
+            self.ui.show_saved_projects = false;
             self.begin_open_project_from_device();
         }
 
@@ -147,13 +147,13 @@ impl DzpApp {
             match self.runtime.open_document_rpx(&path) {
                 Ok(handle) => {
                     self.project_paths.insert(handle.raw(), path);
-                    self.thumbnail_cache.clear();
-                    self.last_error = None;
-                    self.show_saved_projects = false;
-                    self.screen = AppScreen::Editor;
+                    self.ui.thumbnail_cache.clear();
+                    self.ui.last_error = None;
+                    self.ui.show_saved_projects = false;
+                    self.ui.screen = AppScreen::Editor;
                 }
                 Err(error) => {
-                    self.last_error = Some(format!("Unable to open RPX project: {error}"));
+                    self.ui.last_error = Some(format!("Unable to open RPX project: {error}"));
                 }
             }
         }
@@ -258,102 +258,102 @@ impl DzpApp {
     }
 
     fn begin_open_project_from_device(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose an RPX project…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose an RPX project…".to_owned());
         project_file_picker::launch_open_project(&self.android_app);
     }
 
     fn export_active_project_to_device(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let destination = self.saf_rpx_staging_path();
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
-                self.file_transfer_in_progress = true;
-                self.last_error = None;
-                self.last_status = Some("Choose where to save the RPX project…".to_owned());
+                self.ui.file_transfer_in_progress = true;
+                self.ui.last_error = None;
+                self.ui.last_status = Some("Choose where to save the RPX project…".to_owned());
                 project_file_picker::launch_save_project(&self.android_app);
             }
             Err(error) => {
                 let _ = std::fs::remove_file(destination);
-                self.last_error = Some(format!("Unable to prepare RPX export: {error}"));
+                self.ui.last_error = Some(format!("Unable to prepare RPX export: {error}"));
             }
         }
     }
 
     fn export_active_canvas_as_png(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let (width, height, pixels) = match self.runtime.render_flattened_rgba() {
             Ok(image) => image,
             Err(error) => {
-                self.last_error = Some(format!("Unable to render PNG export: {error}"));
+                self.ui.last_error = Some(format!("Unable to render PNG export: {error}"));
                 return;
             }
         };
         let destination = self.saf_png_staging_path();
         if let Err(error) = write_rgba_png_atomic(&destination, width, height, &pixels) {
-            self.last_error = Some(format!("Unable to prepare PNG export: {error}"));
+            self.ui.last_error = Some(format!("Unable to prepare PNG export: {error}"));
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the PNG image…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose where to save the PNG image…".to_owned());
         project_file_picker::launch_png_export(&self.android_app);
     }
 
     fn export_active_canvas_as_jpeg(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
             Ok(image) => image,
             Err(error) => {
-                self.last_error = Some(format!("Unable to render JPEG export: {error}"));
+                self.ui.last_error = Some(format!("Unable to render JPEG export: {error}"));
                 return;
             }
         };
         let destination = self.saf_jpeg_staging_path();
         if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
-            self.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
+            self.ui.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the JPEG image…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose where to save the JPEG image…".to_owned());
         project_file_picker::launch_jpeg_export(&self.android_app);
     }
 
     fn export_active_canvas_as_webp(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
             Ok(image) => image,
             Err(error) => {
-                self.last_error = Some(format!("Unable to render WebP export: {error}"));
+                self.ui.last_error = Some(format!("Unable to render WebP export: {error}"));
                 return;
             }
         };
         let destination = self.saf_webp_staging_path();
         if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
-            self.last_error = Some(format!("Unable to prepare WebP export: {error}"));
+            self.ui.last_error = Some(format!("Unable to prepare WebP export: {error}"));
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
         project_file_picker::launch_webp_export(&self.android_app);
     }
 
@@ -369,62 +369,62 @@ impl DzpApp {
             } => {
                 let opened = self.runtime.open_document_rpx(&local_path);
                 let _ = std::fs::remove_file(&local_path);
-                self.file_transfer_in_progress = false;
+                self.ui.file_transfer_in_progress = false;
                 match opened {
                     Ok(handle) => {
                         self.project_paths.remove(&handle.raw());
-                        self.thumbnail_cache.clear();
-                        self.last_error = None;
-                        self.last_status = Some(format!("Opened {display_name}"));
-                        self.screen = AppScreen::Editor;
+                        self.ui.thumbnail_cache.clear();
+                        self.ui.last_error = None;
+                        self.ui.last_status = Some(format!("Opened {display_name}"));
+                        self.ui.screen = AppScreen::Editor;
                     }
                     Err(error) => {
-                        self.last_error = Some(format!("Unable to open RPX project: {error}"));
-                        self.last_status = None;
+                        self.ui.last_error = Some(format!("Unable to open RPX project: {error}"));
+                        self.ui.last_status = None;
                     }
                 }
             }
             ProjectFileEvent::RpxSaved { display_name } => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-                self.thumbnail_cache.clear();
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
+                self.ui.thumbnail_cache.clear();
             }
             ProjectFileEvent::PngExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
             }
             ProjectFileEvent::JpegExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
             }
             ProjectFileEvent::WebpExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
             }
             ProjectFileEvent::Failed(message) => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
                 let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
                 let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = Some(message);
-                self.last_status = None;
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = Some(message);
+                self.ui.last_status = None;
             }
             ProjectFileEvent::Cancelled => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
                 let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
                 let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_status = None;
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_status = None;
             }
         }
     }
