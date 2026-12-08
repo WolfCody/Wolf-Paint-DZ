@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status on main a726ab1a3a75ea1cc80d14c028db5c499584e71a (2026-12-08):** projective geometry, bounded Android image decode, GameActivity ACTION_OPEN_DOCUMENT picker, Rust-owned preview, move/scale/rotate, perspective-corner editing, Apply into a new sparse raster layer as one history operation, and non-destructive Cancel are implemented. Durable .rpx save/open, autosave/recovery and PNG/JPEG/WebP export remain unimplemented.
+**Status on main 4e49ae563295abb3d8a8a10fb560b7da527becd5 (2026-12-08):** projective geometry, bounded Android image decode, the GameActivity ACTION_OPEN_DOCUMENT picker, Rust-owned preview, move/scale/rotate, perspective-corner editing, Apply into a new sparse raster layer as one history operation, and non-destructive Cancel are implemented. Durable .rpx save/open, autosave/recovery and PNG/JPEG/WebP export remain unimplemented.
 
 ## Product behavior
 
@@ -149,8 +149,8 @@ This section supersedes earlier milestone paragraphs above wherever they say tha
 
 - The Pure Rust egui editor exposes the system image picker through the Android GameActivity subclass in crates/dzp-ui-egui/android/java. It launches Intent.ACTION_OPEN_DOCUMENT with an image/* filter; no broad storage permission or INTERNET permission is added.
 - Decode is performed off the UI thread after bounds, dimension and 64 MiB RGBA8 payload validation. The temporary Android bitmap is converted to a top-down straight-alpha direct ByteBuffer.
-- The Rust JNI callback validates positive dimensions, checked byte length, the direct-buffer capacity and non-null address before copying the bytes into a bounded Rust-owned allocation. The JNI bridge is pinned to 0.22.4 and uses the typed jni_str!, jni_sig! and JString::try_to_string APIs (PR #247).
-- The temporary source and transform belong to the active DrawingSession; egui only drives the Rust runtime. The canvas preview is composed by Rust and does not create a second Compose/Android overlay.
+- The Rust JNI callback validates positive dimensions, checked byte length, the direct-buffer capacity and non-null address before copying the bytes into a bounded Rust-owned allocation. The JNI bridge is pinned to 0.22.4 and uses typed jni_str!, jni_sig! and JString::try_to_string APIs (PR #247).
+- The temporary source and transform belong to the active DrawingSession; egui drives the Rust runtime. The canvas preview is composed by Rust and does not create a second Compose/Android overlay.
 - Single-pointer movement and perspective-corner editing plus two-finger scale/rotation update the Rust-owned quadrilateral through the existing viewport mapping.
 - Apply rasterizes the preview into a new sparse raster layer and records exactly one created-layer history entry. Undo removes the import and Redo restores it (PR #243).
 - Layer/tile snapshot allocation is fallible; if a snapshot reservation or tile allocation cannot be completed, the operation returns an error without publishing a partial layer/history transition (PRs #244–#246).
