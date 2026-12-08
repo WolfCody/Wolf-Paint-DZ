@@ -1,6 +1,9 @@
 name: Temporary workspace formatting
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - fix/transactional-memory-current-main-2026-12-09
