@@ -1022,10 +1022,12 @@ mod tests {
         let path = temp_file("replace");
         let mut first = source_document();
         save_document(&first, &path).unwrap();
-        first.set_pixel(first.layer_ids()[0].0, 8, 8, 0xffab_cdef).unwrap();
+        let layer = first.layer_ids().iter().copied()
+            .find(|id| !first.layer(*id).unwrap().locked)
+            .unwrap();
+        first.set_pixel(layer.0, 8, 8, 0xffab_cdef).unwrap();
         save_document(&first, &path).unwrap();
         let loaded = load_document(&path, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES))).unwrap();
-        let layer = first.layer_ids()[0];
         assert_eq!(
             loaded.layer_store(layer).unwrap().pixel(8, 8),
             first.layer_store(layer).unwrap().pixel(8, 8)
