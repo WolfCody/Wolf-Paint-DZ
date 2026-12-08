@@ -148,6 +148,7 @@ impl DzpApp {
             ))
         })?;
         let runtime = EditorRuntime::new(work_dir)?;
+        let startup_warning = runtime.startup_warning().map(str::to_owned);
 
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(25, 30, 37);
@@ -181,7 +182,7 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             fps: 0.0,
-            last_error: None,
+            last_error: startup_warning,
             show_layers: false,
             rename_layer: None,
             show_brush: false,
@@ -1196,6 +1197,12 @@ impl DzpApp {
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
+        if let Err(error) = self.runtime.autosave_if_due() {
+            self.last_error = Some(format!("Autosave failed: {error}"));
+        }
+        if let Some(delay) = self.runtime.autosave_delay() {
+            ui.ctx().request_repaint_after(delay);
+        }
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
