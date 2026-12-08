@@ -75,6 +75,23 @@ impl Engine {
         self.documents.insert(Mutex::new(document))
     }
 
+    /// Saves a live document as an atomic, validated .rpx project snapshot.
+    pub fn save_rpx(&self, handle: Handle, destination: impl AsRef<Path>) -> Result<()> {
+        let document = self.documents.get(handle)?;
+        let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::rpx::save_document(&document, destination.as_ref())
+    }
+
+    /// Loads an .rpx project into an unpublished candidate and registers it only
+    /// after its manifest, every tile CRC and the shared tile-memory budget pass.
+    pub fn open_rpx(&self, source: impl AsRef<Path>) -> Result<Handle> {
+        let document = crate::rpx::load_document(
+            source.as_ref(),
+            Arc::clone(&self.tile_memory_budget),
+        )?;
+        self.documents.insert(Mutex::new(document))
+    }
+
     /// Returns the Arc wrapping Mutex<Document>. Callers lock it themselves.
     pub fn document(&self, handle: Handle) -> Result<Arc<Mutex<Document>>> {
         self.documents.get(handle)
@@ -165,6 +182,80 @@ mod tests {
         let engine = Engine::new(EngineConfig::new(path.clone()).with_tile_memory_budget_bytes(bytes))
             .unwrap();
         (engine, path)
+    }
+
+    #[test]
+    fn rpx_open_and_save_round_trip_through_the_engine_registry() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("wolf-engine-rpx-{stamp}.rpx"));
+        let source_dir = path.with_extension("source");
+        let target_dir = path.with_extension("target");
+        let source = Engine::new(EngineConfig::new(source_dir.clone())).unwrap();
+        let canvas = CanvasSize::new(512, 256).unwrap();
+        let handle = source.create_document("Saved project", DocumentMode::Raster, canvas).unwrap();
+        let base = source.add_layer(handle, "Base".into()).unwrap();
+        let ink = source.add_layer(handle, "Ink".into()).unwrap();
+        source.set_pixel(handle, base, 4, 7, 0xffff_0000).unwrap();
+        source.set_pixel(handle, ink, 300, 30, 0x8000_ff00).unwrap();
+        source.rename_layer(handle, ink, "Lines").unwrap();
+        source.set_layer_visible(handle, base, false).unwrap();
+        source.set_layer_opacity(handle, ink, 0.75).unwrap();
+        source.move_layer(handle, base, 1).unwrap();
+        source.save_rpx(handle, &path).unwrap();
+
+        let target = Engine::new(EngineConfig::new(target_dir.clone())).unwrap();
+        let opened = target.open_rpx(&path).unwrap();
+        let document = target.document(opened).unwrap();
+        let document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(document.name(), "Saved project");
+        assert_eq!(document.canvas(), canvas);
+        assert_eq!(document.layer_ids(), &[crate::raster_layer::LayerId(ink), crate::raster_layer::LayerId(base)]);
+        assert_eq!(document.layer(crate::raster_layer::LayerId(ink)).unwrap().name, "Lines");
+        assert_eq!(document.layer(crate::raster_layer::LayerId(base)).unwrap().visible, false);
+        assert_eq!(document.layer(crate::raster_layer::LayerId(ink)).unwrap().opacity, 0.75);
+        assert_eq!(document.layer_store(crate::raster_layer::LayerId(base)).unwrap().pixel(4, 7), core_raster::premultiply([255, 0, 0, 255]));
+        assert_eq!(document.layer_store(crate::raster_layer::LayerId(ink)).unwrap().pixel(300, 30), core_raster::premultiply([0, 255, 0, 128]));
+        drop(document);
+
+        source.close_document(handle).unwrap();
+        target.close_document(opened).unwrap();
+        drop(source);
+        drop(target);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(source_dir).unwrap();
+        std::fs::remove_dir_all(target_dir).unwrap();
+    }
+
+    #[test]
+    fn rpx_tile_budget_failure_does_not_publish_a_partial_document_or_leak_tiles() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("wolf-engine-rpx-oom-{stamp}.rpx"));
+        let source_dir = path.with_extension("source");
+        let target_dir = path.with_extension("target");
+        let source = Engine::new(EngineConfig::new(source_dir.clone())).unwrap();
+        let handle = source.create_document(
+            "Two tiles",
+            DocumentMode::Raster,
+            CanvasSize::new(512, 256).unwrap(),
+        ).unwrap();
+        let layer = source.add_layer(handle, "Paint".into()).unwrap();
+        source.set_pixel(handle, layer, 1, 1, 0xffff_0000).unwrap();
+        source.set_pixel(handle, layer, 300, 1, 0xff00_ff00).unwrap();
+        source.save_rpx(handle, &path).unwrap();
+
+        let target = Engine::new(
+            EngineConfig::new(target_dir.clone()).with_tile_memory_budget_bytes(core_raster::TILE_BYTES),
+        ).unwrap();
+        assert!(matches!(target.open_rpx(&path), Err(RpxError::ResourceLimit { .. })));
+        assert!(target.open_documents().is_empty());
+        assert_eq!(target.tile_memory_used_bytes(), 0);
+
+        source.close_document(handle).unwrap();
+        drop(source);
+        drop(target);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(source_dir).unwrap();
+        std::fs::remove_dir_all(target_dir).unwrap();
     }
 
     #[test]
