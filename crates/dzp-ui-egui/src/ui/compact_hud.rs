@@ -25,7 +25,7 @@ pub fn paint_compact_hud(
     timings: FrameTimings,
     memory: MemorySummary,
 ) {
-    let width = canvas_rect.width().min(360.0);
+    let width = (canvas_rect.width() - 16.0).max(0.0).min(360.0);
     let rect = Rect::from_min_size(
         Pos2::new(canvas_rect.left() + 8.0, canvas_rect.bottom() - 62.0),
         Vec2::new(width, 54.0),
@@ -46,7 +46,7 @@ pub fn paint_compact_hud(
         fps, timings.render_ms, timings.copy_ms, surface
     );
     let second = format!(
-        "Mem T {}M · S {}M · H {}M",
+        "Tracked T {}M · S {}M · H {}M",
         memory.tiles_mib, memory.stroke_mib, memory.history_mib
     );
     let third = format!(
