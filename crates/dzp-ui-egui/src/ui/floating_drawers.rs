@@ -1,4 +1,6 @@
-use eframe::egui::{self, Align2, Button, Color32, Id, LayerId, Order, Rect, ScrollArea, Ui, Vec2, vec2};
+use eframe::egui::{
+    self, Align2, Button, Color32, Id, LayerId, Order, Rect, ScrollArea, Ui, Vec2, vec2,
+};
 
 /// Phone/tablet breakpoint shared by editor panels.
 pub const PHONE_MAX_WIDTH: f32 = 600.0;
@@ -31,7 +33,6 @@ pub fn show_floating_drawer(
     add_contents: impl FnOnce(&mut Ui),
 ) -> (Rect, DrawerAction) {
     let mut action = DrawerAction::None;
-    let mut drawer_rect = Rect::NOTHING;
     let width = width.min((safe_rect.width() - 16.0).max(160.0));
 
     if collapsed {
@@ -53,10 +54,7 @@ pub fn show_floating_drawer(
                             {
                                 action = DrawerAction::Expand;
                             }
-                            if ui
-                                .add_sized(Vec2::splat(44.0), Button::new("×"))
-                                .clicked()
-                            {
+                            if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
                                 action = DrawerAction::Close;
                             }
                         });
@@ -64,8 +62,7 @@ pub fn show_floating_drawer(
                     .response
                     .rect
             });
-        drawer_rect = response.inner;
-        return (drawer_rect, action);
+        return (response.inner, action);
     }
 
     let backdrop = ctx.layer_painter(LayerId::new(Order::Middle, Id::new((id, "backdrop"))));
@@ -92,10 +89,7 @@ pub fn show_floating_drawer(
                             {
                                 action = DrawerAction::Close;
                             }
-                            if ui
-                                .add_sized(Vec2::splat(44.0), Button::new("—"))
-                                .clicked()
-                            {
+                            if ui.add_sized(Vec2::splat(44.0), Button::new("—")).clicked() {
                                 action = DrawerAction::Collapse;
                             }
                         });
@@ -108,7 +102,7 @@ pub fn show_floating_drawer(
                 .response
                 .rect
         });
-    drawer_rect = response.inner;
+    let drawer_rect = response.inner;
 
     let outside_pressed = ctx.input(|input| {
         input.pointer.button_pressed(egui::PointerButton::Primary)
