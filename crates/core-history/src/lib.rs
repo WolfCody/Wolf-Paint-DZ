@@ -196,7 +196,12 @@ impl History {
         let future_release = self.future_used;
         let mut past_release = 0usize;
         let mut evict_count = 0usize;
-        while self.past_used.saturating_sub(past_release).saturating_add(cost) > self.budget {
+        while self
+            .past_used
+            .saturating_sub(past_release)
+            .saturating_add(cost)
+            > self.budget
+        {
             let Some(candidate) = self.past.get(evict_count) else {
                 return false;
             };
@@ -210,7 +215,9 @@ impl History {
                 return false;
             };
             let used = self.shared_budget.used_bytes();
-            let projected = used.checked_sub(release).and_then(|base| base.checked_add(cost));
+            let projected = used
+                .checked_sub(release)
+                .and_then(|base| base.checked_add(cost));
             if projected.is_some_and(|next| next <= shared_limit) {
                 break release;
             }
