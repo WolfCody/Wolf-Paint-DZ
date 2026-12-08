@@ -8,7 +8,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed 
 
 ## Pure Rust status
 
-Reviewed source: `main` at `8d9356484bfe424733acfe07cd38162f319fe9aa`; PR #268 fixes the RPX recovery branch syntax exposed by the post-merge workspace check.
+Reviewed source: `main` at `8d9356484bfe424733acfe07cd38162f319fe9aa`; PR #273 fixes the RPX recovery branch syntax exposed by the post-merge workspace check.
 
 | Area | Pure Rust status |
 |---|---|
