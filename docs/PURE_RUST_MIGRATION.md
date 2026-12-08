@@ -281,7 +281,7 @@ The cleanup removes those two stale `android_libs` entries. The Pure Rust fronte
 
 ## Current persistence and render implementation — 2026-12-08 (PRs #251, #258–#264)
 
-This addendum supersedes earlier statements above that describe the Pure Rust gallery as memory-only, say that Apply or `.rpx` are not implemented, or say that CPU dirty-region composition is pending. The latest persistence recovery parse fix is PR #268; exact-head CI and physical Android acceptance remain independent gates.
+This addendum supersedes earlier statements above that describe the Pure Rust gallery as memory-only, say that Apply or `.rpx` are not implemented, or say that CPU dirty-region composition is pending. The latest persistence recovery parse fix is PR #273; exact-head CI and physical Android acceptance remain independent gates.
 
 - **Import pipeline:** the Android framework `NativeActivity` adapter launches `ACTION_OPEN_DOCUMENT`. Bounds-first decoding limits the straight-alpha RGBA8 image payload to 64 MiB before Rust preview allocation. The editor supports move, scale/rotate and perspective-corner changes; Cancel is non-destructive.
 - **Transactional Apply:** Apply rasterizes into a separate sparse raster layer. `DrawingSession` reserves tile/active-operation memory before publication, rolls back partial pixels/layer on failure, and records one layer+tile history operation.
