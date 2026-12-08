@@ -671,6 +671,7 @@ impl DzpApp {
                                 });
                         });
 
+                    let preview_size = settings.size;
                     if settings_changed {
                         self.brush_profile = 5;
                         if let Err(error) = self.runtime.set_brush_settings(settings) {
@@ -678,7 +679,7 @@ impl DzpApp {
                         }
                     }
                     if dragging {
-                        brush_preview = Some((settings.size, response.rect.center()));
+                        brush_preview = Some((preview_size, response.rect.center()));
                         ui.ctx().request_repaint();
                     }
                 }
