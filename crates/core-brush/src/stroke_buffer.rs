@@ -261,10 +261,18 @@ fn accumulate_coverage(previous: u16, sample: u16) -> u16 {
     (previous + addition).min(COVERAGE_MAX as u64) as u16
 }
 
-fn map_tile_budget_error(error: core_raster::TileBudgetExceeded) -> StrokeError {
-    StrokeError::TileMemoryBudgetExceeded {
-        requested_bytes: error.requested_bytes,
-        budget_bytes: error.budget_bytes,
+fn map_tile_mutation_error(error: core_raster::TileStoreMutationError) -> StrokeError {
+    match error {
+        core_raster::TileStoreMutationError::BudgetExceeded(error) => {
+            StrokeError::TileMemoryBudgetExceeded {
+                requested_bytes: error.requested_bytes,
+                budget_bytes: error.budget_bytes,
+            }
+        }
+        core_raster::TileStoreMutationError::Allocation(_) => StrokeError::AllocationFailed,
+        core_raster::TileStoreMutationError::InvariantViolation => {
+            StrokeError::TileStoreInvariantViolation
+        }
     }
 }
 
@@ -351,13 +359,13 @@ impl StrokeBuffer {
             })
             .transpose()?;
 
-        *reserved_bytes = requested_bytes;
         if let Some(reservation) = reservation {
             shared_reservations
                 .try_reserve(1)
                 .map_err(|_| StrokeError::AllocationFailed)?;
             shared_reservations.push(reservation);
         }
+        *reserved_bytes = requested_bytes;
         Ok(())
     }
 
@@ -591,7 +599,7 @@ impl StrokeBuffer {
                             preview_pixels = Some(
                                 store
                                     .try_tile_mut(coord)
-                                    .map_err(map_tile_budget_error)?
+                                    .map_err(map_tile_mutation_error)?
                                     .as_bytes_mut(),
                             );
                         }
@@ -680,7 +688,7 @@ impl StrokeBuffer {
             }
             if let Err(error) = store.try_tile_mut(coord) {
                 self.cancel(store);
-                return Err(map_tile_budget_error(error));
+                return Err(map_tile_mutation_error(error));
             }
         }
 

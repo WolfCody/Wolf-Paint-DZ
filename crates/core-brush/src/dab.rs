@@ -11,7 +11,7 @@ pub fn paint_dab(
     cx: f32,
     cy: f32,
     pressure: f32,
-) -> Result<(), TileBudgetExceeded> {
+) -> Result<(), TileStoreMutationError> {
     let radius = (brush.size * 0.5 * pressure.max(0.01)).max(0.5);
     let rc = radius.ceil() as i32;
     let rect = PixelRect {

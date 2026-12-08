@@ -27,6 +27,7 @@ pub enum StrokeError {
         budget_bytes: usize,
     },
     AllocationFailed,
+    TileStoreInvariantViolation,
 }
 
 impl std::fmt::Display for StrokeError {
@@ -56,6 +57,10 @@ impl std::fmt::Display for StrokeError {
             Self::AllocationFailed => write!(
                 formatter,
                 "unable to reserve memory for active stroke bookkeeping"
+            ),
+            Self::TileStoreInvariantViolation => write!(
+                formatter,
+                "raster tile store mutable-access invariant was violated"
             ),
         }
     }
