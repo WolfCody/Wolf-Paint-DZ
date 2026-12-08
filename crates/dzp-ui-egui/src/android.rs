@@ -1,7 +1,7 @@
 #![cfg(target_os = "android")]
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -10,8 +10,6 @@ use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
-use winit::event_loop::ControlFlow;
-use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
 mod diagnostics;
@@ -19,6 +17,7 @@ mod gallery;
 mod image_import;
 mod image_picker;
 mod input_router;
+mod lifecycle;
 mod panels;
 mod persistence;
 mod presentation;
@@ -33,85 +32,6 @@ use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
-const MAX_SAVED_PROJECTS: usize = 64;
-const MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN: usize = 512;
-const SAF_RPX_STAGING_NAME: &str = ".dzp-saf-export.rpx";
-const SAF_PNG_STAGING_NAME: &str = ".dzp-saf-export.png";
-const SAF_JPEG_STAGING_NAME: &str = ".dzp-saf-export.jpg";
-const SAF_WEBP_STAGING_NAME: &str = ".dzp-saf-export.webp";
-
-#[derive(Debug, Clone)]
-struct SavedProject {
-    path: PathBuf,
-    name: String,
-    size_bytes: u64,
-}
-
-fn is_internal_project_snapshot_name(stem: &str) -> bool {
-    stem.strip_prefix("project-")
-        .and_then(|id| id.parse::<u64>().ok())
-        .is_some_and(|id| id > 0)
-}
-
-fn list_saved_projects(
-    directory: &Path,
-    legacy_internal_directory: &Path,
-) -> std::io::Result<Vec<SavedProject>> {
-    let mut projects = Vec::new();
-    for (candidate_directory, is_legacy) in [(directory, false), (legacy_internal_directory, true)]
-    {
-        let entries = match std::fs::read_dir(candidate_directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-
-        for entry in entries.take(MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN) {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let path = entry.path();
-            if !path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("rpx"))
-            {
-                continue;
-            }
-            let name = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or("Untitled project")
-                .to_owned();
-            // Hidden staging files are transient SAF export buffers, not user projects.
-            if name.starts_with('.') {
-                continue;
-            }
-            // Older app-private saves lived beside internal project-{id}.rpx
-            // recovery snapshots. Keep legacy user files visible without
-            // exposing the runtime's canonical snapshots as duplicate cards.
-            if is_legacy && is_internal_project_snapshot_name(&name) {
-                continue;
-            }
-            let metadata = entry.metadata()?;
-            projects.push(SavedProject {
-                path,
-                name,
-                size_bytes: metadata.len(),
-            });
-        }
-    }
-
-    projects.sort_by(|left, right| {
-        left.name
-            .to_ascii_lowercase()
-            .cmp(&right.name.to_ascii_lowercase())
-    });
-    projects.truncate(MAX_SAVED_PROJECTS);
-    Ok(projects)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppScreen {
     Welcome,
@@ -251,194 +171,6 @@ impl DzpApp {
             left_handed: false,
             brush_preview_active: false,
         })
-    }
-
-    fn saf_rpx_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_RPX_STAGING_NAME)
-    }
-
-    fn saf_png_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_PNG_STAGING_NAME)
-    }
-
-    fn saf_jpeg_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_JPEG_STAGING_NAME)
-    }
-
-    fn saf_webp_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_WEBP_STAGING_NAME)
-    }
-
-    fn begin_open_project_from_device(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
-            return;
-        }
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose an RPX project…".to_owned());
-        project_file_picker::launch_open_project(&self.android_app);
-    }
-
-    fn export_active_project_to_device(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
-            return;
-        }
-        let destination = self.saf_rpx_staging_path();
-        match self.runtime.save_active_document_rpx(&destination) {
-            Ok(()) => {
-                self.file_transfer_in_progress = true;
-                self.last_error = None;
-                self.last_status = Some("Choose where to save the RPX project…".to_owned());
-                project_file_picker::launch_save_project(&self.android_app);
-            }
-            Err(error) => {
-                let _ = std::fs::remove_file(destination);
-                self.last_error = Some(format!("Unable to prepare RPX export: {error}"));
-            }
-        }
-    }
-
-    fn export_active_canvas_as_png(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
-            return;
-        }
-        let (width, height, pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.last_error = Some(format!("Unable to render PNG export: {error}"));
-                return;
-            }
-        };
-        let destination = self.saf_png_staging_path();
-        if let Err(error) = write_rgba_png_atomic(&destination, width, height, &pixels) {
-            self.last_error = Some(format!("Unable to prepare PNG export: {error}"));
-            return;
-        }
-
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the PNG image…".to_owned());
-        project_file_picker::launch_png_export(&self.android_app);
-    }
-
-    fn export_active_canvas_as_jpeg(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
-            return;
-        }
-        let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.last_error = Some(format!("Unable to render JPEG export: {error}"));
-                return;
-            }
-        };
-        let destination = self.saf_jpeg_staging_path();
-        if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
-            let _ = std::fs::remove_file(destination);
-            self.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
-            return;
-        }
-
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the JPEG image…".to_owned());
-        project_file_picker::launch_jpeg_export(&self.android_app);
-    }
-
-    fn export_active_canvas_as_webp(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
-            return;
-        }
-        let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.last_error = Some(format!("Unable to render WebP export: {error}"));
-                return;
-            }
-        };
-        let destination = self.saf_webp_staging_path();
-        if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
-            let _ = std::fs::remove_file(destination);
-            self.last_error = Some(format!("Unable to prepare WebP export: {error}"));
-            return;
-        }
-
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
-        project_file_picker::launch_webp_export(&self.android_app);
-    }
-
-    fn poll_project_file_events(&mut self) {
-        let Some(event) = project_file_picker::take_event() else {
-            return;
-        };
-
-        match event {
-            ProjectFileEvent::Opened {
-                local_path,
-                display_name,
-            } => {
-                let opened = self.runtime.open_document_rpx(&local_path);
-                let _ = std::fs::remove_file(&local_path);
-                self.file_transfer_in_progress = false;
-                match opened {
-                    Ok(handle) => {
-                        self.project_paths.remove(&handle.raw());
-                        self.thumbnail_cache.clear();
-                        self.last_error = None;
-                        self.last_status = Some(format!("Opened {display_name}"));
-                        self.screen = AppScreen::Editor;
-                    }
-                    Err(error) => {
-                        self.last_error = Some(format!("Unable to open RPX project: {error}"));
-                        self.last_status = None;
-                    }
-                }
-            }
-            ProjectFileEvent::RpxSaved { display_name } => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-                self.thumbnail_cache.clear();
-            }
-            ProjectFileEvent::PngExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::JpegExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::WebpExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::Failed(message) => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = Some(message);
-                self.last_status = None;
-            }
-            ProjectFileEvent::Cancelled => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_status = None;
-            }
-        }
     }
 
     fn record_result(&mut self, result: core_model::Result<()>) {
@@ -907,81 +639,3 @@ impl eframe::App for DzpApp {
     }
 }
 
-/// NativeActivity enters Rust through android-activity. Winit is explicitly put
-/// into Wait mode so the UI thread sleeps while the canvas is idle.
-#[unsafe(no_mangle)]
-pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_max_level(if cfg!(debug_assertions) {
-                log::LevelFilter::Debug
-            } else {
-                log::LevelFilter::Info
-            })
-            .with_tag("DZP"),
-    );
-
-    // Never allow an unwinding Rust panic to cross the NativeActivity entry
-    // boundary. The panic hook still writes the backtrace/message to logcat.
-    if let Err(payload) =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| android_main_inner(app)))
-    {
-        let message = payload
-            .downcast_ref::<&'static str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("non-string Rust panic payload");
-        log::error!("Unhandled Rust panic in DZP NativeActivity: {message}");
-    }
-}
-
-fn android_main_inner(app: AndroidApp) {
-    // NativeActivity's internalDataPath is the same app-private files
-    // directory exposed by Context.getFilesDir() to the SAF Java shim.
-    // Never silently fall back to a different directory: project staging and
-    // exported RPX/PNG files must be visible to both Rust and the platform
-    // adapter, and user projects must survive process restarts.
-    let Some(work_dir) = app.internal_data_path() else {
-        log::error!(
-            "Android NativeActivity did not provide internalDataPath; refusing an unsafe data-directory fallback"
-        );
-        return;
-    };
-
-    let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
-        .with_android_app(app.clone())
-        .build()
-    {
-        Ok(event_loop) => event_loop,
-        Err(error) => {
-            log::error!("Failed to create Android NativeActivity event loop: {error}");
-            return;
-        }
-    };
-    event_loop.set_control_flow(ControlFlow::Wait);
-
-    let app_for_ui = app.clone();
-    let options = eframe::NativeOptions {
-        android_app: Some(app),
-        renderer: eframe::Renderer::Glow,
-        ..Default::default()
-    };
-    let mut runner = eframe::create_native(
-        "DZP — Dzek Wolf Paint",
-        options,
-        Box::new(move |context| {
-            DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
-                .map(|app| Box::new(app) as Box<dyn eframe::App>)
-                .map_err(|error| {
-                    Box::new(std::io::Error::other(format!(
-                        "failed to initialize DZP raster runtime: {error}"
-                    ))) as Box<dyn std::error::Error + Send + Sync>
-                })
-        }),
-        &event_loop,
-    );
-
-    if let Err(error) = event_loop.run_app(&mut runner) {
-        log::error!("DZP egui event loop exited with an error: {error}");
-    }
-}
