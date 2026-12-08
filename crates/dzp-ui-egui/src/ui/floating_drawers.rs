@@ -7,9 +7,8 @@ pub fn is_phone(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < PHONE_MAX_WIDTH
 }
 
-/// Shows a compact foreground drawer without a full-screen modal scrim.
-/// A press outside the drawer dismisses it; canvas-focus restoration is handled
-/// by the editor's existing CanvasInputGate/focus_restore state.
+/// Shows a compact foreground drawer. A press outside its framed bounds
+/// dismisses it; canvas-focus restoration is handled by the editor controller.
 pub fn show_floating_drawer(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -48,18 +47,10 @@ pub fn show_floating_drawer(
 
     let outside_pressed = ctx.input(|input| {
         input.pointer.any_pressed()
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|position| safe_rect.contains(position) && !drawer_rect.contains(position))
+            && input.pointer.interact_pos().is_some_and(|position| {
+                safe_rect.contains(position) && !drawer_rect.contains(position)
+            })
     });
+
     (drawer_rect, close_button || outside_pressed)
-    let pointer_outside = ctx.input(|input| {
-        input.pointer.button_clicked(egui::PointerButton::Primary)
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|position| !drawer_rect.contains(position))
-    });
-    (drawer_rect, close || backdrop_clicked || pointer_outside)
 }
