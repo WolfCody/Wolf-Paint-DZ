@@ -447,10 +447,18 @@ fn initialize_editor_backdrop(
     out: &mut [u8],
 ) {
     let (left, top, right, bottom) = region;
-    for sy in top..bottom.min(sh) {
-        let dy = screen_y_offsets[sy];
-        for sx in left..right.min(sw) {
-            let (x_cos, x_sin) = screen_x_offsets[sx];
+    for (sy, &dy) in screen_y_offsets
+        .iter()
+        .enumerate()
+        .take(bottom.min(sh))
+        .skip(top)
+    {
+        for (sx, &(x_cos, x_sin)) in screen_x_offsets
+            .iter()
+            .enumerate()
+            .take(right.min(sw))
+            .skip(left)
+        {
             let canvas_x = x_cos - dy * sin;
             let canvas_y = x_sin + dy * cos;
             let index = (sy * sw + sx) * 4;
