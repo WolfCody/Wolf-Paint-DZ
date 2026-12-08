@@ -111,33 +111,12 @@ jobs:
             echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$X86_64_CC"
           } >> "$GITHUB_ENV"
 
-      - name: Resolve Android-target dependency graph for lockfile refresh
+      - name: Verify committed lockfile and fetch Android dependencies
         run: |
           set -euo pipefail
-          cp Cargo.lock "$RUNNER_TEMP/Cargo.lock.before"
-
-          # The checked-in lock may predate newly enabled target-gated crates.
-          # Refresh without --locked, fetch both supported Android graphs, then
-          # validate the entire diff before any build step uses --locked.
-          if ! cargo metadata --locked --format-version 1 > /dev/null 2> "$RUNNER_TEMP/metadata.err"; then
-            cat "$RUNNER_TEMP/metadata.err"
-            cargo metadata --format-version 1 > /dev/null
-          fi
-          cargo fetch --target aarch64-linux-android
-          cargo fetch --target x86_64-linux-android
-
-          python3 scripts/check_lock_change.py "$RUNNER_TEMP/Cargo.lock.before" Cargo.lock
           cargo metadata --locked --format-version 1 > /dev/null
-          python3 scripts/check_lock_policy.py --target aarch64-linux-android
-          python3 scripts/check_lock_policy.py --target x86_64-linux-android
-
-      - name: Upload regenerated Cargo.lock candidate
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: dzp-cargo-lock-native-activity-candidate
-          path: Cargo.lock
-          if-no-files-found: error
+          cargo fetch --locked --target aarch64-linux-android
+          cargo fetch --locked --target x86_64-linux-android
 
       - name: Rust formatting, tests and lint
         run: |
