@@ -1557,7 +1557,13 @@ impl DzpApp {
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let context = ui.ctx();
-        let pointer_over_ui = context.wants_pointer_input() || context.is_pointer_over_area();
+        let pointer_position = context.input(|input| input.pointer.interact_pos());
+        let pointer_layer = pointer_position.and_then(|position| context.layer_id_at(position));
+        let pointer_on_canvas = pointer_position
+            .is_some_and(|position| response.rect.contains(position))
+            && pointer_layer == Some(response.layer_id);
+        let pointer_over_ui = (context.wants_pointer_input() || context.is_pointer_over_area())
+            && !pointer_on_canvas;
         let (pointer_pressed, pointer_down, pointer_released) = ui.input(|input| {
             (
                 input.pointer.button_pressed(egui::PointerButton::Primary),
