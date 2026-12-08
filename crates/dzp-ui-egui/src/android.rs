@@ -1395,6 +1395,27 @@ impl DzpApp {
         }
     }
 
+    fn dismiss_drawers_after_outside_tap(&mut self, context: &egui::Context) {
+        let screen = context.content_rect();
+        let position = context.input(|input| input.pointer.interact_pos());
+        let left_inset = if self.brush_rail_left { 52.0 } else { 8.0 };
+        let right_inset = if self.brush_rail_left { 8.0 } else { 52.0 };
+        let canvas_tap = self.finger_drawing
+            && position.is_some_and(|position| {
+                position.y >= screen.top() + 52.0
+                    && position.y <= screen.bottom()
+                    && position.x >= screen.left() + left_inset
+                    && position.x <= screen.right() - right_inset
+            });
+
+        if canvas_tap && self.drawer_restore.is_none() {
+            self.drawer_restore = Some((self.show_brush, self.show_layers, self.show_color_picker));
+        }
+        self.show_brush = false;
+        self.show_layers = false;
+        self.show_color_picker = false;
+    }
+
     fn hide_drawers_for_canvas_focus(&mut self) {
         if self.drawer_restore.is_none() {
             let previous = (self.show_brush, self.show_layers, self.show_color_picker);
@@ -2087,7 +2108,7 @@ impl DzpApp {
                     |ui| self.show_brush_panel(ui),
                 );
                 if close {
-                    self.show_brush = false;
+                    self.dismiss_drawers_after_outside_tap(ui.ctx());
                 }
             }
             if self.show_layers {
@@ -2101,7 +2122,7 @@ impl DzpApp {
                     |ui| self.show_layer_panel(ui),
                 );
                 if close {
-                    self.show_layers = false;
+                    self.dismiss_drawers_after_outside_tap(ui.ctx());
                 }
             }
         }
@@ -2134,7 +2155,7 @@ impl DzpApp {
                 }
             }
             if close {
-                self.show_color_picker = false;
+                self.dismiss_drawers_after_outside_tap(ui.ctx());
             }
         }
 
