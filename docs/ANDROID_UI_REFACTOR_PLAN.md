@@ -190,3 +190,14 @@ The first mechanical extraction slice is implemented on `refactor/android-ui-dec
 - `android.rs` declares these private modules and retains the composition root.
 
 No runtime semantics, raster operations, memory limits, dependencies, Android manifest entries or legacy sources were changed. This is an intentionally behaviour-preserving extraction. R/C/S timings are still not implemented; the HUD currently reports the existing FPS/tile/stroke/history counters only. The PR CI must validate the latest branch head before this extraction is considered accepted.
+
+## Expanded extraction progress (PR #336)
+
+The branch now also contains:
+- `android/input_router.rs`: stylus/finger arbitration, native sample routing and canvas pointer gesture policy;
+- `android/presentation.rs`: the existing CPU-frame/Glow-texture update method;
+- `android/image_import.rs`: picker event handling and import transform preview;
+- `android/persistence.rs`: autosave/save dialogs plus SAF RPX and flattened-image exchange handlers;
+- `android/lifecycle.rs`: exported NativeActivity entry point and winit/eframe event-loop startup.
+
+Extracted methods use `pub(super)` so the composition root and sibling UI modules can call them without making the app internals public outside the Android module. Existing bridge files `android/image_picker.rs` and `android/project_file_picker.rs` remain unchanged. This is still a structural refactor: no new R/C/S measurements or tilt-driven brush output has been added.
