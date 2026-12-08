@@ -1443,6 +1443,63 @@ mod tests {
     }
 
     #[test]
+    fn completed_strokes_autosave_and_restore_from_the_recovery_journal() {
+        let work_dir = temp_work_dir("autosave-recovery");
+        let document_handle;
+
+        {
+            let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 64).unwrap();
+            document_handle = runtime.active_document_handle();
+
+            runtime.stroke_begin(12.0, 16.0, 1.0).unwrap();
+            runtime.stroke_move(42.0, 28.0, 0.8).unwrap();
+            runtime.stroke_end().unwrap();
+
+            assert!(runtime.autosave_delay().is_some());
+            runtime
+                .dirty_since
+                .insert(document_handle, Instant::now() - AUTOSAVE_DEBOUNCE);
+            assert!(runtime.autosave_if_due().unwrap());
+
+            let storage = runtime.storage.get(&document_handle).unwrap();
+            assert!(storage.project_path.is_file());
+            assert!(storage.autosave_path.is_file());
+            assert!(
+                runtime
+                    .documents()
+                    .unwrap()
+                    .iter()
+                    .any(|document| document.handle == document_handle && document.saved)
+            );
+        }
+
+        {
+            let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 64).unwrap();
+            let summaries = runtime.documents().unwrap();
+            assert_eq!(summaries.len(), 1);
+            assert_eq!(summaries[0].handle, runtime.active_document_handle());
+            assert!(summaries[0].saved);
+            assert!(summaries[0].recovered);
+
+            runtime.save_active_document().unwrap();
+            assert!(!summaries[0].recovered);
+            let storage = runtime.storage.get(&runtime.active_document_handle()).unwrap();
+            assert!(!storage.autosave_path.exists());
+            assert!(storage.project_path.is_file());
+        }
+
+        {
+            let runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 64).unwrap();
+            let summaries = runtime.documents().unwrap();
+            assert_eq!(summaries.len(), 1);
+            assert!(summaries[0].saved);
+            assert!(!summaries[0].recovered);
+        }
+
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn runtime_creates_a_sparse_document_and_renders_the_white_page() {
         let work_dir = temp_work_dir("render");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
