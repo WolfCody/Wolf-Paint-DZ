@@ -774,7 +774,7 @@ fn validate_archive_entries(entries: &[CentralEntry], manifest: &ProjectManifest
 
     let mut by_name: HashMap<&str, &CentralEntry> = HashMap::new();
     by_name.try_reserve(entries.len()).map_err(allocation_error)?;
-    for entry in &entries {
+    for entry in entries {
         by_name.insert(entry.name.as_str(), entry);
     }
     for layer in &manifest.layers {
