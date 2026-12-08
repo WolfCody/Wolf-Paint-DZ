@@ -67,18 +67,20 @@ fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     checksum
 }
 
-#[derive(Default)]
 struct Adler32 {
     a: u32,
     b: u32,
 }
 
+impl Default for Adler32 {
+    fn default() -> Self {
+        Self { a: 1, b: 0 }
+    }
+}
+
 impl Adler32 {
     fn update(&mut self, bytes: &[u8]) {
         const MODULUS: u32 = 65_521;
-        if self.a == 0 {
-            self.a = 1;
-        }
         for byte in bytes {
             self.a = (self.a + u32::from(*byte)) % MODULUS;
             self.b = (self.b + self.a) % MODULUS;
@@ -86,8 +88,7 @@ impl Adler32 {
     }
 
     fn finish(&self) -> u32 {
-        let a = if self.a == 0 { 1 } else { self.a };
-        (self.b << 16) | a
+        (self.b << 16) | self.a
     }
 }
 
