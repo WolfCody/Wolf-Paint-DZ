@@ -114,8 +114,12 @@ struct DocumentStorage {
 
 fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
     (
-        work_dir.join(PROJECT_DIRECTORY).join(format!("project-{id}.rpx")),
-        work_dir.join(AUTOSAVE_DIRECTORY).join(format!("autosave-{id}.rpx")),
+        work_dir
+            .join(PROJECT_DIRECTORY)
+            .join(format!("project-{id}.rpx")),
+        work_dir
+            .join(AUTOSAVE_DIRECTORY)
+            .join(format!("autosave-{id}.rpx")),
     )
 }
 
@@ -135,8 +139,12 @@ fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, Path
         let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
             continue;
         };
-        let Some(raw_id) = stem.strip_prefix(prefix) else { continue; };
-        let Ok(id) = raw_id.parse::<u64>() else { continue; };
+        let Some(raw_id) = stem.strip_prefix(prefix) else {
+            continue;
+        };
+        let Ok(id) = raw_id.parse::<u64>() else {
+            continue;
+        };
         if id != 0 {
             files.insert(id, path);
         }
@@ -145,7 +153,10 @@ fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, Path
 }
 
 fn next_storage_id(ids: &BTreeSet<u64>) -> Result<u64> {
-    ids.last().copied().unwrap_or(0).checked_add(1)
+    ids.last()
+        .copied()
+        .unwrap_or(0)
+        .checked_add(1)
         .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))
 }
 
@@ -219,7 +230,11 @@ impl EditorRuntime {
             let (project_path, autosave_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
-            let primary = if has_autosave { &autosave_path } else { &project_path };
+            let primary = if has_autosave {
+                &autosave_path
+            } else {
+                &project_path
+            };
             let mut recovered = has_autosave;
             let loaded = match engine.open_rpx(primary) {
                 Ok(handle) => Some(handle),
@@ -234,7 +249,8 @@ impl EditorRuntime {
                             Some(handle)
                         }
                         Err(project_error) => {
-                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                            warnings
+                                .push(format!("Project {id} could not be opened: {project_error}"));
                             None
                         }
                     }
@@ -244,17 +260,24 @@ impl EditorRuntime {
                     None
                 }
             };
-            let Some(handle) = loaded else { continue; };
+            let Some(handle) = loaded else {
+                continue;
+            };
             let document = engine.document(handle)?;
             let session = {
-                let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 make_session(&guard)?
             };
-            storage.insert(handle, DocumentStorage {
-                project_path,
-                autosave_path,
-                recovered,
-            });
+            storage.insert(
+                handle,
+                DocumentStorage {
+                    project_path,
+                    autosave_path,
+                    recovered,
+                },
+            );
             if first.is_some() {
                 sessions.insert(handle, session);
             } else {
@@ -277,7 +300,9 @@ impl EditorRuntime {
             let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
             session.add_layer(LayerId(layer_id));
             {
-                let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 session.set_active_layer(&guard, LayerId(layer_id))?;
             }
             (handle, document, session)
@@ -299,26 +324,35 @@ impl EditorRuntime {
             autosaves_dir,
             next_document_id,
             dirty_since: HashMap::new(),
-            startup_warning: if warnings.is_empty() { None } else { Some(warnings.join("; ")) },
+            startup_warning: if warnings.is_empty() {
+                None
+            } else {
+                Some(warnings.join("; "))
+            },
         };
 
         // The first-run empty canvas is a valid project recovery point too.
         if !runtime.storage.contains_key(&runtime.document_handle) {
             runtime.register_new_storage(runtime.document_handle)?;
-            runtime.autosave_document(runtime.document_handle)?;
+            runtime.save_persistent_document(runtime.document_handle)?;
         }
         Ok(runtime)
     }
 
     fn register_new_storage(&mut self, handle: Handle) -> Result<()> {
         let id = self.next_document_id;
-        self.next_document_id = self.next_document_id.checked_add(1)
+        self.next_document_id = self
+            .next_document_id
+            .checked_add(1)
             .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))?;
-        self.storage.insert(handle, DocumentStorage {
-            project_path: self.projects_dir.join(format!("project-{id}.rpx")),
-            autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
-            recovered: false,
-        });
+        self.storage.insert(
+            handle,
+            DocumentStorage {
+                project_path: self.projects_dir.join(format!("project-{id}.rpx")),
+                autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
+                recovered: false,
+            },
+        );
         Ok(())
     }
 
@@ -327,8 +361,9 @@ impl EditorRuntime {
     }
 
     fn autosave_document(&mut self, handle: Handle) -> Result<()> {
-        let storage = self.storage.get(&handle).cloned()
-            .ok_or_else(|| RpxError::Internal("document has no persistent storage identity".into()))?;
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
         self.engine.save_rpx(handle, &storage.autosave_path)?;
         self.dirty_since.remove(&handle);
         Ok(())
@@ -338,7 +373,9 @@ impl EditorRuntime {
     /// the same debounce interval rather than spinning the Android event loop.
     pub fn autosave_if_due(&mut self) -> Result<bool> {
         let now = Instant::now();
-        let due: Vec<Handle> = self.dirty_since.iter()
+        let due: Vec<Handle> = self
+            .dirty_since
+            .iter()
             .filter_map(|(handle, changed)| {
                 (now.duration_since(*changed) >= AUTOSAVE_DEBOUNCE).then_some(*handle)
             })
@@ -356,7 +393,8 @@ impl EditorRuntime {
 
     pub fn autosave_delay(&self) -> Option<Duration> {
         let now = Instant::now();
-        self.dirty_since.values()
+        self.dirty_since
+            .values()
             .map(|changed| AUTOSAVE_DEBOUNCE.saturating_sub(now.duration_since(*changed)))
             .min()
     }
@@ -376,8 +414,9 @@ impl EditorRuntime {
         if handle == self.document_handle && self.has_active_stroke() {
             self.stroke_end()?;
         }
-        let storage = self.storage.get(&handle).cloned()
-            .ok_or_else(|| RpxError::Internal("document has no persistent storage identity".into()))?;
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
         self.engine.save_rpx(handle, &storage.project_path)?;
         match fs::remove_file(&storage.autosave_path) {
             Ok(()) => {}
@@ -435,6 +474,7 @@ impl EditorRuntime {
         let layer = self.session.apply_image_import(&mut document, layer_name)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(layer.0)
     }
 
@@ -637,6 +677,9 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
+        if result.is_ok() {
+            self.mark_document_dirty(self.document_handle);
+        }
         result
     }
 
@@ -687,7 +730,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.undo(&mut document)
+        let changed = self.session.undo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+        }
+        changed
     }
 
     pub fn redo(&mut self) -> bool {
@@ -696,7 +744,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.redo(&mut document)
+        let changed = self.session.redo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+        }
+        changed
     }
 
     pub fn layers(&self) -> Vec<LayerSummary> {
@@ -732,6 +785,7 @@ impl EditorRuntime {
         self.session.set_active_layer(&document, id)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(id.0)
     }
 
@@ -756,6 +810,7 @@ impl EditorRuntime {
         }
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -764,7 +819,11 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        document.rename_layer(LayerId(id), name)
+        document.rename_layer(LayerId(id), name)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(())
     }
 
     pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
@@ -787,6 +846,7 @@ impl EditorRuntime {
         document.set_layer_visible(LayerId(id), visible)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -798,6 +858,7 @@ impl EditorRuntime {
         document.set_layer_opacity(LayerId(id), opacity)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -811,7 +872,11 @@ impl EditorRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session
-            .set_layer_locked(&mut document, layer_id, locked)
+            .set_layer_locked(&mut document, layer_id, locked)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(())
     }
 
     pub fn move_layer(&mut self, id: u64, target_index: usize) -> Result<()> {
@@ -822,6 +887,7 @@ impl EditorRuntime {
         document.move_layer(LayerId(id), target_index)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -954,6 +1020,16 @@ impl EditorRuntime {
             }
         };
 
+        if let Err(error) = self.register_new_storage(handle) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        if let Err(error) = self.save_persistent_document(handle) {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -972,6 +1048,7 @@ impl EditorRuntime {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let canvas = document.canvas();
+            let storage = self.storage.get(&handle);
             summaries.push(DocumentSummary {
                 handle,
                 name: document.name().to_owned(),
@@ -979,6 +1056,8 @@ impl EditorRuntime {
                 height: canvas.height(),
                 layer_count: document.layer_ids().len(),
                 active: handle == self.document_handle,
+                saved: storage.is_some_and(|record| record.project_path.is_file()),
+                recovered: storage.is_some_and(|record| record.recovered),
             });
         }
         Ok(summaries)
@@ -1014,6 +1093,16 @@ impl EditorRuntime {
                 let _ = self.engine.close_document(handle);
                 return Err(error);
             }
+        }
+
+        if let Err(error) = self.register_new_storage(handle) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        if let Err(error) = self.save_persistent_document(handle) {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
         }
 
         let previous_session = std::mem::replace(&mut self.session, session);
@@ -1053,6 +1142,13 @@ impl EditorRuntime {
         let open = self.engine.open_documents();
         if !open.contains(&handle) {
             return Err(RpxError::InvalidHandle(handle.raw()));
+        }
+
+        if self.dirty_since.contains_key(&handle) {
+            if handle == self.document_handle && self.has_active_stroke() {
+                self.stroke_end()?;
+            }
+            self.autosave_document(handle)?;
         }
 
         if open.len() == 1 && handle == self.document_handle {
@@ -1301,17 +1397,18 @@ mod tests {
         // Save finalizes the current stroke before taking the archive snapshot.
         runtime.save_active_document_rpx(&path).unwrap();
 
-        let saved_preview = runtime.thumbnail_rgba(
-            runtime.active_document_handle(),
-            64,
-            48,
-        ).unwrap();
+        let saved_preview = runtime
+            .thumbnail_rgba(runtime.active_document_handle(), 64, 48)
+            .unwrap();
 
         runtime.create_document("Temporary", 64, 64).unwrap();
         let opened = runtime.open_document_rpx(&path).unwrap();
         assert_eq!(runtime.active_document_handle(), opened);
         assert_eq!(runtime.document_name(), "Untitled");
-        let summary = runtime.documents().unwrap().into_iter()
+        let summary = runtime
+            .documents()
+            .unwrap()
+            .into_iter()
             .find(|item| item.handle == opened)
             .expect("opened document should be registered");
         assert_eq!((summary.width, summary.height), (128, 96));
@@ -1330,7 +1427,9 @@ mod tests {
         let work_dir = temp_work_dir("rpx-preview-guard");
         let path = work_dir.with_extension("rpx");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
-        runtime.begin_image_import_owned(1, 1, vec![255, 0, 0, 255]).unwrap();
+        runtime
+            .begin_image_import_owned(1, 1, vec![255, 0, 0, 255])
+            .unwrap();
 
         let error = runtime.save_active_document_rpx(&path).unwrap_err();
         assert!(matches!(error, RpxError::InvalidArgument(_)));
