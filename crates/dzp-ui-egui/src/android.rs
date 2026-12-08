@@ -1607,7 +1607,9 @@ impl DzpApp {
                 ui.ctx().request_repaint();
             }
             PointerAction::Cancel | PointerAction::HoverExit => {
-                if self.active_native_pointer_id == Some(sample.pointer_id) {
+                if sample.action == PointerAction::Cancel
+                    || self.active_native_pointer_id == Some(sample.pointer_id)
+                {
                     self.cancel_canvas_pointer_stroke();
                     ui.ctx().request_repaint();
                 }
