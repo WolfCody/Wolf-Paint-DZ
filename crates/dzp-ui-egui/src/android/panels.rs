@@ -1,3 +1,9 @@
+//! Brush and layer editor panels.
+
+use super::*;
+use crate::ui::icon::{VectorIcon, icon_button_sized};
+use core_brush::BUILTIN_BRUSH_PRESETS;
+
 fn layer_document_index(layer_count: usize, display_index: usize) -> Option<usize> {
     (display_index < layer_count).then(|| layer_count - display_index - 1)
 }
@@ -14,11 +20,6 @@ fn adjacent_layer_document_index(
     layer_document_index(layer_count, target_display_index)
 }
 
-//! Brush and layer editor panels.
-
-use super::*;
-use crate::ui::icon::{VectorIcon, icon_button_sized};
-use core_brush::BUILTIN_BRUSH_PRESETS;
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
