@@ -1585,6 +1585,8 @@ impl EditorRuntime {
             return;
         }
 
+        // A camera change invalidates the active stroke's screen-to-canvas mapping.
+        self.stroke_cancel();
         let pivot_x = self.session.viewport.screen_w as f32 * 0.5;
         let pivot_y = self.session.viewport.screen_h as f32 * 0.5;
         self.session.viewport.apply_zoom(factor, pivot_x, pivot_y);
@@ -2478,8 +2480,11 @@ mod tests {
         let pivot_x = runtime.session.viewport.screen_w as f32 * 0.5;
         let pivot_y = runtime.session.viewport.screen_h as f32 * 0.5;
         let before = runtime.session.viewport.screen_to_canvas(pivot_x, pivot_y);
+        runtime.stroke_begin(24.0, 24.0, 1.0).unwrap();
+        assert!(runtime.has_active_stroke());
 
         runtime.set_viewport_zoom(2.5);
+        assert!(!runtime.has_active_stroke());
         assert!((runtime.viewport_zoom() - 2.5).abs() < 0.001);
         let after = runtime.session.viewport.screen_to_canvas(pivot_x, pivot_y);
         assert!((before.0 - after.0).abs() < 0.001);
