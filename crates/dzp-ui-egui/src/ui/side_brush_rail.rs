@@ -23,8 +23,7 @@ pub struct RailState {
 pub struct RailResult {
     pub size_changed: bool,
     pub opacity_changed: bool,
-    /// (brush diameter in document points, opacity)
-    pub preview: Option<(f32, f32)>,
+    pub preview_size: Option<f32>,
     pub action: Option<RailAction>,
 }
 
@@ -39,7 +38,7 @@ pub fn show_side_brush_rail(
     } else {
         safe_rect.right() - 64.0
     };
-    let y = (safe_rect.center().y - 164.0).max(safe_rect.top() + 8.0);
+    let y = safe_rect.center().y - 164.0;
     let mut result = RailResult::default();
 
     egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
@@ -64,7 +63,7 @@ pub fn show_side_brush_rail(
                         );
                         result.size_changed = size_changed;
                         if size_response.dragged() {
-                            result.preview = Some((state.brush_size, state.opacity));
+                            result.preview_size = Some(state.brush_size);
                         }
 
                         ui.add_space(8.0);
@@ -79,7 +78,7 @@ pub fn show_side_brush_rail(
                         );
                         result.opacity_changed = opacity_changed;
                         if opacity_response.dragged() {
-                            result.preview = Some((state.brush_size, state.opacity));
+                            result.preview_size = Some(state.brush_size);
                         }
 
                         ui.add_space(4.0);
@@ -155,7 +154,7 @@ pub fn vertical_brush_slider(
         ui.painter()
             .circle_filled(pos2(center.x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
-            pos2(center.x, thumb_y),
+            pos2(center_x, thumb_y),
             radius,
             Stroke::new(2.0, Color32::from_black_alpha(160)),
         );

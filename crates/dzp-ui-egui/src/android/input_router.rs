@@ -329,7 +329,9 @@ impl DzpApp {
             }
         }
         if !self.canvas_input_gate.owns_canvas() {
-            if released { self.canvas_input_gate.finish(); }
+            if released {
+                self.canvas_input_gate.finish();
+            }
             return;
         }
 

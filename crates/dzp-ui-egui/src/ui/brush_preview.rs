@@ -1,23 +1,19 @@
-use eframe::egui::{self, Color32, Stroke};
+use eframe::egui::{self, Color32, Pos2, Stroke};
 
-/// Shows a centered brush outline while the user adjusts a rail control.
+/// Paints a translucent brush preview at the centre of the active canvas.
 pub fn paint_brush_preview(
-    ctx: &egui::Context,
-    center: egui::Pos2,
+    painter: &egui::Painter,
+    center: Pos2,
     brush_size: f32,
     zoom: f32,
     opacity: f32,
-    brush_color: Color32,
+    color: Color32,
 ) {
     let radius = (brush_size * zoom * 0.5).clamp(3.0, 220.0);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("dzp-brush-preview"),
-    ));
     let fill = Color32::from_rgba_unmultiplied(
-        brush_color.r(),
-        brush_color.g(),
-        brush_color.b(),
+        color.r(),
+        color.g(),
+        color.b(),
         (opacity.clamp(0.0, 1.0) * 150.0).round() as u8,
     );
     painter.circle_filled(center, radius, fill);

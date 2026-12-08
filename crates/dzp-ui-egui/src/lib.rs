@@ -5,8 +5,8 @@
 //! crate for the pinned Android targets.
 
 pub mod runtime;
-pub mod ui;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+
+#[cfg(target_os = "android")]
 pub(crate) mod touch;
 
 #[cfg(target_os = "android")]
@@ -17,3 +17,5 @@ mod android_input;
 pub(crate) mod image_export;
 pub(crate) mod png_export;
 pub(crate) mod project_paths;
+#[cfg(target_os = "android")]
+pub mod ui;
