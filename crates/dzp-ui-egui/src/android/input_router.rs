@@ -418,6 +418,7 @@ impl DzpApp {
         }
 
         if !self.finger_drawing && !active_stroke {
+            self.leave_canvas_focus();
             return;
         }
 
