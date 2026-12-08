@@ -360,7 +360,13 @@ impl DzpApp {
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
                     if ui.available_width() >= 600.0
-                        && ui.button(if self.left_handed { "Right-handed" } else { "Left-handed" }).clicked()
+                        && ui
+                            .button(if self.left_handed {
+                                "Right-handed"
+                            } else {
+                                "Left-handed"
+                            })
+                            .clicked()
                     {
                         self.left_handed = !self.left_handed;
                     }
@@ -487,7 +493,9 @@ impl DzpApp {
                             !window_response.response.rect.contains(position)
                         })
                 });
-                if outside_tap { open = false; }
+                if outside_tap {
+                    open = false;
+                }
             }
             self.show_brush = open;
         }
@@ -569,8 +577,16 @@ impl DzpApp {
                     let mut settings = self.runtime.brush_settings();
                     let mut settings_changed = false;
                     let mut dragging = false;
-                    let anchor = if self.left_handed { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER };
-                    let offset = if self.left_handed { egui::vec2(8.0, 0.0) } else { egui::vec2(-8.0, 0.0) };
+                    let anchor = if self.left_handed {
+                        egui::Align2::LEFT_CENTER
+                    } else {
+                        egui::Align2::RIGHT_CENTER
+                    };
+                    let offset = if self.left_handed {
+                        egui::vec2(8.0, 0.0)
+                    } else {
+                        egui::vec2(-8.0, 0.0)
+                    };
                     egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
                         .order(egui::Order::Foreground)
                         .anchor(anchor, offset)
@@ -595,8 +611,10 @@ impl DzpApp {
                                             .vertical()
                                             .show_value(false),
                                     );
-                                    settings_changed = size_response.changed() || opacity_response.changed();
-                                    dragging = size_response.dragged() || opacity_response.dragged();
+                                    settings_changed =
+                                        size_response.changed() || opacity_response.changed();
+                                    dragging =
+                                        size_response.dragged() || opacity_response.dragged();
                                 });
                         });
                     self.brush_preview_active = dragging;
@@ -607,7 +625,8 @@ impl DzpApp {
                         }
                     }
                     if dragging {
-                        let radius = (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
+                        let radius =
+                            (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
                         ui.painter().circle_stroke(
                             response.rect.center(),
                             radius,
