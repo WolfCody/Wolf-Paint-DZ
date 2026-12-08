@@ -964,7 +964,8 @@ impl EditorRuntime {
         if self.has_active_stroke() {
             self.stroke_end()?;
         }
-        self.engine.save_rpx(self.document_handle, destination)
+        self.engine.save_rpx(self.document_handle, destination)?;
+        self.save_persistent_document(self.document_handle)
     }
 
     /// Opens an RPX file into the shared Engine and makes it the active document.
