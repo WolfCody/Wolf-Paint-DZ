@@ -204,20 +204,29 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let vertices = triangle_vertices(center, triangle_radius, hsv.h);
     draw_sv_triangle(ui, vertices, hsv.h);
 
+    let drag_region_id = ui.id().with("hsv-picker-drag-region");
+    if response.drag_started() {
+        if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
+            let region = if pointer.distance(center) >= ring_inner - 8.0 { 1_u8 } else { 2_u8 };
+            ui.ctx().data_mut(|data| data.insert_temp(drag_region_id, region));
+        }
+    }
     if response.dragged() {
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            let distance = pointer.distance(center);
-            if distance >= ring_inner - 8.0 && distance <= outer + 8.0 {
-                hsv.h = ((pointer - center).angle() + std::f32::consts::FRAC_PI_2).to_degrees().rem_euclid(360.0);
-            } else if distance < ring_inner + 4.0 {
+            let region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id)).unwrap_or(2);
+            if region == 1 {
+                // Keep the hue handle on the ring even when the finger leaves its bounds.
+                hsv.h = ((pointer - center).angle() + std::f32::consts::FRAC_PI_2)
+                    .to_degrees()
+                    .rem_euclid(360.0);
+            } else {
+                // Project out-of-triangle pointer positions to the nearest edge or vertex.
                 let point = closest_triangle_point(pointer, vertices);
                 let weights = barycentric(point, vertices[0], vertices[1], vertices[2]);
                 let white = weights[0].max(0.0);
                 let pure = weights[1].max(0.0);
-                let black = weights[2].max(0.0);
                 hsv.v = (white + pure).clamp(0.0, 1.0);
                 hsv.s = if hsv.v <= f32::EPSILON { 0.0 } else { (pure / hsv.v).clamp(0.0, 1.0) };
-                let _ = black;
             }
         }
     }
