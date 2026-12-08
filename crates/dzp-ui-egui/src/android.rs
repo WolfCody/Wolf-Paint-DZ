@@ -11,6 +11,7 @@ use winit::platform::android::activity::AndroidApp;
 
 mod image_picker;
 
+use crate::project_paths::safe_project_stem;
 use crate::runtime::EditorRuntime;
 use image_picker::ImagePickerEvent;
 
@@ -86,29 +87,6 @@ fn list_saved_projects(
     });
     projects.truncate(MAX_SAVED_PROJECTS);
     Ok(projects)
-}
-
-/// Converts a UI-provided title into a single safe app-private .rpx filename stem.
-fn safe_project_stem(value: &str) -> String {
-    let mut stem = String::with_capacity(value.len().min(64));
-    let mut pending_dash = false;
-    for character in value.chars().take(64) {
-        if character.is_ascii_alphanumeric() || character == '_' {
-            if pending_dash && !stem.is_empty() {
-                stem.push('-');
-            }
-            pending_dash = false;
-            stem.push(character);
-        } else if character.is_whitespace() || character == '-' {
-            pending_dash = true;
-        }
-    }
-    let stem = stem.trim_matches('-');
-    if stem.is_empty() {
-        "untitled-project".to_owned()
-    } else {
-        stem.to_owned()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
