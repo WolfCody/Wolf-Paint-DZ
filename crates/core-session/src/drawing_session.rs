@@ -629,12 +629,10 @@ impl DrawingSession {
                 return Ok(());
             };
             stroke.state.move_to_with_zoom(
-                canvas_x,
-                canvas_y,
+                [canvas_x, canvas_y],
                 pressure,
                 store,
-                canvas.width(),
-                canvas.height(),
+                [canvas.width(), canvas.height()],
                 self.viewport.zoom,
             )
         };
