@@ -32,7 +32,7 @@ impl DzpApp {
         });
         let mut changed = false;
         changed |= ui
-            .add(egui::Slider::new(&mut settings.size, 1.0..=512.0).text("Size"))
+            .add(egui::Slider::new(&mut settings.size, 1.0..=1000.0).text("Size"))
             .changed();
         changed |= ui
             .add(egui::Slider::new(&mut settings.hardness, 0.0..=1.0).text("Hardness"))
