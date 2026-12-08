@@ -1,8 +1,8 @@
 # DZP — Pure Rust Android migration
 
 **Target:** Rust UI with egui/eframe, winit, Android GameActivity and the glow OpenGL ES renderer.  
-**Base snapshot:** main at `d13ec43fd3fc257db2289060d6a41a86d4571a85`.  
-**Status:** Iteration 3 is in progress. The egui canvas uses the Rust session directly, retains a GL texture with dirty-rectangle uploads, skips clean CPU composites, and has basic two-touch gesture/cancel routing. The adaptive layer panel is in the UI; full document lifecycle, hardware stylus/palm rejection, image picker/Apply and persistence are still outstanding. This document records actual implementation status, not aspirational feature claims.
+**Base snapshot:** main at a726ab1a3a75ea1cc80d14c028db5c499584e71a (2026-12-08).  
+**Status:** the Pure Rust dzp-ui-egui application is already the active new UI crate. It has a GameActivity/eframe/Glow entry point, direct Rust raster/session integration, an in-memory Welcome/Gallery/Editor flow, runtime-backed layers and brush controls, touch-camera gestures, and a connected bounded image-import flow through Apply/Cancel. Persistent .rpx save/open, autosave/recovery, flattened export, hardware stylus classification/palm rejection and physical Android 15 acceptance remain outstanding. The legacy Kotlin/Compose/Gradle/JNI application is retained as a fallback until all retirement gates pass.
 
 ## Architecture boundary
 
@@ -217,3 +217,59 @@ Only after those gates pass should a separate cleanup PR remove legacy Kotlin/Co
 - `.github/workflows/android.yml` still validates the legacy Kotlin/Compose/JNI fallback.
 - `.github/workflows/pure-rust-android.yml` is the new Pure Rust APK gate. PR #222 enabled `push: main` and expanded PR path filters to core crates/build policy. It runs formatting/tests/Clippy, Python checks, Android target checks, cargo-deny, GameActivity APK build, no-INTERNET inspection, ELF 16 KiB verification and APK zip alignment.
 - Do not treat a `startup_failure` without job records as a Rust compile/test failure. Do not claim CI green until a post-merge run for the exact main SHA completes successfully. Physical-device acceptance remains a separate gate.
+
+
+## Current-main audit — Pure Rust application through PR #247 (2026-12-08)
+
+**Reviewed main:** a726ab1a3a75ea1cc80d14c028db5c499584e71a. This addendum supersedes earlier current-state statements in this document where they conflict; older entries remain historical audit notes.
+
+### Application scaffold and build
+
+- crates/dzp-ui-egui is already the active Pure Rust application crate. Do not recreate it or add a duplicate dzp-app.
+- android_main(AndroidApp) enters through winit/Android GameActivity and creates the eframe application with the Glow GLES renderer.
+- Android package metadata, the GameActivity 4.4.2 dependency, the wolf icon, minSdk 26, targetSdk 37 and the Android package/activity declaration are already in crates/dzp-ui-egui/Cargo.toml.
+- .cargo/config.toml already applies the 16 KiB linker maximum-page-size argument to the Android targets.
+- The Pure Rust workflow builds the APK with pinned cargo-rapk 0.24.0 and checks no-INTERNET manifest policy, ELF PT_LOAD alignment and APK zip alignment. The exact main SHA must still have its own successful Actions runs before CI is called green.
+
+### Features verified in the current source
+
+- **Direct drawing path:** egui calls EditorRuntime, which connects the current document to core-model and core-session; brush/eraser operations, layer controls and Undo/Redo do not cross the legacy JNI command bridge.
+- **Presentation:** CPU compositor output is shown through a retained Glow texture; only GPU upload is dirty-rectangle partial. The CPU compositor still recomputes the viewport for a dirty frame.
+- **Gallery:** Welcome/Gallery/Editor navigation, in-memory multi-document create/list/select/close, per-document edit sessions and lazy bounded thumbnails are connected to the Rust runtime. This is not durable storage.
+- **Editor:** five built-in brush parameter profiles; brush size/hardness/opacity/flow/colour; Brush/Eraser; runtime-backed layer add/remove/select/rename/reorder/visibility/opacity/lock; configurable panel alpha from 55% to 100% (default 82%).
+- **Input:** egui touch force is forwarded when provided, with pressure fallback 1.0; two-touch pan/zoom/rotation and second-contact stroke cancellation are implemented at the current UI level.
+- **Image import:** system ACTION_OPEN_DOCUMENT picker, bounded decode/direct-buffer handoff, Rust preview, move, perspective-corner drag, two-finger scale/rotate and Apply/Cancel are connected. Apply creates a new sparse raster layer with one history entry; allocation failures are designed to roll back.
+- **Memory:** 512 MiB unique Engine tile payloads, 128 MiB shared active-stroke reservations, 64 MiB per active stroke, 256 MiB shared default Undo/Redo history, 64 MiB CPU presentation frame and 64 MiB decoded import source are independently accounted logical limits, not a total RSS cap.
+
+### Changes immediately preceding this audit
+
+- **PR #243:** implemented atomic Apply of a transformed image into a new raster layer with a single Undo/Redo history operation.
+- **PR #244:** repaired formatting and a valid two-tile history-budget regression test; prevents Apply without a preview from cancelling unrelated drawing.
+- **PR #245:** repaired Rust compilation for created-layer history and optional dirty-region compositor API.
+- **PR #246:** made tile/layer snapshots fallible so allocation failures return before partially changing the document/history transition; added regression coverage and refreshed the lockfile.
+- **PR #247:** migrated the Pure Rust picker bridge to the pinned JNI 0.22.4 typed string/signature APIs.
+
+### Remaining gaps — do not overstate completion
+
+- Android ToolType stylus classification, hardware pressure/tilt/buttons and palm rejection are not implemented/verified in the egui router.
+- Full pointer-vs-panel and multi-contact conflict handling still needs tests on real Android input.
+- Native .rpx save/open, autosave/recovery and PNG/JPEG/WebP export are not implemented.
+- Custom canvas dimensions/name are not exposed in the gallery flow; new canvases use the current default dimensions.
+- CPU incremental tile composition and the separate R/C/S phase-timing HUD are not yet part of the Pure Rust UI.
+- Physical Android 15 lifecycle, rotation/resume, keyboard, stylus and sustained-performance acceptance remains outstanding.
+
+### Java/JNI boundary clarification
+
+The new drawing/rendering path is direct Rust and does not use core-ffi or the old Kotlin ViewModel/JNI command bridge. However, the current Android image picker still has a small project-owned Java WolfPaintGameActivity subclass and JNI callbacks under crates/dzp-ui-egui/src/android/image_picker.rs. It launches ACTION_OPEN_DOCUMENT and transfers a bounded direct ByteBuffer. Therefore the repository is not yet literally free of project-owned Java/JNI code. Keep this isolated from the core and treat its final replacement/removal as a distinct platform-integration task.
+
+### Current CI status at this audit
+
+At the time of this audit, main commit a726ab1a3a75ea1cc80d14c028db5c499584e71a had three post-merge workflows in progress: legacy application CI, Pure Rust Android APK CI and Rust workspace checks. The host Rust formatting/tests/Clippy job had completed successfully; cargo-deny and Android build/package jobs were still running. This is not a green-CI claim. Recheck the exact commit's Actions runs before describing them as passed.
+
+### Next work order
+
+1. Keep the existing UI crate and validate the full APK workflow on the latest main SHA.
+2. Finish stylus/tool-type and pointer arbitration, then exercise it on Android hardware.
+3. Implement durable .rpx save/open and crash recovery, followed by flattened export.
+4. Add an end-to-end Android acceptance matrix for lifecycle, image import, layer/history rollback and sustained drawing.
+5. Only then plan the separate legacy retirement PR. Keep app/, Gradle, core-ffi and legacy CI until the complete retirement gates earlier in this document pass.
