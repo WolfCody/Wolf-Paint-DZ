@@ -23,6 +23,7 @@ mod panels;
 mod persistence;
 mod presentation;
 mod project_file_picker;
+mod touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
@@ -165,6 +166,10 @@ struct DzpApp {
     import_display_name: String,
     import_layer_name: String,
     import_drag: Option<ImportDragState>,
+    canvas_input_gate: touch::CanvasInputGate,
+    focus_restore: Option<(bool, bool)>,
+    left_handed: bool,
+    brush_preview_active: bool,
 }
 
 impl DzpApp {
@@ -241,6 +246,10 @@ impl DzpApp {
             import_display_name: String::new(),
             import_layer_name: String::new(),
             import_drag: None,
+            canvas_input_gate: touch::CanvasInputGate::default(),
+            focus_restore: None,
+            left_handed: false,
+            brush_preview_active: false,
         })
     }
 
@@ -476,6 +485,7 @@ impl DzpApp {
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        touch::apply_touch_style(ui.ctx(), ui.available_width());
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
@@ -612,6 +622,11 @@ impl DzpApp {
                         image_picker::launch(&self.android_app);
                     }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    if ui.available_width() >= 600.0
+                        && ui.button(if self.left_handed { "Right-handed" } else { "Left-handed" }).clicked()
+                    {
+                        self.left_handed = !self.left_handed;
+                    }
                     if ui.button("Brush").clicked() {
                         self.runtime.set_eraser_enabled(false);
                         self.show_brush = true;
@@ -722,11 +737,20 @@ impl DzpApp {
                 .show(ui, |ui| self.show_brush_panel(ui));
         } else if self.show_brush {
             let mut open = self.show_brush;
-            egui::Window::new("Brush")
+            let window_response = egui::Window::new("Brush")
                 .open(&mut open)
                 .default_width(250.0)
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_brush_panel(ui));
+            if let Some(window_response) = window_response {
+                let outside_tap = ui.ctx().input(|input| {
+                    input.pointer.button_clicked(egui::PointerButton::Primary)
+                        && input.pointer.interact_pos().is_some_and(|position| {
+                            !window_response.response.rect.contains(position)
+                        })
+                });
+                if outside_tap { open = false; }
+            }
             self.show_brush = open;
         }
 
@@ -744,11 +768,20 @@ impl DzpApp {
                 .show(ui, |ui| self.show_layer_panel(ui));
         } else if self.show_layers {
             let mut open = self.show_layers;
-            egui::Window::new("Layers")
+            let window_response = egui::Window::new("Layers")
                 .open(&mut open)
                 .default_width(250.0)
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_layer_panel(ui));
+            if let Some(window_response) = window_response {
+                let outside_tap = ui.ctx().input(|input| {
+                    input.pointer.button_clicked(egui::PointerButton::Primary)
+                        && input.pointer.interact_pos().is_some_and(|position| {
+                            !window_response.response.rect.contains(position)
+                        })
+                });
+                if outside_tap { open = false; }
+            }
             self.show_layers = open;
         }
 
@@ -787,6 +820,60 @@ impl DzpApp {
                     &memory,
                     self.panel_opacity,
                 );
+
+                if response.rect.width() >= 600.0 {
+                    let mut settings = self.runtime.brush_settings();
+                    let mut settings_changed = false;
+                    let mut dragging = false;
+                    let anchor = if self.left_handed { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER };
+                    let offset = if self.left_handed { egui::vec2(8.0, 0.0) } else { egui::vec2(-8.0, 0.0) };
+                    egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
+                        .order(egui::Order::Foreground)
+                        .anchor(anchor, offset)
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::default()
+                                .fill(Color32::from_rgba_unmultiplied(25, 30, 37, 225))
+                                .corner_radius(egui::CornerRadius::same(12))
+                                .inner_margin(egui::Margin::same(6))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(48.0);
+                                    ui.label("SIZE");
+                                    let size_response = ui.add_sized(
+                                        egui::vec2(36.0, 142.0),
+                                        egui::Slider::new(&mut settings.size, 1.0..=512.0)
+                                            .vertical()
+                                            .show_value(false),
+                                    );
+                                    ui.label("ALPHA");
+                                    let opacity_response = ui.add_sized(
+                                        egui::vec2(36.0, 112.0),
+                                        egui::Slider::new(&mut settings.opacity, 0.0..=1.0)
+                                            .vertical()
+                                            .show_value(false),
+                                    );
+                                    settings_changed = size_response.changed() || opacity_response.changed();
+                                    dragging = size_response.dragged() || opacity_response.dragged();
+                                });
+                        });
+                    self.brush_preview_active = dragging;
+                    if settings_changed {
+                        self.brush_profile = 5;
+                        if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
+                            self.last_error = Some(error.to_string());
+                        }
+                    }
+                    if dragging {
+                        let radius = (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
+                        ui.painter().circle_stroke(
+                            response.rect.center(),
+                            radius,
+                            egui::Stroke::new(1.5, Color32::WHITE),
+                        );
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    self.brush_preview_active = false;
+                }
 
                 if let Some(error) = &self.last_error {
                     ui.painter().text(
