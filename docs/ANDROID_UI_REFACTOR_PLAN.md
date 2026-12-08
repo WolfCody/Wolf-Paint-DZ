@@ -190,3 +190,9 @@ The first mechanical extraction slice is implemented on `refactor/android-ui-dec
 - `android.rs` declares these private modules and retains the composition root.
 
 No runtime semantics, raster operations, memory limits, dependencies, Android manifest entries or legacy sources were changed. This is an intentionally behaviour-preserving extraction. R/C/S timings are still not implemented; the HUD currently reports the existing FPS/tile/stroke/history counters only. The PR CI must validate the latest branch head before this extraction is considered accepted.
+
+## Follow-up after PRs #339 and #340
+
+PR #336's first extraction is merged. The current mainline also contains the mobile-first presentation primitives from PR #339 (`ui/top_bar.rs`, `ui/side_brush_rail.rs`, `ui/floating_drawers.rs`, `ui/compact_hud.rs`, layout and icon helpers) and the touch-ownership/panel-priority work from PR #340 (`android/touch.rs`, input-router and panel updates). These are now part of the baseline and should not be reimplemented in this follow-up.
+
+This follow-up branch is based on main `422531ee22f5481b64304201e167bf9a66ac766f` and extracts the remaining app-private SAF project exchange/directory scanning into the existing `android/persistence.rs`, plus the NativeActivity entry/event-loop into `android/lifecycle.rs`. The UI composition root keeps the `DzpApp` state and eframe app implementation. No pixel model, input policy, visual design or runtime algorithm is changed.
