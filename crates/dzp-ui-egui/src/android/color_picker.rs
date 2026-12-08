@@ -96,6 +96,24 @@ fn barycentric_raw(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     [1.0 - wb - wc, wb, wc]
 }
 
+fn barycentric_raw(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
+    let v0 = b - a;
+    let v1 = c - a;
+    let v2 = p - a;
+    let d00 = v0.dot(v0);
+    let d01 = v0.dot(v1);
+    let d11 = v1.dot(v1);
+    let d20 = v2.dot(v0);
+    let d21 = v2.dot(v1);
+    let denom = d00 * d11 - d01 * d01;
+    if denom.abs() <= f32::EPSILON {
+        return [1.0, 0.0, 0.0];
+    }
+    let wb = (d11 * d20 - d01 * d21) / denom;
+    let wc = (d00 * d21 - d01 * d20) / denom;
+    [1.0 - wb - wc, wb, wc]
+}
+
 fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     let mut weights = barycentric_raw(p, a, b, c);
     for weight in &mut weights {
@@ -368,6 +386,29 @@ mod tests {
                     "{rgb:?} -> {hsv:?} -> {actual:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn triangle_clamps_outside_points_to_the_nearest_edge() {
+        let center = Pos2::ZERO;
+        let vertices = triangle_vertices(center, 100.0, 0.0);
+        let outside = Pos2::new(0.0, -180.0);
+        let projected = closest_triangle_point(outside, vertices);
+        let weights = barycentric_raw(projected, vertices[0], vertices[1], vertices[2]);
+        assert!(weights.iter().all(|weight| *weight >= -1.0e-5));
+        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1.0e-4);
+        assert!(projected.distance(outside) > 0.0);
+    }
+
+    #[test]
+    fn triangle_pure_hue_vertex_tracks_hue_ring_handle() {
+        let center = Pos2::ZERO;
+        for hue in [0.0, 90.0, 180.0, 270.0] {
+            let vertices = triangle_vertices(center, 100.0, hue);
+            let ring_direction = Vec2::angled((hue - 90.0).to_radians());
+            let triangle_direction = (vertices[1] - center).normalized();
+            assert!((ring_direction - triangle_direction).length() < 1.0e-5);
         }
     }
 
