@@ -1980,20 +1980,22 @@ impl DzpApp {
                         zoom_changed = true;
                     }
 
-                    let zoom_slider = ui.scope(|ui| {
-                        let visuals = ui.visuals_mut();
-                        visuals.selection.bg_fill = Color32::from_rgb(198, 37, 47);
-                        visuals.widgets.inactive.bg_fill = Color32::from_rgb(45, 23, 28);
-                        visuals.widgets.hovered.bg_fill = Color32::from_rgb(88, 29, 38);
-                        visuals.widgets.active.bg_fill = Color32::from_rgb(153, 32, 43);
-                        ui.add_sized(
-                            egui::vec2(132.0, 24.0),
-                            egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
-                                .logarithmic(true)
-                                .show_value(false)
-                                .trailing_fill(true),
-                        )
-                    }).inner;
+                    let zoom_slider = ui
+                        .scope(|ui| {
+                            let visuals = ui.visuals_mut();
+                            visuals.selection.bg_fill = Color32::from_rgb(198, 37, 47);
+                            visuals.widgets.inactive.bg_fill = Color32::from_rgb(45, 23, 28);
+                            visuals.widgets.hovered.bg_fill = Color32::from_rgb(88, 29, 38);
+                            visuals.widgets.active.bg_fill = Color32::from_rgb(153, 32, 43);
+                            ui.add_sized(
+                                egui::vec2(132.0, 24.0),
+                                egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
+                                    .logarithmic(true)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                            )
+                        })
+                        .inner;
                     zoom_changed |= zoom_slider.changed();
 
                     if ui.small_button("+").clicked() {

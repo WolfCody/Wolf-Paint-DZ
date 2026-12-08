@@ -2497,6 +2497,4 @@ mod tests {
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
-    }
-
-}
+    }}
