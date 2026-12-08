@@ -599,7 +599,7 @@ impl DrawingSession {
                 });
             }
         }
-        self.history.push(StrokeEntry { tiles: changed });
+        self.history.push_committed_stroke(StrokeEntry { tiles: changed });
         Ok(())
     }
 
