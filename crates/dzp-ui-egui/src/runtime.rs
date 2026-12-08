@@ -434,6 +434,7 @@ impl EditorRuntime {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let layer = self.session.apply_image_import(&mut document, layer_name)?;
         drop(document);
+        self.mark_document_dirty(self.document_handle);
         self.mark_full_frame_dirty();
         Ok(layer.0)
     }
@@ -637,6 +638,9 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
+        if result.is_ok() {
+            self.mark_document_dirty(self.document_handle);
+        }
         result
     }
 
@@ -682,21 +686,31 @@ impl EditorRuntime {
     }
 
     pub fn undo(&mut self) -> bool {
-        self.mark_full_frame_dirty();
         let mut document = self
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.undo(&mut document)
+        let changed = self.session.undo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+            self.mark_full_frame_dirty();
+        }
+        changed
     }
 
     pub fn redo(&mut self) -> bool {
-        self.mark_full_frame_dirty();
         let mut document = self
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.redo(&mut document)
+        let changed = self.session.redo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+            self.mark_full_frame_dirty();
+        }
+        changed
     }
 
     pub fn layers(&self) -> Vec<LayerSummary> {
@@ -731,6 +745,7 @@ impl EditorRuntime {
         self.session.add_layer(id);
         self.session.set_active_layer(&document, id)?;
         drop(document);
+        self.mark_document_dirty(self.document_handle);
         self.mark_full_frame_dirty();
         Ok(id.0)
     }
@@ -755,6 +770,7 @@ impl EditorRuntime {
             self.session.set_active_layer(&document, fallback)?;
         }
         drop(document);
+        self.mark_document_dirty(self.document_handle);
         self.mark_full_frame_dirty();
         Ok(())
     }
@@ -764,7 +780,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        document.rename_layer(LayerId(id), name)
+        let result = document.rename_layer(LayerId(id), name);
+        drop(document);
+        if result.is_ok() {
+            self.mark_document_dirty(self.document_handle);
+        }
+        result
     }
 
     pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
@@ -786,6 +807,7 @@ impl EditorRuntime {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         document.set_layer_visible(LayerId(id), visible)?;
         drop(document);
+        self.mark_document_dirty(self.document_handle);
         self.mark_full_frame_dirty();
         Ok(())
     }
@@ -797,6 +819,7 @@ impl EditorRuntime {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         document.set_layer_opacity(LayerId(id), opacity)?;
         drop(document);
+        self.mark_document_dirty(self.document_handle);
         self.mark_full_frame_dirty();
         Ok(())
     }
@@ -810,8 +833,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session
-            .set_layer_locked(&mut document, layer_id, locked)
+        let result = self.session.set_layer_locked(&mut document, layer_id, locked);
+        drop(document);
+        if result.is_ok() {
+            self.mark_document_dirty(self.document_handle);
+        }
+        result
     }
 
     pub fn move_layer(&mut self, id: u64, target_index: usize) -> Result<()> {
@@ -821,6 +848,7 @@ impl EditorRuntime {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         document.move_layer(LayerId(id), target_index)?;
         drop(document);
+        self.mark_document_dirty(self.document_handle);
         self.mark_full_frame_dirty();
         Ok(())
     }
@@ -954,6 +982,15 @@ impl EditorRuntime {
             }
         };
 
+        if let Err(error) = self
+            .register_new_storage(handle)
+            .and_then(|()| self.autosave_document(handle))
+        {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -979,6 +1016,8 @@ impl EditorRuntime {
                 height: canvas.height(),
                 layer_count: document.layer_ids().len(),
                 active: handle == self.document_handle,
+                saved: self.storage.get(&handle).is_some_and(|entry| entry.project_path.exists()),
+                recovered: self.storage.get(&handle).is_some_and(|entry| entry.recovered),
             });
         }
         Ok(summaries)
@@ -1016,6 +1055,15 @@ impl EditorRuntime {
             }
         }
 
+        if let Err(error) = self
+            .register_new_storage(handle)
+            .and_then(|()| self.autosave_document(handle))
+        {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -1028,6 +1076,9 @@ impl EditorRuntime {
     pub fn select_document(&mut self, handle: Handle) -> Result<()> {
         if handle == self.document_handle {
             return Ok(());
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
         }
         let document = self.engine.document(handle)?;
         let session = if let Some(session) = self.sessions.remove(&handle) {
@@ -1055,6 +1106,11 @@ impl EditorRuntime {
             return Err(RpxError::InvalidHandle(handle.raw()));
         }
 
+        if handle == self.document_handle && self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+        self.autosave_document(handle)?;
+
         if open.len() == 1 && handle == self.document_handle {
             let canvas = {
                 let document = self
@@ -1073,6 +1129,8 @@ impl EditorRuntime {
         }
 
         self.sessions.remove(&handle);
+        self.dirty_since.remove(&handle);
+        self.storage.remove(&handle);
         self.engine.close_document(handle)
     }
 
