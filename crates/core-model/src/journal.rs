@@ -105,18 +105,6 @@ impl RecoverySnapshot {
     /// Serializes only changed/removed tile payloads and the current layer state.
     /// Returns None when the document is identical to the previous snapshot.
     pub fn encode_delta(&self, current: &Self) -> Result<Option<Vec<u8>>> {
-        if self.layers.len() == current.layers.len()
-            && self.layers.iter().zip(&current.layers).all(|(left, right)| {
-                left.id == right.id
-                    && left.name == right.name
-                    && left.visible == right.visible
-                    && left.locked == right.locked
-                    && left.opacity_bits == right.opacity_bits
-            })
-        {
-            // Metadata/order match. We still need to check tile allocation identity.
-        }
-
         let mut changes = Vec::new();
         let mut change_count = 0usize;
         for current_layer in &current.layers {
