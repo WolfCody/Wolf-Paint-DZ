@@ -1631,7 +1631,10 @@ impl eframe::App for DzpApp {
                             ui.close();
                         }
                         if ui
-                            .add_enabled(enabled, egui::Button::new("Export flattened WebP (lossless)…"))
+                            .add_enabled(
+                                enabled,
+                                egui::Button::new("Export flattened WebP (lossless)…"),
+                            )
                             .clicked()
                         {
                             self.export_active_canvas_as_webp();

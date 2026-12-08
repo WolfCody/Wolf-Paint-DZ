@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
-    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, RecoveryJournal,
-    RecoverySnapshot, Result, RpxError, MAX_JOURNAL_RECORD_BYTES,
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
+    RecoveryJournal, RecoverySnapshot, Result, RpxError,
 };
 use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
 
@@ -307,13 +307,16 @@ impl EditorRuntime {
                     match engine.open_rpx(&source_path) {
                         Ok(handle) => handle,
                         Err(project_error) => {
-                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                            warnings
+                                .push(format!("Project {id} could not be opened: {project_error}"));
                             continue;
                         }
                     }
                 }
                 Err(error) => {
-                    warnings.push(format!("Project/recovery file {id} could not be opened: {error}"));
+                    warnings.push(format!(
+                        "Project/recovery file {id} could not be opened: {error}"
+                    ));
                     continue;
                 }
             };
@@ -546,7 +549,10 @@ impl EditorRuntime {
 
         let delta = match previous.encode_delta(&current) {
             Ok(delta) => delta,
-            Err(RpxError::ResourceLimit { requested_bytes, budget_bytes }) => {
+            Err(RpxError::ResourceLimit {
+                requested_bytes,
+                budget_bytes,
+            }) => {
                 if let Err(error) = self.autosave_document(handle) {
                     self.persistence_warning = Some(format!(
                         "Large edit needs a checkpoint ({requested_bytes} bytes, limit {budget_bytes}) and autosave failed: {error}"
@@ -602,11 +608,8 @@ impl EditorRuntime {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             RecoverySnapshot::capture(&guard)?
         };
-        let reset_result = RecoveryJournal::reset(
-            &storage.journal_path,
-            &storage.autosave_path,
-            storage.id,
-        );
+        let reset_result =
+            RecoveryJournal::reset(&storage.journal_path, &storage.autosave_path, storage.id);
         if let Some(record) = self.storage.get_mut(&handle) {
             record.journal_base_path = storage.autosave_path;
             record.recovery_snapshot = recovery_snapshot;
@@ -1868,6 +1871,76 @@ mod tests {
             .thumbnail_rgba(documents[0].handle, 64, 48)
             .unwrap();
         assert_eq!(actual, expected);
+
+        drop(restored);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_replays_committed_wal_after_restart_before_autosave_debounce() {
+        let work_dir = temp_work_dir("wal-crash-recovery");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original_handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&original_handle).unwrap().clone();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+
+        // The append-only transaction is synced before the two-second full
+        // autosave debounce expires. Simulate process death at this boundary.
+        assert!(storage.journal_path.is_file());
+        assert!(std::fs::metadata(&storage.journal_path).unwrap().len() > 36);
+        assert!(!storage.autosave_path.exists());
+        let expected = runtime.thumbnail_rgba(original_handle, 64, 48).unwrap();
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let documents = recovered.documents().unwrap();
+        let restored = documents
+            .iter()
+            .find(|item| item.name == "Untitled")
+            .expect("WAL-recovered document should be present after restart");
+        assert_eq!((restored.width, restored.height), (128, 96));
+        assert_eq!(restored.layer_count, 1);
+        assert!(restored.recovered);
+        let actual = recovered.thumbnail_rgba(restored.handle, 64, 48).unwrap();
+        assert_eq!(actual, expected);
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_wal_falls_back_to_the_last_valid_project_checkpoint() {
+        let work_dir = temp_work_dir("wal-corrupt-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        assert!(storage.journal_path.is_file());
+        drop(runtime);
+
+        let mut bytes = std::fs::read(&storage.journal_path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x80;
+        std::fs::write(&storage.journal_path, bytes).unwrap();
+
+        let restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(!documents[0].recovered);
+        assert!(
+            restored
+                .startup_warning()
+                .is_some_and(|warning| warning.contains("journal") && warning.contains("rejected"))
+        );
+        let pixels = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert!(pixels.iter().all(|channel| *channel == 0));
 
         drop(restored);
         std::fs::remove_dir_all(work_dir).unwrap();

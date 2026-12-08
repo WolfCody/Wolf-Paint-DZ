@@ -26,7 +26,9 @@ fn validate_rgba(width: u32, height: u32, rgba: &[u8]) -> io::Result<()> {
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or_else(|| invalid_input("image dimensions overflow addressable memory"))?;
     if rgba.len() != expected {
-        return Err(invalid_input("RGBA buffer length does not match image dimensions"));
+        return Err(invalid_input(
+            "RGBA buffer length does not match image dimensions",
+        ));
     }
     Ok(())
 }
@@ -182,7 +184,9 @@ pub(crate) fn write_rgba_webp_atomic(
 ) -> io::Result<()> {
     validate_rgba(width, height, premultiplied_rgba)?;
     if width > WEBP_MAX_DIMENSION || height > WEBP_MAX_DIMENSION {
-        return Err(invalid_input("WebP dimensions exceed the 16,384 pixel format limit"));
+        return Err(invalid_input(
+            "WebP dimensions exceed the 16,384 pixel format limit",
+        ));
     }
 
     unpremultiply_rgba(premultiplied_rgba);
