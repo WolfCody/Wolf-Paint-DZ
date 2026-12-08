@@ -36,6 +36,10 @@ struct DzpApp {
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
     brush_profile: usize,
+    show_new_document_dialog: bool,
+    new_document_name: String,
+    new_canvas_width: String,
+    new_canvas_height: String,
 }
 
 impl DzpApp {
@@ -74,6 +78,10 @@ impl DzpApp {
             rename_layer: None,
             show_brush: false,
             brush_profile: 1,
+            show_new_document_dialog: false,
+            new_document_name: "Untitled".to_owned(),
+            new_canvas_width: "2048".to_owned(),
+            new_canvas_height: "2048".to_owned(),
         })
     }
 
@@ -405,11 +413,61 @@ impl DzpApp {
             });
 
         if create_new {
-            let name = format!("Untitled {}", documents.len() + 1);
-            match self.runtime.create_document(&name, 2048, 2048) {
+            self.new_document_name = format!("Untitled {}", documents.len() + 1);
+            self.new_canvas_width = "2048".to_owned();
+            self.new_canvas_height = "2048".to_owned();
+            self.show_new_document_dialog = true;
+        }
+
+        let mut dialog_open = self.show_new_document_dialog;
+        let mut create_request = None;
+        let mut create_error = None;
+        if dialog_open {
+            egui::Window::new("Create canvas")
+                .id(egui::Id::new("dzp-create-canvas-dialog"))
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut dialog_open)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Document name");
+                    ui.text_edit_singleline(&mut self.new_document_name);
+                    ui.horizontal(|ui| {
+                        ui.label("Width");
+                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_width).desired_width(88.0));
+                        ui.label("Height");
+                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_height).desired_width(88.0));
+                    });
+                    ui.label("Canvas dimensions are validated by the document engine.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Create canvas").clicked() {
+                            let name = self.new_document_name.trim().to_owned();
+                            let width = self.new_canvas_width.trim().parse::<u32>();
+                            let height = self.new_canvas_height.trim().parse::<u32>();
+                            if name.is_empty() {
+                                create_error = Some("Document name must not be empty".to_owned());
+                            } else {
+                                match (width, height) {
+                                    (Ok(width), Ok(height)) => create_request = Some((name, width, height)),
+                                    _ => create_error = Some("Canvas width and height must be positive integers".to_owned()),
+                                }
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            dialog_open = false;
+                        }
+                    });
+                });
+        }
+        self.show_new_document_dialog = dialog_open;
+        if let Some(error) = create_error {
+            self.last_error = Some(error);
+        }
+        if let Some((name, width, height)) = create_request {
+            match self.runtime.create_document(&name, width, height) {
                 Ok(_) => {
                     self.thumbnail_cache.clear();
                     self.last_error = None;
+                    self.show_new_document_dialog = false;
                     self.screen = AppScreen::Editor;
                 }
                 Err(error) => self.last_error = Some(error.to_string()),
