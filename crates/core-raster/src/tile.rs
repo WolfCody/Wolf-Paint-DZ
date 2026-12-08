@@ -37,10 +37,33 @@ pub struct Tile {
 
 impl Tile {
     /// A fully transparent tile (all bytes zero).
+    ///
+    /// This compatibility constructor uses the global allocator's infallible
+    /// allocation path. Engine drawing code should use [`Tile::try_transparent`].
     pub fn transparent() -> Tile {
         Tile {
             data: vec![0u8; TILE_BYTES],
         }
+    }
+
+    /// Fallibly allocates a fully transparent tile on the heap.
+    ///
+    /// Reserve the complete payload before initialising it so callers can return
+    /// allocation pressure as a normal error instead of relying on an allocator
+    /// abort while a brush is writing to the canvas.
+    pub fn try_transparent() -> Result<Tile, std::collections::TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(TILE_BYTES)?;
+        data.resize(TILE_BYTES, 0);
+        Ok(Tile { data })
+    }
+
+    /// Fallibly copies a tile's RGBA payload into an independent allocation.
+    pub fn try_clone(&self) -> Result<Tile, std::collections::TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(self.data.len())?;
+        data.extend_from_slice(&self.data);
+        Ok(Tile { data })
     }
 
     /// Builds a tile from exactly [`TILE_BYTES`] bytes (for example read from disk); `None` for any other length.
@@ -149,6 +172,20 @@ mod tests {
         assert!(tile.is_transparent());
         assert_eq!(tile.get(0, 0), Some(TRANSPARENT));
         assert_eq!(tile.get(255, 255), Some(TRANSPARENT));
+    }
+
+    #[test]
+    fn fallible_tile_constructors_reserve_exact_heap_payloads() {
+        let mut original = Tile::try_transparent().unwrap();
+        assert_eq!(original.as_bytes().len(), TILE_BYTES);
+        assert!(original.is_transparent());
+
+        original.set(17, 29, [12, 34, 56, 255]);
+        let copy = original.try_clone().unwrap();
+        assert_eq!(copy.get(17, 29), Some([12, 34, 56, 255]));
+
+        original.set(17, 29, TRANSPARENT);
+        assert_eq!(copy.get(17, 29), Some([12, 34, 56, 255]));
     }
 
     #[test]
