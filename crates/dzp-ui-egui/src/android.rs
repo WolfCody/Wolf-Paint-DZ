@@ -357,7 +357,7 @@ impl DzpApp {
                         zoom_changed = true;
                     }
                     let zoom_response = ui.add_sized(
-                        egui::vec2(132.0, 32.0),
+                        egui::vec2(132.0, 48.0),
                         egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
                             .logarithmic(true)
                             .show_value(false)
@@ -371,7 +371,7 @@ impl DzpApp {
                     ui.label(RichText::new(format!("{:.0}%", zoom * 100.0)).monospace());
                     if safe_area_rect.width() >= 600.0 {
                         ui.add_sized(
-                            egui::vec2(110.0, 32.0),
+                            egui::vec2(110.0, 48.0),
                             egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
                                 .show_value(false)
                                 .text("Panel"),
