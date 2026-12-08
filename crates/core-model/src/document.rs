@@ -256,6 +256,45 @@ impl Document {
         Ok(id)
     }
 
+    /// Duplicates a layer using copy-on-write tile storage and inserts the copy above it.
+    /// The duplicate preserves visibility, lock state and opacity but receives a fresh stable ID.
+    pub fn duplicate_layer(&mut self, id: LayerId, name: &str) -> Result<LayerId> {
+        let source = self.layers.get(&id).ok_or_else(|| {
+            RpxError::InvalidArgument(format!("layer {} not found", id.0))
+        })?;
+        let source_index = self.layer_index(id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} has no order entry", id.0))
+        })?;
+        let mut metadata = source.try_clone()?;
+        let store = self.stores.get(&id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} has no tile store", id.0))
+        })?.try_snapshot().map_err(|error| {
+            RpxError::Internal(format!("unable to snapshot layer {} for duplication: {error}", id.0))
+        })?;
+
+        let duplicate_id = LayerId(self.next_layer_id);
+        let next_layer_id = self.next_layer_id.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
+        metadata.id = duplicate_id;
+        metadata.rename(name)?;
+
+        self.layers.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve duplicated layer metadata: {error}"))
+        })?;
+        self.stores.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve duplicated layer storage: {error}"))
+        })?;
+        self.layer_order.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve duplicated layer order: {error}"))
+        })?;
+
+        self.layers.insert(duplicate_id, metadata);
+        self.stores.insert(duplicate_id, store);
+        self.layer_order.insert(source_index + 1, duplicate_id);
+        self.next_layer_id = next_layer_id;
+        Ok(duplicate_id)
+    }
+
     pub fn remove_layer(&mut self, id: crate::raster_layer::LayerId) -> Result<()> {
         let _ = self.take_layer_snapshot(id)?;
         Ok(())
@@ -736,6 +775,44 @@ mod tests {
         assert!(doc.rename_layer(id, &"x".repeat(crate::raster_layer::MAX_LAYER_NAME_CHARS + 1)).is_err());
         assert_eq!(doc.layer(id).unwrap().name, "Clean line");
         assert!(doc.rename_layer(crate::raster_layer::LayerId(u64::MAX), "Missing").is_err());
+    }
+
+    #[test]
+    fn duplicate_layer_copies_metadata_and_pixels_with_copy_on_write_isolation() {
+        let mut doc = Document::new("duplicate-layer", DocumentMode::Raster, canvas(64, 64)).unwrap();
+        let source = doc.add_layer("Original").unwrap();
+        doc.set_pixel(source.0, 12, 18, 0x80_FF0000).unwrap();
+        doc.set_layer_visible(source, false).unwrap();
+        doc.set_layer_locked(source, true).unwrap();
+        doc.set_layer_opacity(source, 0.65).unwrap();
+
+        let duplicate = doc.duplicate_layer(source, "Original copy").unwrap();
+        assert_ne!(duplicate, source);
+        assert_eq!(doc.layer_ids(), &[source, duplicate]);
+        let source_meta = doc.layer(source).unwrap();
+        let duplicate_meta = doc.layer(duplicate).unwrap();
+        assert_eq!(duplicate_meta.name, "Original copy");
+        assert_eq!(duplicate_meta.visible, source_meta.visible);
+        assert_eq!(duplicate_meta.locked, source_meta.locked);
+        assert_eq!(duplicate_meta.opacity, source_meta.opacity);
+        assert_eq!(
+            doc.layer_store(duplicate).unwrap().pixel(12, 18),
+            doc.layer_store(source).unwrap().pixel(12, 18)
+        );
+
+        doc.set_layer_locked(duplicate, false).unwrap();
+        doc.set_pixel(duplicate.0, 12, 18, 0xFF_0000FF).unwrap();
+        assert_eq!(doc.layer_store(source).unwrap().pixel(12, 18), [128, 0, 0, 128]);
+        assert_eq!(doc.layer_store(duplicate).unwrap().pixel(12, 18), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn duplicate_layer_rejects_missing_source_and_invalid_name_without_mutation() {
+        let mut doc = Document::new("duplicate-errors", DocumentMode::Raster, canvas(16, 16)).unwrap();
+        let source = doc.add_layer("Original").unwrap();
+        assert!(doc.duplicate_layer(LayerId(u64::MAX), "Copy").is_err());
+        assert!(doc.duplicate_layer(source, "  ").is_err());
+        assert_eq!(doc.layer_ids(), &[source]);
     }
 
     #[test]

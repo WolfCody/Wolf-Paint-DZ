@@ -1126,6 +1126,22 @@ impl EditorRuntime {
         Ok(id.0)
     }
 
+    /// Duplicates a layer through the drawing session and records an Undo action.
+    pub fn duplicate_layer(&mut self, id: u64, name: &str) -> Result<u64> {
+        self.stroke_cancel();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let duplicate = self
+            .session
+            .duplicate_layer(&mut document, LayerId(id), name)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(duplicate.0)
+    }
+
     pub fn remove_layer(&mut self, id: u64) -> Result<()> {
         self.stroke_cancel();
         let mut document = self
