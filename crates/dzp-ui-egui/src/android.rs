@@ -14,6 +14,7 @@ use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
+mod diagnostics;
 mod image_picker;
 mod project_file_picker;
 
@@ -2115,33 +2116,12 @@ impl DzpApp {
                 }
 
                 let memory = self.runtime.memory_usage();
-                let hud = format!(
-                    "FPS {:.0}  |  Tiles {} / 512 MiB  |  Stroke {} / 128 MiB  |  History {} / 256 MiB",
+                diagnostics::paint_memory_hud(
+                    ui,
+                    response.rect,
                     self.fps,
-                    memory.engine_tile_payload_bytes / (1024 * 1024),
-                    memory.engine_active_stroke_bytes / (1024 * 1024),
-                    memory.history_snapshot_bytes / (1024 * 1024),
-                );
-                let hud_rect = egui::Rect::from_min_size(
-                    response.rect.left_bottom() - egui::vec2(0.0, 30.0),
-                    egui::vec2(response.rect.width(), 30.0),
-                );
-                ui.painter().rect_filled(
-                    hud_rect,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(
-                        20,
-                        25,
-                        32,
-                        (self.panel_opacity * 255.0).round() as u8,
-                    ),
-                );
-                ui.painter().text(
-                    hud_rect.left_center() + egui::vec2(10.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    hud,
-                    egui::FontId::monospace(11.0),
-                    Color32::from_rgb(175, 190, 204),
+                    &memory,
+                    self.panel_opacity,
                 );
 
                 if let Some(error) = &self.last_error {
