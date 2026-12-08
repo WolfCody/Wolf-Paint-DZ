@@ -661,7 +661,24 @@ impl DrawingSession {
 
         // Finalize only tiles carrying non-zero u16 coverage. Each snapshot was
         // captured before the first live-preview write to that tile.
-        let mut changed = Vec::with_capacity(snapshots.len());
+        let mut changed = Vec::new();
+        if changed.try_reserve_exact(snapshots.len()).is_err() {
+            // The stroke has already reached the document. If history bookkeeping
+            // cannot be reserved, restore every pre-stroke tile before returning.
+            for snapshot in snapshots {
+                match snapshot.before {
+                    Some(tile) => {
+                        store.insert(snapshot.coord, tile);
+                    }
+                    None => {
+                        store.remove(snapshot.coord);
+                    }
+                }
+            }
+            return Err(RpxError::Internal(
+                "unable to reserve committed stroke history snapshots".into(),
+            ));
+        }
         for snapshot in snapshots {
             store.prune_transparent(snapshot.coord);
             let after = store.shared_tile(snapshot.coord);
