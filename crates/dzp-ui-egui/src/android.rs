@@ -25,38 +25,58 @@ struct SavedProject {
     size_bytes: u64,
 }
 
-fn list_saved_projects(directory: &Path) -> std::io::Result<Vec<SavedProject>> {
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
+fn is_internal_project_snapshot_name(stem: &str) -> bool {
+    stem.strip_prefix("project-")
+        .and_then(|id| id.parse::<u64>().ok())
+        .is_some_and(|id| id > 0)
+}
 
+fn list_saved_projects(
+    directory: &Path,
+    legacy_internal_directory: &Path,
+) -> std::io::Result<Vec<SavedProject>> {
     let mut projects = Vec::new();
-    for entry in entries.take(MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN) {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
-            continue;
+    for (candidate_directory, is_legacy) in [
+        (directory, false),
+        (legacy_internal_directory, true),
+    ] {
+        let entries = match std::fs::read_dir(candidate_directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+
+        for entry in entries.take(MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN) {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if !path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("rpx"))
+            {
+                continue;
+            }
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("Untitled project")
+                .to_owned();
+            // Older app-private saves lived beside internal project-{id}.rpx
+            // recovery snapshots. Keep legacy user files visible without
+            // exposing the runtime's canonical snapshots as duplicate cards.
+            if is_legacy && is_internal_project_snapshot_name(&name) {
+                continue;
+            }
+            let metadata = entry.metadata()?;
+            projects.push(SavedProject {
+                path,
+                name,
+                size_bytes: metadata.len(),
+            });
         }
-        let path = entry.path();
-        if !path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("rpx"))
-        {
-            continue;
-        }
-        let metadata = entry.metadata()?;
-        let name = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("Untitled project")
-            .to_owned();
-        projects.push(SavedProject {
-            path,
-            name,
-            size_bytes: metadata.len(),
-        });
     }
 
     projects.sort_by(|left, right| {
@@ -108,6 +128,7 @@ struct ImportDragState {
 struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
+    legacy_project_dir: PathBuf,
     project_paths: HashMap<u64, PathBuf>,
     show_saved_projects: bool,
     show_save_dialog: bool,
@@ -143,10 +164,11 @@ impl DzpApp {
         work_dir: PathBuf,
         android_app: AndroidApp,
     ) -> Result<Self, core_model::RpxError> {
-        let project_dir = work_dir.join("projects");
+        let legacy_project_dir = work_dir.join("projects");
+        let project_dir = work_dir.join("saved-projects");
         std::fs::create_dir_all(&project_dir).map_err(|error| {
             core_model::RpxError::Io(format!(
-                "unable to create app-private project directory: {error}"
+                "unable to create app-private saved-project directory: {error}"
             ))
         })?;
         let runtime = EditorRuntime::new(work_dir)?;
@@ -171,6 +193,7 @@ impl DzpApp {
         Ok(Self {
             runtime,
             project_dir,
+            legacy_project_dir,
             project_paths: HashMap::new(),
             show_saved_projects: false,
             show_save_dialog: false,
@@ -274,7 +297,7 @@ impl DzpApp {
             return;
         }
 
-        let projects = match list_saved_projects(&self.project_dir) {
+        let projects = match list_saved_projects(&self.project_dir, &self.legacy_project_dir) {
             Ok(projects) => projects,
             Err(error) => {
                 self.last_error = Some(format!("Unable to list saved projects: {error}"));
