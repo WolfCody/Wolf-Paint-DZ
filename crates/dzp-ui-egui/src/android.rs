@@ -1658,9 +1658,17 @@ pub fn android_main(app: AndroidApp) {
             .with_tag("DZP"),
     );
 
-    let work_dir = app
-        .internal_data_path()
-        .unwrap_or_else(|| std::env::temp_dir().join("dzp-data"));
+    // NativeActivity's internalDataPath is the same app-private files
+    // directory exposed by Context.getFilesDir() to the SAF Java shim.
+    // Never silently fall back to a different directory: project staging and
+    // exported RPX/PNG files must be visible to both Rust and the platform
+    // adapter, and user projects must survive process restarts.
+    let Some(work_dir) = app.internal_data_path() else {
+        log::error!(
+            "Android NativeActivity did not provide internalDataPath; refusing an unsafe data-directory fallback"
+        );
+        return;
+    };
 
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
