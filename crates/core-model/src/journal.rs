@@ -32,12 +32,12 @@ const DELTA_VERSION: u16 = 1;
 /// Maximum one committed delta. Larger operations are checkpointed to RPX.
 pub const MAX_JOURNAL_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RecoverySnapshot {
     layers: Vec<SnapshotLayer>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct SnapshotLayer {
     id: LayerId,
     name: String,
