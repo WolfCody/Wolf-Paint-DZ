@@ -29,7 +29,7 @@ Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-0
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
-- Android-native `MotionEvent` ToolType/history/tilt/button integration, verified hardware pressure curves, tested palm rejection and physical Android 15 acceptance remain outstanding. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
+- NativeActivity now mirrors Android MotionEvent tool type, historical coordinates, pressure, tilt, orientation and button state into a bounded Rust input queue; Rust routes pen samples and suppresses finger strokes during pen hover/contact plus a 450 ms cooldown. Physical-device verification of tool mapping, pressure accuracy and palm rejection on Android 15 remains outstanding; tilt-sensitive brush geometry is not yet implemented. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
 
 ## Legacy Android fallback (preserved, not yet retired)
 

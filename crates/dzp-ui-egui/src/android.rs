@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use core_brush::OneEuroFilter2D;
+use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
+use crate::android_input::{self, NativePointerSample};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::event_loop::ControlFlow;
@@ -17,7 +19,7 @@ mod project_file_picker;
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
-use crate::runtime::EditorRuntime;
+use crate::runtime::{BrushSettings, EditorRuntime};
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -132,6 +134,11 @@ struct DzpApp {
     panel_opacity: f32,
     finger_drawing: bool,
     stroke_filter: OneEuroFilter2D,
+    stylus_guard: StylusGuard,
+    active_pointer_tool: Option<PointerToolType>,
+    active_native_pointer_id: Option<i32>,
+    last_native_pointer_time_ns: Option<i64>,
+    hardware_eraser_restore: Option<BrushSettings>,
     fps: f32,
     last_error: Option<String>,
     status_message: Option<String>,
@@ -186,6 +193,7 @@ impl DzpApp {
 
         image_picker::register_ui_context(context.egui_ctx.clone());
         project_file_picker::register_ui_context(context.egui_ctx.clone());
+        android_input::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
             runtime,
             project_dir,
@@ -203,6 +211,11 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             stroke_filter: OneEuroFilter2D::default(),
+            stylus_guard: StylusGuard::default(),
+            active_pointer_tool: None,
+            active_native_pointer_id: None,
+            last_native_pointer_time_ns: None,
+            hardware_eraser_restore: None,
             fps: 0.0,
             last_error: startup_warning,
             status_message: None,
@@ -1466,51 +1479,219 @@ impl DzpApp {
         }
     }
 
-    fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
-        let import_active = self.import_preview_active;
+    fn restore_hardware_eraser(&mut self) {
+        if let Some(settings) = self.hardware_eraser_restore.take() {
+            let _ = self.runtime.set_brush_settings(settings);
+        }
+    }
 
-        if let Some(gesture) = ui.input(|input| input.multi_touch()) {
-            self.stroke_filter.reset();
-            if response.rect.contains(gesture.center_pos) {
-                if import_active {
-                    if let Ok(mut points) = self.runtime.image_import_quad_screen() {
-                        let pivot_x =
-                            (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
-                        let pivot_y =
-                            (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
-                        let zoom = gesture.zoom_delta.clamp(0.05, 20.0);
-                        let angle = gesture.rotation_delta;
-                        let (sin, cos) = angle.sin_cos();
-                        for point in points.chunks_exact_mut(2) {
-                            let dx = point[0] - pivot_x;
-                            let dy = point[1] - pivot_y;
-                            point[0] = pivot_x
-                                + gesture.translation_delta.x * pixels_per_point
-                                + zoom * (dx * cos - dy * sin);
-                            point[1] = pivot_y
-                                + gesture.translation_delta.y * pixels_per_point
-                                + zoom * (dx * sin + dy * cos);
-                        }
-                        self.update_import_quad(points);
+    fn cancel_canvas_pointer_stroke(&mut self) {
+        if self.runtime.has_active_stroke() {
+            self.runtime.stroke_cancel();
+        }
+        self.active_pointer_tool = None;
+        self.active_native_pointer_id = None;
+        self.last_native_pointer_time_ns = None;
+        self.stroke_filter.reset();
+        self.restore_hardware_eraser();
+    }
+
+    fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
+        let dt = self.last_native_pointer_time_ns.map_or(1.0 / 120.0, |previous| {
+            (event_time_nanos.saturating_sub(previous) as f32) / 1_000_000_000.0
+        });
+        self.last_native_pointer_time_ns = Some(event_time_nanos);
+        dt
+    }
+
+    fn route_native_stylus_sample(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        sample: NativePointerSample,
+        pixels_per_point: f32,
+    ) {
+        if !sample.tool.is_stylus() {
+            return;
+        }
+
+        self.last_status = Some(format!(
+            "Pen · {:.0}% · tilt {:.0}° · orientation {:.0}° · buttons 0x{:x}",
+            sample.pressure * 100.0,
+            sample.tilt.to_degrees(),
+            sample.orientation.to_degrees(),
+            sample.button_state
+        ));
+
+        let pointer_position = egui::pos2(
+            sample.x / pixels_per_point,
+            sample.y / pixels_per_point,
+        );
+        let inside_canvas = response.rect.contains(pointer_position);
+        let canvas_x = sample.x - response.rect.min.x * pixels_per_point;
+        let canvas_y = sample.y - response.rect.min.y * pixels_per_point;
+        let pressure = sample.pressure.clamp(0.05, 1.0);
+
+        match sample.action {
+            PointerAction::Down => {
+                if self.import_preview_active || !inside_canvas {
+                    return;
+                }
+                if self.runtime.has_active_stroke() {
+                    self.cancel_canvas_pointer_stroke();
+                }
+
+                if sample.tool == PointerToolType::Eraser {
+                    self.hardware_eraser_restore = Some(self.runtime.brush_settings().clone());
+                    let _ = self.runtime.set_eraser_enabled(true);
+                }
+
+                self.stroke_filter.reset();
+                let dt = self.native_pointer_dt(sample.event_time_nanos);
+                let _ = self.stroke_filter.filter([canvas_x, canvas_y], dt);
+                match self.runtime.stroke_begin(canvas_x, canvas_y, pressure) {
+                    Ok(()) => {
+                        self.active_pointer_tool = Some(sample.tool);
+                        self.active_native_pointer_id = Some(sample.pointer_id);
+                        ui.ctx().request_repaint();
                     }
+                    Err(error) => {
+                        self.last_error = Some(error.to_string());
+                        self.restore_hardware_eraser();
+                        self.stroke_filter.reset();
+                    }
+                }
+            }
+            PointerAction::Move => {
+                if self.active_native_pointer_id != Some(sample.pointer_id) {
+                    return;
+                }
+                if !inside_canvas {
+                    self.cancel_canvas_pointer_stroke();
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let dt = self.native_pointer_dt(sample.event_time_nanos);
+                let result = self.stroke_filter
+                    .filter([canvas_x, canvas_y], dt)
+                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
+                if let Err(error) = result {
+                    self.last_error = Some(error.to_string());
+                    self.cancel_canvas_pointer_stroke();
                 } else {
-                    let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
-                    let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
-                    self.runtime.apply_viewport_gesture(
-                        gesture.translation_delta.x * pixels_per_point,
-                        gesture.translation_delta.y * pixels_per_point,
-                        gesture.zoom_delta,
-                        gesture.rotation_delta,
-                        pivot_x,
-                        pivot_y,
-                    );
+                    ui.ctx().request_repaint();
+                }
+            }
+            PointerAction::Up => {
+                if self.active_native_pointer_id != Some(sample.pointer_id) {
+                    return;
+                }
+                let result = if inside_canvas {
+                    let dt = self.native_pointer_dt(sample.event_time_nanos);
+                    let finish_sample = self.stroke_filter
+                        .filter([canvas_x, canvas_y], dt)
+                        .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
+                    finish_sample.and_then(|()| self.runtime.stroke_end())
+                } else {
+                    self.runtime.stroke_cancel();
+                    Ok(())
+                };
+                self.active_pointer_tool = None;
+                self.active_native_pointer_id = None;
+                self.last_native_pointer_time_ns = None;
+                self.stroke_filter.reset();
+                self.restore_hardware_eraser();
+                if let Err(error) = result {
+                    self.last_error = Some(error.to_string());
                 }
                 ui.ctx().request_repaint();
-            } else if self.runtime.has_active_stroke() {
-                self.runtime.stroke_cancel();
-                ui.ctx().request_repaint();
             }
+            PointerAction::Cancel | PointerAction::HoverExit => {
+                if self.active_native_pointer_id == Some(sample.pointer_id) {
+                    self.cancel_canvas_pointer_stroke();
+                    ui.ctx().request_repaint();
+                }
+            }
+            PointerAction::HoverEnter
+            | PointerAction::HoverMove
+            | PointerAction::ButtonPress
+            | PointerAction::ButtonRelease => {}
+        }
+    }
+
+    fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+        let (overflowed, native_samples) = android_input::take_samples();
+        let now = Instant::now();
+        let mut palm_seen = false;
+
+        for sample in native_samples {
+            self.stylus_guard
+                .observe(sample.pointer_id, sample.tool, sample.action, now);
+            if sample.tool.is_palm() {
+                palm_seen = true;
+                if self.active_pointer_tool == Some(PointerToolType::Finger) {
+                    self.cancel_canvas_pointer_stroke();
+                }
+            }
+            if sample.tool.is_stylus() {
+                self.route_native_stylus_sample(ui, response, sample, pixels_per_point);
+            } else if sample.action == PointerAction::Cancel
+                && self.active_native_pointer_id.is_some()
+            {
+                self.cancel_canvas_pointer_stroke();
+            }
+        }
+
+        if overflowed {
+            self.cancel_canvas_pointer_stroke();
+            self.stylus_guard.cancel_all();
+            self.last_error = Some(
+                "Native pointer queue overflowed; the active stroke was safely cancelled"
+                    .to_owned(),
+            );
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        let finger_blocked =
+            palm_seen || self.stylus_guard.blocks_finger_drawing(Instant::now());
+        if finger_blocked && self.active_pointer_tool == Some(PointerToolType::Finger) {
+            self.cancel_canvas_pointer_stroke();
+        }
+
+        let import_active = self.import_preview_active;
+        if let Some(gesture) = ui.input(|input| input.multi_touch()) {
+            // A recognised second contact always cancels an in-flight brush
+            // preview before ownership moves to canvas navigation.
+            if self.runtime.has_active_stroke() {
+                self.cancel_canvas_pointer_stroke();
+            }
+            if response.rect.contains(gesture.center_pos) {
+                let center = response.rect.center();
+                let local = (gesture.center_pos - center) * pixels_per_point;
+                let delta = local - self.gesture_last_center;
+                self.gesture_last_center = local;
+                self.gesture_zoom = (self.gesture_zoom * gesture.zoom).clamp(0.1, 16.0);
+                self.gesture_rotation += gesture.rotation;
+                let pan = delta / self.gesture_zoom.max(0.1);
+                self.runtime.pan_canvas(pan.x, pan.y);
+                if gesture.zoom != 1.0 {
+                    self.runtime.zoom_canvas(gesture.zoom);
+                }
+                if gesture.rotation != 0.0 {
+                    self.runtime.rotate_canvas(gesture.rotation);
+                }
+                ui.ctx().request_repaint();
+            } else {
+                self.gesture_last_center = egui::Vec2::ZERO;
+            }
+            return;
+        }
+
+        // Native pen samples already own the active stroke. Do not feed the same
+        // physical input through egui's reduced pointer representation a second time.
+        if self.active_native_pointer_id.is_some() || finger_blocked {
             return;
         }
 
@@ -1522,7 +1703,8 @@ impl DzpApp {
                 .rev()
                 .find_map(|event| match event {
                     egui::Event::Touch {
-                        force: Some(force), ..
+                        force: Some(force),
+                        ..
                     } => Some(*force),
                     _ => None,
                 })
@@ -1536,44 +1718,33 @@ impl DzpApp {
                 pressure,
             )
         });
-
         let Some(position) = position else {
-            if active_stroke {
-                if released {
-                    if let Err(error) = self.runtime.stroke_end() {
-                        self.last_error = Some(error.to_string());
-                    }
-                } else {
-                    // A missing interaction position during an in-flight stroke
-                    // means the OS/window stopped providing its pointer owner.
-                    // Roll back the preview rather than leaving a stuck stroke.
-                    self.runtime.stroke_cancel();
+            if released && active_stroke {
+                if let Err(error) = self.runtime.stroke_end() {
+                    self.last_error = Some(error.to_string());
                 }
+                self.active_pointer_tool = None;
                 self.stroke_filter.reset();
                 ui.ctx().request_repaint();
+            } else if active_stroke {
+                self.cancel_canvas_pointer_stroke();
             }
-            if released || self.import_drag.is_some() {
+            if released {
                 self.import_drag = None;
                 self.stroke_filter.reset();
             }
             return;
         };
+
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
 
-        // The central canvas owns a stroke only while it is the hovered
-        // target. If a toolbar, dock or floating egui window becomes the
-        // pointer target, cancel rather than letting a live stroke leak
-        // through that UI surface.
         if active_stroke && !response.hovered() {
-            self.runtime.stroke_cancel();
-            self.stroke_filter.reset();
+            self.cancel_canvas_pointer_stroke();
             ui.ctx().request_repaint();
             return;
         }
 
-        // A pointer press outside the canvas must never begin a stroke, and
-        // an image-import drag must not continue underneath another UI target.
         if !response.hovered() {
             if import_active && self.import_drag.is_some() {
                 self.import_drag = None;
@@ -1584,67 +1755,31 @@ impl DzpApp {
 
         if import_active {
             if pressed {
-                let Ok(points) = self.runtime.image_import_quad_screen() else {
-                    return;
-                };
-                let mut nearest = None;
-                let mut nearest_distance = f32::INFINITY;
-                for index in 0..4 {
-                    let dx = points[index * 2] - x;
-                    let dy = points[index * 2 + 1] - y;
-                    let distance = dx * dx + dy * dy;
-                    if distance < nearest_distance {
-                        nearest_distance = distance;
-                        nearest = Some(index);
-                    }
+                self.import_drag = Some(position);
+            } else if down {
+                if let Some(start) = self.import_drag {
+                    self.import_preview_translate += (position - start) * pixels_per_point;
+                    self.import_drag = Some(position);
                 }
-                let corner = (nearest_distance <= (48.0 * pixels_per_point).powi(2))
-                    .then_some(nearest.unwrap_or(0));
-                self.import_drag = Some(ImportDragState {
-                    pointer_start: [x, y],
-                    base_quad: points,
-                    corner,
-                });
-            }
-
-            if down || released {
-                if let Some(drag) = self.import_drag {
-                    let dx = x - drag.pointer_start[0];
-                    let dy = y - drag.pointer_start[1];
-                    let mut points = drag.base_quad;
-                    match drag.corner {
-                        Some(corner) => {
-                            points[corner * 2] += dx;
-                            points[corner * 2 + 1] += dy;
-                        }
-                        None => {
-                            for point in points.chunks_exact_mut(2) {
-                                point[0] += dx;
-                                point[1] += dy;
-                            }
-                        }
-                    }
-                    self.update_import_quad(points);
-                }
-            }
-            if released {
+            } else if released {
                 self.import_drag = None;
             }
-            ui.ctx().request_repaint();
             return;
         }
 
         if !self.finger_drawing && !active_stroke {
             return;
         }
-        // egui/winit currently exposes the latest pointer location here, not
-        // Android MotionEvent historical samples. Stabilise that stream before
-        // the Rust brush resampler and always deliver the release coordinate.
+
         let dt = ui.input(|input| input.stable_dt);
         let result = if pressed {
             self.stroke_filter.reset();
             let _ = self.stroke_filter.filter([x, y], dt);
-            self.runtime.stroke_begin(x, y, pressure)
+            let result = self.runtime.stroke_begin(x, y, pressure);
+            if result.is_ok() {
+                self.active_pointer_tool = Some(PointerToolType::Finger);
+            }
+            result
         } else if down {
             match self.stroke_filter.filter([x, y], dt) {
                 Some([filtered_x, filtered_y]) => {
@@ -1664,21 +1799,20 @@ impl DzpApp {
             } else {
                 self.runtime.stroke_end()
             };
+            self.active_pointer_tool = None;
             self.stroke_filter.reset();
             finish
         } else {
             return;
         };
         if let Err(error) = result {
-            self.stroke_filter.reset();
+            self.cancel_canvas_pointer_stroke();
             self.last_error = Some(error.to_string());
         } else {
             ui.ctx().request_repaint();
         }
     }
-}
 
-impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
         self.poll_project_file_events();
