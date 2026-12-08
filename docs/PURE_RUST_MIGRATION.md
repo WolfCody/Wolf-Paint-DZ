@@ -278,3 +278,21 @@ The former GameActivity section above is historical design context only; it is n
 The merged PR #254 changed both eframe and winit to `android-native-activity` and the manifest now launches `WolfPaintNativeActivity`, which subclasses the Android framework `android.app.NativeActivity`. The prior AndroidX GameActivity and AndroidX Core Maven AARs were left in package metadata by the branch's parent PR. They are not part of the NativeActivity class hierarchy and are not required for the SAF shim.
 
 The cleanup removes those two stale `android_libs` entries. The Pure Rust frontend then has no AndroidX GameActivity/Core Maven dependency, while the legacy Kotlin/Compose app continues to keep its own Gradle dependencies. No Cargo dependency or `Cargo.lock` change is expected.
+
+## Current persistence and render implementation — 2026-12-08 (PRs #251, #258–#264)
+
+This addendum supersedes earlier statements above that describe the Pure Rust gallery as memory-only, say that Apply or `.rpx` are not implemented, or say that CPU dirty-region composition is pending. The latest persistence recovery parse fix is PR #268; exact-head CI and physical Android acceptance remain independent gates.
+
+- **Import pipeline:** the Android framework `NativeActivity` adapter launches `ACTION_OPEN_DOCUMENT`. Bounds-first decoding limits the straight-alpha RGBA8 image payload to 64 MiB before Rust preview allocation. The editor supports move, scale/rotate and perspective-corner changes; Cancel is non-destructive.
+- **Transactional Apply:** Apply rasterizes into a separate sparse raster layer. `DrawingSession` reserves tile/active-operation memory before publication, rolls back partial pixels/layer on failure, and records one layer+tile history operation.
+- **`.rpx` persistence:** `core-model::rpx` uses deterministic versioned ZIP32 stored entries, bounded manifest parsing, canonical tile paths, CRC-32, and exact premultiplied RGBA8 tiles. Saving writes and syncs a same-directory temporary file, verifies it, then atomically renames it. Opening builds an unpublished candidate and charges each tile to the Engine-wide 512 MiB budget.
+- **Autosave/recovery:** `EditorRuntime` assigns durable document IDs and writes app-private RPX recovery snapshots after committed edits. The egui event loop schedules a debounced save; startup restores project and recovery snapshots to the gallery and surfaces errors. Explicit Save writes a durable project snapshot.
+- **Canvas/render:** new documents accept a validated name and custom dimensions (2048×2048 remains the default). The CPU compositor updates only the accumulated dirty rectangle, and GLES uploads the same area with `glTexSubImage2D`.
+
+### Remaining boundaries
+
+- Current project Save/Open uses app-private storage; user-selected SAF export and flattened PNG/JPEG/WebP export are separate work.
+- Autosave is triggered after a committed edit and cannot checkpoint an uncommitted pointer stroke.
+- RPX v1 is raster-only, stored-only ZIP32. Unsupported ZIP features and non-raster documents are rejected.
+- The 512 MiB figure limits Engine tile payloads, not total process RSS.
+- Stylus ToolType/tilt/buttons, palm rejection, comprehensive input validation, and physical Android 15 acceptance remain pending.
