@@ -134,6 +134,29 @@ fn decode_tool(tool_type: i32) -> PointerToolType {
     }
 }
 
+/// Cancels all tracked stylus pointers when Android removes window focus.
+/// The synthetic sample is handled on the normal egui thread with other input.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnPointerFocusLost<
+    'local,
+>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    enqueue(NativePointerSample {
+        action: PointerAction::Cancel,
+        pointer_id: -1,
+        tool: PointerToolType::Stylus,
+        x: 0.0,
+        y: 0.0,
+        pressure: 0.0,
+        tilt: 0.0,
+        orientation: 0.0,
+        button_state: 0,
+        event_time_nanos: 0,
+    });
+}
+
 /// Receives one pointer sample from the NativeActivity Java event mirror.
 /// Floats are validated at the trust boundary; malformed metadata is dropped.
 #[unsafe(no_mangle)]
