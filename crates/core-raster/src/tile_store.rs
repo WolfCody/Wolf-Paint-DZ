@@ -109,6 +109,16 @@ pub struct TileAllocation {
 }
 
 impl TileAllocation {
+    fn from_tile(
+        tile: Tile,
+        budget: Option<&Arc<TileMemoryBudget>>,
+    ) -> Result<Self, TileBudgetExceeded> {
+        let reservation = budget
+            .map(|budget| budget.reserve(TILE_BYTES))
+            .transpose()?;
+        Ok(Self { tile, _reservation: reservation })
+    }
+
     fn transparent(
         budget: Option<&Arc<TileMemoryBudget>>,
     ) -> Result<Self, TileBudgetExceeded> {
@@ -147,6 +157,15 @@ impl DerefMut for TileAllocation {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.tile
     }
+}
+
+/// Failure to import a serialized tile payload into a sparse store.
+#[derive(Debug)]
+pub enum TileStoreInsertError {
+    InvalidLength { expected: usize, actual: usize },
+    DuplicateCoordinate,
+    Allocation(std::collections::TryReserveError),
+    BudgetExceeded(TileBudgetExceeded),
 }
 
 /// The pixels of one raster layer.
@@ -277,6 +296,39 @@ impl TileStore {
     pub fn tile_mut(&mut self, coord: TileCoord) -> &mut Tile {
         self.try_tile_mut(coord)
             .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Imports one exact, premultiplied RGBA8 tile payload under the same
+    /// Engine-wide allocation budget used by live painting. The map and payload
+    /// allocations are reserved before the store is mutated.
+    pub fn try_insert_tile_bytes(
+        &mut self,
+        coord: TileCoord,
+        bytes: &[u8],
+    ) -> Result<bool, TileStoreInsertError> {
+        if bytes.len() != TILE_BYTES {
+            return Err(TileStoreInsertError::InvalidLength {
+                expected: TILE_BYTES,
+                actual: bytes.len(),
+            });
+        }
+        if self.tiles.contains_key(&coord) {
+            return Err(TileStoreInsertError::DuplicateCoordinate);
+        }
+        self.tiles.try_reserve(1).map_err(TileStoreInsertError::Allocation)?;
+        let tile = Tile::try_from_bytes(bytes)
+            .map_err(TileStoreInsertError::Allocation)?
+            .ok_or(TileStoreInsertError::InvalidLength {
+                expected: TILE_BYTES,
+                actual: bytes.len(),
+            })?;
+        if tile.is_transparent() {
+            return Ok(false);
+        }
+        let allocation = TileAllocation::from_tile(tile, self.memory_budget.as_ref())
+            .map_err(TileStoreInsertError::BudgetExceeded)?;
+        self.tiles.insert(coord, Arc::new(allocation));
+        Ok(true)
     }
 
     /// Stores a shared tile allocation (for example when undo restores one).
