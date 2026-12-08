@@ -1,15 +1,15 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status on main 4e49ae563295abb3d8a8a10fb560b7da527becd5 (2026-12-08):** projective geometry, bounded Android image decode, the GameActivity ACTION_OPEN_DOCUMENT picker, Rust-owned preview, move/scale/rotate, perspective-corner editing, Apply into a new sparse raster layer as one history operation, and non-destructive Cancel are implemented. Durable .rpx save/open, autosave/recovery and PNG/JPEG/WebP export remain unimplemented.
+**Status on main 8840998b8e5bf7b2409f6c826307e7dadd409706 (2026-12-08):** projective geometry, bounded Android image decode, the framework NativeActivity `ACTION_OPEN_DOCUMENT` picker, Rust-owned transform preview, move/scale/rotate, perspective-corner editing, transactional Apply into one sparse raster layer/Undo operation, and non-destructive Cancel are implemented. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. User-selected project-file SAF Save As/Open and flattened PNG/JPEG/WebP export remain unimplemented.
 
 ## Product behavior
 
-The editor will support two distinct file operations:
+The editor supports two distinct file operations:
 
 - **Import image:** choose one local image through Android's system document picker. The image enters the document as a new raster layer, not as a Compose decoration or a second canvas.
 - **Save/export:** save the editable project as .rpx; export a flattened copy as PNG, JPEG or WebP. These are different operations and must not overwrite one another.
 
-The import preview is a reversible editor mode. Its controls are a small non-modal panel so the SurfaceView remains available for pointer gestures:
+The import preview is a reversible editor mode. Its controls are a small non-modal panel so the Rust canvas remains available for pointer gestures:
 
 1. The user chooses an image from the system picker.
 2. The app validates its decoded dimensions and memory cost before allocating native tiles.
@@ -20,7 +20,7 @@ The import preview is a reversible editor mode. Its controls are a small non-mod
 
 ## Architecture boundary
 
-- Android/Compose owns the system picker, file descriptors, decode lifecycle, labels and touch controls.
+- The framework NativeActivity adapter owns the system picker and bounded decode lifecycle; Rust/egui owns labels, transform controls and canvas interaction.
 - Kotlin must not draw the imported image over the SurfaceView using graphicsLayer, Image, Compose Canvas or a duplicate viewport transform.
 - Rust owns temporary image pixels, transform geometry, document-coordinate mapping, resampling, tile allocation, final layer pixels and undo/redo.
 - The current Rust Viewport remains the only authority for converting screen positions to document coordinates. Perspective corner edits are expressed in document coordinates after passing through the same viewport mapping.
