@@ -1,12 +1,12 @@
 # Wolf Paint DZ — function implementation status
 
-## Authoritative audit — Pure Rust migration branch, 2026-12-08
+## Authoritative audit — Pure Rust migration branch, 2026-12-09
 
 This section is the current source-of-truth for pure-rust-only-release. All dated matrices and PR notes below it are historical snapshots from earlier stages and must not be used as current implementation claims.
 
 | Area | Current state | Evidence / remaining gate |
 |---|---|---|
-| Android application/build | Pure Rust only | app/, Kotlin/Compose sources, Gradle files and Gradle workflow removed from this branch. |
+| Android application/build | Rust editor/engine with a minimal Java NativeActivity platform adapter | Kotlin/Compose, the Gradle app and legacy engine JNI are removed; the Java adapter is limited to Android platform callbacks such as SAF, MotionEvent metadata and window insets. |
 | Legacy engine JNI | Removed | core-ffi and its old RustBridge JNI exports removed from the workspace and lockfile. |
 | CI pipeline | One workflow | Only pure-rust-android.yml; one ARM64 release APK, no x86_64 APK build and no Gradle build. Exact branch CI has not yet been verified green. |
 | Python tooling | Removed | scripts/ and all Python checks/tests removed; Rust xtask now performs offline source, APK ABI/size/ELF and manifest checks; cargo-deny checks dependency policy. |
@@ -558,10 +558,10 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 | Input stabilization | One-Euro filter with 0–10 control; native pointer queue includes pressure, tilt, orientation, buttons and tool metadata | User pressure curves, tilt-shaped dabs and verified physical palm rejection remain incomplete |
 | Eyedropper | Canvas eyedropper mode is connected to the bottom dock | Long-press activation and comparison loupe are not yet documented as implemented |
 | Brush/Eraser dock | One icon toggles Brush/Eraser; a second tap within 380 ms opens the brush library | Physical touch ergonomics still need device testing |
-| Brush library | 48 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
+| Brush library | 64 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
 | Stabilizer | One-Euro pointer smoothing, level 0–10 | This smooths pointer samples; it is not a complete stroke taper/force-fade engine |
 | Layers | Add, remove, select, rename, reorder by dedicated drag grip or move buttons, visibility, opacity, lock and duplicate | No layer thumbnails, Alpha Lock, clipping masks, Merge Down, invert or advanced blend modes |
-| Color picker | Main at this audited SHA still has the experimental circular SV field | PR #444 replaces it with a hue strip and square SV field, with clamped drag mapping, retained hue for black/gray and unit tests; await PR CI before merging |
+| Color picker | Hue strip and square saturation/value field with clamped drag mapping, retained hue for black/gray, and an HSV-field texture cached by hue | Palette import and comparison loupe are not implemented; physical-device touch ergonomics still require validation. |
 | Floating panels | Layers/Brush/Color drawers; position stored through floating-window manager; 400 ms header hold before panel drag; content buttons remain independently clickable | Persistent position across app restarts and device-specific touch acceptance are not established |
 | Image import | SAF image picker, bounded RGBA decode, transform preview, transactional Apply | Physical-device file-provider coverage pending |
 | Project persistence | RPX v1, atomic save/open, app-private snapshots, WAL recovery | Recovery and filesystem behaviour still need broader device fault testing |
