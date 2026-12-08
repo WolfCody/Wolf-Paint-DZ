@@ -649,6 +649,7 @@ impl DzpApp {
 
     fn show_welcome(&mut self, ui: &mut egui::Ui) {
         let mut next_screen = None;
+        let mut open_project_from_device = false;
         egui::Panel::top("dzp-welcome-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
@@ -693,10 +694,16 @@ impl DzpApp {
                     if ui.button("Open gallery").clicked() {
                         next_screen = Some(AppScreen::Gallery);
                     }
+                    if ui.button("Open RPX from device").clicked() {
+                        open_project_from_device = true;
+                    }
                 });
             });
         if let Some(screen) = next_screen {
             self.screen = screen;
+        }
+        if open_project_from_device {
+            project_file_picker::launch_open_project(&self.android_app);
         }
     }
 
@@ -713,6 +720,7 @@ impl DzpApp {
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
         let mut create_new = false;
+        let mut open_project_from_device = false;
         let mut open_document = None;
         let mut close_document = None;
 
@@ -731,6 +739,9 @@ impl DzpApp {
                         }
                         if ui.button("Open .rpx").clicked() {
                             self.show_saved_projects = true;
+                        }
+                        if ui.button("From device").clicked() {
+                            open_project_from_device = true;
                         }
                     });
                 });
@@ -964,6 +975,9 @@ impl DzpApp {
                 }
                 Err(error) => self.last_error = Some(error.to_string()),
             }
+        }
+        if open_project_from_device {
+            project_file_picker::launch_open_project(&self.android_app);
         }
     }
 
