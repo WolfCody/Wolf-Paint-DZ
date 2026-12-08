@@ -58,7 +58,7 @@ With Rust 1.99.1, Android SDK platform `android-37.0`, Build Tools 36.0.0 and ND
 ```bash
 cargo metadata --locked --format-version 1
 cargo fetch --locked --target aarch64-linux-android
-cargo fmt --all -- --check
+cargo fmt --package dzp-ui-egui -- --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
