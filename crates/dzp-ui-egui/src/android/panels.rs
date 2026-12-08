@@ -18,7 +18,26 @@ impl DzpApp {
         ];
 
         ui.heading("Brush library");
-        ui.label("48 built-in brush recipes · size and colour are preserved");
+        ui.label("48 built-in brush profiles · size and colour are preserved");
+
+        // Keep the search query in egui's temporary UI memory so it survives
+        // immediate-mode redraws without adding application-global state.
+        let search_id = egui::Id::new("dzp-brush-library-search");
+        let mut search = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(search_id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [ui.available_width().max(80.0), 38.0],
+                egui::TextEdit::singleline(&mut search).hint_text("Search brushes"),
+            );
+            if !search.is_empty() && ui.add_sized([38.0, 38.0], egui::Button::new("×")).clicked() {
+                search.clear();
+            }
+        });
+        ui.ctx().data_mut(|data| data.insert_temp(search_id, search.clone()));
+        let search_query = search.trim().to_lowercase();
 
         let mut stabilizer = self.stabilizer_level;
         if ui
@@ -58,8 +77,11 @@ impl DzpApp {
 
         let first_in_category = BUILTIN_BRUSH_PRESETS
             .iter()
-            .position(|preset| preset.category == CATEGORIES[category])
-            .unwrap_or(0);
+            .position(|preset| {
+                preset.category == CATEGORIES[category]
+                    && preset.name.to_lowercase().contains(&search_query)
+            })
+            .unwrap_or(usize::MAX);
         let mut selected = if category != original_category {
             first_in_category
         } else if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
@@ -73,11 +95,15 @@ impl DzpApp {
             .max_height(220.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let mut visible_count = 0usize;
                 ui.columns(2, |columns| {
                     for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
-                        if preset.category != CATEGORIES[category] {
+                        if preset.category != CATEGORIES[category]
+                            || !preset.name.to_lowercase().contains(&search_query)
+                        {
                             continue;
                         }
+                        visible_count += 1;
                         let column = index % 2;
                         let width = columns[column].available_width();
                         let response = columns[column].add_sized(
@@ -90,6 +116,9 @@ impl DzpApp {
                         }
                     }
                 });
+                if visible_count == 0 {
+                    ui.label("No brushes found in this category");
+                }
             });
 
         if profile_changed && selected < BUILTIN_BRUSH_PRESETS.len() {
