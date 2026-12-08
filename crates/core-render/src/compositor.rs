@@ -115,13 +115,15 @@ impl LayerTileCache {
         opacity: f32,
         window: TileWindow,
         visible_mask: &mut [u8],
-    ) {
+    ) -> bool {
         self.opacity = opacity;
         self.tiles.clear();
 
         let tile_count = window.width as usize * window.height as usize;
-        if self.tiles.capacity() < tile_count {
-            self.tiles.reserve(tile_count);
+        if self.tiles.capacity() < tile_count
+            && self.tiles.try_reserve_exact(tile_count).is_err()
+        {
+            return false;
         }
         self.tiles.resize(tile_count, None);
         debug_assert_eq!(visible_mask.len(), tile_count);
@@ -169,6 +171,7 @@ impl LayerTileCache {
                 }
             }
         }
+        true
     }
 
     #[inline]
@@ -199,6 +202,7 @@ pub struct RenderWorkspace {
     screen_x_offsets: Vec<(f32, f32)>,
     screen_y_offsets: Vec<f32>,
     last_frame_used_sparse_scan: bool,
+    allocation_failed: bool,
 }
 
 impl RenderWorkspace {
@@ -240,6 +244,11 @@ impl RenderWorkspace {
     /// Whether the last completed frame used tile-bounded rather than full-screen scanning.
     pub fn last_frame_used_sparse_scan(&self) -> bool {
         self.last_frame_used_sparse_scan
+    }
+
+    /// True when a fallible scratch-buffer reservation failed during the last frame.
+    pub fn allocation_failed(&self) -> bool {
+        self.allocation_failed
     }
 
     fn release_tiles(&mut self) {
@@ -517,6 +526,7 @@ fn composite_iter_with_sampling_mode<'a, I>(
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
+    workspace.allocation_failed = false;
     let (sw, sh) = (vp.screen_w as usize, vp.screen_h as usize);
     assert_eq!(out.len(), sw * sh * 4);
     let (dirty_left, dirty_top, dirty_right, dirty_bottom) = dirty_rect
@@ -552,8 +562,12 @@ where
     // mapping, but calculate each axis term once. The inner pixel loops now need
     // only one subtraction, one addition and no division per output pixel.
     workspace.screen_x_offsets.clear();
-    if workspace.screen_x_offsets.capacity() < sw {
-        workspace.screen_x_offsets.reserve(sw);
+    if workspace.screen_x_offsets.capacity() < sw
+        && workspace.screen_x_offsets.try_reserve_exact(sw).is_err()
+    {
+        workspace.allocation_failed = true;
+        workspace.release_tiles();
+        return;
     }
     for sx in 0..sw {
         let screen_x = sx as f32 + 0.5;
@@ -562,8 +576,12 @@ where
     }
 
     workspace.screen_y_offsets.clear();
-    if workspace.screen_y_offsets.capacity() < sh {
-        workspace.screen_y_offsets.reserve(sh);
+    if workspace.screen_y_offsets.capacity() < sh
+        && workspace.screen_y_offsets.try_reserve_exact(sh).is_err()
+    {
+        workspace.allocation_failed = true;
+        workspace.release_tiles();
+        return;
     }
     for sy in 0..sh {
         let screen_y = sy as f32 + 0.5;
@@ -588,8 +606,25 @@ where
     // Each LayerTileCache marks its occupied slots while it is being populated;
     // this avoids a second O(window_tiles × visible_layers) pass after preparation.
     let tile_count = window.width as usize * window.height as usize;
+    workspace.visible_tile_mask.clear();
+    if workspace.visible_tile_mask.capacity() < tile_count
+        && workspace.visible_tile_mask.try_reserve_exact(tile_count).is_err()
+    {
+        workspace.allocation_failed = true;
+        workspace.release_tiles();
+        return;
+    }
     workspace.visible_tile_mask.resize(tile_count, 0);
     workspace.visible_tile_mask.fill(0);
+
+    workspace.visible_tiles.clear();
+    if workspace.visible_tiles.capacity() < tile_count
+        && workspace.visible_tiles.try_reserve_exact(tile_count).is_err()
+    {
+        workspace.allocation_failed = true;
+        workspace.release_tiles();
+        return;
+    }
 
     // Filter hidden/zero-opacity layers once and build compact visible-tile lookups.
     // Reuse each layer's allocation from the previous frame rather than collecting new Vecs.
@@ -601,14 +636,23 @@ where
         }
 
         if active_layers == workspace.layers.len() {
+            if workspace.layers.try_reserve(1).is_err() {
+                workspace.allocation_failed = true;
+                workspace.release_tiles();
+                return;
+            }
             workspace.layers.push(LayerTileCache::default());
         }
-        workspace.layers[active_layers].prepare(
+        if !workspace.layers[active_layers].prepare(
             store,
             opacity,
             window,
             &mut workspace.visible_tile_mask,
-        );
+        ) {
+            workspace.allocation_failed = true;
+            workspace.release_tiles();
+            return;
+        }
         active_layers += 1;
     }
     workspace.active_layers = active_layers;
@@ -961,6 +1005,9 @@ where
     // image afterwards; keep that behavior until preview composition is integrated into
     // the same per-pixel layer loop.
     composite_iter_with_sampling(layers, cw, ch, vp, workspace, out, interpolate);
+    if workspace.allocation_failed {
+        return;
+    }
 
     let sw = vp.screen_w as usize;
     let sh = vp.screen_h as usize;
@@ -976,8 +1023,11 @@ where
     // Reuse the compositor's retained x-axis lookup allocation. Precomputing the
     // rotated x terms avoids two divisions per output pixel in this display pass.
     workspace.screen_x_offsets.clear();
-    if workspace.screen_x_offsets.capacity() < sw {
-        workspace.screen_x_offsets.reserve(sw);
+    if workspace.screen_x_offsets.capacity() < sw
+        && workspace.screen_x_offsets.try_reserve_exact(sw).is_err()
+    {
+        workspace.allocation_failed = true;
+        return;
     }
     for sx in 0..sw {
         let dx = (sx as f32 + 0.5 - half_w - vp.pan_x) / zoom;
