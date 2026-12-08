@@ -14,7 +14,8 @@ impl DzpApp {
             .changed()
         {
             self.stabilizer_level = stabilizer;
-            self.stroke_filter = OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
+            self.stroke_filter =
+                OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
             self.stroke_filter.reset();
         }
         ui.label(if stabilizer == 0 {
