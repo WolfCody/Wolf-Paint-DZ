@@ -169,6 +169,42 @@ impl DrawingSession {
         }
     }
 
+    /// Duplicates a layer and records the creation as one atomic Undo/Redo action.
+    pub fn duplicate_layer(
+        &mut self,
+        document: &mut Document,
+        source: LayerId,
+        name: &str,
+    ) -> Result<LayerId> {
+        if self.image_import_preview.is_some() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before duplicating a layer".into(),
+            ));
+        }
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+
+        let duplicate = document.duplicate_layer(source, name)?;
+        let snapshot = match document.snapshot_layer(duplicate) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let _ = document.remove_layer(duplicate);
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.history.push_created_layer(snapshot) {
+            let _ = document.remove_layer(duplicate);
+            return Err(RpxError::ResourceLimit {
+                requested_bytes: error.requested_bytes,
+                budget_bytes: error.budget_bytes,
+            });
+        }
+
+        self.active_layer = Some(duplicate);
+        Ok(duplicate)
+    }
+
     /// Updates the output surface size and fits the canvas exactly once when the editor opens.
     /// Further resizes keep the user's current zoom, rotation and pan.
     pub fn prepare_viewport(&mut self, document: &Document, screen_w: u32, screen_h: u32) {
