@@ -1253,18 +1253,19 @@ impl EditorRuntime {
 
     /// Five curated profiles: Soft, Balanced, Crisp, Sketch and Wash.
     pub fn apply_brush_profile(&mut self, profile: usize) -> Result<()> {
-        let (size, hardness, opacity, flow) = match profile {
-            0 => (28.0, 0.28, 0.88, 0.48),
-            1 => (20.0, 0.76, 1.00, 0.86),
-            2 => (14.0, 1.00, 1.00, 1.00),
-            3 => (7.0, 0.84, 0.78, 0.38),
-            4 => (36.0, 0.34, 0.52, 0.54),
+        // Match the legacy BrushPresetLibrary: presets tune hardness, flow and
+        // opacity without unexpectedly changing the user's selected brush size.
+        let (hardness, flow, opacity) = match profile {
+            0 => (0.24, 0.48, 0.86),
+            1 => (0.76, 0.88, 1.00),
+            2 => (1.00, 1.00, 1.00),
+            3 => (0.84, 0.38, 0.88),
+            4 => (0.34, 0.52, 0.48),
             _ => {
                 return Err(RpxError::InvalidArgument("unknown brush profile".into()));
             }
         };
         let mut settings = self.brush_settings();
-        settings.size = size;
         settings.hardness = hardness;
         settings.opacity = opacity;
         settings.flow = flow;
@@ -2324,13 +2325,24 @@ mod tests {
         let work_dir = temp_work_dir("brush");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
 
-        for profile in 0..5 {
+        let mut initial = runtime.brush_settings();
+        initial.size = 73.0;
+        runtime.set_brush_settings(initial).unwrap();
+
+        let expected = [
+            (0.24, 0.48, 0.86),
+            (0.76, 0.88, 1.00),
+            (1.00, 1.00, 1.00),
+            (0.84, 0.38, 0.88),
+            (0.34, 0.52, 0.48),
+        ];
+        for (profile, (hardness, flow, opacity)) in expected.into_iter().enumerate() {
             runtime.apply_brush_profile(profile).unwrap();
             let settings = runtime.brush_settings();
-            assert!((1.0..=1000.0).contains(&settings.size));
-            assert!((0.0..=1.0).contains(&settings.hardness));
-            assert!((0.0..=1.0).contains(&settings.opacity));
-            assert!((0.0..=1.0).contains(&settings.flow));
+            assert_eq!(settings.size, 73.0, "preset {profile} must preserve brush size");
+            assert_eq!(settings.hardness, hardness);
+            assert_eq!(settings.flow, flow);
+            assert_eq!(settings.opacity, opacity);
             assert!(!settings.eraser);
         }
         assert!(runtime.apply_brush_profile(5).is_err());
