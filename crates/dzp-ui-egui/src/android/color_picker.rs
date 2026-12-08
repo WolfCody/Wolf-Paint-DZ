@@ -36,7 +36,11 @@ fn rgb_to_hsv(rgb: [u8; 3]) -> Hsv {
     };
     Hsv {
         h: h.rem_euclid(360.0),
-        s: if max <= f32::EPSILON { 0.0 } else { delta / max },
+        s: if max <= f32::EPSILON {
+            0.0
+        } else {
+            delta / max
+        },
         v: max,
     }
 }
@@ -282,8 +286,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
         }
     }
     if response.drag_stopped() || !ui.input(|input| input.pointer.primary_down()) {
-        ui.ctx()
-            .data_mut(|data| data.remove::<u8>(drag_region_id));
+        ui.ctx().data_mut(|data| data.remove::<u8>(drag_region_id));
     }
 
     draw_handle(
@@ -361,21 +364,21 @@ mod tests {
     #[test]
     fn square_pointer_coordinates_are_clamped_when_dragged_outside() {
         let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 220.0));
-        assert_eq!(
-            sv_from_pointer(rect, Pos2::new(-100.0, 400.0)),
-            (0.0, 0.0)
-        );
-        assert_eq!(
-            sv_from_pointer(rect, Pos2::new(400.0, -100.0)),
-            (1.0, 1.0)
-        );
+        assert_eq!(sv_from_pointer(rect, Pos2::new(-100.0, 400.0)), (0.0, 0.0));
+        assert_eq!(sv_from_pointer(rect, Pos2::new(400.0, -100.0)), (1.0, 1.0));
     }
 
     #[test]
     fn hue_strip_maps_both_ends_and_clamps() {
         let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 44.0));
-        assert_eq!(hue_from_pointer(rect, Pos2::new(rect.left(), rect.center().y)), 0.0);
-        assert_eq!(hue_from_pointer(rect, Pos2::new(rect.right(), rect.center().y)), 360.0);
+        assert_eq!(
+            hue_from_pointer(rect, Pos2::new(rect.left(), rect.center().y)),
+            0.0
+        );
+        assert_eq!(
+            hue_from_pointer(rect, Pos2::new(rect.right(), rect.center().y)),
+            360.0
+        );
         assert_eq!(hue_from_pointer(rect, Pos2::new(-100.0, 20.0)), 0.0);
         assert_eq!(hue_from_pointer(rect, Pos2::new(400.0, 20.0)), 360.0);
     }
@@ -395,6 +398,14 @@ mod tests {
             s: 0.0,
             v: 0.5,
         };
-        assert_eq!(PickerState { hsv: gray, rgb: hsv_to_rgb(gray) }.hsv.h, 217.0);
+        assert_eq!(
+            PickerState {
+                hsv: gray,
+                rgb: hsv_to_rgb(gray)
+            }
+            .hsv
+            .h,
+            217.0
+        );
     }
 }
