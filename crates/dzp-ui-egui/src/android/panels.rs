@@ -20,7 +20,6 @@ fn adjacent_layer_document_index(
     layer_document_index(layer_count, target_display_index)
 }
 
-
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         const CATEGORIES: [&str; 8] = [
@@ -270,43 +269,50 @@ impl DzpApp {
                         layer.id,
                         |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                icon_button_sized(
-                                    ui,
-                                    VectorIcon::DragHandle,
-                                    false,
-                                    true,
-                                    44.0,
-                                )
-                                .on_hover_text("Drag this handle to reorder the layer");
+                                icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
+                                    .on_hover_text("Drag this handle to reorder the layer");
 
                                 if icon_button_sized(
                                     ui,
-                                    if layer.visible { VectorIcon::Visible } else { VectorIcon::Hidden },
+                                    if layer.visible {
+                                        VectorIcon::Visible
+                                    } else {
+                                        VectorIcon::Hidden
+                                    },
                                     layer.visible,
                                     true,
                                     44.0,
                                 )
-                                .on_hover_text(if layer.visible { "Hide layer" } else { "Show layer" })
+                                .on_hover_text(if layer.visible {
+                                    "Hide layer"
+                                } else {
+                                    "Show layer"
+                                })
                                 .clicked()
                                 {
                                     visibility_change = Some((layer.id, !layer.visible));
                                 }
 
-                                if ui
-                                    .selectable_label(layer.active, &layer.name)
-                                    .clicked()
-                                {
+                                if ui.selectable_label(layer.active, &layer.name).clicked() {
                                     activate_layer = Some(layer.id);
                                 }
 
                                 if icon_button_sized(
                                     ui,
-                                    if layer.locked { VectorIcon::Locked } else { VectorIcon::Unlocked },
+                                    if layer.locked {
+                                        VectorIcon::Locked
+                                    } else {
+                                        VectorIcon::Unlocked
+                                    },
                                     layer.locked,
                                     true,
                                     44.0,
                                 )
-                                .on_hover_text(if layer.locked { "Unlock layer" } else { "Lock layer" })
+                                .on_hover_text(if layer.locked {
+                                    "Unlock layer"
+                                } else {
+                                    "Lock layer"
+                                })
                                 .clicked()
                                 {
                                     lock_change = Some((layer.id, !layer.locked));
@@ -348,29 +354,17 @@ impl DzpApp {
                                     .map(|index| (layer.id, index));
                                 }
 
-                                if icon_button_sized(
-                                    ui,
-                                    VectorIcon::Duplicate,
-                                    false,
-                                    true,
-                                    44.0,
-                                )
-                                .on_hover_text("Duplicate layer")
-                                .clicked()
+                                if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                                    .on_hover_text("Duplicate layer")
+                                    .clicked()
                                 {
                                     duplicate_layer =
                                         Some((layer.id, format!("{} copy", layer.name)));
                                 }
 
-                                if icon_button_sized(
-                                    ui,
-                                    VectorIcon::Rename,
-                                    false,
-                                    true,
-                                    44.0,
-                                )
-                                .on_hover_text("Rename layer")
-                                .clicked()
+                                if icon_button_sized(ui, VectorIcon::Rename, false, true, 44.0)
+                                    .on_hover_text("Rename layer")
+                                    .clicked()
                                 {
                                     rename_start = Some((layer.id, layer.name.clone()));
                                 }
@@ -533,7 +527,6 @@ impl DzpApp {
         }
     }
 }
-
 
 #[cfg(test)]
 mod layer_reorder_tests {
