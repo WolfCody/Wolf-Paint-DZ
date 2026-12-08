@@ -1,31 +1,42 @@
 //! Touch-first editor primitives shared by the Android egui shell.
 use eframe::egui::{self, Context, FontId, LayerId, Pos2, TextStyle};
 
-/// Applies density-independent touch targets and readable typography.
-///
-/// egui points are logical pixels (dp-like on Android); do not multiply these
-/// dimensions by pixels_per_point.
+/// Adaptive egui style measured in logical points (dp-like on Android).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TouchStyle {
+    pub(crate) phone: bool,
+}
+
+impl TouchStyle {
+    pub(crate) fn for_width(screen_width: f32) -> Self {
+        Self { phone: screen_width < 600.0 }
+    }
+
+    pub(crate) fn apply(self, ctx: &Context) {
+        let target = if self.phone { 48.0 } else { 44.0 };
+        let body_size = if self.phone { 16.0 } else { 15.0 };
+        ctx.global_style_mut(|style| {
+            style.spacing.interact_size = egui::Vec2::splat(target);
+            style.spacing.button_padding = if self.phone {
+                egui::vec2(12.0, 8.0)
+            } else {
+                egui::vec2(10.0, 6.0)
+            };
+            style.spacing.item_spacing = if self.phone {
+                egui::vec2(10.0, 9.0)
+            } else {
+                egui::vec2(8.0, 7.0)
+            };
+            style.spacing.slider_width = if self.phone { 150.0 } else { 130.0 };
+            style.text_styles.insert(TextStyle::Body, FontId::proportional(body_size));
+            style.text_styles.insert(TextStyle::Button, FontId::proportional(body_size));
+            style.text_styles.insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
+        });
+    }
+}
+
 pub(crate) fn apply_touch_style(ctx: &Context, screen_width: f32) {
-    let phone = screen_width < 600.0;
-    let target = if phone { 48.0 } else { 44.0 };
-    let body_size = if phone { 16.0 } else { 15.0 };
-    ctx.global_style_mut(|style| {
-        style.spacing.interact_size = egui::Vec2::splat(target);
-        style.spacing.button_padding = if phone {
-            egui::vec2(12.0, 8.0)
-        } else {
-            egui::vec2(10.0, 6.0)
-        };
-        style.spacing.item_spacing = if phone {
-            egui::vec2(10.0, 9.0)
-        } else {
-            egui::vec2(8.0, 7.0)
-        };
-        style.spacing.slider_width = if phone { 150.0 } else { 130.0 };
-        style.text_styles.insert(TextStyle::Body, FontId::proportional(body_size));
-        style.text_styles.insert(TextStyle::Button, FontId::proportional(body_size));
-        style.text_styles.insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
-    });
+    TouchStyle::for_width(screen_width).apply(ctx);
 }
 
 /// Tracks which surface owned the initial pointer-down. Ownership is retained
@@ -56,10 +67,6 @@ impl CanvasInputGate {
     pub(crate) fn finish(&mut self) {
         self.owner = PointerOwner::Idle;
     }
-
-    pub(crate) fn owner(&self) -> PointerOwner {
-        self.owner
-    }
 }
 
 /// Detects a higher egui layer at the original contact position. The two
@@ -71,16 +78,18 @@ pub(crate) fn started_over_widget(
     canvas_layer: LayerId,
     canvas_rect: egui::Rect,
 ) -> bool {
-    let another_layer = ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer);
-    // Ordinary buttons/sliders may share the same background layer as the
-    // canvas. Exclude the canvas's own drag response and inspect other widgets.
     let widget_hit = ctx
         .interactive_rects_last_pass()
         .into_iter()
         .any(|rect| rect != canvas_rect && rect.contains(position));
-    another_layer
-        || widget_hit
-        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()) && widget_hit)
+
+    match ctx.layer_id_at(position) {
+        Some(layer) if layer != canvas_layer => true,
+        Some(_) => widget_hit,
+        None => {
+            widget_hit || ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -88,13 +97,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn phone_tablet_breakpoint_is_exactly_600_logical_points() {
+        assert!(TouchStyle::for_width(599.9).phone);
+        assert!(!TouchStyle::for_width(600.0).phone);
+        assert!(!TouchStyle::for_width(1024.0).phone);
+    }
+
+    #[test]
     fn pointer_owner_is_latched_until_release() {
         let mut gate = CanvasInputGate::default();
         assert!(!gate.begin(false));
-        assert_eq!(gate.owner(), PointerOwner::Ui);
         assert!(!gate.owns_canvas());
         gate.finish();
-        assert_eq!(gate.owner(), PointerOwner::Idle);
 
         assert!(gate.begin(true));
         assert!(gate.owns_canvas());
