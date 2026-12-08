@@ -4,29 +4,20 @@ pub enum BrushKind {
     Eraser,
 }
 
-/// Procedural brush-tip family used by the raster dab engine.
-///
-/// These tips are deterministic and require no external texture assets.
+/// Procedural brush-tip family used by the deterministic CPU dab engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrushTip {
-    /// Crisp or soft circular pen tip.
     #[default]
     Round,
-    /// Rotated elliptical chisel tip for flat and calligraphic strokes.
     Chisel,
-    /// Fine deterministic grain over a graphite-like circular tip.
     Pencil,
-    /// Smooth radial falloff for airbrush-style strokes.
     Airbrush,
-    /// Soft, lightly granulated wash tip.
     Watercolor,
-    /// Samples the canvas beneath each dab and redistributes that colour.
     Smudge,
 }
 
-/// A built-in brush preset. Presets only contain parameters supported by the
-/// current CPU raster engine; wet pigment simulation and additive compositing
-/// are deliberately not implied by their display names.
+/// A built-in recipe for the currently implemented procedural tip families.
+/// Presets preserve the user's current size and colour when selected.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BrushPreset {
     pub name: &'static str,
@@ -38,20 +29,78 @@ pub struct BrushPreset {
     pub angle_degrees: f32,
 }
 
-/// Twelve curated presets, grouped in the same order as the mobile brush tabs.
-pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 12] = [
-    BrushPreset { name: "Dip Pen (Hard)", category: "Pen", tip: BrushTip::Round, hardness: 1.00, flow: 1.00, opacity: 1.00, angle_degrees: 0.0 },
-    BrushPreset { name: "Dip Pen (Soft)", category: "Pen", tip: BrushTip::Round, hardness: 0.62, flow: 0.82, opacity: 0.92, angle_degrees: 0.0 },
-    BrushPreset { name: "G-Pen", category: "Pen", tip: BrushTip::Chisel, hardness: 0.94, flow: 0.96, opacity: 1.00, angle_degrees: 22.0 },
-    BrushPreset { name: "Felt Tip Pen", category: "Pen", tip: BrushTip::Round, hardness: 0.78, flow: 0.88, opacity: 0.96, angle_degrees: 0.0 },
-    BrushPreset { name: "Graphite Pencil", category: "Pencil", tip: BrushTip::Pencil, hardness: 0.38, flow: 0.62, opacity: 0.78, angle_degrees: 0.0 },
-    BrushPreset { name: "Mechanical Pencil", category: "Pencil", tip: BrushTip::Pencil, hardness: 0.88, flow: 0.92, opacity: 0.94, angle_degrees: 0.0 },
-    BrushPreset { name: "Charcoal", category: "Pencil", tip: BrushTip::Pencil, hardness: 0.18, flow: 0.74, opacity: 0.66, angle_degrees: 0.0 },
-    BrushPreset { name: "Airbrush (Normal)", category: "Airbrush", tip: BrushTip::Airbrush, hardness: 0.08, flow: 0.48, opacity: 0.52, angle_degrees: 0.0 },
-    BrushPreset { name: "Soft Glow", category: "Airbrush", tip: BrushTip::Airbrush, hardness: 0.04, flow: 0.76, opacity: 0.40, angle_degrees: 0.0 },
-    BrushPreset { name: "Watercolor", category: "Paint & Mix", tip: BrushTip::Watercolor, hardness: 0.28, flow: 0.44, opacity: 0.46, angle_degrees: 0.0 },
-    BrushPreset { name: "Flat Brush", category: "Paint & Mix", tip: BrushTip::Chisel, hardness: 0.86, flow: 0.78, opacity: 0.92, angle_degrees: 0.0 },
-    BrushPreset { name: "Smudge", category: "Paint & Mix", tip: BrushTip::Smudge, hardness: 0.34, flow: 0.40, opacity: 0.54, angle_degrees: 0.0 },
+const fn preset(
+    name: &'static str,
+    category: &'static str,
+    tip: BrushTip,
+    hardness: f32,
+    flow: f32,
+    opacity: f32,
+    angle_degrees: f32,
+) -> BrushPreset {
+    BrushPreset { name, category, tip, hardness, flow, opacity, angle_degrees }
+}
+
+/// 48 ready-to-use brush recipes in eight compact mobile-library categories.
+/// Several recipes intentionally share a tip family but provide distinct
+/// pressure-independent edge, flow and opacity character.
+pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
+    // Pen
+    preset("Dip Pen Hard", "Pen", BrushTip::Round, 1.00, 1.00, 1.00, 0.0),
+    preset("Dip Pen Soft", "Pen", BrushTip::Round, 0.62, 0.82, 0.92, 0.0),
+    preset("G-Pen", "Pen", BrushTip::Chisel, 0.94, 0.96, 1.00, 22.0),
+    preset("Mapping Pen", "Pen", BrushTip::Round, 0.98, 0.92, 0.98, 0.0),
+    preset("Crowquill", "Pen", BrushTip::Round, 0.90, 0.72, 0.88, 0.0),
+    preset("Technical Pen", "Pen", BrushTip::Round, 1.00, 0.84, 0.96, 0.0),
+    // Pencil
+    preset("Graphite HB", "Pencil", BrushTip::Pencil, 0.38, 0.62, 0.78, 0.0),
+    preset("Graphite 2H", "Pencil", BrushTip::Pencil, 0.72, 0.54, 0.58, 0.0),
+    preset("Graphite 2B", "Pencil", BrushTip::Pencil, 0.28, 0.70, 0.82, 0.0),
+    preset("Mechanical 0.5", "Pencil", BrushTip::Pencil, 0.88, 0.92, 0.94, 0.0),
+    preset("Charcoal Soft", "Pencil", BrushTip::Pencil, 0.18, 0.74, 0.66, 0.0),
+    preset("Chalk Pencil", "Pencil", BrushTip::Pencil, 0.24, 0.48, 0.72, 0.0),
+    // Airbrush
+    preset("Airbrush Fine", "Airbrush", BrushTip::Airbrush, 0.08, 0.48, 0.52, 0.0),
+    preset("Airbrush Soft", "Airbrush", BrushTip::Airbrush, 0.04, 0.76, 0.40, 0.0),
+    preset("Airbrush Dense", "Airbrush", BrushTip::Airbrush, 0.12, 0.92, 0.72, 0.0),
+    preset("Soft Glow", "Airbrush", BrushTip::Airbrush, 0.02, 0.62, 0.34, 0.0),
+    preset("Wide Spray", "Airbrush", BrushTip::Airbrush, 0.06, 0.36, 0.44, 0.0),
+    preset("Shadow Mist", "Airbrush", BrushTip::Airbrush, 0.10, 0.28, 0.30, 0.0),
+    // Paint & Mix
+    preset("Watercolor Light", "Paint & Mix", BrushTip::Watercolor, 0.28, 0.44, 0.46, 0.0),
+    preset("Watercolor Dense", "Paint & Mix", BrushTip::Watercolor, 0.46, 0.72, 0.72, 0.0),
+    preset("Watercolor Edge", "Paint & Mix", BrushTip::Watercolor, 0.66, 0.58, 0.64, 0.0),
+    preset("Flat Brush", "Paint & Mix", BrushTip::Chisel, 0.86, 0.78, 0.92, 0.0),
+    preset("Flat Wash", "Paint & Mix", BrushTip::Chisel, 0.42, 0.54, 0.60, 0.0),
+    preset("Smudge", "Paint & Mix", BrushTip::Smudge, 0.34, 0.40, 0.54, 0.0),
+    // Marker
+    preset("Felt Tip Pen", "Marker", BrushTip::Round, 0.78, 0.88, 0.96, 0.0),
+    preset("Alcohol Marker", "Marker", BrushTip::Round, 0.34, 0.64, 0.58, 0.0),
+    preset("Brush Marker", "Marker", BrushTip::Chisel, 0.58, 0.82, 0.86, 18.0),
+    preset("Broad Marker", "Marker", BrushTip::Chisel, 0.76, 0.90, 0.92, 35.0),
+    preset("Soft Marker", "Marker", BrushTip::Round, 0.22, 0.58, 0.62, 0.0),
+    preset("Dry Marker", "Marker", BrushTip::Pencil, 0.42, 0.66, 0.74, 0.0),
+    // Ink
+    preset("Sumi Ink", "Ink", BrushTip::Round, 0.52, 0.86, 0.92, 0.0),
+    preset("Brush Ink", "Ink", BrushTip::Chisel, 0.32, 0.78, 0.88, 42.0),
+    preset("Dry Ink", "Ink", BrushTip::Pencil, 0.56, 0.72, 0.86, 0.0),
+    preset("Wet Ink Look", "Ink", BrushTip::Watercolor, 0.20, 0.58, 0.70, 0.0),
+    preset("Calligraphy", "Ink", BrushTip::Chisel, 0.92, 1.00, 1.00, 48.0),
+    preset("Soft Brush Ink", "Ink", BrushTip::Round, 0.16, 0.72, 0.80, 0.0),
+    // Texture
+    preset("Rough Graphite", "Texture", BrushTip::Pencil, 0.14, 0.82, 0.76, 0.0),
+    preset("Grain Pencil", "Texture", BrushTip::Pencil, 0.30, 0.52, 0.68, 0.0),
+    preset("Paper Charcoal", "Texture", BrushTip::Pencil, 0.08, 0.62, 0.58, 0.0),
+    preset("Pastel Soft", "Texture", BrushTip::Pencil, 0.22, 0.42, 0.64, 0.0),
+    preset("Pastel Hard", "Texture", BrushTip::Pencil, 0.68, 0.78, 0.84, 0.0),
+    preset("Dry Brush", "Texture", BrushTip::Watercolor, 0.72, 0.36, 0.76, 0.0),
+    // Special
+    preset("Soft Erase Look", "Special", BrushTip::Airbrush, 0.04, 0.72, 0.42, 0.0),
+    preset("Edge Blender", "Special", BrushTip::Smudge, 0.68, 0.56, 0.62, 0.0),
+    preset("Soft Blender", "Special", BrushTip::Smudge, 0.12, 0.32, 0.40, 0.0),
+    preset("Chisel Detail", "Special", BrushTip::Chisel, 0.98, 0.88, 0.96, 12.0),
+    preset("Round Detail", "Special", BrushTip::Round, 1.00, 0.94, 1.00, 0.0),
+    preset("Wash Texture", "Special", BrushTip::Watercolor, 0.12, 0.40, 0.50, 0.0),
 ];
 
 #[derive(Debug, Clone)]
@@ -79,6 +128,34 @@ impl Default for Brush {
             flow: 1.0,
             spacing: 0.25,
             color: [0, 0, 0, 255],
+        }
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    #[test]
+    fn built_in_library_has_48_named_presets_in_eight_categories() {
+        assert_eq!(BUILTIN_BRUSH_PRESETS.len(), 48);
+        let categories = ["Pen", "Pencil", "Airbrush", "Paint & Mix", "Marker", "Ink", "Texture", "Special"];
+        for category in categories {
+            assert_eq!(BUILTIN_BRUSH_PRESETS.iter().filter(|p| p.category == category).count(), 6);
+        }
+        for preset in BUILTIN_BRUSH_PRESETS {
+            assert!(!preset.name.is_empty());
+            assert!((0.0..=1.0).contains(&preset.hardness));
+            assert!((0.0..=1.0).contains(&preset.flow));
+            assert!((0.0..=1.0).contains(&preset.opacity));
+            assert!(preset.angle_degrees.is_finite());
+        }
+    }
+
+    #[test]
+    fn preset_names_are_unique() {
+        for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
+            assert!(!BUILTIN_BRUSH_PRESETS[..index].iter().any(|other| other.name == preset.name));
         }
     }
 }
