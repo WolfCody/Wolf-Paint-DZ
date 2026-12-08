@@ -196,7 +196,7 @@ impl DzpApp {
                     && position.x >= safe_rect.left() + 64.0
                     && position.x <= safe_rect.right() - 64.0
             });
-        if canvas_tap && self.focus_restore.is_none() {
+        if canvas_tap && !self.import_preview_active && self.focus_restore.is_none() {
             self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
         }
         self.show_layers = false;
