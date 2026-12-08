@@ -1574,14 +1574,6 @@ impl DzpApp {
                 self.cancel_canvas_pointer_stroke();
             }
         }
-        if self.ui_pointer_captured {
-            if pointer_released {
-                self.ui_pointer_captured = false;
-                self.restore_drawers_after_canvas_focus();
-            }
-            return;
-        }
-
         let (overflowed, native_samples) = android_input::take_samples();
         if self.ui_pointer_captured {
             let now = Instant::now();
