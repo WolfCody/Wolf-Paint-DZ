@@ -1,8 +1,8 @@
 //! Brush and layer editor panels.
 
 use super::*;
-use core_brush::BUILTIN_BRUSH_PRESETS;
 use crate::ui::icon::{VectorIcon, icon_button_sized};
+use core_brush::BUILTIN_BRUSH_PRESETS;
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
@@ -57,7 +57,9 @@ impl DzpApp {
         ui.horizontal_wrapped(|ui| {
             for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
                 if preset.category == CATEGORIES[category]
-                    && ui.selectable_value(&mut selected, index, preset.name).changed()
+                    && ui
+                        .selectable_value(&mut selected, index, preset.name)
+                        .changed()
                 {
                     profile_changed = true;
                 }
@@ -82,7 +84,11 @@ impl DzpApp {
 
         let mut settings = self.runtime.brush_settings();
         ui.separator();
-        ui.label(if settings.eraser { "Eraser mode" } else { "Brush mode" });
+        ui.label(if settings.eraser {
+            "Eraser mode"
+        } else {
+            "Brush mode"
+        });
         let mut changed = false;
         changed |= ui
             .add(egui::Slider::new(&mut settings.size, 1.0..=1000.0).text("Size"))
@@ -98,7 +104,10 @@ impl DzpApp {
             .changed();
         if settings.tip == core_brush::BrushTip::Chisel {
             changed |= ui
-                .add(egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0).text("Tip angle"))
+                .add(
+                    egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0)
+                        .text("Tip angle"),
+                )
                 .changed();
         }
 
@@ -134,7 +143,9 @@ impl DzpApp {
             core_brush::BrushTip::Pencil => "Graphite tip · deterministic grain pattern",
             core_brush::BrushTip::Airbrush => "Airbrush tip · soft radial falloff",
             core_brush::BrushTip::Watercolor => "Wash tip · soft edge with subtle paper-like grain",
-            core_brush::BrushTip::Smudge => "Smudge tip · samples and redistributes colour under the dab",
+            core_brush::BrushTip::Smudge => {
+                "Smudge tip · samples and redistributes colour under the dab"
+            },
         });
         ui.small("Wet pigment mixing, pressure tilt and additive glow are not simulated yet.");
     }
