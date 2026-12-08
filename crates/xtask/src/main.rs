@@ -160,7 +160,7 @@ fn check_apk(path: &Path) -> Result<(), String> {
         }
         let end = entry
             .data_offset
-            .checked_add(entry.uncompressed_size as usize)
+            .checked_add(entry.uncompressed_size)
             .ok_or_else(|| format!("{} data range overflows", entry.name))?;
         let data = bytes
             .get(entry.data_offset..end)
