@@ -210,6 +210,44 @@ impl Document {
         Ok(id)
     }
 
+    /// Adds a layer with a persisted stable ID (used only while loading an RPX project).
+    /// Metadata and tile-index containers are reserved before the document is mutated.
+    pub fn add_layer_with_id(
+        &mut self,
+        id: crate::raster_layer::LayerId,
+        name: &str,
+    ) -> Result<()> {
+        use crate::raster_layer::LayerMeta;
+
+        if id.0 == 0 || self.layers.contains_key(&id) || self.stores.contains_key(&id) {
+            return Err(RpxError::InvalidArgument(format!(
+                "persisted layer ID {} is invalid or duplicated",
+                id.0
+            )));
+        }
+        let next_layer_id = id.0.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
+        let metadata = LayerMeta::new(id, name)?;
+        self.layers.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve imported layer metadata: {error}"))
+        })?;
+        self.stores.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve imported layer tile store: {error}"))
+        })?;
+        self.layer_order.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve imported layer order: {error}"))
+        })?;
+        let store = match &self.tile_memory_budget {
+            Some(budget) => TileStore::with_budget(Arc::clone(budget)),
+            None => TileStore::new(),
+        };
+        self.layers.insert(id, metadata);
+        self.stores.insert(id, store);
+        self.layer_order.push(id);
+        self.next_layer_id = self.next_layer_id.max(next_layer_id);
+        Ok(())
+    }
+
     pub fn remove_layer(&mut self, id: crate::raster_layer::LayerId) -> Result<()> {
         let _ = self.take_layer_snapshot(id)?;
         Ok(())
