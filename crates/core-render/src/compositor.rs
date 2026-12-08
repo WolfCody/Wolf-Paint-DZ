@@ -1194,7 +1194,9 @@ pub fn composite_editor_iter_with_sampling<'a, I>(
         }
     }
 
-    draw_image_import_handles(vp, image_import.expect("preview checked above"), out);
+    if let Some(image_import) = image_import {
+        draw_image_import_handles(vp, image_import, out);
+    }
 }
 
 #[cfg(test)]
