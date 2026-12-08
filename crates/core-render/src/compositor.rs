@@ -1470,4 +1470,71 @@ mod tests {
         assert_eq!(out, [255, 127, 127, 255]);
     }
 
+    #[test]
+    fn dirty_editor_composition_matches_full_frame_and_preserves_pixels_outside_rect() {
+        let mut store = TileStore::new();
+        let viewport = {
+            let mut value = Viewport::new(64, 64);
+            value.fit_canvas(64, 64);
+            value
+        };
+        let mut previous = vec![0u8; 64 * 64 * 4];
+        composite_editor_iter_with_sampling(
+            [(LayerId(1), &store, true, 1.0)],
+            64,
+            64,
+            &viewport,
+            None,
+            &mut RenderWorkspace::default(),
+            &mut previous,
+            false,
+        );
+
+        store.set_pixel(31, 31, [255, 0, 0, 255]);
+        let mut expected = vec![0u8; 64 * 64 * 4];
+        composite_editor_iter_with_sampling(
+            [(LayerId(1), &store, true, 1.0)],
+            64,
+            64,
+            &viewport,
+            None,
+            &mut RenderWorkspace::default(),
+            &mut expected,
+            false,
+        );
+
+        let mut bounds = None::<(usize, usize, usize, usize)>;
+        for y in 0..64usize {
+            for x in 0..64usize {
+                let offset = (y * 64 + x) * 4;
+                if previous[offset..offset + 4] != expected[offset..offset + 4] {
+                    bounds = Some(match bounds {
+                        Some((left, top, right, bottom)) => {
+                            (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1))
+                        }
+                        None => (x, y, x + 1, y + 1),
+                    });
+                }
+            }
+        }
+        let (left, top, right, bottom) = bounds.expect("the paint edit must affect the frame");
+        let x = left.saturating_sub(1) as u32;
+        let y = top.saturating_sub(1) as u32;
+        let width = (right as u32).saturating_sub(x);
+        let height = (bottom as u32).saturating_sub(y);
+        let mut partial = previous;
+        composite_editor_iter_with_sampling_rect(
+            [(LayerId(1), &store, true, 1.0)],
+            64,
+            64,
+            &viewport,
+            None,
+            &mut RenderWorkspace::default(),
+            &mut partial,
+            false,
+            (x, y, width, height),
+        );
+        assert_eq!(partial, expected);
+    }
+
 }
