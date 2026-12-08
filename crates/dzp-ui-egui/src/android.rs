@@ -475,12 +475,22 @@ impl DzpApp {
                 }
                 DockAction::OpenColorPicker => {
                     self.show_color_picker = !self.show_color_picker;
+                    if self.show_color_picker {
+                        self.show_brush = false;
+                        self.show_layers = false;
+                    }
                 }
                 DockAction::ToggleLayers => {
                     self.show_layers = !self.show_layers;
+                    if self.show_layers {
+                        self.show_brush = false;
+                        self.show_color_picker = false;
+                    }
                 }
                 DockAction::OpenBrushSettings => {
                     self.show_brush = true;
+                    self.show_layers = false;
+                    self.show_color_picker = false;
                 }
                 DockAction::ResetZoom => {
                     self.runtime.set_viewport_zoom(1.0);
