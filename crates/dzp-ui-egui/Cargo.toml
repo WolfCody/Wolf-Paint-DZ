@@ -34,11 +34,6 @@ java_sources = "android/java"
 package = "com.dzekiwolf.wolfpaintdz"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "android/res"
-# GameActivity 4.4.2 omits AndroidX Core from its published Maven dependency metadata.
-android_libs = [
-    "androidx.games:games-activity:4.4.2",
-    "androidx.core:core:1.19.1",
-]
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
