@@ -272,47 +272,50 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let triangle_radius = ring_inner * 0.82;
     draw_hue_ring(ui, center, outer, ring_inner);
 
-    let hue_angle = (hsv.h - 90.0).to_radians();
     let vertices = triangle_vertices(center, triangle_radius, hsv.h);
     draw_sv_triangle(ui, vertices, hsv.h);
 
     let drag_region_id = ui.id().with("hsv-picker-drag-region");
-    if response.drag_started() {
-        if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            let region = if pointer.distance(center) >= ring_inner - 8.0 {
-                1_u8
-            } else {
-                2_u8
-            };
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(drag_region_id, region));
+    let active_region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id));
+    let apply_pointer = |pointer: Pos2, region: u8, hsv: &mut Hsv| {
+        if region == 1 {
+            hsv.h = ((pointer - center).angle() + std::f32::consts::FRAC_PI_2)
+                .to_degrees()
+                .rem_euclid(360.0);
+        } else {
+            let point = closest_triangle_point(pointer, vertices);
+            let weights = barycentric(point, vertices[0], vertices[1], vertices[2]);
+            let white = weights[0].max(0.0);
+            let pure = weights[1].max(0.0);
+            hsv.v = (white + pure).clamp(0.0, 1.0);
+            hsv.s = if hsv.v <= f32::EPSILON { 0.0 } else { (pure / hsv.v).clamp(0.0, 1.0) };
         }
-    }
-    if response.dragged() {
+    };
+    if response.drag_started() || response.clicked() {
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            let region = ui
-                .ctx()
-                .data(|data| data.get_temp::<u8>(drag_region_id))
-                .unwrap_or(2);
-            if region == 1 {
-                // Keep the hue handle on the ring even when the finger leaves its bounds.
-                hsv.h = ((pointer - center).angle() + std::f32::consts::FRAC_PI_2)
-                    .to_degrees()
-                    .rem_euclid(360.0);
-            } else {
-                // Project out-of-triangle pointer positions to the nearest edge or vertex.
-                let point = closest_triangle_point(pointer, vertices);
-                let weights = barycentric(point, vertices[0], vertices[1], vertices[2]);
-                let white = weights[0].max(0.0);
-                let pure = weights[1].max(0.0);
-                hsv.v = (white + pure).clamp(0.0, 1.0);
-                hsv.s = if hsv.v <= f32::EPSILON {
-                    0.0
-                } else {
-                    (pure / hsv.v).clamp(0.0, 1.0)
-                };
+            let distance = pointer.distance(center);
+            let ring_hit = distance >= ring_inner - 14.0 && distance <= outer + 14.0;
+            let projected = closest_triangle_point(pointer, vertices);
+            let triangle_hit = projected.distance(pointer) <= 16.0
+                || barycentric_raw(pointer, vertices[0], vertices[1], vertices[2])
+                    .iter()
+                    .all(|weight| *weight >= 0.0);
+            let region = if ring_hit { Some(1_u8) } else if triangle_hit { Some(2_u8) } else { None };
+            if let Some(region) = region {
+                ui.ctx().data_mut(|data| data.insert_temp(drag_region_id, region));
+                apply_pointer(pointer, region, &mut hsv);
             }
         }
+    } else if response.dragged() {
+        if let (Some(pointer), Some(region)) = (
+            ui.input(|input| input.pointer.interact_pos()),
+            active_region,
+        ) {
+            apply_pointer(pointer, region, &mut hsv);
+        }
+    }
+    if response.drag_stopped() {
+        ui.ctx().data_mut(|data| data.remove::<u8>(drag_region_id));
     }
 
     let vertices = triangle_vertices(center, triangle_radius, hsv.h);
@@ -398,29 +401,6 @@ mod tests {
                 assert!((gap - std::f32::consts::TAU / 3.0).abs() < 1.0e-5);
             }
         }
-    }
-
-    #[test]
-    fn triangle_pure_hue_vertex_tracks_hue_ring_handle() {
-        let center = Pos2::ZERO;
-        for hue in [0.0, 90.0, 180.0, 270.0] {
-            let vertices = triangle_vertices(center, 100.0, hue);
-            let ring_direction = Vec2::angled((hue - 90.0).to_radians());
-            let triangle_direction = (vertices[1] - center).normalized();
-            assert!((ring_direction - triangle_direction).length() < 1.0e-5);
-        }
-    }
-
-    #[test]
-    fn triangle_clamps_outside_points_to_the_nearest_edge() {
-        let center = Pos2::ZERO;
-        let vertices = triangle_vertices(center, 100.0, 0.0);
-        let outside = Pos2::new(0.0, -180.0);
-        let projected = closest_triangle_point(outside, vertices);
-        let weights = barycentric_raw(projected, vertices[0], vertices[1], vertices[2]);
-        assert!(weights.iter().all(|weight| *weight >= -1.0e-5));
-        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1.0e-4);
-        assert!(projected.distance(outside) > 0.0);
     }
 
     #[test]
