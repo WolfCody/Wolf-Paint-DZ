@@ -3,7 +3,7 @@ name: Pure Rust Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, pure-rust-only-release]
   pull_request:
     branches: [main]
     paths:
