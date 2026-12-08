@@ -82,21 +82,30 @@ pub(crate) fn started_over_widget(
     canvas_layer: LayerId,
     canvas_rect: egui::Rect,
 ) -> bool {
-    let another_layer = ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer);
-    // Ordinary buttons/sliders may share the same background layer as the
-    // canvas. Exclude the canvas's own drag response and inspect other widgets.
     let widget_hit = ctx
         .interactive_rects_last_pass()
         .into_iter()
         .any(|rect| rect != canvas_rect && rect.contains(position));
-    another_layer
-        || widget_hit
-        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()) && widget_hit)
+
+    match ctx.layer_id_at(position) {
+        Some(layer) if layer != canvas_layer => true,
+        Some(_) => widget_hit,
+        None => {
+            widget_hit || ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_tablet_breakpoint_is_exactly_600_logical_points() {
+        assert!(TouchStyle::for_width(599.9).phone);
+        assert!(!TouchStyle::for_width(600.0).phone);
+        assert!(!TouchStyle::for_width(1024.0).phone);
+    }
 
     #[test]
     fn pointer_owner_is_latched_until_release() {
