@@ -34,9 +34,9 @@ The existing raster engine's sparse 256 × 256 premultiplied RGBA8 tiles and lim
 - Cargo dependencies are exactly pinned and resolved into `Cargo.lock`; all CI builds use `--locked`.
 - Rust version remains pinned through `rust-toolchain.toml`.
 - Android ELF LOAD segments are explicitly aligned to 16 KiB.
-- Build tooling may fetch pinned AndroidX GameActivity artifacts, but no network client or permission is shipped in the app.
-- The AndroidX GameActivity 4.4.2 coordinate is pinned in `crates/dzp-ui-egui/Cargo.toml` and resolved by cargo-rapk at build time; no separate AAR checksum bootstrap is used.
-- GameActivity packaging and AndroidX classpath must pass an APK/manifest/device gate before the bootstrap is considered complete.
+- The Pure Rust app uses the Android framework NativeActivity; the Java SAF adapter uses platform APIs only and requires no AndroidX Maven AAR.
+- No third-party Maven coordinate is required by `dzp-ui-egui`; cargo-rapk compiles the Java NativeActivity shim against the pinned Android SDK.
+- NativeActivity Java-shim compilation, APK packaging, manifest/offline checks, ELF 16 KiB alignment and device lifecycle must pass before the bootstrap is accepted.
 - The current UI is a canvas/runtime foundation, not yet the complete gallery/editor. Brush presets/settings, layer dock, image picker and full document lifecycle remain in iterations 4–5.
 
 
@@ -77,8 +77,8 @@ PR #182 (engine connection), #188 (segment-wide dirty rects), #190 (64 MiB frame
 6. **Image import:** Rust-owned bounded RGBA8 source (64 MiB maximum), system picker, non-destructive preview/Cancel, move/scale/rotate/perspective handles and atomic Apply to one raster layer and one history entry.
 7. **Memory:** preserve 512 MiB unique tile payloads, 128 MiB shared active-stroke reservations, 64 MiB per-stroke limit and 256 MiB per-session history; report render/presentation buffers separately.
 8. **Persistence:** native save/reopen, versioned `.rpx`, safe writes and recovery must exist before claiming the app can preserve user work across process termination.
-9. **Android acceptance:** GameActivity lifecycle, soft keyboard, rotation/resume and input must pass emulator tests and be exercised on the owner's Android 15 device.
-10. **Offline/reproducible packaging:** committed lockfile and `--locked` build; no INTERNET permission or runtime network client; pinned/checksummed GameActivity build artifact; inspect every packaged native library for 16 KiB ELF alignment and APK zip alignment.
+9. **Android acceptance:** NativeActivity lifecycle, soft keyboard, rotation/resume and input must pass emulator tests and be exercised on the owner's Android 15 device.
+10. **Offline/reproducible packaging:** committed lockfile and `--locked` build; no INTERNET permission or runtime network client; inspect every packaged native library for 16 KiB ELF alignment and APK zip alignment.
 11. **CI replacement:** Rust host/Android tests, formatting, Clippy, Python policy tests, cargo-deny, APK manifest/ELF checks and relevant instrumented tests must pass on the exact cleanup candidate. Physical-device acceptance is tracked separately.
 12. **Retirement:** only after the above gates pass, make a separate cleanup PR removing legacy Kotlin/Compose/Gradle/JNI code and replacing every legacy-only checker/workflow with equivalent Pure Rust validation.
 
@@ -170,7 +170,7 @@ The owner-approved legacy retirement gates remain unchanged: keep the old app/Gr
 
 ### What is connected to the Pure Rust UI
 
-- **Application entry:** `dzp-ui-egui` is the active Rust UI crate. Android enters via `android_main` through winit/GameActivity and uses eframe with the glow renderer. The event loop uses `ControlFlow::Wait` while idle.
+- **Application entry:** `dzp-ui-egui` is the active Rust UI crate. Android enters via `android_main` through winit/NativeActivity and uses eframe with the glow renderer. The event loop uses `ControlFlow::Wait` while idle.
 - **Shared engine:** `EditorRuntime` uses `core-model` and the platform-independent `core-session`; raster pixels and session/history state are not duplicated in egui.
 - **Canvas:** starter sparse raster document/layer; Brush and Eraser strokes; cancel, Undo/Redo and viewport navigation.
 - **GPU presentation:** a retained Glow texture is updated with dirty-rectangle GLES `glTexSubImage2D` uploads using row length into the full CPU frame. Clean frames skip CPU compositing. The CPU compositor still recomputes the full viewport on a dirty frame.
@@ -215,7 +215,7 @@ Only after those gates pass should a separate cleanup PR remove legacy Kotlin/Co
 ### CI workflow split
 
 - `.github/workflows/android.yml` still validates the legacy Kotlin/Compose/JNI fallback.
-- `.github/workflows/pure-rust-android.yml` is the new Pure Rust APK gate. PR #222 enabled `push: main` and expanded PR path filters to core crates/build policy. It runs formatting/tests/Clippy, Python checks, Android target checks, cargo-deny, GameActivity APK build, no-INTERNET inspection, ELF 16 KiB verification and APK zip alignment.
+- `.github/workflows/pure-rust-android.yml` is the new Pure Rust APK gate. PR #222 enabled `push: main` and expanded PR path filters to core crates/build policy. It runs formatting/tests/Clippy, Python checks, Android target checks, cargo-deny, NativeActivity APK build, no-INTERNET inspection, ELF 16 KiB verification and APK zip alignment.
 - Do not treat a `startup_failure` without job records as a Rust compile/test failure. Do not claim CI green until a post-merge run for the exact main SHA completes successfully. Physical-device acceptance remains a separate gate.
 
 
@@ -233,7 +233,7 @@ This section supersedes earlier status statements in this document where they co
 - Wide screens use docked brush/layer panels at the 560-point layout threshold; narrow layouts use floating windows. Panel opacity is adjustable from 55% to 100%, default 82%.
 - The canvas uses a retained Glow texture and dirty-rectangle GLES `glTexSubImage2D` uploads. The CPU compositor is still a full-viewport recomposite on a dirty frame; dirty rectangles currently reduce GPU transfer, not CPU composition work.
 - Basic two-contact pan/zoom/rotation and cancellation of a live stroke when a second contact is recognised are implemented. Touch force is forwarded when egui supplies it; otherwise the input path defaults to full pressure.
-- The Android image-import flow is now connected in the Pure Rust UI: the GameActivity SAF adapter starts `ACTION_OPEN_DOCUMENT`, bounds decoded RGBA8 data at 64 MiB, passes a direct buffer through JNI callbacks, then the egui UI provides a non-destructive transform preview, corner/move manipulation, two-touch transform, Cancel and Apply into a new raster layer/history operation. The Java GameActivity subclass is an isolated Android platform shim, not a Kotlin UI or ViewModel/JNI command queue. PR #247 updates its Rust side to the typed JNI 0.22.4 string/signature APIs.
+- The Android image-import flow is now connected in the Pure Rust UI: the NativeActivity SAF adapter starts `ACTION_OPEN_DOCUMENT`, bounds decoded RGBA8 data at 64 MiB, passes a direct buffer through JNI callbacks, then the egui UI provides a non-destructive transform preview, corner/move manipulation, two-touch transform, Cancel and Apply into a new raster layer/history operation. The Java NativeActivity subclass is an isolated Android platform shim, not a Kotlin UI or ViewModel/JNI command queue. PR #247 updates its Rust side to the typed JNI 0.22.4 string/signature APIs.
 
 ### Still incomplete or not accepted
 
@@ -247,10 +247,10 @@ This section supersedes earlier status statements in this document where they co
 
 ### Android build and offline policy
 
-- Root workspace already includes `crates/dzp-ui-egui`; the crate already has the Android package, GameActivity, icon, SDK 26/target 37 metadata and `main` cdylib configuration.
+- Root workspace already includes `crates/dzp-ui-egui`; the crate already has the Android package, NativeActivity, icon, SDK 26/target 37 metadata and `main` cdylib configuration.
 - The project currently uses `cargo-rapk 0.24.0` in CI (not cargo-apk2). The Pure Rust workflow sets `CARGO_RAPK_PAGE_SIZE_KB=16`, builds the aarch64 APK, checks the manifest for INTERNET, checks all native ELF PT_LOAD alignments and runs 16 KiB APK zip alignment. aarch64 and x86_64 Rust target checks are included.
 - `.cargo/config.toml` includes `-Wl,-z,max-page-size=16384` for aarch64, x86_64 and armv7 Android targets. Cargo commands use the committed lockfile and `--locked`.
-- Root `jni = 0.21.1` remains part of the legacy `core-ffi` workspace bridge; `dzp-ui-egui` pins `jni = 0.22.4` for the isolated GameActivity image-picker bridge. This is a temporary coexistence boundary until legacy retirement.
+- Root `jni = 0.21.1` remains part of the legacy `core-ffi` workspace bridge; `dzp-ui-egui` pins `jni = 0.22.4` for the isolated NativeActivity image-picker bridge. This is a temporary coexistence boundary until legacy retirement.
 - The app must remain offline: no INTERNET permission and no runtime networking clients. Build-time dependency retrieval is separate from runtime permissions.
 
 ### Legacy retirement gates
