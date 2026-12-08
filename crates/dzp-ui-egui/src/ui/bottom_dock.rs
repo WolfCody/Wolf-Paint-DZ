@@ -38,27 +38,23 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
             actions.push(BottomDockAction::ToolTap);
         }
 
-        let (color_rect, color_response) =
-            ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
+        let (color_rect, color_response) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
         if ui.is_rect_visible(color_rect) {
             let center = color_rect.center();
             ui.painter()
                 .circle_filled(center, 17.0, state.current_color);
-            ui.painter().circle_stroke(
-                center,
-                17.0,
-                Stroke::new(2.0, Color32::WHITE),
-            );
+            ui.painter()
+                .circle_stroke(center, 17.0, Stroke::new(2.0, Color32::WHITE));
             let previous_center = pos2(color_rect.right() - 8.0, color_rect.bottom() - 8.0);
             ui.painter()
                 .circle_filled(previous_center, 7.0, state.previous_color);
-            ui.painter().circle_stroke(
-                previous_center,
-                7.0,
-                Stroke::new(1.0, Color32::WHITE),
-            );
+            ui.painter()
+                .circle_stroke(previous_center, 7.0, Stroke::new(1.0, Color32::WHITE));
         }
-        if color_response.on_hover_text("Current and previous color").clicked() {
+        if color_response
+            .on_hover_text("Current and previous color")
+            .clicked()
+        {
             actions.push(BottomDockAction::OpenColorPicker);
         }
 
@@ -75,11 +71,8 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                 pos2(layers_rect.right() - 10.0, layers_rect.top() + 10.0),
                 vec2(28.0, 18.0),
             );
-            ui.painter().rect_filled(
-                badge,
-                6.0,
-                Color32::from_rgb(56, 114, 224),
-            );
+            ui.painter()
+                .rect_filled(badge, 6.0, Color32::from_rgb(56, 114, 224));
             ui.painter().text(
                 badge.center(),
                 Align2::CENTER_CENTER,
