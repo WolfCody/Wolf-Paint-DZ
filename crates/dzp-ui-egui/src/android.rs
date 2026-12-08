@@ -250,7 +250,9 @@ impl DzpApp {
         if let Some(windows) = &mut self.floating_windows {
             windows.set_viewport(viewport);
         } else {
-            self.floating_windows = Some(crate::floating_windows::FloatingWindowManager::new(viewport));
+            self.floating_windows = Some(crate::floating_windows::FloatingWindowManager::new(
+                viewport,
+            ));
         }
         let phone_layout = ui.available_width() < 600.0;
         if self.touch_style_phone != Some(phone_layout) {
@@ -493,7 +495,9 @@ impl DzpApp {
             let state = self
                 .floating_windows
                 .as_ref()
-                .and_then(|windows| windows.window(crate::floating_windows::FloatingWindowKind::BrushSettings))
+                .and_then(|windows| {
+                    windows.window(crate::floating_windows::FloatingWindowKind::BrushSettings)
+                })
                 .copied();
             let default_pos = state.map_or_else(
                 || egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0),
@@ -533,10 +537,17 @@ impl DzpApp {
             let state = self
                 .floating_windows
                 .as_ref()
-                .and_then(|windows| windows.window(crate::floating_windows::FloatingWindowKind::Layers))
+                .and_then(|windows| {
+                    windows.window(crate::floating_windows::FloatingWindowKind::Layers)
+                })
                 .copied();
             let default_pos = state.map_or_else(
-                || egui::pos2((safe_area_rect.right() - 228.0).max(safe_area_rect.left()), safe_area_rect.top() + 60.0),
+                || {
+                    egui::pos2(
+                        (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
+                        safe_area_rect.top() + 60.0,
+                    )
+                },
                 |window| egui::pos2(window.rect.x, window.rect.y),
             );
             let default_size = state.map_or(egui::vec2(220.0, 380.0), |window| {
@@ -581,13 +592,17 @@ impl DzpApp {
             let state = self
                 .floating_windows
                 .as_ref()
-                .and_then(|windows| windows.window(crate::floating_windows::FloatingWindowKind::Color))
+                .and_then(|windows| {
+                    windows.window(crate::floating_windows::FloatingWindowKind::Color)
+                })
                 .copied();
             let default_pos = state.map_or_else(
-                || egui::pos2(
-                    (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
-                    (safe_area_rect.bottom() - 268.0).max(safe_area_rect.top()),
-                ),
+                || {
+                    egui::pos2(
+                        (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
+                        (safe_area_rect.bottom() - 268.0).max(safe_area_rect.top()),
+                    )
+                },
                 |window| egui::pos2(window.rect.x, window.rect.y),
             );
             let default_size = state.map_or(egui::vec2(220.0, 260.0), |window| {
@@ -666,7 +681,10 @@ impl DzpApp {
             ui.ctx().input(|input| input.pointer.interact_pos()),
             &mut self.floating_windows,
         ) {
-            if ui.ctx().input(|input| input.pointer.button_pressed(egui::PointerButton::Primary)) {
+            if ui
+                .ctx()
+                .input(|input| input.pointer.button_pressed(egui::PointerButton::Primary))
+            {
                 if let Some(kind) = windows.topmost_at(position.x, position.y) {
                     windows.bring_to_front(kind);
                 }

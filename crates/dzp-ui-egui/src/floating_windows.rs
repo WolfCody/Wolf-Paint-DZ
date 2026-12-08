@@ -219,11 +219,7 @@ impl FloatingWindowManager {
             if rect.height >= window.min_size[1] {
                 window.expanded_height = rect.height;
             }
-            window.rect = rect.clamp_to(
-                self.viewport,
-                [window.min_size[0], 1.0],
-                window.max_size,
-            );
+            window.rect = rect.clamp_to(self.viewport, [window.min_size[0], 1.0], window.max_size);
         }
     }
 
@@ -362,7 +358,10 @@ mod tests {
         assert_eq!(rect.y, 0.0);
 
         manager.drag_to(FloatingWindowKind::BrushSettings, 900.0, 900.0);
-        let rect = manager.window(FloatingWindowKind::BrushSettings).unwrap().rect;
+        let rect = manager
+            .window(FloatingWindowKind::BrushSettings)
+            .unwrap()
+            .rect;
         assert_eq!(rect.right(), 400.0);
         assert_eq!(rect.bottom(), 800.0);
     }
@@ -408,11 +407,21 @@ mod tests {
         let mut manager = manager();
         manager.set_rect(
             FloatingWindowKind::BrushSettings,
-            WindowRect { x: 80.0, y: 80.0, width: 220.0, height: 240.0 },
+            WindowRect {
+                x: 80.0,
+                y: 80.0,
+                width: 220.0,
+                height: 240.0,
+            },
         );
         manager.set_rect(
             FloatingWindowKind::Layers,
-            WindowRect { x: 120.0, y: 100.0, width: 220.0, height: 240.0 },
+            WindowRect {
+                x: 120.0,
+                y: 100.0,
+                width: 220.0,
+                height: 240.0,
+            },
         );
         manager.set_visible(FloatingWindowKind::BrushSettings, true);
         manager.set_visible(FloatingWindowKind::Layers, true);

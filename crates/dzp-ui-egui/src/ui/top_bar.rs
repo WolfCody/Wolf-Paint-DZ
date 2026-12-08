@@ -152,8 +152,11 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
                 if ui.is_rect_visible(rect) {
                     ui.painter().circle_filled(rect.center(), 15.0, state.color);
-                    ui.painter()
-                        .circle_stroke(rect.center(), 15.0, egui::Stroke::new(1.5, Color32::WHITE));
+                    ui.painter().circle_stroke(
+                        rect.center(),
+                        15.0,
+                        egui::Stroke::new(1.5, Color32::WHITE),
+                    );
                 }
                 if response.clicked() {
                     actions.push(TopBarAction::OpenColorPicker);
