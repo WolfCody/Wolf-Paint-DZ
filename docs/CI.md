@@ -9,7 +9,7 @@ The retired Gradle workflow (`android.yml`) and the duplicate standalone Rust wo
 
 The `pure-rust-android` job performs these steps in order:
 
-1. Checks out the repository and installs the pinned Rust toolchain, Android SDK platform 37, Build Tools 36.0.0 and NDK 28.2.13676358.
+1. Checks out the repository and installs the pinned Rust toolchain, Android SDK platform 37, Build Tools 36.0.0 and NDK 28.2.13676358. SDK installation is bounded to three attempts; each attempt verifies the platform JAR, required Build Tools executables, exact NDK revision and ARM64 clang/clang++ toolchain. Only the pinned incomplete package directories and SDK temporary directories are cleared between attempts. License acceptance errors fail immediately.
 2. Installs only the `aarch64-linux-android` Rust target and configures the Android NDK ARM64 linker.
 3. Requires the committed lockfile using `cargo metadata --locked` and fetches the ARM64 dependency graph.
 4. Runs `cargo fmt`, `cargo test --locked --workspace` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
