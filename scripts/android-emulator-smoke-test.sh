@@ -16,13 +16,13 @@ adb install -r "$DZP_PURE_RUST_X86_64_APK"
 adb logcat -c
 
 if START_OUTPUT="$(adb shell am start -W -n "$COMPONENT" 2>&1)"; then
-    printf '%s\\n' "$START_OUTPUT"
+    printf '%s\n' "$START_OUTPUT"
 else
-    printf '%s\\n' "$START_OUTPUT"
+    printf '%s\n' "$START_OUTPUT"
     adb logcat -d -v brief
     exit 1
 fi
-if ! printf '%s\\n' "$START_OUTPUT" | grep -q "Status: ok"; then
+if ! printf '%s\n' "$START_OUTPUT" | grep -q "Status: ok"; then
     echo "::error::Android did not report a successful NativeActivity launch"
     adb logcat -d -v brief
     exit 1
@@ -30,7 +30,7 @@ fi
 
 # Read the emulator's actual resolution. The configured test skin is 320x640;
 # fixed 540x900 taps were outside that screen and never exercised app input.
-DISPLAY_SIZE="$(adb shell wm size 2>/dev/null | sed -n 's/.*: \\([0-9][0-9]*x[0-9][0-9]*\\).*/\\1/p' | tail -n 1)"
+DISPLAY_SIZE="$(adb shell wm size 2>/dev/null | sed -n 's/.*: \([0-9][0-9]*x[0-9][0-9]*\).*/\1/p' | tail -n 1)"
 if [ -z "$DISPLAY_SIZE" ]; then
     DISPLAY_SIZE="320x640"
 fi
@@ -43,7 +43,7 @@ echo "Emulator display: $DISPLAY_SIZE; test tap: $TAP_X,$TAP_Y"
 wait_for_process() {
     attempt=0
     while [ "$attempt" -lt 30 ]; do
-        PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\\r' || true)"
+        PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
         if [ -n "$PID" ]; then
             return 0
         fi
@@ -72,13 +72,13 @@ fi
 adb shell input keyevent KEYCODE_HOME
 sleep 2
 if RESUME_OUTPUT="$(adb shell am start -W -n "$COMPONENT" 2>&1)"; then
-    printf '%s\\n' "$RESUME_OUTPUT"
+    printf '%s\n' "$RESUME_OUTPUT"
 else
-    printf '%s\\n' "$RESUME_OUTPUT"
+    printf '%s\n' "$RESUME_OUTPUT"
     adb logcat -d -v brief
     exit 1
 fi
-if ! printf '%s\\n' "$RESUME_OUTPUT" | grep -q "Status: ok"; then
+if ! printf '%s\n' "$RESUME_OUTPUT" | grep -q "Status: ok"; then
     echo "::error::NativeActivity did not report successful resume"
     adb logcat -d -v brief
     exit 1
@@ -96,7 +96,7 @@ sleep 2
 CRASH_LOG="$(adb logcat -d -v brief | grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+' || true)"
 if [ -n "$CRASH_LOG" ]; then
     echo "::error::Android runtime reported a fatal exception or native signal"
-    printf '%s\\n' "$CRASH_LOG"
+    printf '%s\n' "$CRASH_LOG"
     exit 1
 fi
 
