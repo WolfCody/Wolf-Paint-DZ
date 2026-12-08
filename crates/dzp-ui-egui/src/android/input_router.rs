@@ -3,13 +3,13 @@
 use super::*;
 
 impl DzpApp {
-    fn restore_hardware_eraser(&mut self) {
+    pub(super) fn restore_hardware_eraser(&mut self) {
         if let Some(settings) = self.hardware_eraser_restore.take() {
             let _ = self.runtime.set_brush_settings(settings);
         }
     }
 
-    fn enter_canvas_focus(&mut self) {
+    pub(super) fn enter_canvas_focus(&mut self) {
         if self.focus_restore.is_none() {
             self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
             self.show_layers = false;
@@ -18,7 +18,7 @@ impl DzpApp {
         }
     }
 
-    fn leave_canvas_focus(&mut self) {
+    pub(super) fn leave_canvas_focus(&mut self) {
         if let Some((show_layers, show_brush, show_color_picker)) = self.focus_restore.take() {
             self.show_layers = show_layers;
             self.show_brush = show_brush;
@@ -26,7 +26,7 @@ impl DzpApp {
         }
     }
 
-    fn cancel_canvas_pointer_stroke(&mut self) {
+    pub(super) fn cancel_canvas_pointer_stroke(&mut self) {
         if self.runtime.has_active_stroke() {
             self.runtime.stroke_cancel();
         }
@@ -39,7 +39,7 @@ impl DzpApp {
         self.leave_canvas_focus();
     }
 
-    fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
+    pub(super) fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
         let dt = self
             .last_native_pointer_time_ns
             .map_or(1.0 / 120.0, |previous| {
@@ -49,7 +49,7 @@ impl DzpApp {
         dt
     }
 
-    fn route_native_stylus_sample(
+    pub(super) fn route_native_stylus_sample(
         &mut self,
         ui: &egui::Ui,
         response: &egui::Response,
@@ -176,7 +176,7 @@ impl DzpApp {
         }
     }
 
-    fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    pub(super) fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
         let (overflowed, native_samples) = android_input::take_samples();
         let now = Instant::now();
