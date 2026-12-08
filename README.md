@@ -8,7 +8,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed 
 
 ## Pure Rust status
 
-Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-09, after fallible raster/stroke allocation, zoom-aware stroke resampling, 64 brush recipes, HSV field caching, multi-stylus pointer-capture protection and history-budget warnings). The current post-merge `Pure Rust Android APK` run must be checked before claiming the latest main is green.
+Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-09, after fallible raster/stroke allocation, zoom-aware stroke resampling, 64 brush recipes, HSV field caching, multi-stylus pointer-capture protection and history-budget warnings). The audited main SHA passed the complete `Pure Rust Android APK` workflow in run #742; this PR's exact head still requires its own green run before merge.
 
 | Area | Pure Rust status |
 |---|---|
