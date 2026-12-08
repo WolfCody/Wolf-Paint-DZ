@@ -143,7 +143,7 @@ jobs:
       - name: Build Pure Rust GameActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
-        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --locked
+        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
 
       - name: Verify APK manifest, native ELF segments and zip alignment
         shell: bash
