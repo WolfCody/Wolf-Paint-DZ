@@ -1196,6 +1196,14 @@ impl DzpApp {
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
+        if let Err(error) = self.runtime.autosave_if_due() {
+            self.last_error = Some(format!("Autosave failed: {error}"));
+        }
+        if let Some(delay) = self.runtime.autosave_delay() {
+            ui.ctx().request_repaint_after(
+                delay.max(std::time::Duration::from_millis(16)),
+            );
+        }
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
