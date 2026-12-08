@@ -65,7 +65,6 @@ struct CentralEntry {
     size: u32,
     local_offset: u32,
     data_offset: u64,
-    local_end: u64,
 }
 
 struct TempFileGuard {
@@ -542,7 +541,6 @@ fn write_zip_entry(
         size,
         local_offset: offset,
         data_offset: u64::from(offset) + ZIP_LOCAL_LEN as u64 + name.len() as u64,
-        local_end: file.stream_position().map_err(io_error)?,
     });
     Ok(())
 }
@@ -673,7 +671,6 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
             size: uncompressed,
             local_offset,
             data_offset: 0,
-            local_end: 0,
         });
         position = next;
     }
@@ -725,7 +722,6 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
             return Err(RpxError::InvalidArgument("RPX entry payload overlaps the central directory".into()));
         }
         entry.data_offset = data_offset;
-        entry.local_end = local_end;
         ranges.push((start, local_end));
     }
     ranges.sort_unstable_by_key(|range| range.0);
