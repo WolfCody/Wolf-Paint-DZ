@@ -170,17 +170,22 @@ impl DzpApp {
                             response.rect.left_bottom() - egui::vec2(0.0, 25.0),
                             response.rect.right_bottom() - egui::vec2(0.0, 3.0),
                         );
-                        paint_brush_stroke_sample(
-                            columns[column].painter(),
-                            sample_rect,
-                            preset.tip,
-                            32.0,
-                            preset.hardness,
-                            preset.opacity,
-                            preset.flow,
-                            preset.angle_degrees,
-                            Color32::from_rgb(225, 230, 240),
-                        );
+                        // The ScrollArea still lays out every preset so scrolling
+                        // remains stable, but preview geometry is only generated for
+                        // cards intersecting the visible clip rectangle.
+                        if columns[column].is_rect_visible(sample_rect) {
+                            paint_brush_stroke_sample(
+                                columns[column].painter(),
+                                sample_rect,
+                                preset.tip,
+                                32.0,
+                                preset.hardness,
+                                preset.opacity,
+                                preset.flow,
+                                preset.angle_degrees,
+                                Color32::from_rgb(225, 230, 240),
+                            );
+                        }
                         if response.clicked() {
                             selected = index;
                             profile_changed = true;
