@@ -57,7 +57,7 @@ jobs:
 
       - name: Rust formatting, tests and lint
         run: |
-          cargo fmt --package dzp-ui-egui -- --check
+          cargo fmt --all -- --check
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -66,8 +66,9 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          # Ignore only the expected SIGPIPE from yes; preserve sdkmanager's exit status.
           set +o pipefail
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          yes | "$SDKMANAGER" --licenses > /dev/null
           set -o pipefail
 
           PACKAGES=("platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}")

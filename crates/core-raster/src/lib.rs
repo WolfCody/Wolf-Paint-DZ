@@ -16,6 +16,10 @@ pub mod geometry;
 pub mod tile;
 pub mod tile_store;
 
-pub use geometry::{clip_to_canvas, ClippedRect, PixelRect, TileCoord, TileRange};
-pub use tile::{premultiply, Rgba, Tile, BYTES_PER_PIXEL, TILE_BYTES, TILE_PIXELS, TILE_SIZE, TRANSPARENT};
-pub use tile_store::{TileAllocation, TileBudgetExceeded, TileMemoryBudget, TileStore, TileStoreInsertError, TileStoreMutationError};
+pub use geometry::{ClippedRect, PixelRect, TileCoord, TileRange, clip_to_canvas};
+pub use tile::{
+    BYTES_PER_PIXEL, Rgba, TILE_BYTES, TILE_PIXELS, TILE_SIZE, TRANSPARENT, Tile, premultiply,
+};
+pub use tile_store::{
+    TileAllocation, TileBudgetExceeded, TileMemoryBudget, TileStore, TileStoreInsertError,
+};

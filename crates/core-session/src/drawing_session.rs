@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use core_model::raster_layer::LayerId;
-use core_model::{Document, DocumentMode, Result, RpxError};
 use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState};
 use core_history::{History, StrokeEntry, TileSnapshot};
-use core_render::{ImageImportError, ImageImportSession, TransformPoint, TransformQuad, Viewport};
+use core_model::raster_layer::LayerId;
+use core_model::{Document, DocumentMode, Result, RpxError};
 use core_render::compositor::RenderWorkspace;
-
+use core_render::{ImageImportError, ImageImportSession, TransformPoint, TransformQuad, Viewport};
 
 /// Conservative memory accounting for the Rust drawing session.
 ///
@@ -60,12 +59,13 @@ struct ActiveStroke {
 
 fn map_image_import_error(error: ImageImportError) -> RpxError {
     match error {
-        ImageImportError::SourceBufferTooLarge { requested_bytes, max_bytes } => {
-            RpxError::ResourceLimit {
-                requested_bytes: usize::try_from(requested_bytes).unwrap_or(usize::MAX),
-                budget_bytes: max_bytes,
-            }
-        }
+        ImageImportError::SourceBufferTooLarge {
+            requested_bytes,
+            max_bytes,
+        } => RpxError::ResourceLimit {
+            requested_bytes: usize::try_from(requested_bytes).unwrap_or(usize::MAX),
+            budget_bytes: max_bytes,
+        },
         ImageImportError::AllocationFailed => {
             RpxError::Internal("unable to reserve memory for the decoded image".into())
         }
@@ -75,11 +75,21 @@ fn map_image_import_error(error: ImageImportError) -> RpxError {
 
 fn map_stroke_error(error: StrokeError) -> RpxError {
     match error {
-        StrokeError::MemoryBudgetExceeded { requested_bytes, budget_bytes }
-        | StrokeError::TileMemoryBudgetExceeded { requested_bytes, budget_bytes }
-        | StrokeError::EngineMemoryBudgetExceeded { requested_bytes, budget_bytes } => {
-            RpxError::ResourceLimit { requested_bytes, budget_bytes }
+        StrokeError::MemoryBudgetExceeded {
+            requested_bytes,
+            budget_bytes,
         }
+        | StrokeError::TileMemoryBudgetExceeded {
+            requested_bytes,
+            budget_bytes,
+        }
+        | StrokeError::EngineMemoryBudgetExceeded {
+            requested_bytes,
+            budget_bytes,
+        } => RpxError::ResourceLimit {
+            requested_bytes,
+            budget_bytes,
+        },
         StrokeError::AllocationFailed => {
             RpxError::Internal("unable to reserve memory for active stroke bookkeeping".into())
         }
@@ -136,7 +146,9 @@ impl DrawingSession {
     }
 
     pub fn add_layer(&mut self, id: LayerId) {
-        if self.active_layer.is_none() { self.active_layer = Some(id); }
+        if self.active_layer.is_none() {
+            self.active_layer = Some(id);
+        }
     }
 
     pub fn active_layer_id(&self) -> Option<LayerId> {
@@ -161,7 +173,10 @@ impl DrawingSession {
     /// section prevents a concurrent layer removal from leaving a stale active ID.
     pub fn set_active_layer(&mut self, document: &Document, id: LayerId) -> Result<()> {
         if document.layer_store(id).is_none() {
-            return Err(RpxError::InvalidArgument(format!("layer {} not found", id.0)));
+            return Err(RpxError::InvalidArgument(format!(
+                "layer {} not found",
+                id.0
+            )));
         }
         self.active_layer = Some(id);
         Ok(())
@@ -169,8 +184,14 @@ impl DrawingSession {
 
     pub fn remove_layer(&mut self, id: LayerId) {
         self.history.remove_layer(id);
-        if self.active_layer == Some(id) { self.active_layer = None; }
-        if self.stroke.as_ref().is_some_and(|stroke| stroke.layer == id) {
+        if self.active_layer == Some(id) {
+            self.active_layer = None;
+        }
+        if self
+            .stroke
+            .as_ref()
+            .is_some_and(|stroke| stroke.layer == id)
+        {
             self.stroke = None;
         }
     }
@@ -214,7 +235,9 @@ impl DrawingSession {
     /// Updates the output surface size and fits the canvas exactly once when the editor opens.
     /// Further resizes keep the user's current zoom, rotation and pan.
     pub fn prepare_viewport(&mut self, document: &Document, screen_w: u32, screen_h: u32) {
-        if screen_w == 0 || screen_h == 0 { return; }
+        if screen_w == 0 || screen_h == 0 {
+            return;
+        }
 
         self.viewport.screen_w = screen_w;
         self.viewport.screen_h = screen_h;
@@ -330,15 +353,19 @@ impl DrawingSession {
     /// Returns the current image-import corners in SurfaceView-local screen pixels.
     /// Corner order is top-left, top-right, bottom-right, bottom-left.
     pub fn image_import_quad_screen(&self) -> Result<[f32; 8]> {
-        let preview = self.image_import_preview.as_ref().ok_or_else(|| {
-            RpxError::InvalidArgument("no image-import preview is active".into())
-        })?;
+        let preview = self
+            .image_import_preview
+            .as_ref()
+            .ok_or_else(|| RpxError::InvalidArgument("no image-import preview is active".into()))?;
         let mut result = [0.0_f32; 8];
         for (index, point) in preview.destination().points().iter().enumerate() {
-            let screen = self.viewport.canvas_to_screen(point.x as f32, point.y as f32);
+            let screen = self
+                .viewport
+                .canvas_to_screen(point.x as f32, point.y as f32);
             if !screen.0.is_finite() || !screen.1.is_finite() {
                 return Err(RpxError::InvalidArgument(
-                    "image-import preview corners cannot be represented in screen coordinates".into(),
+                    "image-import preview corners cannot be represented in screen coordinates"
+                        .into(),
                 ));
             }
             result[index * 2] = screen.0;
@@ -352,19 +379,28 @@ impl DrawingSession {
     /// The Rust-owned viewport performs the screen-to-document mapping. Invalid quads
     /// are rejected transactionally and leave the last valid preview transform intact.
     pub fn update_image_import_quad_from_screen(&mut self, screen_points: [f32; 8]) -> Result<()> {
-        let top_left = self.viewport.screen_to_canvas(screen_points[0], screen_points[1]);
-        let top_right = self.viewport.screen_to_canvas(screen_points[2], screen_points[3]);
-        let bottom_right = self.viewport.screen_to_canvas(screen_points[4], screen_points[5]);
-        let bottom_left = self.viewport.screen_to_canvas(screen_points[6], screen_points[7]);
+        let top_left = self
+            .viewport
+            .screen_to_canvas(screen_points[0], screen_points[1]);
+        let top_right = self
+            .viewport
+            .screen_to_canvas(screen_points[2], screen_points[3]);
+        let bottom_right = self
+            .viewport
+            .screen_to_canvas(screen_points[4], screen_points[5]);
+        let bottom_left = self
+            .viewport
+            .screen_to_canvas(screen_points[6], screen_points[7]);
         let destination = TransformQuad::new(
             TransformPoint::new(f64::from(top_left.0), f64::from(top_left.1)),
             TransformPoint::new(f64::from(top_right.0), f64::from(top_right.1)),
             TransformPoint::new(f64::from(bottom_right.0), f64::from(bottom_right.1)),
             TransformPoint::new(f64::from(bottom_left.0), f64::from(bottom_left.1)),
         );
-        let preview = self.image_import_preview.as_mut().ok_or_else(|| {
-            RpxError::InvalidArgument("no image-import preview is active".into())
-        })?;
+        let preview = self
+            .image_import_preview
+            .as_mut()
+            .ok_or_else(|| RpxError::InvalidArgument("no image-import preview is active".into()))?;
         preview
             .update_destination(destination)
             .map_err(map_image_import_error)
@@ -373,7 +409,11 @@ impl DrawingSession {
     /// Rasterizes the current transformed preview into a new layer and commits
     /// exactly one layer-level Undo/Redo action. Any failure removes the candidate
     /// layer and leaves the preview, existing pixels and history stacks unchanged.
-    pub fn apply_image_import(&mut self, document: &mut Document, layer_name: &str) -> Result<LayerId> {
+    pub fn apply_image_import(
+        &mut self,
+        document: &mut Document,
+        layer_name: &str,
+    ) -> Result<LayerId> {
         if self.image_import_preview.is_none() {
             return Err(RpxError::InvalidArgument(
                 "no image-import preview is active".into(),
@@ -384,10 +424,22 @@ impl DrawingSession {
                 RpxError::InvalidArgument("no image-import preview is active".into())
             })?;
             let points = preview.destination().points();
-            let min_x = points.iter().map(|point| point.x).fold(f64::INFINITY, f64::min);
-            let min_y = points.iter().map(|point| point.y).fold(f64::INFINITY, f64::min);
-            let max_x = points.iter().map(|point| point.x).fold(f64::NEG_INFINITY, f64::max);
-            let max_y = points.iter().map(|point| point.y).fold(f64::NEG_INFINITY, f64::max);
+            let min_x = points
+                .iter()
+                .map(|point| point.x)
+                .fold(f64::INFINITY, f64::min);
+            let min_y = points
+                .iter()
+                .map(|point| point.y)
+                .fold(f64::INFINITY, f64::min);
+            let max_x = points
+                .iter()
+                .map(|point| point.x)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let max_y = points
+                .iter()
+                .map(|point| point.y)
+                .fold(f64::NEG_INFINITY, f64::max);
             let canvas = document.canvas();
             let left = min_x.floor().clamp(0.0, f64::from(canvas.width())) as u32;
             let top = min_y.floor().clamp(0.0, f64::from(canvas.height())) as u32;
@@ -403,11 +455,15 @@ impl DrawingSession {
         }
         let operation_pixels = u64::from(right - left)
             .checked_mul(u64::from(bottom - top))
-            .ok_or_else(|| RpxError::InvalidArgument("image-import operation size overflow".into()))?;
+            .ok_or_else(|| {
+                RpxError::InvalidArgument("image-import operation size overflow".into())
+            })?;
         if operation_pixels > MAX_IMAGE_IMPORT_OPERATION_PIXELS {
             return Err(RpxError::ResourceLimit {
-                requested_bytes: usize::try_from(operation_pixels.saturating_mul(4)).unwrap_or(usize::MAX),
-                budget_bytes: usize::try_from(MAX_IMAGE_IMPORT_OPERATION_PIXELS * 4).unwrap_or(usize::MAX),
+                requested_bytes: usize::try_from(operation_pixels.saturating_mul(4))
+                    .unwrap_or(usize::MAX),
+                budget_bytes: usize::try_from(MAX_IMAGE_IMPORT_OPERATION_PIXELS * 4)
+                    .unwrap_or(usize::MAX),
             });
         }
 
@@ -427,24 +483,12 @@ impl DrawingSession {
                     if pixel[3] == 0 {
                         continue;
                     }
-                    store.try_set_pixel(x, y, pixel).map_err(|error| match error {
-                        core_raster::TileStoreMutationError::BudgetExceeded(error) => {
-                            RpxError::ResourceLimit {
-                                requested_bytes: error.requested_bytes,
-                                budget_bytes: error.budget_bytes,
-                            }
-                        }
-                        core_raster::TileStoreMutationError::Allocation(error) => {
-                            RpxError::Internal(format!(
-                                "unable to reserve raster tile index memory: {error}"
-                            ))
-                        }
-                        core_raster::TileStoreMutationError::InvariantViolation => {
-                            RpxError::Internal(
-                                "raster tile store mutable-access invariant was violated".into(),
-                            )
-                        }
-                    })?;
+                    store
+                        .try_set_pixel(x, y, pixel)
+                        .map_err(|error| RpxError::ResourceLimit {
+                            requested_bytes: error.requested_bytes,
+                            budget_bytes: error.budget_bytes,
+                        })?;
                 }
             }
             Ok(())
@@ -507,13 +551,23 @@ impl DrawingSession {
             self.stroke_cancel(document);
         }
 
-        let Some(layer) = self.active_layer else { return Ok(()); };
-        if document.layer(layer).is_some_and(|metadata| metadata.locked) {
-            return Err(RpxError::InvalidArgument(format!("layer {} is locked", layer.0)));
+        let Some(layer) = self.active_layer else {
+            return Ok(());
+        };
+        if document
+            .layer(layer)
+            .is_some_and(|metadata| metadata.locked)
+        {
+            return Err(RpxError::InvalidArgument(format!(
+                "layer {} is locked",
+                layer.0
+            )));
         }
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(layer) else { return Ok(()); };
+        let Some(store) = document.layer_store_mut(layer) else {
+            return Ok(());
+        };
         let state = match &self.active_stroke_memory_budget {
             Some(budget) => StrokeState::begin_with_shared_budget(
                 canvas_x,
@@ -534,7 +588,8 @@ impl DrawingSession {
                 canvas.height(),
                 &self.brush,
             ),
-        }.map_err(map_stroke_error)?;
+        }
+        .map_err(map_stroke_error)?;
         self.stroke = Some(ActiveStroke { layer, state });
         Ok(())
     }
@@ -551,9 +606,13 @@ impl DrawingSession {
         }
         let (canvas_x, canvas_y) = self.viewport.screen_to_canvas(screen_x, screen_y);
         let move_result = {
-            let Some(stroke) = self.stroke.as_mut() else { return Ok(()); };
+            let Some(stroke) = self.stroke.as_mut() else {
+                return Ok(());
+            };
             let canvas = document.canvas();
-            let Some(store) = document.layer_store_mut(stroke.layer) else { return Ok(()); };
+            let Some(store) = document.layer_store_mut(stroke.layer) else {
+                return Ok(());
+            };
             stroke.state.move_to(
                 canvas_x,
                 canvas_y,
@@ -573,10 +632,15 @@ impl DrawingSession {
     }
 
     pub fn stroke_end(&mut self, document: &mut Document) -> Result<()> {
-        let Some(stroke) = self.stroke.take() else { return Ok(()); };
+        let Some(stroke) = self.stroke.take() else {
+            return Ok(());
+        };
         let canvas = document.canvas();
-        let Some(store) = document.layer_store_mut(stroke.layer) else { return Ok(()); };
-        let snapshots = stroke.state
+        let Some(store) = document.layer_store_mut(stroke.layer) else {
+            return Ok(());
+        };
+        let snapshots = stroke
+            .state
             .end(store, canvas.width(), canvas.height())
             .map_err(map_stroke_error)?;
 
@@ -604,7 +668,9 @@ impl DrawingSession {
     }
 
     pub fn stroke_cancel(&mut self, document: &mut Document) {
-        let Some(stroke) = self.stroke.take() else { return; };
+        let Some(stroke) = self.stroke.take() else {
+            return;
+        };
         if let Some(store) = document.layer_store_mut(stroke.layer) {
             stroke.state.cancel(store);
         }
@@ -620,9 +686,17 @@ impl DrawingSession {
         locked: bool,
     ) -> Result<()> {
         if document.layer(id).is_none() {
-            return Err(RpxError::InvalidArgument(format!("layer {} not found", id.0)));
+            return Err(RpxError::InvalidArgument(format!(
+                "layer {} not found",
+                id.0
+            )));
         }
-        if locked && self.stroke.as_ref().is_some_and(|stroke| stroke.layer == id) {
+        if locked
+            && self
+                .stroke
+                .as_ref()
+                .is_some_and(|stroke| stroke.layer == id)
+        {
             self.stroke_cancel(document);
         }
         document.set_layer_locked(id, locked)
@@ -638,18 +712,23 @@ impl DrawingSession {
         MemoryUsage {
             document_tile_bytes: document.resident_tile_bytes(),
             history_snapshot_bytes: self.history.resident_bytes(),
-            active_stroke_snapshot_bytes: self.stroke.as_ref()
+            active_stroke_snapshot_bytes: self
+                .stroke
+                .as_ref()
                 .and_then(|stroke| {
-                    document.layer_store(stroke.layer).map(|current| {
-                        stroke.state.snapshot_bytes_against(current)
-                    })
+                    document
+                        .layer_store(stroke.layer)
+                        .map(|current| stroke.state.snapshot_bytes_against(current))
                 })
                 .unwrap_or(0),
-            active_stroke_coverage_bytes: self.stroke.as_ref()
+            active_stroke_coverage_bytes: self
+                .stroke
+                .as_ref()
                 .map(|stroke| stroke.state.coverage_buffer_bytes())
                 .unwrap_or(0),
             render_workspace_bytes: self.render_workspace.scratch_bytes(),
-            image_import_source_bytes: self.image_import_preview
+            image_import_source_bytes: self
+                .image_import_preview
                 .as_ref()
                 .map(ImageImportSession::source_bytes)
                 .unwrap_or(0),
@@ -661,11 +740,13 @@ impl DrawingSession {
                 .tile_memory_usage()
                 .map(|(_, budget)| budget)
                 .unwrap_or(0),
-            engine_active_stroke_bytes: self.active_stroke_memory_budget
+            engine_active_stroke_bytes: self
+                .active_stroke_memory_budget
                 .as_ref()
                 .map(|budget| budget.used_bytes())
                 .unwrap_or(0),
-            engine_active_stroke_budget_bytes: self.active_stroke_memory_budget
+            engine_active_stroke_budget_bytes: self
+                .active_stroke_memory_budget
                 .as_ref()
                 .map(|budget| budget.limit_bytes())
                 .unwrap_or(0),
@@ -725,7 +806,10 @@ impl DrawingSession {
     }
 
     pub fn render_editor_frame_to_buffer_with_sampling(
-        &mut self, document: &Document, out: &mut [u8], interpolate: bool,
+        &mut self,
+        document: &Document,
+        out: &mut [u8],
+        interpolate: bool,
     ) {
         render_document_editor_frame(
             document,
@@ -853,7 +937,8 @@ mod tests {
 
     fn setup() -> (Document, DrawingSession, LayerId) {
         let canvas = CanvasSize::new(256, 256).unwrap();
-        let mut document = Document::new("drawing-session-test", DocumentMode::Raster, canvas).unwrap();
+        let mut document =
+            Document::new("drawing-session-test", DocumentMode::Raster, canvas).unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         let mut session = DrawingSession::new(256, 256);
         session.add_layer(layer);
@@ -863,11 +948,8 @@ mod tests {
     #[test]
     fn editor_frame_has_white_page_and_gray_workspace_while_transparent_render_stays_clear() {
         let canvas = CanvasSize::new(128, 128).unwrap();
-        let mut document = Document::new(
-            "editor-frame-background-test",
-            DocumentMode::Raster,
-            canvas,
-        ).unwrap();
+        let mut document =
+            Document::new("editor-frame-background-test", DocumentMode::Raster, canvas).unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         let mut session = DrawingSession::new(128, 128);
         session.add_layer(layer);
@@ -887,7 +969,9 @@ mod tests {
     #[test]
     fn a_stroke_writes_into_the_documents_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
@@ -897,10 +981,14 @@ mod tests {
     fn locking_active_layer_cancels_preview_and_rejects_new_strokes_until_unlocked() {
         let (mut document, mut session, layer) = setup();
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
 
-        session.set_layer_locked(&mut document, layer, true).unwrap();
+        session
+            .set_layer_locked(&mut document, layer, true)
+            .unwrap();
         assert!(document.layer(layer).unwrap().locked);
         assert_eq!(
             document.layer_store(layer).unwrap().pixel(100, 100)[3],
@@ -908,15 +996,21 @@ mod tests {
             "locking an active layer must roll back its uncommitted preview",
         );
 
-        let error = session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap_err();
+        let error = session
+            .stroke_begin(&mut document, 120.0, 120.0, 1.0)
+            .unwrap_err();
         assert!(matches!(error, RpxError::InvalidArgument(message) if message.contains("locked")));
         assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 0);
         session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 0);
 
-        session.set_layer_locked(&mut document, layer, false).unwrap();
+        session
+            .set_layer_locked(&mut document, layer, false)
+            .unwrap();
         assert!(!document.layer(layer).unwrap().locked);
-        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 120.0, 120.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
     }
@@ -924,7 +1018,9 @@ mod tests {
     #[test]
     fn undo_and_redo_apply_to_the_same_document_store() {
         let (mut document, mut session, layer) = setup();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
         assert!(session.undo(&mut document));
         assert_eq!(document.tiles_allocated(), 0);
@@ -937,18 +1033,34 @@ mod tests {
     fn a_new_stroke_begin_cancels_an_unfinished_preview() {
         let (mut document, mut session, layer) = setup();
 
-        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 80.0, 80.0, 1.0)
+            .unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(80, 80)[3], 255);
 
         // A second begin supersedes the first even if the caller omitted StrokeCancel.
-        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 120.0, 120.0, 1.0)
+            .unwrap();
         let store = document.layer_store(layer).unwrap();
-        assert_eq!(store.pixel(80, 80)[3], 0, "the previous preview must be rolled back");
-        assert_eq!(store.pixel(120, 120)[3], 255, "the replacement preview must be visible");
+        assert_eq!(
+            store.pixel(80, 80)[3],
+            0,
+            "the previous preview must be rolled back"
+        );
+        assert_eq!(
+            store.pixel(120, 120)[3],
+            255,
+            "the replacement preview must be visible"
+        );
 
         session.stroke_end(&mut document).unwrap();
         let store = document.layer_store(layer).unwrap();
-        assert_eq!(store.pixel(80, 80)[3], 0, "the replaced stroke must not leave ghost pixels");
+        assert_eq!(
+            store.pixel(80, 80)[3],
+            0,
+            "the replaced stroke must not leave ghost pixels"
+        );
         assert_eq!(store.pixel(120, 120)[3], 255);
 
         assert!(session.undo(&mut document));
@@ -961,9 +1073,13 @@ mod tests {
     fn undo_cancels_live_preview_before_swapping_history_tiles() {
         let (mut document, mut session, layer) = setup();
 
-        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 80.0, 80.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
-        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 120.0, 120.0, 1.0)
+            .unwrap();
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(80, 80)[3], 255);
         assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
@@ -972,11 +1088,23 @@ mod tests {
         session.stroke_end(&mut document).unwrap();
 
         let store = document.layer_store(layer).unwrap();
-        assert_eq!(store.pixel(80, 80)[3], 0, "undo must remove the committed stroke");
-        assert_eq!(store.pixel(120, 120)[3], 0, "the unfinished preview must be cancelled");
+        assert_eq!(
+            store.pixel(80, 80)[3],
+            0,
+            "undo must remove the committed stroke"
+        );
+        assert_eq!(
+            store.pixel(120, 120)[3],
+            0,
+            "the unfinished preview must be cancelled"
+        );
         assert!(session.redo(&mut document));
         let store = document.layer_store(layer).unwrap();
-        assert_eq!(store.pixel(80, 80)[3], 255, "redo restores only the committed stroke");
+        assert_eq!(
+            store.pixel(80, 80)[3],
+            255,
+            "redo restores only the committed stroke"
+        );
         assert_eq!(store.pixel(120, 120)[3], 0);
     }
 
@@ -984,18 +1112,30 @@ mod tests {
     fn redo_cancels_live_preview_before_restoring_future_tiles() {
         let (mut document, mut session, layer) = setup();
 
-        session.stroke_begin(&mut document, 80.0, 80.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 80.0, 80.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
         assert!(session.undo(&mut document));
-        session.stroke_begin(&mut document, 120.0, 120.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 120.0, 120.0, 1.0)
+            .unwrap();
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
         assert!(session.redo(&mut document));
         session.stroke_end(&mut document).unwrap();
 
         let store = document.layer_store(layer).unwrap();
-        assert_eq!(store.pixel(80, 80)[3], 255, "redo restores the saved stroke");
-        assert_eq!(store.pixel(120, 120)[3], 0, "redo must cancel the unfinished preview");
+        assert_eq!(
+            store.pixel(80, 80)[3],
+            255,
+            "redo restores the saved stroke"
+        );
+        assert_eq!(
+            store.pixel(120, 120)[3],
+            0,
+            "redo must cancel the unfinished preview"
+        );
     }
 
     #[test]
@@ -1003,8 +1143,12 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 100, 100, 0xFFFF_0000).unwrap();
         let before = document.layer_store(layer).unwrap().snapshot();
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
-        session.stroke_move(&mut document, 130.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
+        session
+            .stroke_move(&mut document, 130.0, 100.0, 1.0)
+            .unwrap();
         session.stroke_cancel(&mut document);
         let store = document.layer_store(layer).unwrap();
         assert_eq!(store.pixel(100, 100), before.pixel(100, 100));
@@ -1035,7 +1179,9 @@ mod tests {
         assert!((center_x - 128.0).abs() < 0.001);
         assert!((center_y - 128.0).abs() < 0.001);
 
-        session.stroke_begin(&mut document, 256.0, 256.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 256.0, 256.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(128, 128)[3], 255);
     }
@@ -1048,7 +1194,9 @@ mod tests {
         session.viewport.apply_zoom(1.75, 300.0, 180.0);
 
         let screen = session.viewport.canvas_to_screen(90.0, 140.0);
-        session.stroke_begin(&mut document, screen.0, screen.1, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, screen.0, screen.1, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
 
         assert_eq!(document.layer_store(layer).unwrap().pixel(90, 140)[3], 255);
@@ -1089,7 +1237,8 @@ mod tests {
             DocumentMode::Raster,
             canvas,
             budget,
-        ).unwrap();
+        )
+        .unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
 
@@ -1113,7 +1262,9 @@ mod tests {
         assert_eq!(initial.history_snapshot_bytes, 0);
         assert_eq!(initial.active_stroke_coverage_bytes, 0);
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         let during_stroke = session.memory_usage(&document);
         assert_eq!(during_stroke.document_tile_bytes, 256 * 1024);
         assert!(during_stroke.active_stroke_coverage_bytes > 0);
@@ -1137,7 +1288,9 @@ mod tests {
         let (mut document, mut session, layer) = setup();
         document.set_pixel(layer.0, 5, 5, 0xFFFF_0000).unwrap();
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.document_tile_bytes, 256 * 1024);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
@@ -1147,16 +1300,20 @@ mod tests {
         let cancelled = session.memory_usage(&document);
         assert_eq!(cancelled.active_stroke_snapshot_bytes, 0);
         assert_eq!(cancelled.active_stroke_coverage_bytes, 0);
-        assert_eq!(document.layer_store(layer).unwrap().pixel(5, 5), [255, 0, 0, 255]);
+        assert_eq!(
+            document.layer_store(layer).unwrap().pixel(5, 5),
+            [255, 0, 0, 255]
+        );
 
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         session.stroke_end(&mut document).unwrap();
         let committed = session.memory_usage(&document);
         assert_eq!(committed.active_stroke_snapshot_bytes, 0);
         assert_eq!(committed.active_stroke_coverage_bytes, 0);
         assert!(committed.history_snapshot_bytes >= 256 * 1024);
     }
-
 
     #[test]
     fn active_stroke_snapshot_memory_scales_with_touched_tiles_not_document_tiles() {
@@ -1170,11 +1327,16 @@ mod tests {
 
         let mut session = DrawingSession::new(768, 256);
         session.add_layer(layer);
-        assert_eq!(session.memory_usage(&document).document_tile_bytes, 3 * 256 * 1024);
+        assert_eq!(
+            session.memory_usage(&document).document_tile_bytes,
+            3 * 256 * 1024
+        );
 
         // Default viewport maps screen coordinates 1:1 here. This short stroke
         // touches only tile (0, 0), while two distant tiles remain untouched.
-        session.stroke_begin(&mut document, 100.0, 100.0, 1.0).unwrap();
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
         let during = session.memory_usage(&document);
         assert_eq!(during.active_stroke_snapshot_bytes, 256 * 1024);
         assert_eq!(document.layer_store(layer).unwrap().len(), 3);
@@ -1222,9 +1384,17 @@ mod tests {
             session.viewport.screen_w,
             session.viewport.screen_h,
         );
-        assert_eq!(after, before, "thumbnail rendering must not disturb editor navigation");
+        assert_eq!(
+            after, before,
+            "thumbnail rendering must not disturb editor navigation"
+        );
         assert!(
-            thumbnail.as_slice().as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0),
+            thumbnail
+                .as_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0),
             "the fitted preview must contain document pixels",
         );
     }
@@ -1249,15 +1419,11 @@ mod tests {
         );
     }
 
-
     #[test]
     fn image_import_preview_is_editor_only_and_cancel_is_non_destructive() {
         let canvas = CanvasSize::new(128, 128).unwrap();
-        let mut document = Document::new(
-            "image-import-preview-test",
-            DocumentMode::Raster,
-            canvas,
-        ).unwrap();
+        let mut document =
+            Document::new("image-import-preview-test", DocumentMode::Raster, canvas).unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         let mut session = DrawingSession::new(128, 128);
         session.add_layer(layer);
@@ -1269,7 +1435,9 @@ mod tests {
         let before_active_layer = session.active_layer;
         assert_eq!(before_tiles, 0);
 
-        session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]).unwrap();
+        session
+            .begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255])
+            .unwrap();
         assert!(session.memory_usage(&document).image_import_source_bytes >= 4);
         assert!(session.memory_usage(&document).tracked_bytes() >= 4);
 
@@ -1315,13 +1483,16 @@ mod tests {
             "image-import-transaction-test",
             DocumentMode::Raster,
             canvas,
-        ).unwrap();
+        )
+        .unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         let mut session = DrawingSession::new(128, 128);
         session.add_layer(layer);
         session.prepare_viewport(&document, 64, 48);
 
-        session.begin_image_import(&mut document, 1, 1, &[255, 0, 0, 255]).unwrap();
+        session
+            .begin_image_import(&mut document, 1, 1, &[255, 0, 0, 255])
+            .unwrap();
         assert!(matches!(
             session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]),
             Err(RpxError::InvalidArgument(_)),
@@ -1342,7 +1513,8 @@ mod tests {
             "image-import-quad-screen-test",
             DocumentMode::Raster,
             canvas,
-        ).unwrap();
+        )
+        .unwrap();
         let layer = document.add_layer("Layer 1").unwrap();
         let mut session = DrawingSession::new(256, 192);
         session.add_layer(layer);
@@ -1350,10 +1522,16 @@ mod tests {
         session.viewport.apply_pan(17.0, -9.0);
         session.viewport.apply_zoom(1.35, 142.0, 101.0);
         session.viewport.apply_rotation_at(11.0, 142.0, 101.0);
-        session.begin_image_import(&mut document, 2, 2, &[
-            255, 0, 0, 255, 0, 255, 0, 255,
-            0, 0, 255, 255, 255, 255, 255, 255,
-        ]).unwrap();
+        session
+            .begin_image_import(
+                &mut document,
+                2,
+                2,
+                &[
+                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                ],
+            )
+            .unwrap();
 
         let destination = TransformQuad::new(
             TransformPoint::new(34.0, 28.0),
@@ -1361,12 +1539,18 @@ mod tests {
             TransformPoint::new(198.0, 160.0),
             TransformPoint::new(42.0, 151.0),
         );
-        session.image_import_preview.as_mut().unwrap()
-            .update_destination(destination).unwrap();
+        session
+            .image_import_preview
+            .as_mut()
+            .unwrap()
+            .update_destination(destination)
+            .unwrap();
 
         let screen_points = session.image_import_quad_screen().unwrap();
         let previous = session.image_import_preview.as_ref().unwrap().destination();
-        session.update_image_import_quad_from_screen(screen_points).unwrap();
+        session
+            .update_image_import_quad_from_screen(screen_points)
+            .unwrap();
         let round_tripped = session.image_import_preview.as_ref().unwrap().destination();
         // The screen API intentionally stores f32 coordinates because Android MotionEvent
         // and the viewport are float-based. A screen -> document -> screen round trip can
@@ -1401,11 +1585,17 @@ mod tests {
         ];
         let mut invalid_screen_points = [0.0_f32; 8];
         for (index, point) in invalid_doc_points.iter().enumerate() {
-            let screen = session.viewport.canvas_to_screen(point.x as f32, point.y as f32);
+            let screen = session
+                .viewport
+                .canvas_to_screen(point.x as f32, point.y as f32);
             invalid_screen_points[index * 2] = screen.0;
             invalid_screen_points[index * 2 + 1] = screen.1;
         }
-        assert!(session.update_image_import_quad_from_screen(invalid_screen_points).is_err());
+        assert!(
+            session
+                .update_image_import_quad_from_screen(invalid_screen_points)
+                .is_err()
+        );
         assert_eq!(
             session.image_import_preview.as_ref().unwrap().destination(),
             last_valid,
@@ -1436,11 +1626,8 @@ mod tests {
     #[test]
     fn oversized_image_import_returns_a_typed_resource_limit() {
         let canvas = CanvasSize::new(128, 128).unwrap();
-        let mut document = Document::new(
-            "image-import-limit-test",
-            DocumentMode::Raster,
-            canvas,
-        ).unwrap();
+        let mut document =
+            Document::new("image-import-limit-test", DocumentMode::Raster, canvas).unwrap();
         let mut session = DrawingSession::new(128, 128);
 
         assert!(matches!(
@@ -1484,11 +1671,14 @@ mod tests {
     fn applying_import_creates_one_layer_and_one_atomic_undo_redo_action() {
         let (mut document, mut session, base_layer) = setup();
         let source = [
-            255, 0, 0, 255, 0, 255, 0, 255,
-            0, 0, 255, 255, 255, 255, 255, 255,
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
         ];
-        session.begin_image_import(&mut document, 2, 2, &source).unwrap();
-        let layer = session.apply_image_import(&mut document, "Imported").unwrap();
+        session
+            .begin_image_import(&mut document, 2, 2, &source)
+            .unwrap();
+        let layer = session
+            .apply_image_import(&mut document, "Imported")
+            .unwrap();
 
         assert_eq!(document.layer_ids().len(), 2);
         assert_eq!(session.active_layer_id(), Some(layer));
@@ -1526,7 +1716,8 @@ mod tests {
             DocumentMode::Raster,
             canvas,
             budget,
-        ).unwrap();
+        )
+        .unwrap();
         let base_layer = document.add_layer("Base").unwrap();
         document.set_pixel(base_layer.0, 4, 4, 0xFFFF_0000).unwrap();
 
@@ -1536,7 +1727,11 @@ mod tests {
         let before = document.layer_store(base_layer).unwrap().snapshot();
         let coord = TileCoord::new(0, 0);
         assert!(session.history.push(StrokeEntry {
-            tiles: vec![TileSnapshot { layer: base_layer, coord, before: None }],
+            tiles: vec![TileSnapshot {
+                layer: base_layer,
+                coord,
+                before: None
+            }],
         }));
         assert!(session.undo(&mut document));
         assert!(session.history.can_redo());
@@ -1545,37 +1740,57 @@ mod tests {
         assert_eq!(base_pixels_after_undo, [0, 0, 0, 0]);
         drop(before);
 
-        session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]).unwrap();
+        session
+            .begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255])
+            .unwrap();
         let layer_count = document.layer_ids().len();
-        let error = session.apply_image_import(&mut document, "Must roll back").unwrap_err();
+        let error = session
+            .apply_image_import(&mut document, "Must roll back")
+            .unwrap_err();
         assert!(matches!(error, RpxError::ResourceLimit { .. }));
         assert_eq!(document.layer_ids().len(), layer_count);
         assert_eq!(document.tiles_allocated(), 0);
-        assert_eq!(document.layer_store(base_layer).unwrap().pixel(4, 4), [0, 0, 0, 0]);
+        assert_eq!(
+            document.layer_store(base_layer).unwrap().pixel(4, 4),
+            [0, 0, 0, 0]
+        );
         assert_eq!(session.history.resident_bytes(), history_bytes);
-        assert!(session.history.can_redo(), "a failed Apply must not clear Redo");
+        assert!(
+            session.history.can_redo(),
+            "a failed Apply must not clear Redo"
+        );
         assert_eq!(session.active_layer_id(), Some(base_layer));
         assert!(session.memory_usage(&document).image_import_source_bytes > 0);
-        assert!(!session.redo(&mut document), "history is intentionally blocked while the import preview is active");
+        assert!(
+            !session.redo(&mut document),
+            "history is intentionally blocked while the import preview is active"
+        );
         session.cancel_image_import();
-        assert!(session.redo(&mut document), "the pre-existing Redo action must remain usable after cancelling the preview");
-        assert_eq!(document.layer_store(base_layer).unwrap().pixel(4, 4), [255, 0, 0, 255]);
+        assert!(
+            session.redo(&mut document),
+            "the pre-existing Redo action must remain usable after cancelling the preview"
+        );
+        assert_eq!(
+            document.layer_store(base_layer).unwrap().pixel(4, 4),
+            [255, 0, 0, 255]
+        );
     }
 
     #[test]
     fn import_operation_pixel_limit_rejects_before_creating_a_layer() {
         let canvas = CanvasSize::new(4097, 4097).unwrap();
-        let mut document = Document::new(
-            "image-import-operation-bound",
-            DocumentMode::Raster,
-            canvas,
-        ).unwrap();
+        let mut document =
+            Document::new("image-import-operation-bound", DocumentMode::Raster, canvas).unwrap();
         let base = document.add_layer("Base").unwrap();
         let mut session = DrawingSession::new(4097, 4097);
         session.add_layer(base);
-        session.begin_image_import(&mut document, 1, 1, &[255, 255, 255, 255]).unwrap();
+        session
+            .begin_image_import(&mut document, 1, 1, &[255, 255, 255, 255])
+            .unwrap();
 
-        let error = session.apply_image_import(&mut document, "Too large").unwrap_err();
+        let error = session
+            .apply_image_import(&mut document, "Too large")
+            .unwrap_err();
         assert!(matches!(error, RpxError::ResourceLimit { .. }));
         assert_eq!(document.layer_ids(), &[base]);
         assert_eq!(document.tiles_allocated(), 0);
@@ -1589,20 +1804,29 @@ mod tests {
         const TILE_BYTES: usize = 256 * 256 * 4;
 
         let canvas = CanvasSize::new(512, 256).unwrap();
-        let mut document = Document::new("history-reservation-test", DocumentMode::Raster, canvas).unwrap();
+        let mut document =
+            Document::new("history-reservation-test", DocumentMode::Raster, canvas).unwrap();
         let layer = document.add_layer("Base").unwrap();
         let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
         let mut history = History::with_shared_budget(TILE_BYTES, Arc::clone(&shared));
         assert!(history.push(StrokeEntry {
-            tiles: vec![TileSnapshot { layer, coord: TileCoord::new(0, 0), before: None }],
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(0, 0),
+                before: None
+            }],
         }));
         assert!(history.undo(&mut document));
         let before = history.resident_bytes();
         // The shared reservation is occupied by the pre-existing Redo branch;
         // the two-tile created layer is larger than this history's one-tile cap.
         let imported_layer = document.add_layer("temporary").unwrap();
-        document.set_pixel(imported_layer.0, 0, 0, 0xFFFFFFFF).unwrap();
-        document.set_pixel(imported_layer.0, 300, 0, 0xFFFFFFFF).unwrap();
+        document
+            .set_pixel(imported_layer.0, 0, 0, 0xFFFFFFFF)
+            .unwrap();
+        document
+            .set_pixel(imported_layer.0, 300, 0, 0xFFFFFFFF)
+            .unwrap();
         let imported_snapshot = document.snapshot_layer(imported_layer).unwrap();
         let error = history.push_created_layer(imported_snapshot).unwrap_err();
         assert_eq!(error.budget_bytes, TILE_BYTES);
@@ -1612,6 +1836,4 @@ mod tests {
         assert_eq!(document.layer_ids().len(), 2);
         document.remove_layer(imported_layer).unwrap();
     }
-
-
 }

@@ -36,7 +36,7 @@ With Rust 1.99.1, Android SDK platform `android-37.0`, Build Tools 36.0.0, NDK 2
 ```bash
 cargo metadata --locked --format-version 1
 cargo fetch --locked --target aarch64-linux-android
-cargo fmt --package dzp-ui-egui -- --check
+cargo fmt --all -- --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo xtask check-offline

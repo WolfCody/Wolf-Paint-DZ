@@ -155,10 +155,7 @@ impl History {
         Self::with_shared_budget(budget, Arc::new(HistoryMemoryBudget::new(budget)))
     }
 
-    pub fn with_shared_budget(
-        budget: usize,
-        shared_budget: Arc<HistoryMemoryBudget>,
-    ) -> Self {
+    pub fn with_shared_budget(budget: usize, shared_budget: Arc<HistoryMemoryBudget>) -> Self {
         Self {
             past: VecDeque::new(),
             future: Vec::new(),
@@ -268,9 +265,17 @@ impl History {
         let mut evict_count = 0usize;
 
         // First satisfy this session's cap without changing the live queues.
-        while self.past_used.saturating_sub(past_release).saturating_add(cost) > self.budget {
+        while self
+            .past_used
+            .saturating_sub(past_release)
+            .saturating_add(cost)
+            > self.budget
+        {
             let Some(candidate) = self.past.get(evict_count) else {
-                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: self.budget });
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: self.budget,
+                });
             };
             past_release = past_release.saturating_add(candidate.cost_bytes());
             evict_count += 1;
@@ -287,20 +292,31 @@ impl History {
         let shared_limit = self.shared_budget.budget_bytes();
         let total_release = loop {
             let Some(release) = future_release.checked_add(past_release) else {
-                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: shared_limit });
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
             };
             let used = self.shared_budget.used_bytes();
-            let projected = used.checked_sub(release).and_then(|base| base.checked_add(cost));
+            let projected = used
+                .checked_sub(release)
+                .and_then(|base| base.checked_add(cost));
             if projected.is_some_and(|next| next <= shared_limit) {
                 if self.shared_budget.try_replace(release, cost) {
                     break release;
                 }
                 // A concurrent session changed the shared reservation while the
                 // preflight was running. Refuse without mutating this history.
-                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: shared_limit });
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
             }
             let Some(candidate) = self.past.get(evict_count) else {
-                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: shared_limit });
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
             };
             past_release = past_release.saturating_add(candidate.cost_bytes());
             evict_count += 1;
@@ -336,8 +352,34 @@ impl History {
         }
     }
 
-    pub fn can_undo(&self) -> bool { !self.past.is_empty() }
-    pub fn can_redo(&self) -> bool { !self.future.is_empty() }
+    fn clear_future(&mut self) {
+        self.future.clear();
+        self.shared_budget.release(self.future_used);
+        self.future_used = 0;
+    }
+
+    fn clear_past(&mut self) {
+        self.past.clear();
+        self.shared_budget.release(self.past_used);
+        self.past_used = 0;
+    }
+
+    fn evict_oldest_past(&mut self) -> bool {
+        let Some(removed) = self.past.pop_front() else {
+            return false;
+        };
+        let cost = removed.cost_bytes();
+        self.past_used = self.past_used.saturating_sub(cost);
+        self.shared_budget.release(cost);
+        true
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
 
     pub fn remove_layer(&mut self, layer: LayerId) {
         let previous_used = self.resident_bytes();
@@ -366,7 +408,9 @@ impl History {
                 return false;
             };
             *stored = snapshot;
-            let Some(entry) = self.past.pop_back() else { return false; };
+            let Some(entry) = self.past.pop_back() else {
+                return false;
+            };
             let cost = entry.cost_bytes();
             self.past_used = self.past_used.saturating_sub(cost);
             self.future_used = self.future_used.saturating_add(cost);
@@ -385,7 +429,8 @@ impl History {
             self.future_used = self.future_used.saturating_add(inverse_cost);
             self.future.push(HistoryEntry::Tiles(inverse));
         }
-        self.shared_budget.release(previous_cost.saturating_sub(inverse_cost));
+        self.shared_budget
+            .release(previous_cost.saturating_sub(inverse_cost));
         true
     }
 
@@ -394,10 +439,14 @@ impl History {
             let Some(HistoryEntry::CreatedLayer(snapshot)) = self.future.last() else {
                 return false;
             };
-            if snapshot.metadata.id != layer_id || document.restore_layer_snapshot(snapshot).is_err() {
+            if snapshot.metadata.id != layer_id
+                || document.restore_layer_snapshot(snapshot).is_err()
+            {
                 return false;
             }
-            let Some(entry) = self.future.pop() else { return false; };
+            let Some(entry) = self.future.pop() else {
+                return false;
+            };
             let cost = entry.cost_bytes();
             self.future_used = self.future_used.saturating_sub(cost);
             self.past_used = self.past_used.saturating_add(cost);
@@ -416,18 +465,20 @@ impl History {
             self.past_used = self.past_used.saturating_add(inverse_cost);
             self.past.push_back(HistoryEntry::Tiles(inverse));
         }
-        self.shared_budget.release(previous_cost.saturating_sub(inverse_cost));
+        self.shared_budget
+            .release(previous_cost.saturating_sub(inverse_cost));
         true
     }
 
     fn recalculate_used(&mut self) {
-        self.past_used = self.past.iter()
-            .fold(0usize, |total, entry| total.saturating_add(entry.cost_bytes()));
-        self.future_used = self.future.iter()
-            .fold(0usize, |total, entry| total.saturating_add(entry.cost_bytes()));
+        self.past_used = self.past.iter().fold(0usize, |total, entry| {
+            total.saturating_add(entry.cost_bytes())
+        });
+        self.future_used = self.future.iter().fold(0usize, |total, entry| {
+            total.saturating_add(entry.cost_bytes())
+        });
     }
 }
-
 
 impl Drop for History {
     fn drop(&mut self) {
@@ -438,13 +489,23 @@ impl Drop for History {
 fn swap_tiles(entry: StrokeEntry, document: &mut Document) -> StrokeEntry {
     let mut inverse = Vec::with_capacity(entry.tiles.len());
     for snapshot in entry.tiles {
-        let Some(store) = document.layer_store_mut(snapshot.layer) else { continue; };
+        let Some(store) = document.layer_store_mut(snapshot.layer) else {
+            continue;
+        };
         let current = store.shared_tile(snapshot.coord).cloned();
         match &snapshot.before {
-            Some(tile) => { store.insert(snapshot.coord, Arc::clone(tile)); }
-            None => { store.remove(snapshot.coord); }
+            Some(tile) => {
+                store.insert(snapshot.coord, Arc::clone(tile));
+            }
+            None => {
+                store.remove(snapshot.coord);
+            }
         }
-        inverse.push(TileSnapshot { layer: snapshot.layer, coord: snapshot.coord, before: current });
+        inverse.push(TileSnapshot {
+            layer: snapshot.layer,
+            coord: snapshot.coord,
+            before: current,
+        });
     }
     StrokeEntry { tiles: inverse }
 }
@@ -592,22 +653,36 @@ mod tests {
         document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
         let coord = TileCoord::new(0, 0);
         let entry = StrokeEntry {
-            tiles: vec![TileSnapshot { layer, coord, before: before.shared_tile(coord).cloned() }],
+            tiles: vec![TileSnapshot {
+                layer,
+                coord,
+                before: before.shared_tile(coord).cloned(),
+            }],
         };
         let mut history = History::new(DEFAULT_BUDGET);
         assert!(history.push(entry));
         assert!(history.undo(&mut document));
-        assert_eq!(document.layer_store(layer).unwrap().pixel(10, 10), [0, 0, 0, 0]);
+        assert_eq!(
+            document.layer_store(layer).unwrap().pixel(10, 10),
+            [0, 0, 0, 0]
+        );
         assert!(history.can_redo());
         assert!(history.redo(&mut document));
-        assert_eq!(document.layer_store(layer).unwrap().pixel(10, 10), [255, 0, 0, 255]);
+        assert_eq!(
+            document.layer_store(layer).unwrap().pixel(10, 10),
+            [255, 0, 0, 255]
+        );
     }
 
     #[test]
     fn removing_a_layer_removes_its_undo_entries() {
         let (mut document, layer) = document();
         let entry = StrokeEntry {
-            tiles: vec![TileSnapshot { layer, coord: TileCoord::new(0, 0), before: None }],
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(0, 0),
+                before: None,
+            }],
         };
         let mut history = History::new(DEFAULT_BUDGET);
         assert!(history.push(entry));
@@ -624,7 +699,9 @@ mod tests {
         document.set_pixel(layer.0, 10, 10, 0xFFFF_FFFF).unwrap();
         let entry = StrokeEntry {
             tiles: vec![TileSnapshot {
-                layer, coord: TileCoord::new(0, 0), before: before.shared_tile(TileCoord::new(0, 0)).cloned(),
+                layer,
+                coord: TileCoord::new(0, 0),
+                before: before.shared_tile(TileCoord::new(0, 0)).cloned(),
             }],
         };
         let mut history = History::new(0);
@@ -648,8 +725,12 @@ mod tests {
         assert!(history.push(entry(2)));
 
         assert_eq!(history.past.len(), 2);
-        let HistoryEntry::Tiles(first) = history.past.front().unwrap() else { panic!("expected tile history"); };
-        let HistoryEntry::Tiles(last) = history.past.back().unwrap() else { panic!("expected tile history"); };
+        let HistoryEntry::Tiles(first) = history.past.front().unwrap() else {
+            panic!("expected tile history");
+        };
+        let HistoryEntry::Tiles(last) = history.past.back().unwrap() else {
+            panic!("expected tile history");
+        };
         assert_eq!(first.tiles[0].coord, TileCoord::new(1, 0));
         assert_eq!(last.tiles[0].coord, TileCoord::new(2, 0));
         assert_eq!(history.resident_bytes(), TILE_BYTES * 2);
@@ -698,15 +779,22 @@ mod tests {
         let coord = TileCoord::new(0, 0);
 
         assert!(history.push(StrokeEntry {
-            tiles: vec![TileSnapshot { layer, coord, before: before.shared_tile(coord).cloned() }],
+            tiles: vec![TileSnapshot {
+                layer,
+                coord,
+                before: before.shared_tile(coord).cloned()
+            }],
         }));
         assert_eq!(history.resident_bytes(), TILE_BYTES);
         assert_eq!(history.budget_bytes(), DEFAULT_BUDGET);
 
         assert!(history.undo(&mut document));
-        assert_eq!(history.resident_bytes(), TILE_BYTES, "redo retains the inverse snapshot");
+        assert_eq!(
+            history.resident_bytes(),
+            TILE_BYTES,
+            "redo retains the inverse snapshot"
+        );
         assert!(history.redo(&mut document));
         assert_eq!(history.resident_bytes(), TILE_BYTES);
     }
-
 }
