@@ -183,12 +183,7 @@ mod tests {
         let mut guard = StylusGuard::default();
         guard.observe(4, PointerToolType::Stylus, PointerAction::Down, start);
         let cancelled = start + Duration::from_secs(2);
-        guard.observe(
-            4,
-            PointerToolType::Stylus,
-            PointerAction::Cancel,
-            cancelled,
-        );
+        guard.observe(4, PointerToolType::Stylus, PointerAction::Cancel, cancelled);
         assert!(!guard.has_active_stylus());
         assert!(guard.blocks_finger_drawing(cancelled + Duration::from_millis(200)));
         assert!(!guard.blocks_finger_drawing(cancelled + Duration::from_millis(451)));
