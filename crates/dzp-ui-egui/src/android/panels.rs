@@ -58,8 +58,10 @@ impl DzpApp {
 
         let mut selected = if category != original_category {
             category * 3
+        } else if self.brush_profile < PROFILES.len() {
+            self.brush_profile
         } else {
-            self.brush_profile.min(PROFILES.len() - 1)
+            usize::MAX
         };
         let mut profile_changed = category != original_category;
         ui.horizontal_wrapped(|ui| {
