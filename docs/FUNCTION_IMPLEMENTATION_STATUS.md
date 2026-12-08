@@ -1,30 +1,30 @@
 # Wolf Paint DZ — function implementation status
 
-## Authoritative audit — Pure Rust migration branch, 2026-12-08
+## Authoritative audit — Pure Rust migration branch, 2026-12-09
 
 This section is the current source-of-truth for pure-rust-only-release. All dated matrices and PR notes below it are historical snapshots from earlier stages and must not be used as current implementation claims.
 
 | Area | Current state | Evidence / remaining gate |
 |---|---|---|
-| Android application/build | Pure Rust only | app/, Kotlin/Compose sources, Gradle files and Gradle workflow removed from this branch. |
+| Android application/build | Rust editor/engine with a minimal Java NativeActivity platform adapter | Kotlin/Compose, the Gradle app and legacy engine JNI are removed; the Java adapter is limited to Android platform callbacks such as SAF, MotionEvent metadata and window insets. |
 | Legacy engine JNI | Removed | core-ffi and its old RustBridge JNI exports removed from the workspace and lockfile. |
 | CI pipeline | One workflow | Only pure-rust-android.yml; one ARM64 release APK, no x86_64 APK build and no Gradle build. Exact branch CI has not yet been verified green. |
 | Python tooling | Removed | scripts/ and all Python checks/tests removed; Rust xtask now performs offline source, APK ABI/size/ELF and manifest checks; cargo-deny checks dependency policy. |
 | Remaining Java | One platform adapter | WolfPaintNativeActivity.java still provides SAF result callbacks, raw MotionEvent metadata and window insets. Zero-Java completion is not yet achieved. |
-| Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. |
+| Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. If a committed stroke cannot fit the bounded history budget, stale Undo/Redo is cleared safely and the UI warns without rolling back the stroke. |
 | Gallery / RPX / autosave / recovery | Implemented in Rust | App-private projects, versioned RPX persistence, WAL recovery and multi-document UI. |
 | Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock; duplicate/merge/masks/advanced blend modes remain unimplemented. |
-| Brush profiles | Implemented parameter-profile subset | Twelve categorized profiles (Pen, Pencil-like, Airbrush-like, Paint-like) tune the existing round tip's hardness/flow/opacity; textures, wet mixing, smudge and tilt-shaped stamps remain unimplemented. |
+| Brush profiles | 64 built-in recipes in eight categories; nine procedural tip families | Recipes tune tip, hardness, flow, opacity and angle. Imported textures, wet-pigment mixing, user-saved presets, editable pressure curves and tilt-shaped stamps remain unimplemented. |
 | Custom texture brushes / .ipcfg import | Not implemented | Wait for the clean-settings .ipcfg sample before defining the format; do not guess the binary schema. |
-| Stylus and palm rejection | Code present; device acceptance pending | MotionEvent data is routed to Rust; physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
+| Stylus and palm rejection | Native pointer ownership and foreign-Up protection implemented; device acceptance pending | MotionEvent data is routed to Rust; unrelated stylus Up events cannot release the active pointer's canvas capture. Physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
 | Release packaging | Checks implemented; CI pending | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. Actual APK size and final build status require a green run on this branch head. |
 
 Retirement is not yet 100% complete: the Java platform adapter is the remaining non-Rust source. The branch is intentionally not described as zero-Java or release-accepted until that adapter is replaced and the exact branch workflow passes.
 
 
-> **Current source snapshot:** main `422531ee22f5481b64304201e167bf9a66ac766f` (2026-12-08). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits. The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
+> **Current source snapshot:** main `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-09, after PRs #485 and #486). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
 
-**Audit date:** 2026-12-08  
+**Audit date:** 2026-12-09  
 **Validation policy:** Do not copy a transient Actions state into this document. Check the exact current `main` commit in GitHub Actions before describing the repository as CI-green or device-accepted.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
@@ -372,7 +372,7 @@ The owner has approved eventual removal of the legacy Android UI/build/JNI path 
 | Partial GPU transfer | Implemented using Glow/GLES dirty-rect `tex_sub_image_2d`; full viewport CPU composition remains |
 | Two-finger camera | Basic egui multi-touch pan/zoom/rotation implemented |
 | Layer panel | Add/remove/select/rename/reorder/visibility/opacity/lock connected to Rust Document; runtime tests exist |
-| Brush settings | Five parameter profiles, size/hardness/opacity/flow/colour and Brush/Eraser mode |
+| Brush settings | 64 built-in recipes across eight categories and nine procedural tip families; size/hardness/opacity/flow/colour and Brush/Eraser mode |
 | Gallery/multiple documents/lazy thumbnails | Not yet ported |
 | Stylus ToolType, tilt/buttons and palm rejection | Not yet completed/device-validated |
 | Pressure curves and advanced/custom brush tips | Not implemented |
@@ -544,8 +544,8 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 
 ### Verification evidence
 
-- Exact-main GitHub Actions run [#633](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48149031475) passed the complete pure-rust-android workflow on the audited main SHA.
-- Run #633 passed Rust formatting, workspace tests, Clippy, Android ARM64 target compilation, dependency policy, release APK packaging, manifest checks and 16 KiB ELF/ZIP alignment.
+- The latest fully successful feature PR validations are [run #736](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48169594031) for native stylus pointer capture and [run #738](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48170019790) for history-budget warnings.
+- The post-merge `main` workflow for `ec07779` is run #742 and must complete before describing that exact main SHA as release-green.
 - This is CI evidence only. Physical Android device behaviour, stylus calibration, sustained performance and memory pressure still require device acceptance.
 
 ### Feature matrix
@@ -555,13 +555,13 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 | Pure Rust Android app | egui/eframe + NativeActivity + Glow; Rust owns UI/runtime/document state | One Java NativeActivity adapter remains for Android callbacks; zero-Java retirement is not complete |
 | Raster drawing | Sparse tiled Rust raster engine; brush, eraser, stroke preview/commit and Undo/Redo | Physical stylus and sustained-device acceptance pending |
 | Canvas navigation | Two-touch pan/zoom/rotation; rotation snap helper exists | Physical multitouch acceptance pending |
-| Input stabilization | One-Euro filter with 0–10 control; native pointer queue includes pressure, tilt, orientation, buttons and tool metadata | User pressure curves, tilt-shaped dabs and verified physical palm rejection remain incomplete |
+| Input stabilization | One-Euro filter with 0–10 control; native pointer queue includes pressure, tilt, orientation, buttons and tool metadata; unrelated stylus Up cannot release the active pointer capture | User pressure curves, tilt-shaped dabs and verified physical palm rejection remain incomplete |
 | Eyedropper | Canvas eyedropper mode is connected to the bottom dock | Long-press activation and comparison loupe are not yet documented as implemented |
 | Brush/Eraser dock | One icon toggles Brush/Eraser; a second tap within 380 ms opens the brush library | Physical touch ergonomics still need device testing |
-| Brush library | 48 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
+| Brush library | 64 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
 | Stabilizer | One-Euro pointer smoothing, level 0–10 | This smooths pointer samples; it is not a complete stroke taper/force-fade engine |
 | Layers | Add, remove, select, rename, reorder by dedicated drag grip or move buttons, visibility, opacity, lock and duplicate | No layer thumbnails, Alpha Lock, clipping masks, Merge Down, invert or advanced blend modes |
-| Color picker | Main at this audited SHA still has the experimental circular SV field | PR #444 replaces it with a hue strip and square SV field, with clamped drag mapping, retained hue for black/gray and unit tests; await PR CI before merging |
+| Color picker | Hue strip and square saturation/value field with clamped drag mapping, retained hue for black/gray, a hue-keyed texture cache and an allocation-fallible mesh fallback | Palette import and comparison loupe are not implemented; physical-device touch ergonomics still require validation. |
 | Floating panels | Layers/Brush/Color drawers; position stored through floating-window manager; 400 ms header hold before panel drag; content buttons remain independently clickable | Persistent position across app restarts and device-specific touch acceptance are not established |
 | Image import | SAF image picker, bounded RGBA decode, transform preview, transactional Apply | Physical-device file-provider coverage pending |
 | Project persistence | RPX v1, atomic save/open, app-private snapshots, WAL recovery | Recovery and filesystem behaviour still need broader device fault testing |
@@ -573,7 +573,7 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 ### Closed PRs that were not merged
 
 - **PR #436** is closed without merge. Its two intended changes are superseded by the current implementation: android.rs now restores stored drawer positions from FloatingWindowManager, and ui/floating_drawers.rs uses a dedicated title-bar drag with a 400 ms hold rather than making the entire panel movable. The layer panel uses a dedicated drag grip, so its buttons are not nested in the drag source. No cherry-pick of #436 is required based on the current source.
-- **PR #365** is an older five-profile compatibility adjustment. The current UI selects from the 48-entry BUILTIN_BRUSH_PRESETS table directly; its old five-profile mapping is not the active brush-library path.
+- **PR #365** is an older five-profile compatibility adjustment. The current UI selects from the 64-entry `BUILTIN_BRUSH_PRESETS` table directly; its old five-profile mapping is not the active brush-library path.
 - **PRs #355/#357** contain earlier brush-rail preview adjustments. The current main has the rail, brush preview renderer and preview calls; their older patch is not a missing feature.
 - **PR #361** is an earlier drawer interaction/UI patch. Current main has the mobile drawer component, outside-tap handling, stored positions and canvas input ownership; the closed PR should not be merged wholesale.
 - **PR #352** is an earlier module ownership refactor. Current main already has decomposed Android panel/input/render modules; the old broad patch is not a safe cherry-pick.
