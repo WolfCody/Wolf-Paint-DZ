@@ -1,17 +1,17 @@
 # Brush preset shelf — current Pure Rust implementation
 
-The Pure Rust editor contains **48 built-in brush recipes** in eight categories. The library is implemented in crates/core-brush/src/brush.rs and rendered by crates/dzp-ui-egui/src/android/panels.rs.
+The Pure Rust editor contains **64 built-in brush recipes** in eight categories (eight recipes per category). The library is implemented in crates/core-brush/src/brush.rs and rendered by crates/dzp-ui-egui/src/android/panels.rs.
 
 | Category | Presets |
 |---|---|
-| Pen | Dip Pen Hard, Dip Pen Soft, G-Pen, Mapping Pen, Crowquill, Technical Pen |
-| Pencil | Graphite HB, Graphite 2H, Graphite 2B, Mechanical 0.5, Charcoal Soft, Chalk Pencil |
-| Airbrush | Airbrush Fine, Airbrush Soft, Airbrush Dense, Soft Glow, Wide Spray, Shadow Mist |
-| Paint & Mix | Watercolor Light, Watercolor Dense, Watercolor Edge, Flat Brush, Flat Wash, Smudge |
-| Marker | Felt Tip Pen, Alcohol Marker, Brush Marker, Broad Marker, Soft Marker, Dry Marker |
-| Ink | Sumi Ink, Brush Ink, Dry Ink, Wet Ink Look, Calligraphy, Soft Brush Ink |
-| Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush |
-| Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture |
+| Pen | Dip Pen Hard, Dip Pen Soft, G-Pen, Mapping Pen, Crowquill, School Pen, Fineliner, Technical Pen |
+| Pencil | Graphite HB, Graphite 2H, Graphite 2B, Mechanical 0.5, Charcoal Soft, Chalk Pencil, Soft Graphite 6B, Blue Sketch Pencil |
+| Airbrush | Airbrush Fine, Airbrush Soft, Airbrush Dense, Soft Glow, Wide Spray, Shadow Mist, Bloom Airbrush, Soft Shadow |
+| Paint & Mix | Watercolor Light, Watercolor Dense, Watercolor Edge, Flat Brush, Flat Wash, Smudge, Opaque Gouache, Dry Watercolor |
+| Marker | Felt Tip Pen, Alcohol Marker, Brush Marker, Broad Marker, Soft Marker, Dry Marker, Twin Marker, Brush Tip Marker |
+| Ink | Sumi Ink, Brush Ink, Dry Ink, Wet Ink Look, Calligraphy, Soft Brush Ink, Expressive Ink, Outline Ink |
+| Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush, Sponge Texture, Stipple Brush |
+| Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture, Feather Blender, Hard Detail |
 
 The UI provides category tabs, case-insensitive search, a live stroke preview, a 0–10 One-Euro stabilizer and editable Size, Hardness, Opacity, Flow, Color and (for Chisel) Tip angle controls. Selecting a preset preserves the current brush size and color.
 
