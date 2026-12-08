@@ -78,5 +78,4 @@ impl DzpApp {
             Err(error) => self.last_error = Some(error.to_string()),
         }
     }
-
 }
