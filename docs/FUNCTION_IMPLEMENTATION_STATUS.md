@@ -493,3 +493,10 @@ Rust is therefore about **69.6%** of all counted non-empty .rs/.kt/.java lines w
 ### Retirement rule
 
 Do not delete the Kotlin/Compose app, Gradle project/wrapper, `core-ffi` or legacy CI merely to inflate the Rust percentage. Retire them only in a separate change after feature parity, exact-head CI, emulator smoke/lifecycle coverage and physical Android 15 acceptance pass; replace every legacy-only check with equivalent Pure Rust verification.
+
+
+### Mobile-first egui editor layout — 2026-12-08
+
+The Pure Rust editor now uses a one-row icon-led top bar, a vertical brush size/opacity rail, floating phone drawers with a 600 dp phone/tablet breakpoint, a compact opt-in two-line HUD, and centered brush preview. Toolbar actions call existing runtime and NativeActivity file operations. UI-owned pointer sequences are captured through release; canvas drawing uses a hover-only egui response and explicit pointer routing. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md).
+
+The HUD measures runtime frame rendering and texture transfer. EGL swap/presentation timing is not exposed by the current eframe callback and is displayed as unavailable, not fabricated. Exact-head CI and physical Android device acceptance remain pending.
