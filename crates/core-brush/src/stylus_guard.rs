@@ -70,9 +70,7 @@ pub const fn pointer_release_disposition(
 ) -> PointerReleaseDisposition {
     match active_pointer_id {
         None => PointerReleaseDisposition::NoActivePointer,
-        Some(active) if active == released_pointer_id => {
-            PointerReleaseDisposition::CapturedPointer
-        }
+        Some(active) if active == released_pointer_id => PointerReleaseDisposition::CapturedPointer,
         Some(_) => PointerReleaseDisposition::UnrelatedPointer,
     }
 }
