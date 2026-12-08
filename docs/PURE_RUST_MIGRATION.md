@@ -345,3 +345,10 @@ Still required before deleting legacy Android components: verify ToolType and ho
 The Android egui shell is now split into dedicated gallery, image-import, input-router, panel, persistence, presentation and diagnostics modules. PR #339 adds reusable mobile-first UI components; PR #340 adds touch ownership and panel-priority handling. The next small structural slice moves the remaining SAF project exchange and project-directory scan into `android/persistence.rs`, and NativeActivity startup/event-loop ownership into `android/lifecycle.rs`.
 
 See [ANDROID_UI_REFACTOR_PLAN.md](ANDROID_UI_REFACTOR_PLAN.md) for the dependency boundaries, R/C/S instrumentation design, tilt-sensitive brush plan, memory accounting rules and parity acceptance sequence. This does not change the fact that R/C/S timings and tilt-driven brush geometry are pending, and physical Android 15 acceptance remains mandatory.
+
+
+## Mobile-first egui editor layout (2026-12-08)
+
+The Pure Rust editor now uses a single 52 dp top bar, a phone-and-tablet brush rail, compact floating drawers below 600 dp, dockable brush/layer panels from 600 dp, a dedicated color drawer, and an opt-in two-line diagnostics HUD. The existing `CanvasInputGate` and stylus routing remain the pointer-ownership boundary. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md).
+
+The HUD reports measured runtime render and GL texture-transfer durations. EGL surface-swap timing is not exposed by the current eframe callback and is shown as unavailable, not zero. Check exact-head CI and physical Android acceptance independently.
