@@ -88,7 +88,10 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
         }
 
         ui.menu_button("More", |ui| {
-            if ui.selectable_label(state.eyedropper_active, "Eyedropper · tap canvas").clicked() {
+            if ui
+                .selectable_label(state.eyedropper_active, "Eyedropper · tap canvas")
+                .clicked()
+            {
                 actions.push(BottomDockAction::ToggleEyedropper);
                 ui.close();
             }
