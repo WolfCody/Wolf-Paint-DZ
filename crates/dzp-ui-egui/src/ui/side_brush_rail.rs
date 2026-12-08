@@ -23,6 +23,7 @@ pub struct RailState {
 pub struct RailResult {
     pub size_changed: bool,
     pub opacity_changed: bool,
+    /// (brush diameter in document points, opacity)
     pub preview: Option<(f32, f32)>,
     pub action: Option<RailAction>,
 }
@@ -33,9 +34,12 @@ pub fn show_side_brush_rail(
     safe_rect: Rect,
     state: &mut RailState,
 ) -> RailResult {
-    let screen = safe_rect;
-    let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 64.0 };
-    let y = screen.center().y - 164.0;
+    let x = if state.left_side {
+        safe_rect.left() + 6.0
+    } else {
+        safe_rect.right() - 64.0
+    };
+    let y = (safe_rect.center().y - 164.0).max(safe_rect.top() + 8.0);
     let mut result = RailResult::default();
 
     egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
@@ -62,6 +66,7 @@ pub fn show_side_brush_rail(
                         if size_response.dragged() {
                             result.preview = Some((state.brush_size, state.opacity));
                         }
+
                         ui.add_space(8.0);
                         ui.label("Opacity");
                         let (opacity_response, opacity_changed) = vertical_brush_slider(
@@ -76,9 +81,9 @@ pub fn show_side_brush_rail(
                         if opacity_response.dragged() {
                             result.preview = Some((state.brush_size, state.opacity));
                         }
+
                         ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
-                        {
+                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
@@ -100,7 +105,8 @@ pub fn vertical_brush_slider(
     logarithmic: bool,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
+    let (rect, mut response) =
+        ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
@@ -119,39 +125,37 @@ pub fn vertical_brush_slider(
     }
 
     if ui.is_rect_visible(rect) {
-        let center_x = rect.center().x;
+        let center = rect.center();
         let top = rect.top() + 12.0;
         let bottom = rect.bottom() - 12.0;
-        let width = if response.dragged() { 10.0 } else { 7.0 };
+        let track_width = if response.dragged() { 10.0 } else { 7.0 };
         let track = Rect::from_center_size(
-            pos2(center_x, (top + bottom) * 0.5),
-            vec2(width, bottom - top),
+            pos2(center.x, (top + bottom) * 0.5),
+            vec2(track_width, bottom - top),
         );
         ui.painter()
-            .rect_filled(track, width * 0.5, Color32::from_black_alpha(130));
+            .rect_filled(track, track_width * 0.5, Color32::from_black_alpha(130));
         ui.painter().rect_stroke(
             track,
-            width * 0.5,
+            track_width * 0.5,
             Stroke::new(1.0, Color32::from_white_alpha(40)),
             egui::StrokeKind::Middle,
         );
+
         let thumb_y = egui::lerp(bottom..=top, normalized);
         ui.painter().rect_filled(
             Rect::from_min_max(
-                pos2(center_x - width * 0.5, thumb_y),
-                pos2(center_x + width * 0.5, bottom),
+                pos2(center.x - track_width * 0.5, thumb_y),
+                pos2(center.x + track_width * 0.5, bottom),
             ),
-            width * 0.5,
+            track_width * 0.5,
             accent,
         );
         let radius = if response.dragged() { 11.0 } else { 8.5 };
-        ui.painter().circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
-        ui.painter().circle_stroke(
-            pos2(center_x, thumb_y),
         ui.painter()
-            .circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
+            .circle_filled(pos2(center.x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
-            center_x_pos(center_x, thumb_y),
+            pos2(center.x, thumb_y),
             radius,
             Stroke::new(2.0, Color32::from_black_alpha(160)),
         );
@@ -181,24 +185,6 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
     settings.size = state.brush_size;
     settings.opacity = state.opacity;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{norm_to_value, value_to_norm};
-
-    #[test]
-    fn logarithmic_slider_round_trips_midpoint() {
-        let normalized = value_to_norm(16.0, 1.0, 256.0, true);
-        assert!((normalized - 0.5).abs() < 0.0001);
-        assert!((norm_to_value(normalized, 1.0, 256.0, true) - 16.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn linear_slider_clamps_to_its_range() {
-        assert_eq!(norm_to_value(-1.0, 0.0, 1.0, false), 0.0);
-        assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
-    }
 }
 
 #[cfg(test)]
