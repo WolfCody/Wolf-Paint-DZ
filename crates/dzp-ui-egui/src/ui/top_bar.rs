@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, Ui};
 
-use super::icon::{icon_button, VectorIcon};
+use super::icon::{VectorIcon, icon_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
@@ -61,11 +61,17 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         actions.push(TopBarAction::SaveAs);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Open RPX from device…")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::OpenProject);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Export project as RPX…")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export project as RPX…"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportRpx);
                         ui.close();
                     }
@@ -104,10 +110,14 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if icon_button(ui, VectorIcon::Redo, false, state.can_redo).clicked() {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit).clicked() {
+                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit)
+                    .clicked()
+                {
                     actions.push(TopBarAction::Brush);
                 }
-                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit).clicked() {
+                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit)
+                    .clicked()
+                {
                     actions.push(TopBarAction::Eraser);
                 }
                 if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {

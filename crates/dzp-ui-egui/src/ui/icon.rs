@@ -17,7 +17,11 @@ pub enum VectorIcon {
 pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         vec2(48.0, 48.0),
-        if enabled { Sense::click() } else { Sense::hover() },
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
 
     if ui.is_rect_visible(rect) {
@@ -80,8 +84,14 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
         }
         VectorIcon::Undo | VectorIcon::Redo => {
             let direction = if icon == VectorIcon::Undo { -1.0 } else { 1.0 };
-            let start = pos2(center.x - direction * width * 0.28, center.y - height * 0.18);
-            let end = pos2(center.x + direction * width * 0.25, center.y + height * 0.18);
+            let start = pos2(
+                center.x - direction * width * 0.28,
+                center.y - height * 0.18,
+            );
+            let end = pos2(
+                center.x + direction * width * 0.25,
+                center.y + height * 0.18,
+            );
             painter.line_segment([start, pos2(end.x, start.y)], stroke);
             painter.line_segment([pos2(end.x, start.y), end], stroke);
             painter.line_segment(
