@@ -8,7 +8,7 @@ use std::time::Instant;
 use crate::android_input::{self, NativePointerSample};
 use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
-use eframe::egui::{self, Color32, Sense, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::platform::android::activity::AndroidApp;
 
@@ -75,6 +75,7 @@ struct DzpApp {
     hardware_eraser_restore: Option<BrushSettings>,
     fps: f32,
     last_error: Option<String>,
+    last_status: Option<String>,
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
@@ -158,6 +159,7 @@ impl DzpApp {
             hardware_eraser_restore: None,
             fps: 0.0,
             last_error: startup_warning,
+            last_status: None,
             show_layers: false,
             rename_layer: None,
             show_brush: false,
@@ -239,6 +241,21 @@ impl DzpApp {
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
+
+        if let Some(status) = self.last_status.as_deref() {
+            egui::Area::new(egui::Id::new("dzp-status-toast"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::default()
+                        .fill(Color32::from_rgba_unmultiplied(34, 43, 54, 238))
+                        .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(36)))
+                        .corner_radius(10.0)
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| ui.label(status));
+                });
+        }
+
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
