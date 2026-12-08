@@ -2,7 +2,7 @@
 
 use crate::error::{Result, RpxError};
 use crate::raster_layer::{LayerId, LayerMeta};
-use core_raster::{TileMemoryBudget, TileStore};
+use core_raster::{TileCoord, TileMemoryBudget, TileStore, TileStoreInsertError};
 use std::sync::Arc;
 
 pub const TILE_SIZE: u32 = 256;
@@ -178,6 +178,52 @@ impl Document {
     pub fn mode(&self) -> DocumentMode { self.mode }
     pub fn canvas(&self) -> CanvasSize { self.canvas }
 
+    /// Makes a fallible copy-on-write candidate for atomic recovery replay.
+    /// Tile payloads remain shared until a recovered delta replaces them.
+    pub(crate) fn try_clone_for_recovery(&self) -> Result<Self> {
+        let mut name = String::new();
+        name.try_reserve_exact(self.name.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery document name: {error}"))
+        })?;
+        name.push_str(&self.name);
+
+        let mut layer_order = Vec::new();
+        layer_order.try_reserve_exact(self.layer_order.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer order: {error}"))
+        })?;
+        layer_order.extend_from_slice(&self.layer_order);
+
+        let mut layers = std::collections::HashMap::new();
+        layers.try_reserve(self.layers.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer metadata: {error}"))
+        })?;
+        for (id, metadata) in &self.layers {
+            layers.insert(*id, metadata.try_clone()?);
+        }
+
+        let mut stores = std::collections::HashMap::new();
+        stores.try_reserve(self.stores.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer stores: {error}"))
+        })?;
+        for (id, store) in &self.stores {
+            let snapshot = store.try_snapshot().map_err(|error| {
+                RpxError::Internal(format!("unable to snapshot recovery tiles for layer {}: {error}", id.0))
+            })?;
+            stores.insert(*id, snapshot);
+        }
+
+        Ok(Self {
+            name,
+            mode: self.mode,
+            canvas: self.canvas,
+            next_layer_id: self.next_layer_id,
+            layer_order,
+            layers,
+            stores,
+            tile_memory_budget: self.tile_memory_budget.as_ref().map(Arc::clone),
+        })
+    }
+
     pub fn add_layer(&mut self, name: &str) -> Result<crate::raster_layer::LayerId> {
         use crate::raster_layer::{LayerId, LayerMeta};
 
@@ -331,6 +377,94 @@ impl Document {
 
     pub fn layer_store_mut(&mut self, id: crate::raster_layer::LayerId) -> Option<&mut TileStore> {
         self.stores.get_mut(&id)
+    }
+
+    /// Adds one layer while restoring a stable ID from a validated project archive.
+    /// This is crate-private: external callers must use normal monotonic add_layer IDs.
+    pub(crate) fn add_project_layer(
+        &mut self,
+        id: LayerId,
+        name: &str,
+        visible: bool,
+        locked: bool,
+        opacity: f32,
+    ) -> Result<()> {
+        if id.0 == 0 || self.layers.contains_key(&id) || self.stores.contains_key(&id) {
+            return Err(RpxError::InvalidArgument(format!(
+                "project contains an invalid or duplicate layer ID {}",
+                id.0
+            )));
+        }
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(RpxError::InvalidArgument("project layer opacity is invalid".into()));
+        }
+        let next_layer_id = id.0.checked_add(1)
+            .ok_or_else(|| RpxError::InvalidArgument("project layer ID space is exhausted".into()))?;
+        let mut metadata = LayerMeta::new(id, name)?;
+        metadata.visible = visible;
+        metadata.locked = locked;
+        metadata.opacity = opacity;
+
+        self.layers.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve project layer metadata: {error}"))
+        })?;
+        self.stores.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve project layer storage: {error}"))
+        })?;
+        self.layer_order.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve project layer order: {error}"))
+        })?;
+
+        let store = match &self.tile_memory_budget {
+            Some(budget) => TileStore::with_budget(Arc::clone(budget)),
+            None => TileStore::new(),
+        };
+        self.layers.insert(id, metadata);
+        self.stores.insert(id, store);
+        self.layer_order.push(id);
+        self.next_layer_id = self.next_layer_id.max(next_layer_id);
+        Ok(())
+    }
+
+    /// Restores one validated, exact-size tile payload into a project candidate.
+    /// Any failure is returned before the caller publishes the candidate document.
+    pub(crate) fn insert_project_tile(
+        &mut self,
+        layer: LayerId,
+        coord: TileCoord,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let grid = self.canvas.tile_grid();
+        if coord.x >= grid.tiles_x || coord.y >= grid.tiles_y {
+            return Err(RpxError::InvalidArgument(format!(
+                "project tile coordinate ({}, {}) is outside the canvas tile grid",
+                coord.x, coord.y
+            )));
+        }
+        let store = self.stores.get_mut(&layer).ok_or_else(|| {
+            RpxError::InvalidArgument(format!("project tile references missing layer {}", layer.0))
+        })?;
+        match store.try_insert_tile_bytes(coord, bytes) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(RpxError::InvalidArgument(
+                "project archive contains an unnecessary fully-transparent tile".into(),
+            )),
+            Err(TileStoreInsertError::BudgetExceeded(error)) => Err(RpxError::ResourceLimit {
+                requested_bytes: error.requested_bytes,
+                budget_bytes: error.budget_bytes,
+            }),
+            Err(TileStoreInsertError::Allocation(error)) => Err(RpxError::Internal(format!(
+                "unable to reserve project tile storage: {error}"
+            ))),
+            Err(TileStoreInsertError::InvalidLength { expected, actual }) => {
+                Err(RpxError::InvalidArgument(format!(
+                    "project tile has {actual} bytes; expected {expected}"
+                )))
+            }
+            Err(TileStoreInsertError::DuplicateCoordinate) => Err(RpxError::InvalidArgument(
+                "project archive contains a duplicate tile coordinate".into(),
+            )),
+        }
     }
 
     /// Writes an ARGB8888 pixel into an existing raster layer.

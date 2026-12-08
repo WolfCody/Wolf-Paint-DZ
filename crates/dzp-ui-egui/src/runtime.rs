@@ -3,9 +3,11 @@
 //! The UI owns this runtime and calls the session directly. No JNI handles,
 //! command queue, Bitmap, or Kotlin adapter is involved.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
@@ -17,7 +19,11 @@ const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
 /// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
 const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_FLATTENED_EXPORT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
+const PROJECT_DIRECTORY: &str = "projects";
+const AUTOSAVE_DIRECTORY: &str = "autosaves";
+const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
 
 fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
     if width == 0 || height == 0 {
@@ -96,6 +102,74 @@ pub struct DocumentSummary {
     pub height: u32,
     pub layer_count: usize,
     pub active: bool,
+    pub saved: bool,
+    pub recovered: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DocumentStorage {
+    project_path: PathBuf,
+    autosave_path: PathBuf,
+    recovered: bool,
+}
+
+fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
+    (
+        work_dir
+            .join(PROJECT_DIRECTORY)
+            .join(format!("project-{id}.rpx")),
+        work_dir
+            .join(AUTOSAVE_DIRECTORY)
+            .join(format!("autosave-{id}.rpx")),
+    )
+}
+
+fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, PathBuf>> {
+    let mut files = BTreeMap::new();
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(RpxError::Io(error.to_string())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| RpxError::Io(error.to_string()))?;
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("rpx") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let Some(raw_id) = stem.strip_prefix(prefix) else {
+            continue;
+        };
+        let Ok(id) = raw_id.parse::<u64>() else {
+            continue;
+        };
+        if id != 0 {
+            files.insert(id, path);
+        }
+    }
+    Ok(files)
+}
+
+fn next_storage_id(ids: &BTreeSet<u64>) -> Result<u64> {
+    ids.last()
+        .copied()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))
+}
+
+fn autosave_is_newer(project: &Path, autosave: &Path) -> bool {
+    let Ok(autosave_time) = fs::metadata(autosave).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    match fs::metadata(project).and_then(|meta| meta.modified()) {
+        Ok(project_time) => autosave_time > project_time,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
 }
 
 /// Owns one live raster document and its editor session for the lifetime of the UI.
@@ -111,6 +185,12 @@ pub struct EditorRuntime {
     dirty_rect: Option<DirtyRect>,
     active_stroke_rect: Option<DirtyRect>,
     last_pointer: Option<(f32, f32)>,
+    storage: HashMap<Handle, DocumentStorage>,
+    projects_dir: PathBuf,
+    autosaves_dir: PathBuf,
+    next_document_id: u64,
+    dirty_since: HashMap<Handle, Instant>,
+    startup_warning: Option<String>,
 }
 
 fn make_session(document: &Document) -> Result<DrawingSession> {
@@ -131,31 +211,130 @@ impl EditorRuntime {
         Self::with_canvas_size(work_dir, DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)
     }
 
-    /// Creates a standalone in-memory document with one editable raster layer.
+    /// Creates a durable Rust document store and restores projects/autosaves on launch.
+    /// Only occupied tiles are loaded and every payload remains charged to the Engine's
+    /// shared 512 MiB tile budget.
     pub fn with_canvas_size(
         work_dir: impl AsRef<Path>,
         canvas_width: u32,
         canvas_height: u32,
     ) -> Result<Self> {
         let canvas = CanvasSize::new(canvas_width, canvas_height)?;
-        let engine = Engine::new(EngineConfig::new(work_dir.as_ref()))?;
-        let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
-        let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
-        let document = engine.document(document_handle)?;
+        let work_dir = work_dir.as_ref();
+        let projects_dir = work_dir.join(PROJECT_DIRECTORY);
+        let autosaves_dir = work_dir.join(AUTOSAVE_DIRECTORY);
+        fs::create_dir_all(&projects_dir).map_err(|error| RpxError::Io(error.to_string()))?;
+        fs::create_dir_all(&autosaves_dir).map_err(|error| RpxError::Io(error.to_string()))?;
+        let engine = Engine::new(EngineConfig::new(work_dir))?;
 
-        let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
-        session.add_layer(LayerId(layer_id));
-        {
-            let document_guard = document
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            session.set_active_layer(&document_guard, LayerId(layer_id))?;
+        let project_files = scan_storage_ids(&projects_dir, "project-")?;
+        let autosave_files = scan_storage_ids(&autosaves_dir, "autosave-")?;
+        let mut ids = BTreeSet::new();
+        ids.extend(project_files.keys().copied());
+        ids.extend(autosave_files.keys().copied());
+        let next_document_id = next_storage_id(&ids)?;
+        let mut storage = HashMap::new();
+        let mut sessions = HashMap::new();
+        let mut first: Option<(Handle, Arc<Mutex<Document>>, DrawingSession)> = None;
+        let mut warnings = Vec::new();
+
+        for id in ids {
+            let (project_path, autosave_path) = storage_paths(work_dir, id);
+            let has_project = project_files.contains_key(&id);
+            let has_autosave = autosave_files.contains_key(&id);
+            let prefer_autosave =
+                has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
+            let mut recovered = prefer_autosave;
+            let loaded = if prefer_autosave {
+                match engine.open_rpx(&autosave_path) {
+                    Ok(handle) => Some(handle),
+                    Err(autosave_error) if has_project => {
+                        warnings.push(format!(
+                            "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                        ));
+                        recovered = false;
+                        match engine.open_rpx(&project_path) {
+                            Ok(handle) => {
+                                let _ = fs::remove_file(&autosave_path);
+                                Some(handle)
+                            }
+                            Err(project_error) => {
+                                warnings.push(format!(
+                                    "Project {id} could not be opened: {project_error}"
+                                ));
+                                None
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        warnings.push(format!("Recovery file {id} could not be opened: {error}"));
+                        None
+                    }
+                }
+            } else {
+                if has_autosave {
+                    let _ = fs::remove_file(&autosave_path);
+                }
+                match engine.open_rpx(&project_path) {
+                    Ok(handle) => Some(handle),
+                    Err(error) => {
+                        warnings.push(format!("Project {id} could not be opened: {error}"));
+                        None
+                    }
+                }
+            };
+            let Some(handle) = loaded else {
+                continue;
+            };
+            let document = engine.document(handle)?;
+            let session = {
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                make_session(&guard)?
+            };
+            storage.insert(
+                handle,
+                DocumentStorage {
+                    project_path,
+                    autosave_path,
+                    recovered,
+                },
+            );
+            if first.is_some() {
+                sessions.insert(handle, session);
+            } else {
+                first = Some((handle, Arc::clone(&document), session));
+            }
         }
 
-        Ok(Self {
+        let (document_handle, document, session) = if let Some(first) = first {
+            first
+        } else {
+            let handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
+            let layer_id = match engine.add_layer(handle, "Layer 1".to_owned()) {
+                Ok(id) => id,
+                Err(error) => {
+                    let _ = engine.close_document(handle);
+                    return Err(error);
+                }
+            };
+            let document = engine.document(handle)?;
+            let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
+            session.add_layer(LayerId(layer_id));
+            {
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.set_active_layer(&guard, LayerId(layer_id))?;
+            }
+            (handle, document, session)
+        };
+
+        let mut runtime = Self {
             engine,
             document_handle,
-            sessions: HashMap::new(),
+            sessions,
             document,
             session,
             frame_rgba: Vec::new(),
@@ -163,7 +342,119 @@ impl EditorRuntime {
             dirty_rect: None,
             active_stroke_rect: None,
             last_pointer: None,
-        })
+            storage,
+            projects_dir,
+            autosaves_dir,
+            next_document_id,
+            dirty_since: HashMap::new(),
+            startup_warning: if warnings.is_empty() {
+                None
+            } else {
+                Some(warnings.join("; "))
+            },
+        };
+
+        // The first-run empty canvas is a valid project recovery point too.
+        if !runtime.storage.contains_key(&runtime.document_handle) {
+            runtime.register_new_storage(runtime.document_handle)?;
+            runtime.save_persistent_document(runtime.document_handle)?;
+        }
+        Ok(runtime)
+    }
+
+    fn register_new_storage(&mut self, handle: Handle) -> Result<()> {
+        let id = self.next_document_id;
+        self.next_document_id = self
+            .next_document_id
+            .checked_add(1)
+            .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))?;
+        self.storage.insert(
+            handle,
+            DocumentStorage {
+                project_path: self.projects_dir.join(format!("project-{id}.rpx")),
+                autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
+                recovered: false,
+            },
+        );
+        Ok(())
+    }
+
+    fn mark_document_dirty(&mut self, handle: Handle) {
+        self.dirty_since.insert(handle, Instant::now());
+    }
+
+    fn autosave_document(&mut self, handle: Handle) -> Result<()> {
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
+        self.engine.save_rpx(handle, &storage.autosave_path)?;
+        self.dirty_since.remove(&handle);
+        Ok(())
+    }
+
+    /// Saves documents after a short quiet period. A failed write is retried after
+    /// the same debounce interval rather than spinning the Android event loop.
+    pub fn autosave_if_due(&mut self) -> Result<bool> {
+        let now = Instant::now();
+        let due: Vec<Handle> = self
+            .dirty_since
+            .iter()
+            .filter_map(|(handle, changed)| {
+                (now.duration_since(*changed) >= AUTOSAVE_DEBOUNCE).then_some(*handle)
+            })
+            .collect();
+        let mut saved = false;
+        for handle in due {
+            if let Err(error) = self.autosave_document(handle) {
+                self.dirty_since.insert(handle, Instant::now());
+                return Err(error);
+            }
+            saved = true;
+        }
+        Ok(saved)
+    }
+
+    pub fn autosave_delay(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.dirty_since
+            .values()
+            .map(|changed| AUTOSAVE_DEBOUNCE.saturating_sub(now.duration_since(*changed)))
+            .min()
+    }
+
+    pub fn startup_warning(&self) -> Option<&str> {
+        self.startup_warning.as_deref()
+    }
+
+    /// Writes the active or selected document as its canonical in-app RPX project
+    /// and removes the crash-recovery journal only after the durable project succeeds.
+    pub fn save_persistent_document(&mut self, handle: Handle) -> Result<()> {
+        if handle == self.document_handle && self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before saving".into(),
+            ));
+        }
+        if handle == self.document_handle && self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
+        self.engine.save_rpx(handle, &storage.project_path)?;
+        match fs::remove_file(&storage.autosave_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(RpxError::Io(error.to_string())),
+        }
+        self.dirty_since.remove(&handle);
+        if let Some(record) = self.storage.get_mut(&handle) {
+            record.recovered = false;
+        }
+        Ok(())
+    }
+
+    pub fn save_active_document(&mut self) -> Result<()> {
+        self.save_persistent_document(self.document_handle)
     }
 
     /// Starts a Rust-owned bounded image-import preview for the active raster document.
@@ -206,6 +497,7 @@ impl EditorRuntime {
         let layer = self.session.apply_image_import(&mut document, layer_name)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(layer.0)
     }
 
@@ -275,6 +567,52 @@ impl EditorRuntime {
         );
         self.frame_size = [width, height];
         Ok(())
+    }
+
+    /// Returns a transparent, flattened RGBA8 image at the document's native size.
+    ///
+    /// The export compositor uses a temporary identity viewport, so editor zoom, pan,
+    /// rotation and UI workspace backing are never baked into the image.
+    pub fn render_flattened_rgba(&mut self) -> Result<(u32, u32, Vec<u8>)> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before exporting".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
+        let document = self.document.clone();
+        let document = document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let canvas = document.canvas();
+        let width = canvas.width();
+        let height = canvas.height();
+        let byte_len = checked_frame_buffer_len(width, height, MAX_FLATTENED_EXPORT_BYTES)?;
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(byte_len).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve export pixels: {error}"))
+        })?;
+        pixels.resize(byte_len, 0);
+        self.session.render_canvas_to_buffer(&document, &mut pixels);
+        Ok((width, height, pixels))
+    }
+
+    /// Writes the flattened document as a straight-alpha PNG through the bounded
+    /// streaming encoder. The temporary viewport used by render_flattened_rgba
+    /// excludes editor zoom, pan, rotation and UI chrome.
+    pub fn export_flattened_png(&mut self, destination: impl AsRef<Path>) -> Result<()> {
+        let (width, height, pixels) = self.render_flattened_rgba()?;
+        crate::png_export::write_rgba_png_atomic(destination.as_ref(), width, height, &pixels)
+            .map_err(|error| RpxError::Io(format!("PNG export failed: {error}")))?;
+        Ok(())
+    }
+
+    /// Produces a safe Unicode filename stem for a Save As suggestion.
+    pub fn suggested_project_file_name(&self) -> String {
+        crate::project_paths::safe_project_stem(&self.document_name())
     }
 
     pub fn frame_rgba(&self) -> &[u8] {
@@ -398,6 +736,7 @@ impl EditorRuntime {
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
+        let had_active_stroke = self.last_pointer.is_some();
         let mut document = self
             .document
             .lock()
@@ -408,6 +747,9 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
+        if result.is_ok() {
+            self.mark_document_dirty(self.document_handle);
+        }
         result
     }
 
@@ -458,7 +800,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.undo(&mut document)
+        let changed = self.session.undo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+        }
+        changed
     }
 
     pub fn redo(&mut self) -> bool {
@@ -467,7 +814,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.redo(&mut document)
+        let changed = self.session.redo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+        }
+        changed
     }
 
     pub fn layers(&self) -> Vec<LayerSummary> {
@@ -503,6 +855,7 @@ impl EditorRuntime {
         self.session.set_active_layer(&document, id)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(id.0)
     }
 
@@ -527,6 +880,7 @@ impl EditorRuntime {
         }
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -535,7 +889,11 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        document.rename_layer(LayerId(id), name)
+        document.rename_layer(LayerId(id), name)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(())
     }
 
     pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
@@ -558,6 +916,7 @@ impl EditorRuntime {
         document.set_layer_visible(LayerId(id), visible)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -569,6 +928,7 @@ impl EditorRuntime {
         document.set_layer_opacity(LayerId(id), opacity)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -582,7 +942,11 @@ impl EditorRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session
-            .set_layer_locked(&mut document, layer_id, locked)
+            .set_layer_locked(&mut document, layer_id, locked)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(())
     }
 
     pub fn move_layer(&mut self, id: u64, target_index: usize) -> Result<()> {
@@ -593,6 +957,7 @@ impl EditorRuntime {
         document.move_layer(LayerId(id), target_index)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -672,7 +1037,79 @@ impl EditorRuntime {
         self.document_handle
     }
 
-    /// Lists all open in-memory documents. Thumbnail pixels are generated separately
+    /// Saves the active document as an atomic, validated RPX project.
+    ///
+    /// A live brush stroke is finalized first. A temporary image-import preview
+    /// must be explicitly applied or cancelled so it cannot disappear from a save.
+    pub fn save_active_document_rpx(&mut self, destination: impl AsRef<Path>) -> Result<()> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before saving".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+        self.engine.save_rpx(self.document_handle, destination)?;
+        self.save_persistent_document(self.document_handle)
+    }
+
+    /// Opens an RPX file into the shared Engine and makes it the active document.
+    ///
+    /// The candidate is fully parsed and budget-checked before registration.
+    /// If creating its editor session fails, the candidate is closed and the
+    /// previously active document/session remain selected.
+    pub fn open_document_rpx(&mut self, source: impl AsRef<Path>) -> Result<Handle> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before opening a project".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
+        let handle = self.engine.open_rpx(source)?;
+        let document = match self.engine.document(handle) {
+            Ok(document) => document,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let session = {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match make_session(&document_guard) {
+                Ok(session) => session,
+                Err(error) => {
+                    drop(document_guard);
+                    let _ = self.engine.close_document(handle);
+                    return Err(error);
+                }
+            }
+        };
+
+        if let Err(error) = self.register_new_storage(handle) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        if let Err(error) = self.save_persistent_document(handle) {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions.insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(handle)
+    }
+
+    /// Lists all open durable documents. Thumbnail pixels are generated separately
     /// so the gallery can request them only for visible cards.
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
         let mut summaries = Vec::new();
@@ -682,6 +1119,7 @@ impl EditorRuntime {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let canvas = document.canvas();
+            let storage = self.storage.get(&handle);
             summaries.push(DocumentSummary {
                 handle,
                 name: document.name().to_owned(),
@@ -689,6 +1127,8 @@ impl EditorRuntime {
                 height: canvas.height(),
                 layer_count: document.layer_ids().len(),
                 active: handle == self.document_handle,
+                saved: storage.is_some_and(|record| record.project_path.is_file()),
+                recovered: storage.is_some_and(|record| record.recovered),
             });
         }
         Ok(summaries)
@@ -697,6 +1137,15 @@ impl EditorRuntime {
     /// Creates a new in-memory document and makes it the active editor document.
     pub fn create_document(&mut self, name: &str, width: u32, height: u32) -> Result<Handle> {
         let canvas = CanvasSize::new(width, height)?;
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before creating a document".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
         let handle = self
             .engine
             .create_document(name, DocumentMode::Raster, canvas)?;
@@ -726,6 +1175,16 @@ impl EditorRuntime {
             }
         }
 
+        if let Err(error) = self.register_new_storage(handle) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        if let Err(error) = self.save_persistent_document(handle) {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -738,6 +1197,14 @@ impl EditorRuntime {
     pub fn select_document(&mut self, handle: Handle) -> Result<()> {
         if handle == self.document_handle {
             return Ok(());
+        }
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before switching documents".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
         }
         let document = self.engine.document(handle)?;
         let session = if let Some(session) = self.sessions.remove(&handle) {
@@ -764,6 +1231,23 @@ impl EditorRuntime {
         if !open.contains(&handle) {
             return Err(RpxError::InvalidHandle(handle.raw()));
         }
+        if handle == self.document_handle {
+            if self.session.has_image_import_preview() {
+                return Err(RpxError::InvalidArgument(
+                    "apply or cancel the image-import preview before closing the document".into(),
+                ));
+            }
+            if self.has_active_stroke() {
+                self.stroke_end()?;
+            }
+        }
+
+        // Finalize any active stroke before writing the recovery snapshot. A
+        // committed stroke marks the document dirty; only then is the snapshot
+        // flushed. Writing the snapshot first would persist the pre-stroke image.
+        if self.dirty_since.contains_key(&handle) {
+            self.autosave_document(handle)?;
+        }
 
         if open.len() == 1 && handle == self.document_handle {
             let canvas = {
@@ -783,6 +1267,8 @@ impl EditorRuntime {
         }
 
         self.sessions.remove(&handle);
+        self.dirty_since.remove(&handle);
+        self.storage.remove(&handle);
         self.engine.close_document(handle)
     }
 
@@ -998,6 +1484,294 @@ mod tests {
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn creating_a_document_finalizes_and_autosaves_the_previous_live_stroke() {
+        let work_dir = temp_work_dir("create-finalizes-stroke");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original = runtime.active_document_handle();
+        let blank = runtime.thumbnail_rgba(original, 64, 48).unwrap();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        let next = runtime.create_document("Next", 64, 64).unwrap();
+
+        assert_eq!(runtime.active_document_handle(), next);
+        assert!(!runtime.has_active_stroke());
+        assert!(runtime.dirty_since.contains_key(&original));
+
+        let storage = runtime.storage.get(&original).unwrap().clone();
+        runtime
+            .dirty_since
+            .insert(original, Instant::now() - AUTOSAVE_DEBOUNCE);
+        assert!(runtime.autosave_if_due().unwrap());
+        assert!(storage.autosave_path.is_file());
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let summary = recovered
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "Untitled" && item.width == 128)
+            .expect("the previous document should survive the transition");
+        assert!(summary.recovered);
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(
+            actual, blank,
+            "the committed stroke must be in the recovery image"
+        );
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn closing_a_document_flushes_its_final_live_stroke_before_switching_away() {
+        let work_dir = temp_work_dir("close-finalizes-stroke");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let closing = runtime.active_document_handle();
+        let blank = runtime.thumbnail_rgba(closing, 64, 48).unwrap();
+
+        runtime.create_document("Keep open", 64, 64).unwrap();
+        runtime.select_document(closing).unwrap();
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+
+        let storage = runtime.storage.get(&closing).unwrap().clone();
+        runtime.close_document(closing).unwrap();
+        assert!(storage.autosave_path.is_file());
+        assert!(!runtime.has_active_stroke());
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let summary = recovered
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "Untitled" && item.width == 128)
+            .expect("the closed document should remain recoverable");
+        assert!(summary.recovered);
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(
+            actual, blank,
+            "the final stroke must be in the recovery image"
+        );
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_newer_autosave_falls_back_to_saved_project_without_recovery_badge() {
+        let work_dir = temp_work_dir("corrupt-autosave-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let handle = runtime.active_document_handle();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        let expected = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+        runtime.save_persistent_document(handle).unwrap();
+
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+        let mut newer_autosave = false;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            std::fs::write(&storage.autosave_path, b"not a valid RPX archive").unwrap();
+            let project_time = std::fs::metadata(&storage.project_path)
+                .unwrap()
+                .modified()
+                .unwrap();
+            let autosave_time = std::fs::metadata(&storage.autosave_path)
+                .unwrap()
+                .modified()
+                .unwrap();
+            if autosave_time > project_time {
+                newer_autosave = true;
+                break;
+            }
+        }
+        assert!(
+            newer_autosave,
+            "test filesystem must expose a newer autosave modification time"
+        );
+        drop(runtime);
+
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(
+            !documents[0].recovered,
+            "falling back to the canonical project is not a recovery"
+        );
+        assert!(restored.startup_warning().is_some());
+        assert!(!storage.autosave_path.exists());
+
+        let actual = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(actual, expected);
+
+        drop(restored);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_autosaves_committed_strokes_and_recovers_them_after_restart() {
+        let work_dir = temp_work_dir("autosave-recovery");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original_handle = runtime.active_document_handle();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime
+            .dirty_since
+            .insert(original_handle, Instant::now() - AUTOSAVE_DEBOUNCE);
+        assert!(runtime.autosave_if_due().unwrap());
+
+        let expected = runtime.thumbnail_rgba(original_handle, 64, 48).unwrap();
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let documents = recovered.documents().unwrap();
+        let restored = documents
+            .iter()
+            .find(|item| item.name == "Untitled")
+            .expect("autosaved document should be present after restart");
+        assert_eq!((restored.width, restored.height), (128, 96));
+        assert_eq!(restored.layer_count, 1);
+        assert!(restored.recovered);
+        let restored_handle = restored.handle;
+        let actual = recovered.thumbnail_rgba(restored_handle, 64, 48).unwrap();
+        assert_eq!(actual, expected);
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_newer_autosave_falls_back_to_project_without_recovered_badge() {
+        let work_dir = temp_work_dir("corrupt-autosave-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime.autosave_document(handle).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        fs::write(&storage.autosave_path, b"not a valid RPX archive").unwrap();
+        assert!(autosave_is_newer(
+            &storage.project_path,
+            &storage.autosave_path
+        ));
+        drop(runtime);
+
+        let restored = EditorRuntime::new(&work_dir).unwrap();
+        let summary = restored
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.handle == restored.active_document_handle())
+            .expect("the canonical project should be used as fallback");
+        assert!(summary.saved);
+        assert!(!summary.recovered);
+        assert!(
+            restored
+                .startup_warning()
+                .is_some_and(|warning| warning.contains("could not be restored"))
+        );
+        assert!(!storage.autosave_path.exists());
+
+        drop(restored);
+        fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn manual_save_promotes_the_autosave_to_a_project_and_reopens_as_saved() {
+        let work_dir = temp_work_dir("manual-save");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime.save_active_document().unwrap();
+        assert!(storage.project_path.is_file());
+        assert!(!storage.autosave_path.exists());
+        drop(runtime);
+
+        let reopened = EditorRuntime::new(&work_dir).unwrap();
+        let summary = reopened
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "Untitled")
+            .expect("saved project should be reopened");
+        assert!(summary.saved);
+        assert!(!summary.recovered);
+        assert_eq!((summary.width, summary.height), (96, 80));
+        drop(reopened);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_rpx_save_and_open_restores_the_document_and_pixels() {
+        let work_dir = temp_work_dir("rpx-round-trip");
+        let path = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(48.0, 40.0, 0.8).unwrap();
+        // Save finalizes the current stroke before taking the archive snapshot.
+        runtime.save_active_document_rpx(&path).unwrap();
+
+        let saved_preview = runtime
+            .thumbnail_rgba(runtime.active_document_handle(), 64, 48)
+            .unwrap();
+
+        runtime.create_document("Temporary", 64, 64).unwrap();
+        let opened = runtime.open_document_rpx(&path).unwrap();
+        assert_eq!(runtime.active_document_handle(), opened);
+        assert_eq!(runtime.document_name(), "Untitled");
+        let summary = runtime
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.handle == opened)
+            .expect("opened document should be registered");
+        assert_eq!((summary.width, summary.height), (128, 96));
+        assert_eq!(summary.layer_count, 1);
+        let opened_preview = runtime.thumbnail_rgba(opened, 64, 48).unwrap();
+        assert_eq!(opened_preview, saved_preview);
+
+        runtime.close_document(opened).unwrap();
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(work_dir);
+    }
+
+    #[test]
+    fn runtime_refuses_to_persist_an_unapplied_image_import_preview() {
+        let work_dir = temp_work_dir("rpx-preview-guard");
+        let path = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
+        runtime
+            .begin_image_import_owned(1, 1, vec![255, 0, 0, 255])
+            .unwrap();
+
+        let error = runtime.save_active_document_rpx(&path).unwrap_err();
+        assert!(matches!(error, RpxError::InvalidArgument(_)));
+        assert!(runtime.image_import_quad_screen().is_ok());
+        assert!(!path.exists());
+
+        runtime.cancel_image_import();
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(work_dir);
     }
 
     #[test]
@@ -1247,6 +2021,29 @@ mod tests {
                 .all(|pixel| pixel[3] == 255)
         );
         assert!(runtime.thumbnail_rgba(handle, 8192, 8192).is_err());
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn flattened_export_is_native_resolution_and_independent_of_editor_viewport() {
+        let work_dir = temp_work_dir("flattened-export");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 48).unwrap();
+
+        runtime.stroke_begin(16.0, 18.0, 1.0).unwrap();
+        runtime.stroke_move(42.0, 24.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        let (width, height, expected) = runtime.render_flattened_rgba().unwrap();
+        assert_eq!((width, height), (64, 48));
+        assert_eq!(expected.len(), 64 * 48 * 4);
+        assert!(expected.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
+
+        // Editor camera gestures must not change a full-resolution file export.
+        runtime.apply_viewport_gesture(37.0, -19.0, 2.4, 43.0, 32.0, 24.0);
+        let (after_width, after_height, actual) = runtime.render_flattened_rgba().unwrap();
+        assert_eq!((after_width, after_height), (64, 48));
+        assert_eq!(actual, expected);
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();

@@ -1,0 +1,361 @@
+package com.dzekiwolf.wolfpaintdz;
+
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Log;
+
+import android.app.NativeActivity;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * NativeActivity subclass that provides the system Storage Access Framework picker
+ * and a strictly bounded image decoder for the Pure Rust UI.
+ *
+ * This is intentionally isolated from the legacy app/ Kotlin and JNI fallback.
+ */
+public final class WolfPaintNativeActivity extends NativeActivity {
+    private static final String TAG = "WolfPaintSAF";
+    private static final int REQUEST_OPEN_IMAGE = 0xD2F;
+    private static final int REQUEST_OPEN_PROJECT = 0xD30;
+    private static final int REQUEST_SAVE_PROJECT = 0xD31;
+    private static final int REQUEST_EXPORT_PNG = 0xD32;
+    private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_DIMENSION = 32768;
+    private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
+    private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
+    private static final int COPY_BUFFER_BYTES = 64 * 1024;
+    private static final String STAGING_DIRECTORY = "saved-projects";
+    private static final String STAGING_RPX_NAME = ".dzp-saf-export.rpx";
+    private static final String STAGING_PNG_NAME = ".dzp-saf-export.png";
+
+    private static final ExecutorService BACKGROUND_IO =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "wolf-paint-file-io");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    private static native void nativeOnImagePicked(
+            int width, int height, ByteBuffer rgba, String displayName);
+    private static native void nativeOnImageFailed(String message);
+    private static native void nativeOnImageCancelled();
+    private static native void nativeOnProjectOpened(String localPath, String displayName);
+    private static native void nativeOnProjectSaved(String displayName);
+    private static native void nativeOnPngExported(String displayName);
+    private static native void nativeOnFileOperationFailed(String message);
+    private static native void nativeOnFileOperationCancelled();
+
+    /** Called from Rust on Android's Java main thread. */
+    public void launchImagePicker() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(intent, REQUEST_OPEN_IMAGE);
+            } catch (RuntimeException exception) {
+                nativeOnImageFailed("Could not launch the system image picker: "
+                        + safeMessage(exception));
+            }
+        });
+    }
+
+    /** Opens an RPX archive from a user-selected Android document provider. */
+    public void launchProjectPicker() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                        "application/octet-stream",
+                        "application/zip",
+                        "application/x-zip-compressed"
+                });
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(intent, REQUEST_OPEN_PROJECT);
+            } catch (RuntimeException exception) {
+                nativeOnFileOperationFailed("Could not launch the RPX picker: "
+                        + safeMessage(exception));
+            }
+        });
+    }
+
+    /** Exports the prepared app-private RPX snapshot through ACTION_CREATE_DOCUMENT. */
+    public void launchProjectSavePicker() {
+        launchCreateDocumentPicker(
+                REQUEST_SAVE_PROJECT, "application/octet-stream", "DZP-Project.rpx");
+    }
+
+    /** Exports a flattened PNG through ACTION_CREATE_DOCUMENT. */
+    public void launchPngExportPicker() {
+        launchCreateDocumentPicker(REQUEST_EXPORT_PNG, "image/png", "DZP-Export.png");
+    }
+
+    private void launchCreateDocumentPicker(int requestCode, String mimeType, String title) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType(mimeType);
+                intent.putExtra(Intent.EXTRA_TITLE, title);
+                intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(intent, requestCode);
+            } catch (RuntimeException exception) {
+                nativeOnFileOperationFailed("Could not launch the Android save dialog: "
+                        + safeMessage(exception));
+            }
+        });
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_OPEN_IMAGE) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                nativeOnImageCancelled();
+                return;
+            }
+            final Uri selectedUri = data.getData();
+            BACKGROUND_IO.execute(() -> decodeAndSend(selectedUri));
+            return;
+        }
+
+        if (requestCode != REQUEST_OPEN_PROJECT
+                && requestCode != REQUEST_SAVE_PROJECT
+                && requestCode != REQUEST_EXPORT_PNG) {
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            nativeOnFileOperationCancelled();
+            return;
+        }
+
+        final Uri selectedUri = data.getData();
+        if (requestCode == REQUEST_OPEN_PROJECT) {
+            BACKGROUND_IO.execute(() -> copyProjectToStaging(selectedUri));
+        } else if (requestCode == REQUEST_SAVE_PROJECT) {
+            BACKGROUND_IO.execute(() -> copyStagingToSaf(
+                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, false));
+        } else {
+            BACKGROUND_IO.execute(() -> copyStagingToSaf(
+                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, true));
+        }
+    }
+
+    private void copyProjectToStaging(Uri uri) {
+        File staged = null;
+        try {
+            String displayName = queryDisplayName(uri, "Imported project.rpx");
+            if (!displayName.toLowerCase(Locale.ROOT).endsWith(".rpx")) {
+                throw new IOException("Choose an RPX project file (.rpx)");
+            }
+
+            staged = File.createTempFile("wolf-paint-project-", ".rpx", getCacheDir());
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 FileOutputStream output = new FileOutputStream(staged, false)) {
+                if (input == null) {
+                    throw new IOException("The selected project could not be opened");
+                }
+                copyBounded(input, output, MAX_RPX_TRANSFER_BYTES);
+                output.flush();
+                output.getFD().sync();
+            }
+
+            // Rust takes ownership of this cache path and removes it after RPX validation.
+            nativeOnProjectOpened(staged.getAbsolutePath(), displayName);
+            staged = null;
+        } catch (Exception exception) {
+            if (staged != null) {
+                //noinspection ResultOfMethodCallIgnored
+                staged.delete();
+            }
+            nativeOnFileOperationFailed("RPX import failed: " + safeMessage(exception));
+        } catch (OutOfMemoryError error) {
+            if (staged != null) {
+                //noinspection ResultOfMethodCallIgnored
+                staged.delete();
+            }
+            nativeOnFileOperationFailed("Not enough memory to stage this RPX project");
+        }
+    }
+
+    private void copyStagingToSaf(
+            Uri destination, String stagingName, long maximumBytes, boolean png) {
+        File source = new File(new File(getFilesDir(), STAGING_DIRECTORY), stagingName);
+        try {
+            if (!source.isFile()) {
+                throw new IOException("The prepared export file is missing");
+            }
+            long fileLength = source.length();
+            if (fileLength <= 0L || fileLength > maximumBytes) {
+                throw new IOException("The export file is empty or exceeds the transfer limit");
+            }
+
+            try (InputStream input = new FileInputStream(source);
+                 OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
+                if (output == null) {
+                    throw new IOException("The selected destination could not be opened for writing");
+                }
+                copyBounded(input, output, maximumBytes);
+                output.flush();
+            }
+
+            String displayName = queryDisplayName(
+                    destination, png ? "DZP-Export.png" : "DZP-Project.rpx");
+            //noinspection ResultOfMethodCallIgnored
+            source.delete();
+            if (png) {
+                nativeOnPngExported(displayName);
+            } else {
+                nativeOnProjectSaved(displayName);
+            }
+        } catch (Exception exception) {
+            nativeOnFileOperationFailed("Android file export failed: " + safeMessage(exception));
+        }
+    }
+
+    private static long copyBounded(
+            InputStream input, OutputStream output, long maximumBytes) throws IOException {
+        byte[] buffer = new byte[COPY_BUFFER_BYTES];
+        long total = 0L;
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            total += count;
+            if (total > maximumBytes) {
+                throw new IOException("File exceeds the transfer size limit");
+            }
+            output.write(buffer, 0, count);
+        }
+        if (total == 0L) {
+            throw new IOException("The selected file is empty");
+        }
+        return total;
+    }
+
+    private void decodeAndSend(Uri uri) {
+        Bitmap bitmap = null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input == null) {
+                    throw new IOException("The selected document could not be opened");
+                }
+                BitmapFactory.decodeStream(input, null, bounds);
+            }
+
+            int width = bounds.outWidth;
+            int height = bounds.outHeight;
+            if (width <= 0 || height <= 0) {
+                throw new IOException("The selected file is not a supported raster image");
+            }
+            if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                throw new IOException("Image dimensions exceed " + MAX_DIMENSION + " pixels");
+            }
+            long byteCount = (long) width * (long) height * 4L;
+            if (byteCount <= 0L || byteCount > MAX_IMAGE_BYTES) {
+                throw new IOException("Image exceeds the 64 MiB decoded import limit");
+            }
+
+            BitmapFactory.Options decode = new BitmapFactory.Options();
+            decode.inJustDecodeBounds = false;
+            decode.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            decode.inScaled = false;
+            decode.inSampleSize = 1;
+            decode.inPremultiplied = false;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input == null) {
+                    throw new IOException("The selected document could not be reopened");
+                }
+                bitmap = BitmapFactory.decodeStream(input, null, decode);
+            }
+            if (bitmap == null) {
+                throw new IOException("Android could not decode this image");
+            }
+            if (bitmap.getWidth() != width || bitmap.getHeight() != height
+                    || bitmap.getConfig() != Bitmap.Config.ARGB_8888
+                    || bitmap.getAllocationByteCount() > MAX_IMAGE_BYTES) {
+                throw new IOException("Decoded image does not fit the bounded RGBA8 format");
+            }
+
+            int expectedBytes = (int) byteCount;
+            ByteBuffer rgba = ByteBuffer.allocateDirect(expectedBytes);
+            int[] row = new int[width];
+            for (int y = 0; y < height; y++) {
+                bitmap.getPixels(row, 0, width, 0, y, width, 1);
+                for (int x = 0; x < width; x++) {
+                    int argb = row[x];
+                    rgba.put((byte) ((argb >>> 16) & 0xff));
+                    rgba.put((byte) ((argb >>> 8) & 0xff));
+                    rgba.put((byte) (argb & 0xff));
+                    rgba.put((byte) ((argb >>> 24) & 0xff));
+                }
+            }
+            rgba.position(0);
+            String displayName = queryDisplayName(uri);
+            bitmap.recycle();
+            bitmap = null;
+
+            // The Rust callback copies the direct buffer into a try-reserved Vec
+            // before this method returns. The Java pixel buffer is then collectible.
+            nativeOnImagePicked(width, height, rgba, displayName);
+        } catch (OutOfMemoryError error) {
+            nativeOnImageFailed("Not enough memory to decode this image safely");
+        } catch (Exception error) {
+            nativeOnImageFailed("Image import failed: " + safeMessage(error));
+        } finally {
+            if (bitmap != null && !bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        return queryDisplayName(uri, "Imported image");
+    }
+
+    private String queryDisplayName(Uri uri, String fallback) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[] { OpenableColumns.DISPLAY_NAME },
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) {
+                    String value = cursor.getString(column);
+                    if (value != null && !value.trim().isEmpty()) {
+                        return value;
+                    }
+                }
+            }
+        } catch (RuntimeException exception) {
+            Log.w(TAG, "Unable to read selected document display name", exception);
+        }
+        return fallback;
+    }
+
+    private static String safeMessage(Throwable throwable) {
+        String message = throwable.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? throwable.getClass().getSimpleName()
+                : message;
+    }
+}

@@ -1,9 +1,11 @@
+pub mod input_filter;
 pub mod brush;
 pub mod dab;
 pub mod stroke;
 pub(crate) mod stroke_buffer;
 
 pub use brush::{Brush, BrushKind};
+pub use input_filter::{OneEuroConfig, OneEuroFilter2D};
 pub use stroke::StrokeState;
 pub use stroke_buffer::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 

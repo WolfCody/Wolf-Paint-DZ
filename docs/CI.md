@@ -4,7 +4,7 @@ CI is a development tool. Both installed-app targets must remain offline and mus
 
 This guide documents two separate build paths:
 - `.github/workflows/android.yml` validates the legacy Kotlin/Compose/JNI fallback.
-- `.github/workflows/pure-rust-android.yml` validates the Pure Rust egui/GameActivity APK.
+- `.github/workflows/pure-rust-android.yml` validates the Pure Rust egui/NativeActivity APK.
 
 A pass on one workflow does not imply the other build path passed. The legacy workflow section below describes `android.yml`; the Pure Rust workflow is described separately at the end.
 
@@ -81,7 +81,7 @@ The workflow:
 2. Requires the committed lockfile with `cargo metadata --locked` and fetches dependencies for Android targets.
 3. Runs the egui crate rustfmt check, workspace Rust tests, Clippy with warnings denied and Python policy tests.
 4. Checks arm64 and x86_64 Android targets and the Android-target cargo-deny policy.
-5. Builds the GameActivity APK with cargo-rapk 0.25.1 and 16 KiB page-size configuration.
+5. Builds the NativeActivity APK with cargo-rapk 0.24.0 and 16 KiB page-size configuration.
 6. Checks that the APK does not request INTERNET, every packaged native ELF PT_LOAD segment meets the 16 KiB alignment requirement, and the APK passes zipalign `-P 16`.
 7. Uploads the APK as `dzp-pure-rust-debug-apk`.
 
