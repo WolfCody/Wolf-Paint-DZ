@@ -10,10 +10,12 @@ use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
 mod image_picker;
+mod project_file_picker;
 
 use crate::project_paths::safe_project_stem;
 use crate::runtime::EditorRuntime;
 use image_picker::ImagePickerEvent;
+use project_file_picker::ProjectFileEvent;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const MAX_SAVED_PROJECTS: usize = 64;
@@ -107,7 +109,9 @@ struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
     legacy_project_dir: PathBuf,
+    transfer_dir: PathBuf,
     project_paths: HashMap<u64, PathBuf>,
+    file_status: Option<String>,
     show_saved_projects: bool,
     show_save_dialog: bool,
     save_file_name: String,
@@ -149,6 +153,12 @@ impl DzpApp {
                 "unable to create app-private saved-project directory: {error}"
             ))
         })?;
+        let transfer_dir = work_dir.join("saf-transfer");
+        std::fs::create_dir_all(&transfer_dir).map_err(|error| {
+            core_model::RpxError::Io(format!(
+                "unable to create app-private SAF transfer directory: {error}"
+            ))
+        })?;
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
@@ -168,11 +178,14 @@ impl DzpApp {
         });
 
         image_picker::register_ui_context(context.egui_ctx.clone());
+        project_file_picker::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
             runtime,
             project_dir,
             legacy_project_dir,
+            transfer_dir,
             project_paths: HashMap::new(),
+            file_status: None,
             show_saved_projects: false,
             show_save_dialog: false,
             save_file_name: "Untitled".to_owned(),
@@ -335,6 +348,105 @@ impl DzpApp {
                 Err(error) => {
                     self.last_error = Some(format!("Unable to open RPX project: {error}"));
                 }
+            }
+        }
+    }
+
+    fn save_project_to_device(&mut self) {
+        if self.import_preview_active {
+            self.last_error =
+                Some("Apply or cancel the image-import preview before saving".to_owned());
+            return;
+        }
+        let destination = self.transfer_dir.join("outgoing-project.rpx");
+        match self.runtime.save_active_document_rpx(&destination) {
+            Ok(()) => {
+                self.last_error = None;
+                project_file_picker::launch_save_project(&self.android_app);
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+    }
+
+    fn export_png_to_device(&mut self) {
+        if self.import_preview_active {
+            self.last_error =
+                Some("Apply or cancel the image-import preview before exporting".to_owned());
+            return;
+        }
+        let destination = self.transfer_dir.join("outgoing-image.png");
+        match self.runtime.render_flattened_rgba() {
+            Ok((width, height, pixels)) => {
+                match crate::png_export::write_rgba_png_atomic(
+                    &destination,
+                    width,
+                    height,
+                    &pixels,
+                ) {
+                    Ok(()) => {
+                        self.last_error = None;
+                        project_file_picker::launch_png_export(&self.android_app);
+                    }
+                    Err(error) => {
+                        self.last_error = Some(format!("PNG export failed: {error}"));
+                    }
+                }
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+    }
+
+    fn remove_saf_staging_files(&self) {
+        for name in [
+            "incoming-project.rpx",
+            "outgoing-project.rpx",
+            "outgoing-image.png",
+            "incoming-project.rpx.tmp",
+        ] {
+            let _ = std::fs::remove_file(self.transfer_dir.join(name));
+        }
+    }
+
+    fn poll_project_file_events(&mut self) {
+        let Some(event) = project_file_picker::take_event() else {
+            return;
+        };
+        match event {
+            ProjectFileEvent::Opened {
+                local_path,
+                display_name,
+            } => {
+                match self.runtime.open_document_rpx(&local_path) {
+                    Ok(_) => {
+                        self.thumbnail_cache.clear();
+                        self.project_paths.clear();
+                        self.last_error = None;
+                        self.file_status = Some(format!("Opened {display_name}"));
+                        self.show_saved_projects = false;
+                        self.screen = AppScreen::Editor;
+                    }
+                    Err(error) => {
+                        self.last_error = Some(format!("Unable to open {display_name}: {error}"));
+                    }
+                }
+                let _ = std::fs::remove_file(local_path);
+            }
+            ProjectFileEvent::RpxSaved { display_name } => {
+                let _ = std::fs::remove_file(self.transfer_dir.join("outgoing-project.rpx"));
+                self.file_status = Some(format!("Saved RPX to {display_name}"));
+                self.last_error = None;
+            }
+            ProjectFileEvent::PngExported { display_name } => {
+                let _ = std::fs::remove_file(self.transfer_dir.join("outgoing-image.png"));
+                self.file_status = Some(format!("Exported PNG to {display_name}"));
+                self.last_error = None;
+            }
+            ProjectFileEvent::Failed(message) => {
+                self.remove_saf_staging_files();
+                self.last_error = Some(message);
+            }
+            ProjectFileEvent::Cancelled => {
+                self.remove_saf_staging_files();
             }
         }
     }
@@ -1229,6 +1341,7 @@ impl DzpApp {
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
+        self.poll_project_file_events();
         self.process_autosave(ui.ctx());
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
@@ -1279,6 +1392,54 @@ impl eframe::App for DzpApp {
                             .map(str::to_owned)
                             .unwrap_or_else(|| safe_project_stem(&self.runtime.document_name()));
                         self.show_save_dialog = true;
+                    }
+                    let mut open_project_from_device = false;
+                    let mut save_project_to_device = false;
+                    let mut export_png_to_device = false;
+                    ui.menu_button("File", |ui| {
+                        if ui
+                            .add_enabled(
+                                !self.import_preview_active,
+                                egui::Button::new("Open RPX from device…"),
+                            )
+                            .clicked()
+                        {
+                            open_project_from_device = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.import_preview_active,
+                                egui::Button::new("Save RPX to device…"),
+                            )
+                            .clicked()
+                        {
+                            save_project_to_device = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.import_preview_active,
+                                egui::Button::new("Export flattened PNG…"),
+                            )
+                            .clicked()
+                        {
+                            export_png_to_device = true;
+                        }
+                    });
+                    if open_project_from_device {
+                        project_file_picker::launch_open_project(&self.android_app);
+                    }
+                    if save_project_to_device {
+                        self.save_project_to_device();
+                    }
+                    if export_png_to_device {
+                        self.export_png_to_device();
+                    }
+                    if let Some(status) = &self.file_status {
+                        ui.label(
+                            RichText::new(status)
+                                .small()
+                                .color(Color32::from_rgb(132, 177, 153)),
+                        );
                     }
                     if ui
                         .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
