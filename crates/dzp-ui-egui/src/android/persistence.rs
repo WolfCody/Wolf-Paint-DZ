@@ -239,7 +239,6 @@ fn list_saved_projects(
     Ok(projects)
 }
 
-
 impl DzpApp {
     fn saf_rpx_staging_path(&self) -> PathBuf {
         self.project_dir.join(SAF_RPX_STAGING_NAME)
