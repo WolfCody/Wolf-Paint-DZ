@@ -384,6 +384,14 @@ mod tests {
     #[test]
     fn visible_windows_raise_on_open_and_hit_testing_respects_z_order() {
         let mut manager = manager();
+        manager.set_rect(
+            FloatingWindowKind::BrushSettings,
+            WindowRect { x: 80.0, y: 80.0, width: 220.0, height: 240.0 },
+        );
+        manager.set_rect(
+            FloatingWindowKind::Layers,
+            WindowRect { x: 120.0, y: 100.0, width: 220.0, height: 240.0 },
+        );
         manager.set_visible(FloatingWindowKind::BrushSettings, true);
         manager.set_visible(FloatingWindowKind::Layers, true);
         let brush = manager.window(FloatingWindowKind::BrushSettings).unwrap();
