@@ -2,7 +2,7 @@
 //!
 //! This crate is deliberately free of `unsafe` and of third-party dependencies, so the
 //! whole model can be tested natively with plain `cargo test` (no Android needed).
-//! The JNI layer lives in `core-ffi` and only converts types.
+//! Android integration is kept in the UI crate; this model has no JNI dependency.
 
 pub mod document;
 pub mod engine;
