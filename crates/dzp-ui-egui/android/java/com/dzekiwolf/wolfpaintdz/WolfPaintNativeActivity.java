@@ -34,14 +34,20 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_OPEN_PROJECT = 0xD30;
     private static final int REQUEST_SAVE_PROJECT = 0xD31;
     private static final int REQUEST_EXPORT_PNG = 0xD32;
+    private static final int REQUEST_EXPORT_JPEG = 0xD33;
+    private static final int REQUEST_EXPORT_WEBP = 0xD34;
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
     private static final int MAX_DIMENSION = 32768;
     private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
     private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
+    private static final long MAX_JPEG_TRANSFER_BYTES = 272L * 1024L * 1024L;
+    private static final long MAX_WEBP_TRANSFER_BYTES = 272L * 1024L * 1024L;
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
     private static final String STAGING_DIRECTORY = "saved-projects";
     private static final String STAGING_RPX_NAME = ".dzp-saf-export.rpx";
     private static final String STAGING_PNG_NAME = ".dzp-saf-export.png";
+    private static final String STAGING_JPEG_NAME = ".dzp-saf-export.jpg";
+    private static final String STAGING_WEBP_NAME = ".dzp-saf-export.webp";
 
     private static final ExecutorService BACKGROUND_IO =
             Executors.newSingleThreadExecutor(runnable -> {
@@ -57,6 +63,8 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static native void nativeOnProjectOpened(String localPath, String displayName);
     private static native void nativeOnProjectSaved(String displayName);
     private static native void nativeOnPngExported(String displayName);
+    private static native void nativeOnJpegExported(String displayName);
+    private static native void nativeOnWebpExported(String displayName);
     private static native void nativeOnFileOperationFailed(String message);
     private static native void nativeOnFileOperationCancelled();
 
@@ -108,6 +116,16 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         launchCreateDocumentPicker(REQUEST_EXPORT_PNG, "image/png", "DZP-Export.png");
     }
 
+    /** Exports a flattened JPEG composited over white through ACTION_CREATE_DOCUMENT. */
+    public void launchJpegExportPicker() {
+        launchCreateDocumentPicker(REQUEST_EXPORT_JPEG, "image/jpeg", "DZP-Export.jpg");
+    }
+
+    /** Exports a flattened lossless WebP with alpha through ACTION_CREATE_DOCUMENT. */
+    public void launchWebpExportPicker() {
+        launchCreateDocumentPicker(REQUEST_EXPORT_WEBP, "image/webp", "DZP-Export.webp");
+    }
+
     private void launchCreateDocumentPicker(int requestCode, String mimeType, String title) {
         runOnUiThread(() -> {
             try {
@@ -141,7 +159,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
 
         if (requestCode != REQUEST_OPEN_PROJECT
                 && requestCode != REQUEST_SAVE_PROJECT
-                && requestCode != REQUEST_EXPORT_PNG) {
+                && requestCode != REQUEST_EXPORT_PNG
+                && requestCode != REQUEST_EXPORT_JPEG
+                && requestCode != REQUEST_EXPORT_WEBP) {
             return;
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
@@ -154,10 +174,16 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             BACKGROUND_IO.execute(() -> copyProjectToStaging(selectedUri));
         } else if (requestCode == REQUEST_SAVE_PROJECT) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, false));
+                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, "rpx"));
+        } else if (requestCode == REQUEST_EXPORT_PNG) {
+            BACKGROUND_IO.execute(() -> copyStagingToSaf(
+                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, "png"));
+        } else if (requestCode == REQUEST_EXPORT_JPEG) {
+            BACKGROUND_IO.execute(() -> copyStagingToSaf(
+                    selectedUri, STAGING_JPEG_NAME, MAX_JPEG_TRANSFER_BYTES, "jpeg"));
         } else {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, true));
+                    selectedUri, STAGING_WEBP_NAME, MAX_WEBP_TRANSFER_BYTES, "webp"));
         }
     }
 
@@ -199,7 +225,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     }
 
     private void copyStagingToSaf(
-            Uri destination, String stagingName, long maximumBytes, boolean png) {
+            Uri destination, String stagingName, long maximumBytes, String format) {
         File source = new File(new File(getFilesDir(), STAGING_DIRECTORY), stagingName);
         try {
             if (!source.isFile()) {
@@ -219,12 +245,25 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 output.flush();
             }
 
-            String displayName = queryDisplayName(
-                    destination, png ? "DZP-Export.png" : "DZP-Project.rpx");
+            String fallbackName;
+            if ("png".equals(format)) {
+                fallbackName = "DZP-Export.png";
+            } else if ("jpeg".equals(format)) {
+                fallbackName = "DZP-Export.jpg";
+            } else if ("webp".equals(format)) {
+                fallbackName = "DZP-Export.webp";
+            } else {
+                fallbackName = "DZP-Project.rpx";
+            }
+            String displayName = queryDisplayName(destination, fallbackName);
             //noinspection ResultOfMethodCallIgnored
             source.delete();
-            if (png) {
+            if ("png".equals(format)) {
                 nativeOnPngExported(displayName);
+            } else if ("jpeg".equals(format)) {
+                nativeOnJpegExported(displayName);
+            } else if ("webp".equals(format)) {
+                nativeOnWebpExported(displayName);
             } else {
                 nativeOnProjectSaved(displayName);
             }
