@@ -77,14 +77,9 @@ impl DzpApp {
                 if self.runtime.has_active_stroke() {
                     self.cancel_canvas_pointer_stroke();
                 }
-                let canvas_owned = inside_canvas
-                    && !touch::started_over_widget(
-                        ui.ctx(),
-                        pointer_position,
-                        response.layer_id,
-                        response.rect,
-                    );
-                if !self.canvas_input_gate.begin(canvas_owned) {
+                let started_on_canvas = inside_canvas
+                    && !touch::started_over_widget(ui.ctx(), pointer_position, response.layer_id, response.rect);
+                if !self.canvas_input_gate.begin(started_on_canvas) {
                     return;
                 }
                 if self.import_preview_active {
@@ -320,14 +315,9 @@ impl DzpApp {
         };
 
         if pressed {
-            let canvas_owned = response.rect.contains(position)
-                && !touch::started_over_widget(
-                    ui.ctx(),
-                    position,
-                    response.layer_id,
-                    response.rect,
-                );
-            if !self.canvas_input_gate.begin(canvas_owned) {
+            let started_on_canvas = response.rect.contains(position)
+                && !touch::started_over_widget(ui.ctx(), position, response.layer_id, response.rect);
+            if !self.canvas_input_gate.begin(started_on_canvas) {
                 if released { self.canvas_input_gate.finish(); }
                 return;
             }
