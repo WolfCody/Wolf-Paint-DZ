@@ -83,6 +83,9 @@ fn map_stroke_error(error: StrokeError) -> RpxError {
         StrokeError::AllocationFailed => {
             RpxError::Internal("unable to reserve memory for active stroke bookkeeping".into())
         }
+        StrokeError::TileStoreInvariantViolation => {
+            RpxError::Internal("raster tile store mutable-access invariant was violated".into())
+        }
     }
 }
 
