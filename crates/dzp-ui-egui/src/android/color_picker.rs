@@ -89,41 +89,37 @@ fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
     ui.painter().circle_stroke(center, inner, Stroke::new(1.0, Color32::from_black_alpha(110)));
 }
 
-/// A circular saturation disk: white at the center, fully saturated hue at its edge.
-/// Value remains an independent linear control below the disk.
-fn draw_saturation_disk(ui: &Ui, center: Pos2, radius: f32, hue: f32, value: f32) {
-    let pure = hsv_to_rgb(Hsv { h: hue, s: 1.0, v: value });
+/// Circular HSV disk: angle selects saturation and radius selects value.
+fn draw_saturation_disk(ui: &Ui, center: Pos2, radius: f32, hue: f32) {
     let mut mesh = egui::Mesh::default();
-    let center_color = Color32::from_rgb(
-        (255.0 * value).round() as u8,
-        (255.0 * value).round() as u8,
-        (255.0 * value).round() as u8,
-    );
-    let rings = DISK_RINGS;
-    for ring in 0..=rings {
-        let t = ring as f32 / rings as f32;
-        let color = Color32::from_rgb(
-            (255.0 * value + (pure[0] as f32 - 255.0 * value) * t).round() as u8,
-            (255.0 * value + (pure[1] as f32 - 255.0 * value) * t).round() as u8,
-            (255.0 * value + (pure[2] as f32 - 255.0 * value) * t).round() as u8,
-        );
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center, uv: egui::epaint::WHITE_UV, color: Color32::BLACK,
+    });
+    for ring in 1..=DISK_RINGS {
+        let value = ring as f32 / DISK_RINGS as f32;
         for segment in 0..RING_SEGMENTS {
-            let angle = std::f32::consts::TAU * segment as f32 / RING_SEGMENTS as f32;
-            let pos = center + Vec2::angled(angle) * (radius * t);
+            let saturation = segment as f32 / RING_SEGMENTS as f32;
+            let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * saturation;
+            let [r, g, b] = hsv_to_rgb(Hsv { h: hue, s: saturation, v: value });
             mesh.vertices.push(egui::epaint::Vertex {
-                pos,
-                uv: egui::epaint::WHITE_UV,
-                color: if ring == 0 { center_color } else { color },
+                pos: center + Vec2::angled(angle) * (radius * value),
+                uv: egui::epaint::WHITE_UV, color: Color32::from_rgb(r, g, b),
             });
         }
     }
-    for ring in 0..rings {
+    for segment in 0..RING_SEGMENTS {
+        let next = (segment + 1) % RING_SEGMENTS;
+        mesh.indices.extend([0, (1 + segment) as u32, (1 + next) as u32]);
+    }
+    for ring in 1..DISK_RINGS {
+        let inner_start = 1 + (ring - 1) * RING_SEGMENTS;
+        let outer_start = 1 + ring * RING_SEGMENTS;
         for segment in 0..RING_SEGMENTS {
             let next = (segment + 1) % RING_SEGMENTS;
-            let a = (ring * RING_SEGMENTS + segment) as u32;
-            let b = (ring * RING_SEGMENTS + next) as u32;
-            let c = ((ring + 1) * RING_SEGMENTS + segment) as u32;
-            let d = ((ring + 1) * RING_SEGMENTS + next) as u32;
+            let a = (inner_start + segment) as u32;
+            let b = (inner_start + next) as u32;
+            let c = (outer_start + segment) as u32;
+            let d = (outer_start + next) as u32;
             mesh.indices.extend([a, c, b, b, c, d]);
         }
     }
@@ -175,7 +171,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let disk_radius = ring_inner * 0.82;
 
     draw_hue_ring(ui, center, outer, ring_inner);
-    draw_saturation_disk(ui, center, disk_radius, hsv.h, hsv.v);
+    draw_saturation_disk(ui, center, disk_radius, hsv.h);
 
     let drag_region_id = ui.id().with("hsv-picker-drag-region");
     let active_region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id));
@@ -186,7 +182,9 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
                 .to_degrees()
                 .rem_euclid(360.0);
         } else {
-            hsv.s = (delta.length() / disk_radius.max(1.0)).clamp(0.0, 1.0);
+            hsv.v = (delta.length() / disk_radius.max(1.0)).clamp(0.0, 1.0);
+            hsv.s = (delta.angle() + std::f32::consts::FRAC_PI_2)
+                .rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
         }
     };
 
@@ -214,12 +212,13 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     }
 
     let hue_handle = center + Vec2::angled((hsv.h - 90.0).to_radians()) * ring_mid;
-    let saturation_handle = center + Vec2::angled(-std::f32::consts::FRAC_PI_2) * (hsv.s * disk_radius);
+    let saturation_handle = center
+        + Vec2::angled(-std::f32::consts::FRAC_PI_2 + hsv.s * std::f32::consts::TAU)
+            * (hsv.v * disk_radius);
     draw_handle(ui, hue_handle, 10.0, active_region == Some(1) && response.dragged());
     draw_handle(ui, saturation_handle, 10.0, active_region == Some(2) && response.dragged());
 
     ui.add_space(4.0);
-    ui.add(egui::Slider::new(&mut hsv.v, 0.0..=1.0).text("Value").show_value(true));
     let mut alpha = rgba[3] as f32 / 255.0;
     ui.add(egui::Slider::new(&mut alpha, 0.0..=1.0).text("Alpha").show_value(true));
     rgba[3] = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -247,13 +246,15 @@ mod tests {
     }
 
     #[test]
-    fn saturation_disk_clamps_to_circle_boundary() {
+    fn circular_disk_maps_angle_to_saturation_and_radius_to_value() {
         let radius = 100.0_f32;
-        for point in [Vec2::new(180.0, 0.0), Vec2::new(0.0, -180.0), Vec2::new(-180.0, 0.0)] {
-            let saturation = (point.length() / radius).clamp(0.0, 1.0);
-            assert_eq!(saturation, 1.0);
-        }
-        assert_eq!((Vec2::ZERO.length() / radius).clamp(0.0, 1.0), 0.0);
+        let point = Vec2::angled(std::f32::consts::FRAC_PI_2) * 50.0;
+        let value = (point.length() / radius).clamp(0.0, 1.0);
+        let saturation = (point.angle() + std::f32::consts::FRAC_PI_2)
+            .rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+        assert!((value - 0.5).abs() < 1.0e-5);
+        assert!((saturation - 0.5).abs() < 1.0e-5);
+        assert_eq!((Vec2::new(180.0, 0.0).length() / radius).clamp(0.0, 1.0), 1.0);
     }
 
     #[test]
