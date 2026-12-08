@@ -143,7 +143,29 @@ jobs:
       - name: Build Pure Rust NativeActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
-        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release --locked
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # cargo-rapk 0.25.1 does not expose Cargo's --locked flag. The
+          # committed lockfile was validated with --locked and both Android
+          # target graphs were fetched above. Build offline and make Cargo.lock
+          # read-only so the nested cargo build cannot rewrite it.
+          LOCK_SHA256="$(sha256sum Cargo.lock | cut -d' ' -f1)"
+          LOCK_MODE="$(stat -c '%a' Cargo.lock)"
+          chmod a-w Cargo.lock
+          restore_lockfile() { chmod "$LOCK_MODE" Cargo.lock; }
+          trap restore_lockfile EXIT
+
+          export CARGO_NET_OFFLINE=true
+          cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release
+
+          restore_lockfile
+          trap - EXIT
+          test "$LOCK_SHA256" = "$(sha256sum Cargo.lock | cut -d' ' -f1)" || {
+            echo "::error::cargo-rapk changed Cargo.lock during the ARM64 release build"
+            exit 1
+          }
 
       - name: Verify APK manifest, native ELF segments and zip alignment
         shell: bash
@@ -184,7 +206,24 @@ jobs:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
         run: |
           set -euo pipefail
-          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android --release --locked
+
+          # Apply the same offline/immutable-lockfile policy to the emulator APK.
+          LOCK_SHA256="$(sha256sum Cargo.lock | cut -d' ' -f1)"
+          LOCK_MODE="$(stat -c '%a' Cargo.lock)"
+          chmod a-w Cargo.lock
+          restore_lockfile() { chmod "$LOCK_MODE" Cargo.lock; }
+          trap restore_lockfile EXIT
+
+          export CARGO_NET_OFFLINE=true
+          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android --release
+
+          restore_lockfile
+          trap - EXIT
+          test "$LOCK_SHA256" = "$(sha256sum Cargo.lock | cut -d' ' -f1)" || {
+            echo "::error::cargo-rapk changed Cargo.lock during the x86_64 release build"
+            exit 1
+          }
+
           APK="target/release/apk/main.apk"
           test -s "$APK"
           cp "$APK" "$RUNNER_TEMP/dzp-pure-rust-x86_64.apk"
