@@ -8,12 +8,12 @@ pub enum TopBarAction {
     Save,
     SaveAs,
     OpenProject,
-    ExportRpx,
     ImportImage,
     ExportPng,
     ExportJpeg,
     ExportWebp,
     ToggleDebugHud,
+    ToggleHandedness,
     Undo,
     Redo,
     Brush,
@@ -21,8 +21,6 @@ pub enum TopBarAction {
     ToggleBrushSettings,
     ToggleLayers,
     OpenColorPicker,
-    ToggleHandedness,
-    ToggleFingerDrawing,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -32,13 +30,11 @@ pub struct TopBarState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub debug_hud: bool,
-    pub color: Color32,
-    pub show_handedness: bool,
     pub left_handed: bool,
-    pub finger_drawing: bool,
+    pub color: Color32,
 }
 
-/// Draws one horizontally clipped row. The controller executes returned actions.
+/// Draws one horizontally scrollable 52 dp row. The controller executes actions.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
 
@@ -51,22 +47,18 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if icon_button(ui, VectorIcon::Gallery, false, true).clicked() {
                     actions.push(TopBarAction::Gallery);
                 }
-                ui.menu_button("▱", |ui| {
+                ui.menu_button("📁", |ui| {
                     let enabled = state.can_edit;
                     if ui.add_enabled(enabled, egui::Button::new("Save .rpx")).clicked() {
                         actions.push(TopBarAction::Save);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Save As .rpx")).clicked() {
+                    if ui.add_enabled(enabled, egui::Button::new("Save As .rpx…")).clicked() {
                         actions.push(TopBarAction::SaveAs);
                         ui.close();
                     }
                     if ui.add_enabled(enabled, egui::Button::new("Open RPX from device…")).clicked() {
                         actions.push(TopBarAction::OpenProject);
-                        ui.close();
-                    }
-                    if ui.add_enabled(enabled, egui::Button::new("Export project as RPX…")).clicked() {
-                        actions.push(TopBarAction::ExportRpx);
                         ui.close();
                     }
                     ui.separator();
@@ -92,6 +84,11 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         actions.push(TopBarAction::ToggleDebugHud);
                         ui.close();
                     }
+                    let mut left_handed = state.left_handed;
+                    if ui.checkbox(&mut left_handed, "Left-handed layout").changed() {
+                        actions.push(TopBarAction::ToggleHandedness);
+                        ui.close();
+                    }
                 });
                 if icon_button(ui, VectorIcon::Undo, false, state.can_undo).clicked() {
                     actions.push(TopBarAction::Undo);
@@ -105,25 +102,24 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit).clicked() {
                     actions.push(TopBarAction::Eraser);
                 }
-                if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
-                    actions.push(TopBarAction::ToggleFingerDrawing);
-                }
                 if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
                     actions.push(TopBarAction::ToggleBrushSettings);
                 }
                 if icon_button(ui, VectorIcon::Layers, false, true).clicked() {
                     actions.push(TopBarAction::ToggleLayers);
                 }
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
                 if ui.is_rect_visible(rect) {
-                    ui.painter().circle_filled(rect.center(), 15.0, state.color);
-                    ui.painter().circle_stroke(rect.center(), 15.0, egui::Stroke::new(1.5, Color32::WHITE));
+                    ui.painter().circle_filled(rect.center(), 18.0, state.color);
+                    ui.painter().circle_stroke(
+                        rect.center(),
+                        18.0,
+                        egui::Stroke::new(1.5, Color32::WHITE),
+                    );
                 }
                 if response.clicked() {
                     actions.push(TopBarAction::OpenColorPicker);
-                }
-                if state.show_handedness && ui.add_sized(egui::vec2(48.0, 48.0), egui::Button::new(if state.left_handed { "L" } else { "R" })).on_hover_text("Move brush rail to the other side").clicked() {
-                    actions.push(TopBarAction::ToggleHandedness);
                 }
             });
         });
