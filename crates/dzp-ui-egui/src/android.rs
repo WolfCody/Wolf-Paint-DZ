@@ -345,17 +345,9 @@ impl DzpApp {
                         }
                         Action::ToggleBrushSettings => {
                             self.show_brush = !self.show_brush;
-                            if self.show_brush {
-                                self.show_layers = false;
-                                self.show_color_picker = false;
-                            }
                         }
                         Action::ToggleLayers => {
                             self.show_layers = !self.show_layers;
-                            if self.show_layers {
-                                self.show_brush = false;
-                                self.show_color_picker = false;
-                            }
                         }
                         Action::OpenColorPicker => {
                             self.show_color_picker = !self.show_color_picker;
