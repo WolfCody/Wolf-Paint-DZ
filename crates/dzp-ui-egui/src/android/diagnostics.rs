@@ -28,12 +28,7 @@ pub(super) fn paint_memory_hud(
     ui.painter().rect_filled(
         hud_rect,
         0.0,
-        Color32::from_rgba_unmultiplied(
-            20,
-            25,
-            32,
-            (panel_opacity * 255.0).round() as u8,
-        ),
+        Color32::from_rgba_unmultiplied(20, 25, 32, (panel_opacity * 255.0).round() as u8),
     );
     ui.painter().text(
         hud_rect.left_center() + egui::vec2(10.0, 0.0),
