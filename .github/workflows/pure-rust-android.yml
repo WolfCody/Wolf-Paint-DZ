@@ -224,9 +224,9 @@ jobs:
           APK="target/release/apk/main.apk"
           AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
           MANIFEST_DUMP="$("$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml)"
-          if printf '%s\\n' "$MANIFEST_DUMP" | grep -Eiq 'android:debuggable.*(true|0xffffffff)'; then
+          if printf '%s\n' "$MANIFEST_DUMP" | grep -Eiq 'android:debuggable.*(true|0xffffffff)'; then
             echo "::error::Release APK manifest explicitly enables android:debuggable"
-            printf '%s\\n' "$MANIFEST_DUMP" | grep -Ei 'android:debuggable'
+            printf '%s\n' "$MANIFEST_DUMP" | grep -Ei 'android:debuggable'
             exit 1
           fi
           echo "OK: release APK does not set android:debuggable=true"
