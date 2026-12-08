@@ -132,7 +132,9 @@ pub(crate) fn write_rgba_png_atomic(
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or_else(|| invalid_input("PNG dimensions overflow addressable memory"))?;
     if premultiplied_rgba.len() != pixel_bytes {
-        return Err(invalid_input("RGBA buffer length does not match PNG dimensions"));
+        return Err(invalid_input(
+            "RGBA buffer length does not match PNG dimensions",
+        ));
     }
 
     let parent = destination
@@ -288,13 +290,13 @@ mod tests {
         let mut cursor = 8usize;
         let mut idat = Vec::new();
         while cursor < encoded.len() {
-            let length = u32::from_be_bytes(encoded[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let length =
+                u32::from_be_bytes(encoded[cursor..cursor + 4].try_into().unwrap()) as usize;
             let kind = &encoded[cursor + 4..cursor + 8];
             let data_start = cursor + 8;
             let data_end = data_start + length;
-            let stored_crc = u32::from_be_bytes(
-                encoded[data_end..data_end + 4].try_into().unwrap(),
-            );
+            let stored_crc =
+                u32::from_be_bytes(encoded[data_end..data_end + 4].try_into().unwrap());
             let actual_crc = crc32_update(
                 crc32_update(0xffff_ffff, kind),
                 &encoded[data_start..data_end],
