@@ -1,8 +1,8 @@
-use eframe::egui::{self, pos2, vec2, Color32, Rect, Response, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::runtime::BrushSettings;
 
-use super::icon::{icon_button, VectorIcon};
+use super::icon::{VectorIcon, icon_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RailAction {
@@ -80,7 +80,7 @@ pub fn show_side_brush_rail(
                             result.preview_size = Some(state.brush_size);
                         }
                         ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
+                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
@@ -129,7 +129,8 @@ pub fn vertical_brush_slider(
             pos2(center_x, (top + bottom) * 0.5),
             vec2(width, bottom - top),
         );
-        ui.painter().rect_filled(track, width * 0.5, Color32::from_black_alpha(130));
+        ui.painter()
+            .rect_filled(track, width * 0.5, Color32::from_black_alpha(130));
         ui.painter().rect_stroke(
             track,
             width * 0.5,
@@ -146,7 +147,8 @@ pub fn vertical_brush_slider(
             accent,
         );
         let radius = if response.dragged() { 11.0 } else { 8.5 };
-        ui.painter().circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
+        ui.painter()
+            .circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
             pos2(center_x, thumb_y),
             radius,
