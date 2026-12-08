@@ -41,7 +41,7 @@ pub(crate) fn safe_project_stem(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{safe_project_stem, MAX_PROJECT_STEM_BYTES};
+    use super::{MAX_PROJECT_STEM_BYTES, safe_project_stem};
 
     #[test]
     fn preserves_cyrillic_and_whitespace_separators() {
