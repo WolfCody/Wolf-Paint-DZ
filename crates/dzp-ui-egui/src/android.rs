@@ -310,7 +310,6 @@ impl DzpApp {
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
                 ui.set_min_height(52.0);
-                let brush = self.runtime.brush_settings();
                 let actions = crate::ui::top_bar::show_top_bar(
                     ui,
                     crate::ui::top_bar::TopBarState {
