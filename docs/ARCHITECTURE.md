@@ -1,271 +1,117 @@
-# Wolf Paint DZ — architecture (Pure Rust Android migration)
+# Wolf Paint DZ architecture (stage 1)
 
-**Audited main:** a726ab1a3a75ea1cc80d14c028db5c499584e71a (2026-12-08, after PR #247).  
-**Target:** one Rust-owned editor UI built with egui/eframe + winit + Android GameActivity, using the existing Rust raster engine.  
-**Migration state:** the Pure Rust application crate and APK workflow already exist. The legacy Kotlin/Compose application is retained as a fallback until feature, CI, packaging and physical-device acceptance gates pass.
+## Decisions
 
-This file describes the implementation currently in the repository. It does not treat a feature in the legacy app as a completed Pure Rust port.
+1. **Truth lives in Rust.** Document model, tiles, brushes, history and project I/O are Rust. Kotlin is UI, lifecycle, SAF, settings.
+2. **CPU model is the source of truth, GPU is a presenter.** Tiles (256x256 RGBA8, premultiplied, sparse map) live in RAM/disk on the CPU side. The GPU (wgpu) uploads visible tiles and composites layers for display. If a GPU context is lost, textures are rebuilt from CPU tiles. Blend math has one CPU reference implementation with golden tests; shaders are checked against it.
+3. **Raster brushes: custom CPU stamping engine** (tile-local, multithreaded per tile). General 2D libraries do not give brush-specific accumulation, flow/opacity, smudge.
+4. **Vector: own editable scene graph** (`core-vector`, stage 3). Rendering and export rasterization via tiny-skia into tiles. SVG: `roxmltree` + own mapper for the editable model; usvg/resvg only for rendering/validation, because usvg flattens shapes, `use` and styles and therefore cannot be an editing model. Unknown elements are preserved as raw XML.
+5. **wgpu enters in stage 2 after a device spike**, not before: pinned version, `ANativeWindow` surface, Vulkan first with GLES fallback, and a CPU presenter (`ANativeWindow_lock`) as a safety net.
 
-## Architecture boundaries
+## Engine comparison
 
-1. **Document truth stays in Rust.** core-model owns documents, layer metadata, handles and the Engine. core-raster owns sparse tile storage. core-brush owns brush/stroke rasterization. core-history owns bounded Undo/Redo snapshots. core-render owns CPU composition, viewport geometry, projective transforms and bounded image-import sources.
-2. **The UI does not own a second pixel model.** The egui application calls EditorRuntime, which connects the active document and DrawingSession directly to the core crates. The canvas is presented from the core compositor's RGBA8 output.
-3. **CPU composition is the correctness reference.** The current Android presenter uses eframe's Glow/OpenGL ES renderer and a retained native GL texture. Dirty regions are uploaded with glTexSubImage2D; a dirty frame still requires CPU viewport composition. This is not incremental tile-local CPU composition.
-4. **Platform APIs stay outside the raster core.** Android entry/lifecycle is hosted by winit + android-activity's GameActivity integration. The current image picker is isolated under the UI crate's Android platform module and Android GameActivity subclass.
-5. **The legacy bridge is a fallback, not the new drawing path.** core-ffi and its JNI adapter remain for the old app/ project. They are not used to submit brush strokes or render the Pure Rust canvas.
+| Option | For | Against | Role |
+|---|---|---|---|
+| wgpu | Rust, Vulkan/GLES on Android, compute+render, `AndroidNdkWindowHandle` from `ANativeWindow` | API breaks roughly every release; shaders are WGSL (GLSL only through naga's limited front-end); GPU memory must be managed by us | display + compositing |
+| Skia (skia-safe) | Mature paths/text/blend modes/SVG | Large native binary per ABI, C++ build/prebuilt binaries, no tile-aware canvas, adds a second GPU stack | rejected |
+| tiny-skia | Pure Rust CPU, small, BSD-3, used by resvg | Whole-`Pixmap` model, no tiling, subset of Skia | per-tile vector/shape rasterization, export |
+| Vello | Fast GPU vector scenes | Alpha (README says so), needs compute shaders, not a pixel-painting engine | possible later vector viewport; not on the critical path |
+| Custom CPU | Exact brush semantics, deterministic tests | Must be written and optimized | brush engine, filters on tiles |
+| GPU shaders | Cheap compositing/filters | Divergence from CPU math if untested | compositing, selected filters |
 
-## Workspace and crate responsibilities
+## Process/thread model
 
-| Crate | Responsibility |
-|---|---|
-| core-raster | Sparse 256 × 256 RGBA8 premultiplied-alpha tiles, tile coordinates, allocation leases and copy-on-write tile storage |
-| core-model | Canvas/document model, layer metadata, Engine, generational handles and typed errors |
-| core-brush | Brush profiles, dabs, pressure resampling and active-stroke coverage |
-| core-history | Tile snapshots and bounded Undo/Redo history, including created-layer history entries |
-| core-render | CPU compositor, viewport conversion, projective transform and bounded image-import sampling |
-| core-session | Platform-independent DrawingSession, per-document edit state and shared active-stroke/history budgets |
-| dzp-ui-egui | Pure Rust UI shell, EditorRuntime, Android entry point, GLES presentation and Android picker integration |
-| core-ffi | Legacy compatibility adapter for the Kotlin/Compose application; keep until the retirement gates pass |
+* JNI functions are thread-safe; shared state sits behind a registry mutex, per-document state will use finer locks.
+* UI thread never calls heavy operations; the view model dispatches to `Dispatchers.Default`.
+* Closing a document removes the handle immediately; running operations keep their `Arc` alive and finish safely.
+* Stage 4+ input: pointer events are batched into one `FloatArray` per frame (x, y, pressure, tilt, orientation, time, pointerId, buttons), not one JNI call per event.
+* Surface lifecycle (planned for stage 2): `surfaceCreated` -> Rust takes an `ANativeWindow` reference -> wgpu surface; `surfaceChanged` -> resize; `surfaceDestroyed` -> drop the wgpu surface and wait for the render thread **before** releasing the window.
 
-The intended dependency direction is from the UI/runtime toward the platform-independent core. Android, egui, JNI and window-system dependencies must not leak into core-model, core-raster, core-brush, core-history, core-render or core-session.
+## JNI contract (implemented)
 
-## Current Pure Rust crate layout
+| Kotlin (`RustBridge`) | Rust | Notes |
+|---|---|---|
+| `nativeInit(workDir)` | `init_engine` | idempotent, creates directory |
+| `nativeVersion()` | `version_string` | |
+| `nativeCreateDocument(name, mode, w, h): Long` | `Engine::create_document` | validated, returns opaque handle |
+| `nativeDocumentInfo(h): LongArray` | `DocumentInfo::to_wire` | versioned layout, 10 longs |
+| `nativeDocumentName(h)`, `nativeCloseDocument(h)`, `nativeOpenDocuments()` | | |
+| `nativeDebugPanic()` | | proves panic containment |
 
-The new application crate already exists; do not create a duplicate dzp-app crate.
+Handles are `(generation << 32) | (slot+1)`, always a positive Java `long`; stale/forged values raise `InvalidHandle`.
 
-    crates/
-      core-raster/
-      core-model/
-      core-brush/
-      core-history/
-      core-render/
-      core-session/
-      core-ffi/                 # legacy fallback only
-      dzp-ui-egui/
-        Cargo.toml
-        android/
-          java/com/dzekiwolf/wolfpaintdz/
-            WolfPaintGameActivity.java
-          res/drawable-nodpi/
-            ic_launcher_wolf.webp
-        src/
-          lib.rs
-          runtime.rs
-          android.rs
-          android/
-            image_picker.rs
+Errors: Rust `RpxError` -> `ErrorKind` -> one Kotlin exception class per kind, thrown with `throw_new`. Panics are caught with `catch_unwind` and become `NativePanic`. `panic = "unwind"` is mandatory in Cargo profiles.
 
-The Android UI implementation is currently concentrated in src/android.rs; runtime.rs is platform-independent. A future maintainability refactor can split the large Android module into app, screens/{welcome,gallery,editor}, editor/{canvas,input,brush_panel,layers_panel,image_import} and platform/android/image_picker. That is an internal code-organization proposal, not a claim that those files already exist; avoid mixing a large file move with behavioral migration work.
+Real error-path code: `run`, `report`, `throw` in `crates/core-ffi/src/jni_bridge.rs`.
 
-## Android entry and UI lifecycle
+## Contradictions found in the spec and how they are resolved
 
-The current entry point is android_main(AndroidApp) in crates/dzp-ui-egui/src/android.rs:
+1. **GLSL example vs wgpu.** wgpu's shading language is WGSL. Production shaders are WGSL. A GLSL ES listing may appear in docs as a reference translation only, not compiled into the app (the spec forbids unused demo shaders).
+2. **ZIP-based `.rpx` vs incremental autosave.** ZIP is not append-friendly. Plan: working copy is a directory (tile files + change journal); `.rpx` is a verified ZIP snapshot written to a temp file and atomically renamed (through the SAF file descriptor for external files).
+3. **Room vs `.rpx` as truth.** `.rpx` manifest is authoritative; Room is a rebuildable index.
+4. **Timelapse with layer exclusion vs "no full-size frames in RAM".** History entries must carry stable layer ids and the brush engine must be deterministic (seeded RNG), so a timelapse can be replayed with a participation filter at reduced resolution. Decided in stage 7; constraint recorded now.
+5. **No Compose Canvas/Bitmap for the main canvas** vs ZXing needing pixels: QR decoding on a temporary decoded bitmap is not the canvas; allowed.
+6. **ibis Paint QR format is undocumented.** Needs real exported QR samples from you before any parser can be claimed.
 
-- winit creates an Android event loop with the supplied AndroidApp.
-- eframe uses Renderer::Glow and its Android GameActivity support.
-- The event loop uses ControlFlow::Wait while idle.
-- Android package metadata selects com.dzekiwolf.wolfpaintdz.WolfPaintGameActivity, which extends AndroidX GameActivity 4.4.2.
-- The app's UI, document interactions and canvas renderer are Rust/egui. The project-owned Java subclass exists to invoke Android's ACTION_OPEN_DOCUMENT picker; it is not a Kotlin/Compose UI.
+## Roadmap
 
-The current entry point initializes logging and obtains an app-private work directory. A persistent project format and recovery store have not yet been implemented, so the in-memory gallery must not be described as durable storage.
+2 raster core + wgpu spike + drawing; 3 vector core + SVG; 4 layers/brushes/selection/history; 5 filters (>= 60, each with a test); 6 `.rpx`, Room, DataStore, autosave, gallery, export formats; 7 animation/timelapse; 8 measurements, memory limits, release. HUD customization, hotkeys/gestures, brush import (ABR via `brushkit`, ibis QR) are scheduled with stages 2-6 where their prerequisites exist.
 
-## Editor data and rendering path
 
-    Android GameActivity / winit
-              |
-              v
-           eframe
-              |
-              v
-           egui::App
-              |
-              v
-         EditorRuntime
-           /       \\
-          v         v
-    Engine + Document   DrawingSession
-          \\         /
-           v       v
-       core-model / core-session
-                 |
-                 v
-    core-raster + core-brush + core-history
-                 |
-                 v
-             core-render
-                 |
-          CPU RGBA8 frame
-                 |
-                 v
-       retained Glow GLES texture
-          (dirty-rect uploads)
-                 |
-                 v
-             egui canvas
+## Active Pure Rust Android frontend (current architecture)
 
-The simplified graph above shows ownership and direction, not a separate copy of document pixels in the UI. The Rust runtime directly handles:
+The earlier stage-1 entries above document the original Kotlin/JNI baseline and are retained as historical context. They do **not** describe the active Pure Rust frontend.
 
-- sparse documents and per-document in-memory sessions;
-- Brush/Eraser strokes, Undo/Redo and viewport changes;
-- five built-in brush parameter profiles and editable size, hardness, opacity, flow and colour;
-- runtime-backed layer add/remove/select/rename/reorder/visibility/opacity/lock;
-- Welcome → Gallery → Editor navigation, in-memory multi-document lifecycle and virtualized lazy thumbnails;
-- a bounded reusable RGBA8 editor presentation frame and dirty-rectangle GPU uploads.
+- **Application crate:** `crates/dzp-ui-egui` is the only current egui application crate. The earlier duplicate `dzp-app` scaffold was removed.
+- **Entry and window:** Android GameActivity loads the Rust `android_main(AndroidApp)` entry through winit. eframe/egui uses the Glow GLES renderer and `ControlFlow::Wait` while idle.
+- **UI/runtime boundary:** `src/android.rs` currently contains the Android app, screens and editor UI; `src/runtime.rs` is the platform-independent `EditorRuntime` adapter over `core-model` and `core-session`. The UI calls Rust directly; there is no Kotlin ViewModel command queue or Bitmap/SurfaceView canvas bridge on this path.
+- **CPU/GPU ownership:** `Document`, sparse raster tiles, active strokes and history remain CPU/Rust-owned. A retained Glow texture presents the CPU-composited frame. Dirty rectangles currently constrain GLES texture uploads; a dirty frame still incurs a full-viewport CPU recomposite. GPU textures are presentation cache, never the source of truth.
+- **Android platform shim:** `android/java/.../WolfPaintGameActivity.java` subclasses the pinned AndroidX GameActivity and currently hosts the SAF system-picker and bounded image decode bridge. It is not the legacy Compose UI. Rust UI picker callbacks use the UI crate's pinned JNI 0.22.4 API; the legacy `core-ffi` still uses the workspace JNI 0.21.1 dependency until cleanup.
+- **Offline/reproducible packaging:** installed app has no INTERNET permission/runtime networking; Cargo dependencies are locked and built with `--locked`; Android linker flags request 16 KiB maximum page size. CI verifies APK manifest, ELF PT_LOAD alignment and APK zip alignment.
+- **Current functional boundaries:** the egui frontend has an in-memory gallery, brush/layer controls and image-import preview/apply, but does not yet persist documents to `.rpx` or recover them after process death. Android ToolType stylus classification, hardware-verified tilt/buttons and palm rejection are not yet accepted. Details and exact gates are tracked in `docs/PURE_RUST_MIGRATION.md`.
 
-Current logical memory limits are separate accounting categories, not a total process-RSS guarantee:
+### Planned source decomposition
 
-| Category | Limit |
-|---|---:|
-| Unique Engine tile payloads | 512 MiB |
-| Shared active-stroke reservations | 128 MiB |
-| One active stroke | 64 MiB |
-| Shared default Undo/Redo history | 256 MiB |
-| CPU editor presentation frame | 64 MiB |
-| Decoded image-import source | 64 MiB |
+Before growing the UI further, split the current large `src/android.rs` into cohesive modules while keeping `EditorRuntime` as the only UI-facing raster adapter:
 
-The CPU compositor still recomputes the affected viewport for a dirty frame; only the upload to the retained GL texture is partial. Do not describe this as a wgpu renderer or as incremental CPU tile composition.
+```text
+crates/dzp-ui-egui/
+├── Cargo.toml
+├── android/
+│   ├── java/com/dzekiwolf/wolfpaintdz/WolfPaintGameActivity.java
+│   └── res/drawable-nodpi/ic_launcher_wolf.webp
+└── src/
+    ├── lib.rs
+    ├── runtime.rs
+    ├── android.rs                 # thin Android bootstrap / app wiring
+    ├── app/
+    │   ├── mod.rs
+    │   └── state.rs
+    ├── screens/
+    │   ├── mod.rs
+    │   ├── welcome.rs
+    │   └── gallery.rs
+    ├── editor/
+    │   ├── mod.rs
+    │   ├── canvas.rs
+    │   ├── input.rs
+    │   ├── top_bar.rs
+    │   ├── brush_panel.rs
+    │   ├── layer_panel.rs
+    │   └── import_panel.rs
+    ├── platform/
+    │   └── android/
+    │       ├── mod.rs
+    │       └── image_picker.rs
+    └── theme.rs
+```
 
-## Input and image import
+This is a refactoring target, not a claim that these files already exist. Keep platform-specific JNI/Android code out of the raster crates. Do not introduce a second document store, pixel buffer model or UI application crate.
 
-egui receives pointer and touch input. When a touch event provides force, the current input route forwards it as pressure; otherwise it falls back to 1.0. Two-contact gestures support canvas pan/zoom/rotation and cancel a live stroke when the second contact is recognized. In image-preview mode they transform the preview quadrilateral; single-pointer drags move the image or adjust a perspective corner.
+### Android manifest/build metadata
 
-The Pure Rust UI does **not** yet have verified Android ToolType::STYLUS classification, hardware pressure/tilt/button support, robust palm rejection or complete panel-priority handling. Emulator/source-level gesture support is not physical-device acceptance.
+The Android package metadata is already in `crates/dzp-ui-egui/Cargo.toml`: package id `com.dzekiwolf.wolfpaintdz`, GameActivity, launcher icon, min SDK 26, target SDK 37, aarch64/x86_64 build targets and `main` cdylib. The workspace already lists the crate. No new workspace member or duplicate application crate is needed.
 
-The current local-image import pipeline is:
+The current build uses cargo-rapk 0.24.0 in CI rather than cargo-apk2. Preserve this working packaging path unless a concrete build blocker justifies migration. The root `.cargo/config.toml` already requests `-Wl,-z,max-page-size=16384` for Android targets; the CI adds APK-level ELF and zip-alignment checks.
 
-1. Rust asks the GameActivity subclass to launch Android ACTION_OPEN_DOCUMENT for image/*.
-2. Java decodes on a worker thread after bounds/dimension/64 MiB validation, then passes a top-down straight-alpha RGBA8 direct ByteBuffer.
-3. A narrow JNI callback in android/image_picker.rs validates the direct buffer and copies it once into a bounded Rust-owned source buffer.
-4. DrawingSession owns the temporary projective preview; the egui canvas displays it through the Rust compositor.
-5. Move, two-finger scale/rotate and perspective-corner editing update the Rust-owned transform.
-6. Apply writes the result into a new sparse raster layer as one history operation; Cancel drops the preview without changing the document.
-
-This picker currently has a small Java + JNI platform callback. That is distinct from the retired-from-new-drawing-path legacy command bridge, but it means the repository is not yet literally free of project-owned Java/JNI code.
-
-## Cargo and Android build configuration
-
-The root Cargo.toml already registers the Pure Rust application as a workspace member and centralizes the shared core/UI dependencies. The relevant current configuration is:
-
-    [workspace]
-    resolver = "3"
-    members = [
-      "crates/core-model",
-      "crates/core-raster",
-      "crates/core-brush",
-      "crates/core-history",
-      "crates/core-render",
-      "crates/core-session",
-      "crates/core-ffi",       # retained for the legacy app fallback
-      "crates/dzp-ui-egui",
-    ]
-
-    [workspace.package]
-    version = "0.1.0"
-    edition = "2024"
-    rust-version = "1.95"
-    publish = false
-
-    [workspace.dependencies]
-    core-model   = { path = "crates/core-model" }
-    core-raster  = { path = "crates/core-raster" }
-    core-brush   = { path = "crates/core-brush" }
-    core-history = { path = "crates/core-history" }
-    core-render  = { path = "crates/core-render" }
-    core-session = { path = "crates/core-session" }
-    # jni = 0.21.1 stays for the legacy core-ffi adapter.
-    jni = "0.21.1"
-    log = "0.4"
-    android_logger = "0.15"
-
-    eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "glow"] }
-    winit = { version = "=0.30.13", default-features = false }
-
-The current crates/dzp-ui-egui/Cargo.toml adds the Android-specific features and metadata:
-
-    [package]
-    name = "dzp-ui-egui"
-    description = "Pure Rust Android UI shell for DZP, built with egui/eframe"
-    version.workspace = true
-    edition.workspace = true
-    rust-version = "1.95"
-    publish.workspace = true
-
-    [dependencies]
-    core-brush.workspace = true
-    core-model.workspace = true
-    core-session.workspace = true
-
-    [lib]
-    name = "main"
-    crate-type = ["cdylib", "rlib"]
-
-    [target.'cfg(target_os = "android")'.dependencies]
-    android_logger.workspace = true
-    eframe = { version = "=0.38.0", default-features = false, features = [
-        "default_fonts", "glow", "android-game-activity",
-    ] }
-    log.workspace = true
-    jni = { version = "=0.22.4", default-features = false }
-    winit = { version = "=0.30.13", default-features = false, features = [
-        "android-game-activity",
-    ] }
-
-    [package.metadata.android]
-    java_sources = "android/java"
-    package = "com.dzekiwolf.wolfpaintdz"
-    build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
-    resources = "android/res"
-    android_libs = "androidx.games:games-activity:4.4.2"
-
-    [package.metadata.android.sdk]
-    min_sdk_version = 26
-    target_sdk_version = 37
-
-    [package.metadata.android.application]
-    label = "DZP — Dzek Wolf Paint"
-    icon = "@drawable/ic_launcher_wolf"
-
-    [[package.metadata.android.application.activity]]
-    name = "com.dzekiwolf.wolfpaintdz.WolfPaintGameActivity"
-    exported = true
-    config_changes = "orientation|keyboardHidden|screenSize|screenLayout|uiMode"
-    launch_mode = "singleTop"
-
-    [[package.metadata.android.application.activity.meta_data]]
-    name = "android.app.lib_name"
-    value = "main"
-
-The root jni = "0.21.1" and the Pure Rust crate's target-specific jni = "=0.22.4" are intentionally not collapsed into one dependency while the legacy and new Android adapters coexist. They serve different source adapters and API versions.
-
-## Offline, reproducible and 16 KiB policies
-
-- Cargo.lock is committed. CI runs lock-aware metadata/fetch/check/test/lint and supply-chain validation with --locked.
-- The shipped app must not declare android.permission.INTERNET and must not include a runtime network client. A build-time Maven fetch for the pinned AndroidX GameActivity AAR is build tooling, not runtime networking.
-- .cargo/config.toml sets -C link-arg=-Wl,-z,max-page-size=16384 for aarch64-linux-android, x86_64-linux-android and armv7-linux-androideabi.
-- .github/workflows/pure-rust-android.yml pins the Rust toolchain, Android SDK/NDK, cargo-rapk and cargo-deny. It checks Rust formatting/tests/Clippy, Android target compilation, dependency policy and the APK.
-- scripts/verify-apk-permissions.sh checks the packaged manifest. scripts/check_pure_rust_apk.py checks the native ELF PT_LOAD alignment. CI also runs zipalign -c -P 16 over the APK.
-
-The pinned cargo-rapk 0.24.0 build subcommand does not accept --locked; the workflow validates the committed lockfile and fetches the target dependencies with --locked before invoking the pinned APK builder.
-
-Representative commands:
-
-    cargo metadata --locked --format-version 1
-    cargo fetch --locked --target aarch64-linux-android
-    cargo test --locked --workspace
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-    cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
-    cargo check --package dzp-ui-egui --target x86_64-linux-android --locked
-    cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
-
-## Remaining acceptance gates
-
-The Pure Rust application is an active implementation, not yet an accepted replacement for the old app. Keep app/, Gradle, core-ffi, JNI legacy symbols and the legacy workflow until all of the following are proven on the exact cleanup candidate:
-
-1. Android stylus ToolType classification, device pressure/tilt/buttons, palm rejection and pointer/panel conflict handling.
-2. Lifecycle/rotation/resume/soft-keyboard and sustained drawing acceptance on emulator and the owner's Android 15 device.
-3. Durable .rpx save/open, autosave/recovery and flattened export, with transactional failure handling.
-4. Pure Rust host tests, strict Clippy, Python policy tests, cargo-deny, Android target builds and the actual APK workflow passing.
-5. APK manifest without INTERNET, all native ELF LOAD segments aligned to 16 KiB, and APK zip alignment verified.
-6. A feature-by-feature audit proving the Pure Rust UI uses the shared Rust engine and does not lose required functionality.
-
-Legacy retirement belongs in a separate PR only after these gates. Never weaken a legacy-only check to make a transition workflow green, and never treat an in-memory gallery as persistent project storage.
+The legacy Kotlin/Compose/Gradle/adapter section above remains relevant only to the compatibility fallback and must not be removed until the separate retirement gates in `docs/PURE_RUST_MIGRATION.md` pass.
