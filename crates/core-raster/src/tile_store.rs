@@ -109,16 +109,6 @@ pub struct TileAllocation {
 }
 
 impl TileAllocation {
-    fn from_tile(
-        tile: Tile,
-        budget: Option<&Arc<TileMemoryBudget>>,
-    ) -> Result<Self, TileBudgetExceeded> {
-        let reservation = budget
-            .map(|budget| budget.reserve(TILE_BYTES))
-            .transpose()?;
-        Ok(Self { tile, _reservation: reservation })
-    }
-
     fn transparent(
         budget: Option<&Arc<TileMemoryBudget>>,
     ) -> Result<Self, TileBudgetExceeded> {
@@ -316,6 +306,10 @@ impl TileStore {
             return Err(TileStoreInsertError::DuplicateCoordinate);
         }
         self.tiles.try_reserve(1).map_err(TileStoreInsertError::Allocation)?;
+        let reservation = self.memory_budget.as_ref()
+            .map(|budget| budget.reserve(TILE_BYTES))
+            .transpose()
+            .map_err(TileStoreInsertError::BudgetExceeded)?;
         let tile = Tile::try_from_bytes(bytes)
             .map_err(TileStoreInsertError::Allocation)?
             .ok_or(TileStoreInsertError::InvalidLength {
@@ -325,8 +319,7 @@ impl TileStore {
         if tile.is_transparent() {
             return Ok(false);
         }
-        let allocation = TileAllocation::from_tile(tile, self.memory_budget.as_ref())
-            .map_err(TileStoreInsertError::BudgetExceeded)?;
+        let allocation = TileAllocation { tile, _reservation: reservation };
         self.tiles.insert(coord, Arc::new(allocation));
         Ok(true)
     }
