@@ -84,15 +84,12 @@ impl OneEuroScalar {
 
         let raw_derivative = (value - previous_raw) / dt_seconds;
         let derivative_alpha = smoothing_alpha(self.config.derivative_cutoff_hz, dt_seconds);
-        self.filtered_derivative = low_pass(
-            self.filtered_derivative,
-            raw_derivative,
-            derivative_alpha,
-        );
+        self.filtered_derivative =
+            low_pass(self.filtered_derivative, raw_derivative, derivative_alpha);
 
         let cutoff = (self.config.min_cutoff_hz
             + self.config.beta * self.filtered_derivative.abs())
-            .clamp(0.01, 1_000.0);
+        .clamp(0.01, 1_000.0);
         let value_alpha = smoothing_alpha(cutoff, dt_seconds);
         self.filtered_value = low_pass(self.filtered_value, value, value_alpha);
         self.previous_raw = Some(value);
@@ -122,7 +119,12 @@ impl OneEuroFilter2D {
     pub fn new(config: OneEuroConfig) -> Self {
         let defaults = OneEuroConfig::default();
         let config = OneEuroConfig {
-            min_cutoff_hz: finite_clamp(config.min_cutoff_hz, defaults.min_cutoff_hz, 0.01, 1_000.0),
+            min_cutoff_hz: finite_clamp(
+                config.min_cutoff_hz,
+                defaults.min_cutoff_hz,
+                0.01,
+                1_000.0,
+            ),
             beta: finite_clamp(config.beta, defaults.beta, 0.0, 1_000.0),
             derivative_cutoff_hz: finite_clamp(
                 config.derivative_cutoff_hz,
@@ -223,7 +225,10 @@ mod tests {
             maximum_deviation = maximum_deviation.max((output[1] - 100.0).abs());
         }
 
-        assert!(maximum_deviation < 0.5, "jitter remained {maximum_deviation}px");
+        assert!(
+            maximum_deviation < 0.5,
+            "jitter remained {maximum_deviation}px"
+        );
     }
 
     #[test]
