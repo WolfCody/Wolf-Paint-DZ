@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
-    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, RecoveryJournal,
+    RecoverySnapshot, Result, RpxError, MAX_JOURNAL_RECORD_BYTES,
 };
 use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
 
@@ -23,6 +24,7 @@ const MAX_FLATTENED_EXPORT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
 const PROJECT_DIRECTORY: &str = "projects";
 const AUTOSAVE_DIRECTORY: &str = "autosaves";
+const JOURNAL_DIRECTORY: &str = "journals";
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
 
 fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
@@ -106,14 +108,19 @@ pub struct DocumentSummary {
     pub recovered: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct DocumentStorage {
+    id: u64,
     project_path: PathBuf,
     autosave_path: PathBuf,
+    journal_path: PathBuf,
+    journal_base_path: PathBuf,
+    journal_ready: bool,
+    recovery_snapshot: RecoverySnapshot,
     recovered: bool,
 }
 
-fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
+fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf, PathBuf) {
     (
         work_dir
             .join(PROJECT_DIRECTORY)
@@ -121,6 +128,9 @@ fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
         work_dir
             .join(AUTOSAVE_DIRECTORY)
             .join(format!("autosave-{id}.rpx")),
+        work_dir
+            .join(JOURNAL_DIRECTORY)
+            .join(format!("journal-{id}.wal")),
     )
 }
 
@@ -188,9 +198,11 @@ pub struct EditorRuntime {
     storage: HashMap<Handle, DocumentStorage>,
     projects_dir: PathBuf,
     autosaves_dir: PathBuf,
+    journals_dir: PathBuf,
     next_document_id: u64,
     dirty_since: HashMap<Handle, Instant>,
     startup_warning: Option<String>,
+    persistence_warning: Option<String>,
 }
 
 fn make_session(document: &Document) -> Result<DrawingSession> {
