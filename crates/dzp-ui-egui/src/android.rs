@@ -1168,7 +1168,7 @@ impl eframe::App for DzpApp {
     }
 }
 
-/// GameActivity enters Rust through android-activity. Winit is explicitly put
+/// NativeActivity enters Rust through android-activity. Winit is explicitly put
 /// into Wait mode so the UI thread sleeps while the canvas is idle.
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
@@ -1189,7 +1189,7 @@ pub fn android_main(app: AndroidApp) {
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
         .build()
-        .expect("failed to create Android GameActivity event loop");
+        .expect("failed to create Android NativeActivity event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let app_for_ui = app.clone();
