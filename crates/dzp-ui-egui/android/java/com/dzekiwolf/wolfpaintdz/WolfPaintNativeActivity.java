@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.MotionEvent;
 
 import android.app.NativeActivity;
 
@@ -72,6 +73,17 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static native void nativeOnImagePicked(
             int width, int height, ByteBuffer rgba, String displayName);
     private static native void nativeOnImageFailed(String message);
+    private static native void nativeOnPointerSample(
+            int action,
+            int pointerId,
+            int toolType,
+            float x,
+            float y,
+            float pressure,
+            float tilt,
+            float orientation,
+            int buttonState,
+            long eventTimeNanos);
     private static native void nativeOnImageCancelled();
     private static native void nativeOnProjectOpened(String localPath, String displayName);
     private static native void nativeOnProjectSaved(String displayName);
@@ -385,6 +397,108 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 bitmap.recycle();
             }
         }
+    }
+
+    /**
+     * Mirror raw pointer data to Rust before forwarding the original MotionEvent.
+     * The NativeActivity/winit input path remains authoritative for UI routing;
+     * this side-channel only preserves Android-specific tool and stylus metadata.
+     */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        forwardPointerEvent(event);
+        return super.dispatchTouchEvent(event);
+    }
+
+    /**
+     * Hover and stylus-button events are generic motion events rather than touch
+     * events on Android. Mirror pen/eraser events without consuming them.
+     */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (containsStylusTool(event)) {
+            forwardPointerEvent(event);
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private static boolean containsStylusTool(MotionEvent event) {
+        for (int index = 0; index < event.getPointerCount(); index++) {
+            int toolType = event.getToolType(index);
+            if (toolType == MotionEvent.TOOL_TYPE_STYLUS
+                    || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void forwardPointerEvent(MotionEvent event) {
+        final int action = event.getActionMasked();
+        final int pointerCount = event.getPointerCount();
+        if (pointerCount <= 0) {
+            return;
+        }
+
+        // Android may batch several hardware samples into one UI frame. Forward
+        // every historical point in timestamp order before the current sample.
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
+            final int historySize = event.getHistorySize();
+            for (int history = 0; history < historySize; history++) {
+                final long eventTimeNanos = event.getHistoricalEventTime(history) * 1000000L;
+                for (int pointer = 0; pointer < pointerCount; pointer++) {
+                    sendPointerSample(
+                            MotionEvent.ACTION_MOVE,
+                            event.getPointerId(pointer),
+                            event.getToolType(pointer),
+                            event.getHistoricalX(pointer, history),
+                            event.getHistoricalY(pointer, history),
+                            event.getHistoricalPressure(pointer, history),
+                            event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointer, history),
+                            event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pointer, history),
+                            event.getButtonState(),
+                            eventTimeNanos);
+                }
+            }
+        }
+
+        final int actionIndex = Math.min(event.getActionIndex(), pointerCount - 1);
+        final long eventTimeNanos = event.getEventTime() * 1000000L;
+        for (int pointer = 0; pointer < pointerCount; pointer++) {
+            int pointerAction = action;
+            if ((action == MotionEvent.ACTION_POINTER_DOWN
+                    || action == MotionEvent.ACTION_POINTER_UP)
+                    && pointer != actionIndex) {
+                pointerAction = MotionEvent.ACTION_MOVE;
+            }
+            sendPointerSample(
+                    pointerAction,
+                    event.getPointerId(pointer),
+                    event.getToolType(pointer),
+                    event.getX(pointer),
+                    event.getY(pointer),
+                    event.getPressure(pointer),
+                    event.getAxisValue(MotionEvent.AXIS_TILT, pointer),
+                    event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pointer),
+                    event.getButtonState(),
+                    eventTimeNanos);
+        }
+    }
+
+    private static void sendPointerSample(
+            int action,
+            int pointerId,
+            int toolType,
+            float x,
+            float y,
+            float pressure,
+            float tilt,
+            float orientation,
+            int buttonState,
+            long eventTimeNanos) {
+        nativeOnPointerSample(
+                action, pointerId, toolType, x, y, pressure,
+                tilt, orientation, buttonState, eventTimeNanos);
     }
 
     private String queryDisplayName(Uri uri) {
