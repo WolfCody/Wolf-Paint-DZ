@@ -1041,7 +1041,10 @@ impl eframe::App for DzpApp {
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
                     if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Save project"))
+                        .add_enabled(
+                            !self.import_preview_active,
+                            egui::Button::new("Save project"),
+                        )
                         .clicked()
                     {
                         match self.runtime.save_active_document() {
