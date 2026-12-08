@@ -241,27 +241,28 @@ impl EditorRuntime {
             let (project_path, autosave_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
-            let prefer_autosave =
-                has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
-            let recovered = prefer_autosave;
-            let loaded = if prefer_autosave {
-                match engine.open_rpx(&autosave_path) {
-                    Ok(handle) => Some(handle),
-                    Err(autosave_error) if has_project => {
-                        warnings.push(format!(
-                            "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
-                        ));
-                        match engine.open_rpx(&project_path) {
-                            Ok(handle) => {
-                                let _ = fs::remove_file(&autosave_path);
-                                Some(handle)
-                            }
-                            Err(project_error) => {
-                                warnings.push(format!(
-                                    "Project {id} could not be opened: {project_error}"
-                                ));
-                                None
-                            }
+            let primary = if has_autosave {
+                &autosave_path
+            } else {
+                &project_path
+            };
+            let mut recovered = has_autosave;
+            let loaded = match engine.open_rpx(primary) {
+                Ok(handle) => Some(handle),
+                Err(primary_error) if has_autosave && has_project => {
+                    warnings.push(format!(
+                        "Autosave for project {id} could not be restored ({primary_error}); the last saved project was opened instead"
+                    ));
+                    recovered = false;
+                    match engine.open_rpx(&project_path) {
+                        Ok(handle) => {
+                            let _ = fs::remove_file(&autosave_path);
+                            Some(handle)
+                        }
+                        Err(project_error) => {
+                            warnings
+                                .push(format!("Project {id} could not be opened: {project_error}"));
+                            None
                         }
                     }
                     Err(error) => {
@@ -355,7 +356,7 @@ impl EditorRuntime {
         // The first-run empty canvas is a valid project recovery point too.
         if !runtime.storage.contains_key(&runtime.document_handle) {
             runtime.register_new_storage(runtime.document_handle)?;
-            runtime.autosave_document(runtime.document_handle)?;
+            runtime.save_persistent_document(runtime.document_handle)?;
         }
         Ok(runtime)
     }
@@ -435,10 +436,9 @@ impl EditorRuntime {
         if handle == self.document_handle && self.has_active_stroke() {
             self.stroke_end()?;
         }
-        let storage = self.storage.get(&handle).cloned()
-            .ok_or_else(|| {
-                RpxError::Internal("document has no persistent storage identity".into())
-            })?;
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
         self.engine.save_rpx(handle, &storage.project_path)?;
         match fs::remove_file(&storage.autosave_path) {
             Ok(()) => {}
@@ -700,7 +700,7 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
-        if result.is_ok() && had_active_stroke {
+        if result.is_ok() {
             self.mark_document_dirty(self.document_handle);
         }
         result
@@ -844,6 +844,7 @@ impl EditorRuntime {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         document.rename_layer(LayerId(id), name)?;
         drop(document);
+        self.mark_full_frame_dirty();
         self.mark_document_dirty(self.document_handle);
         Ok(())
     }
@@ -896,6 +897,7 @@ impl EditorRuntime {
         self.session
             .set_layer_locked(&mut document, layer_id, locked)?;
         drop(document);
+        self.mark_full_frame_dirty();
         self.mark_document_dirty(self.document_handle);
         Ok(())
     }
@@ -1042,10 +1044,11 @@ impl EditorRuntime {
             }
         };
 
-        if let Err(error) = self
-            .register_new_storage(handle)
-            .and_then(|()| self.autosave_document(handle))
-        {
+        if let Err(error) = self.register_new_storage(handle) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        if let Err(error) = self.save_persistent_document(handle) {
             self.storage.remove(&handle);
             let _ = self.engine.close_document(handle);
             return Err(error);
@@ -1069,6 +1072,7 @@ impl EditorRuntime {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let canvas = document.canvas();
+            let storage = self.storage.get(&handle);
             summaries.push(DocumentSummary {
                 handle,
                 name: document.name().to_owned(),
@@ -1076,14 +1080,8 @@ impl EditorRuntime {
                 height: canvas.height(),
                 layer_count: document.layer_ids().len(),
                 active: handle == self.document_handle,
-                saved: self
-                    .storage
-                    .get(&handle)
-                    .is_some_and(|entry| entry.project_path.exists()),
-                recovered: self
-                    .storage
-                    .get(&handle)
-                    .is_some_and(|entry| entry.recovered),
+                saved: storage.is_some_and(|record| record.project_path.is_file()),
+                recovered: storage.is_some_and(|record| record.recovered),
             });
         }
         Ok(summaries)
@@ -1121,9 +1119,11 @@ impl EditorRuntime {
             }
         }
 
-        if let Err(error) = self.register_new_storage(handle)
-            .and_then(|()| self.autosave_document(handle))
-        {
+        if let Err(error) = self.register_new_storage(handle) {
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+        if let Err(error) = self.save_persistent_document(handle) {
             self.storage.remove(&handle);
             let _ = self.engine.close_document(handle);
             return Err(error);
@@ -1186,6 +1186,13 @@ impl EditorRuntime {
             }
         }
         self.autosave_document(handle)?;
+
+        if self.dirty_since.contains_key(&handle) {
+            if handle == self.document_handle && self.has_active_stroke() {
+                self.stroke_end()?;
+            }
+            self.autosave_document(handle)?;
+        }
 
         if open.len() == 1 && handle == self.document_handle {
             let canvas = {
