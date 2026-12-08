@@ -476,6 +476,36 @@ impl DzpApp {
                 (safe_area_rect.width() - 24.0).min(260.0),
                 |ui| {
                     changed = ui.color_edit_button_srgba(&mut color).changed();
+
+                    // Keep the legacy editor's twelve quick-pick colors available
+                    // alongside the full RGBA picker.
+                    const PALETTE: [[u8; 3]; 12] = [
+                        [0, 0, 0],
+                        [255, 255, 255],
+                        [220, 38, 38],
+                        [249, 115, 22],
+                        [234, 179, 8],
+                        [34, 197, 94],
+                        [6, 182, 212],
+                        [59, 130, 246],
+                        [139, 92, 246],
+                        [236, 72, 153],
+                        [120, 80, 55],
+                        [128, 128, 128],
+                    ];
+                    ui.horizontal_wrapped(|ui| {
+                        for [red, green, blue] in PALETTE {
+                            let swatch = Color32::from_rgb(red, green, blue);
+                            let button = egui::Button::new("")
+                                .fill(swatch)
+                                .stroke(egui::Stroke::new(1.0, Color32::WHITE));
+                            if ui.add_sized(egui::vec2(26.0, 26.0), button).clicked() {
+                                color = swatch;
+                                changed = true;
+                            }
+                        }
+                    });
+
                     ui.label(format!(
                         "#{:02X}{:02X}{:02X}",
                         color.r(),
