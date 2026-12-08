@@ -551,7 +551,7 @@ impl StrokeBuffer {
                             preview_pixels = Some(
                                 store
                                     .try_tile_mut(coord)
-                                    .map_err(map_tile_budget_error)?
+                                    .map_err(map_tile_mutation_error)?
                                     .as_bytes_mut(),
                             );
                         }
