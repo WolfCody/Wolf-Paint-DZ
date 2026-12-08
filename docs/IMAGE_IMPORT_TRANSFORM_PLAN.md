@@ -170,28 +170,14 @@ The bridge used by the image picker is a small Java/JNI platform adapter, not th
 
 Do not carry forward the earlier statements that steps 3–5 are wholly pending. The current next product milestone is persistent editable projects, not a second implementation of image Apply.
 
+## Current implementation addendum — NativeActivity, Apply and RPX (2026-12-08)
 
-## Current-main persistence and NativeActivity update — PRs #251, #258, #261, #264 (2026-12-08)
+Earlier milestones in this document are historical snapshots. The active Pure Rust picker uses the Android framework `NativeActivity` adapter and `ACTION_OPEN_DOCUMENT`, not GameActivity or the legacy Compose ActivityResult flow. It decodes a local image into bounded straight-alpha RGBA8 and sends the bytes through the isolated JNI 0.22 bridge. No code in `app/` is changed.
 
-Earlier sections above describe the original Kotlin/Compose integration and the planned milestones. The current implementation boundary is:
+**Implemented:** move, scale/rotate and perspective-corner preview; non-destructive Cancel; transactional Apply into a new sparse raster layer as exactly one Undo/Redo operation. Tile-memory or allocation failure leaves existing pixels/layers/history unchanged.
 
-- The active editor is egui/NativeActivity. Image selection still uses the isolated Java NativeActivity subclass and a JNI 0.22.4 callback; it is not a Compose UI or a brush-command bridge.
-- `core-model` contains the RPX v1 stored-ZIP archive writer/reader. The archive records dimensions, document metadata, ordered layers and sparse premultiplied RGBA8 tiles; it validates paths, entry counts/sizes, flags, CRCs and manifest consistency. The writer uses a temporary file, verifies the finished archive and atomically replaces its target.
-- `EditorRuntime` owns a stable app-private project path and a separate recovery snapshot for each document. On startup it compares modification times, loads the newest valid snapshot, and falls back to the last canonical project if the recovery file is invalid or older.
-- The gallery is populated from recovered/opened runtime documents. The editor's Save project action writes the canonical app-private RPX and removes the corresponding recovery snapshot only after the durable save succeeds.
-- Mutations that affect persisted pixels or layer metadata enter a dirty queue. A quiet-period debounce triggers full atomic RPX snapshots; this is recoverable crash state, **not** an append-only WAL or per-operation tile journal.
-- User-selected SAF project Open/Save As and flattened PNG/JPEG/WebP export are separate pending file workflows. Do not conflate the image-import picker with project import/export.
+**Implemented:** RPX v1 save/open in `core-model`/Engine. It uses deterministic ZIP32 stored-only entries, bounded manifest parsing, CRC checks, strict archive paths, atomic file replacement, and candidate-only document publication. Tile restoration reserves the Engine-wide 512 MiB budget. The Pure Rust app-private gallery supports saving and opening RPX files.
 
-### Updated implementation sequence
+**Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. Merged PR #270 repairs the restore-match syntax detected by the main CI run; exact-head CI must still pass.
 
-1. Projective transform geometry and validation — implemented.
-2. Bounded RGBA8 source session — implemented.
-3. NativeActivity Android image picker, bounded decode and Rust preview/Cancel — implemented.
-4. Move, perspective-corner and two-finger scale/rotate transforms — implemented.
-5. Apply to a sparse raster layer as one Undo/Redo operation with fallible allocation rollback — implemented.
-6. Versioned RPX save/open, atomic archive validation and transactional loading — implemented in `core-model`/runtime.
-7. App-private canonical project storage, debounced autosave, restart recovery and manual-save promotion — implemented; tests cover restart recovery and stale autosave handling.
-8. User-selected SAF RPX Open/Save As and flattened PNG/JPEG/WebP export — pending.
-9. Append-only working-copy journal/WAL and replay, if retained as a product requirement — pending.
-10. Emulator/physical Android 15 input, lifecycle and sustained-performance acceptance — pending.
-
+Current app-private Save is separate from SAF export; flattened PNG/JPEG/WebP export, raster-to-vector conversion, and vector/animation RPX content are not included. RPX v1 is raster-only.
