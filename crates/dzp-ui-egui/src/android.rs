@@ -1582,8 +1582,25 @@ impl DzpApp {
             return;
         }
 
-        let pixels_per_point = context.pixels_per_point().max(f32::EPSILON);
         let (overflowed, native_samples) = android_input::take_samples();
+        if self.ui_pointer_captured {
+            let now = Instant::now();
+            for sample in native_samples {
+                self.stylus_guard
+                    .observe(sample.pointer_id, sample.tool, sample.action, now);
+                if matches!(sample.action, PointerAction::Up | PointerAction::Cancel) {
+                    self.ui_pointer_captured = false;
+                    self.restore_drawers_after_canvas_focus();
+                }
+            }
+            if pointer_released {
+                self.ui_pointer_captured = false;
+                self.restore_drawers_after_canvas_focus();
+            }
+            return;
+        }
+
+        let pixels_per_point = context.pixels_per_point().max(f32::EPSILON);
         let now = Instant::now();
         let mut palm_seen = false;
 
@@ -1618,6 +1635,14 @@ impl DzpApp {
             {
                 self.cancel_canvas_pointer_stroke();
             }
+        }
+
+        if self.ui_pointer_captured {
+            if pointer_released {
+                self.ui_pointer_captured = false;
+                self.restore_drawers_after_canvas_focus();
+            }
+            return;
         }
 
         if overflowed {
@@ -2081,36 +2106,37 @@ impl DzpApp {
                     self.show_layers = false;
                 }
             }
-            if self.show_color_picker {
-                let mut settings = self.runtime.brush_settings();
-                let mut color = Color32::from_rgba_unmultiplied(
-                    settings.color[0],
-                    settings.color[1],
-                    settings.color[2],
-                    settings.color[3],
-                );
-                let mut changed = false;
-                let (_, close) = show_floating_drawer(
-                    ui.ctx(),
-                    "dzp-phone-color-drawer",
-                    "Color",
-                    egui::Align2::RIGHT_TOP,
-                    [-12.0, 62.0].into(),
-                    248.0,
-                    |ui| {
-                        changed = ui.color_edit_button_srgba(&mut color).changed();
-                        ui.label(format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()));
-                    },
-                );
-                if changed {
-                    settings.color = color.to_array();
-                    if let Err(error) = self.runtime.set_brush_settings(settings) {
-                        self.last_error = Some(error.to_string());
-                    }
+        }
+
+        if self.show_color_picker {
+            let mut settings = self.runtime.brush_settings();
+            let mut color = Color32::from_rgba_unmultiplied(
+                settings.color[0],
+                settings.color[1],
+                settings.color[2],
+                settings.color[3],
+            );
+            let mut changed = false;
+            let (_, close) = show_floating_drawer(
+                ui.ctx(),
+                "dzp-color-picker-drawer",
+                "Color",
+                egui::Align2::RIGHT_TOP,
+                [-12.0, 62.0].into(),
+                248.0,
+                |ui| {
+                    changed = ui.color_edit_button_srgba(&mut color).changed();
+                    ui.label(format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()));
+                },
+            );
+            if changed {
+                settings.color = color.to_array();
+                if let Err(error) = self.runtime.set_brush_settings(settings) {
+                    self.last_error = Some(error.to_string());
                 }
-                if close {
-                    self.show_color_picker = false;
-                }
+            }
+            if close {
+                self.show_color_picker = false;
             }
         }
 
