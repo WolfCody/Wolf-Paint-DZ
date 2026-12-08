@@ -1775,6 +1775,42 @@ impl DzpApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Winit's Android window size covers the full ANativeWindow. NativeActivity
+        // reports a separate content rect for system bars, display cutouts and IME;
+        // use it as the egui viewport instead of drawing interactive controls
+        // beneath Android's edge-to-edge system UI.
+        let content_rect = self.safe_content_rect(ui);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+            self.ui_in_safe_area(ui, frame);
+        });
+    }
+
+    fn safe_content_rect(&self, ui: &egui::Ui) -> egui::Rect {
+        let screen_rect = ui.max_rect();
+        let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
+        let content = self.android_app.content_rect();
+        let window_width_px = (screen_rect.width() * pixels_per_point).max(0.0);
+        let window_height_px = (screen_rect.height() * pixels_per_point).max(0.0);
+
+        let left_px = (content.left as f32).clamp(0.0, window_width_px);
+        let top_px = (content.top as f32).clamp(0.0, window_height_px);
+        let right_px = (content.right as f32).clamp(0.0, window_width_px);
+        let bottom_px = (content.bottom as f32).clamp(0.0, window_height_px);
+
+        // An empty content rect can be reported during initial Activity startup.
+        // Fall back to the full window until NativeActivity publishes its layout.
+        if right_px <= left_px || bottom_px <= top_px {
+            return screen_rect;
+        }
+
+        egui::Rect::from_min_max(
+            screen_rect.min + egui::vec2(left_px / pixels_per_point, top_px / pixels_per_point),
+            screen_rect.min
+                + egui::vec2(right_px / pixels_per_point, bottom_px / pixels_per_point),
+        )
+    }
+
+    fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
