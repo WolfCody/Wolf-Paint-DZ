@@ -56,7 +56,7 @@ fn validated_source_byte_count(width: u32, height: u32) -> Result<usize, ImageIm
 
 
     fn copy_from_rgba8(width: u32, height: u32, rgba: &[u8]) -> Result<Self, ImageImportError> {
-        let expected_bytes = validated_source_byte_count(width, height)?;
+        let expected_bytes = Self::validated_source_byte_count(width, height)?;
         if rgba.len() != expected_bytes {
             return Err(ImageImportError::BufferLengthMismatch {
                 expected_bytes,
@@ -76,7 +76,7 @@ fn validated_source_byte_count(width: u32, height: u32) -> Result<usize, ImageIm
         height: u32,
         pixels: Vec<u8>,
     ) -> Result<Self, ImageImportError> {
-        let expected_bytes = validated_source_byte_count(width, height)?;
+        let expected_bytes = Self::validated_source_byte_count(width, height)?;
         if pixels.len() != expected_bytes {
             return Err(ImageImportError::BufferLengthMismatch {
                 expected_bytes,
