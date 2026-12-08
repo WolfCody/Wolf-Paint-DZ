@@ -284,6 +284,19 @@ impl TileStore {
     ///
     /// A missing tile reserves one payload. A shared tile reserves a second payload
     /// before copy-on-write. On failure the store and all existing pixels are unchanged.
+    /// Fallibly reserve sparse-index capacity before a transactional history restore.
+    ///
+    /// This reserves map slots only; tile payload memory remains owned by its
+    /// existing Arc allocations and is not charged again.
+    pub fn try_reserve_additional_tiles(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), TileStoreMutationError> {
+        self.tiles
+            .try_reserve(additional)
+            .map_err(TileStoreMutationError::Allocation)
+    }
+
     pub fn try_tile_mut(
         &mut self,
         coord: TileCoord,
