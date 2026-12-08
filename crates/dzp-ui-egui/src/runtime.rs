@@ -1384,6 +1384,58 @@ mod tests {
     }
 
     #[test]
+    fn debounced_autosave_restores_stroke_pixels_after_runtime_restart() {
+        let work_dir = temp_work_dir("autosave-recovery");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let handle = runtime.active_document_handle();
+
+        runtime.stroke_begin(24.0, 30.0, 1.0).unwrap();
+        runtime.stroke_move(70.0, 54.0, 0.9).unwrap();
+        runtime.stroke_end().unwrap();
+        assert!(runtime.dirty_since.contains_key(&handle));
+
+        let expected = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+        runtime.dirty_since.insert(handle, Instant::now() - AUTOSAVE_DEBOUNCE);
+        assert!(runtime.autosave_if_due().unwrap());
+        assert!(!runtime.dirty_since.contains_key(&handle));
+        drop(runtime);
+
+        let mut restored = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(documents[0].recovered);
+        assert!(!documents[0].saved);
+
+        let recovered = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(recovered, expected);
+
+        drop(restored);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn created_and_opened_documents_receive_recovery_storage() {
+        let work_dir = temp_work_dir("document-recovery-identity");
+        let external = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
+
+        let created = runtime.create_document("Created", 80, 64).unwrap();
+        assert!(runtime.storage.contains_key(&created));
+        assert!(runtime.autosaves_dir.join("autosave-2.rpx").exists());
+
+        runtime.save_active_document_rpx(&external).unwrap();
+        let opened = runtime.open_document_rpx(&external).unwrap();
+        assert!(runtime.storage.contains_key(&opened));
+        assert!(runtime.autosaves_dir.join("autosave-3.rpx").exists());
+
+        drop(runtime);
+        let _ = std::fs::remove_file(external);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn runtime_refuses_to_persist_an_unapplied_image_import_preview() {
         let work_dir = temp_work_dir("rpx-preview-guard");
         let path = work_dir.with_extension("rpx");
