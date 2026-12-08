@@ -569,6 +569,8 @@ impl DzpApp {
             ProjectFileEvent::Failed(message) => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
+                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
+                let _ = std::fs::remove_file(self.saf_webp_staging_path());
                 self.file_transfer_in_progress = false;
                 self.last_error = Some(message);
                 self.last_status = None;
@@ -576,6 +578,8 @@ impl DzpApp {
             ProjectFileEvent::Cancelled => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
+                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
+                let _ = std::fs::remove_file(self.saf_webp_staging_path());
                 self.file_transfer_in_progress = false;
                 self.last_status = None;
             }
