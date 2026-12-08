@@ -427,9 +427,23 @@ impl DrawingSession {
                     if pixel[3] == 0 {
                         continue;
                     }
-                    store.try_set_pixel(x, y, pixel).map_err(|error| RpxError::ResourceLimit {
-                        requested_bytes: error.requested_bytes,
-                        budget_bytes: error.budget_bytes,
+                    store.try_set_pixel(x, y, pixel).map_err(|error| match error {
+                        core_raster::TileStoreMutationError::BudgetExceeded(error) => {
+                            RpxError::ResourceLimit {
+                                requested_bytes: error.requested_bytes,
+                                budget_bytes: error.budget_bytes,
+                            }
+                        }
+                        core_raster::TileStoreMutationError::Allocation(error) => {
+                            RpxError::Internal(format!(
+                                "unable to reserve raster tile index memory: {error}"
+                            ))
+                        }
+                        core_raster::TileStoreMutationError::InvariantViolation => {
+                            RpxError::Internal(
+                                "raster tile store mutable-access invariant was violated".into(),
+                            )
+                        }
                     })?;
                 }
             }
