@@ -104,8 +104,12 @@ impl fmt::Display for TileStoreMutationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BudgetExceeded(error) => fmt::Display::fmt(error, f),
-            Self::Allocation(error) => write!(f, "unable to reserve sparse tile index memory: {error}"),
-            Self::InvariantViolation => write!(f, "raster tile store mutable-access invariant was violated"),
+            Self::Allocation(error) => {
+                write!(f, "unable to reserve sparse tile index memory: {error}")
+            }
+            Self::InvariantViolation => {
+                write!(f, "raster tile store mutable-access invariant was violated")
+            }
         }
     }
 }
@@ -284,7 +288,20 @@ impl TileStore {
     ///
     /// A missing tile reserves one payload. A shared tile reserves a second payload
     /// before copy-on-write. On failure the store and all existing pixels are unchanged.
-    pub fn try_tile_mut(&mut self, coord: TileCoord) -> Result<&mut Tile, TileBudgetExceeded> {
+    /// Fallibly reserve sparse-index capacity before a transactional history restore.
+    ///
+    /// This reserves map slots only; tile payload memory remains owned by its
+    /// existing Arc allocations and is not charged again.
+    pub fn try_reserve_additional_tiles(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), TileStoreMutationError> {
+        self.tiles
+            .try_reserve(additional)
+            .map_err(TileStoreMutationError::Allocation)
+    }
+
+    pub fn try_tile_mut(&mut self, coord: TileCoord) -> Result<&mut Tile, TileStoreMutationError> {
         let needs_allocation = match self.tiles.get(&coord) {
             Some(allocation) => Arc::strong_count(allocation) > 1,
             None => true,

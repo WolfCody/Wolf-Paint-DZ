@@ -1,6 +1,6 @@
 use crate::brush::{Brush, BrushKind, BrushTip};
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
-use core_raster::{TILE_SIZE, TileBudgetExceeded, TileCoord, TileStore};
+use core_raster::{TILE_SIZE, TileCoord, TileStore, TileStoreMutationError};
 
 #[inline]
 pub fn paint_dab(
