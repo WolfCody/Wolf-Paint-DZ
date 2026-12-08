@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use core_raster::{TileAllocation, TileCoord, TILE_BYTES};
 
@@ -32,25 +32,25 @@ const DELTA_VERSION: u16 = 1;
 /// Maximum one committed delta. Larger operations are checkpointed to RPX.
 pub const MAX_JOURNAL_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RecoverySnapshot {
     layers: Vec<SnapshotLayer>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct SnapshotLayer {
     id: LayerId,
     name: String,
     visible: bool,
     locked: bool,
     opacity_bits: u32,
-    tiles: HashMap<TileCoord, Arc<TileAllocation>>,
+    tiles: HashMap<TileCoord, Weak<TileAllocation>>,
 }
 
-struct TileDelta<'a> {
+struct TileDelta {
     layer: LayerId,
     coord: TileCoord,
-    bytes: Option<&'a [u8]>,
+    allocation: Option<Arc<TileAllocation>>,
 }
 
 #[derive(Debug)]
@@ -71,7 +71,7 @@ struct DecodedTile {
 }
 
 impl RecoverySnapshot {
-    /// Captures layer metadata and COW tile handles without copying pixel payloads.
+    /// Captures layer metadata and weak tile identities without retaining pixel payloads.
     pub fn capture(document: &Document) -> Result<Self> {
         let mut layers = Vec::new();
         layers.try_reserve_exact(document.layer_ids().len()).map_err(allocation_error)?;
@@ -88,7 +88,7 @@ impl RecoverySnapshot {
             let mut tiles = HashMap::new();
             tiles.try_reserve(store.len()).map_err(allocation_error)?;
             for (coord, allocation) in store.iter_occupied_tiles() {
-                tiles.insert(coord, Arc::clone(allocation));
+                tiles.insert(coord, Arc::downgrade(allocation));
             }
             layers.push(SnapshotLayer {
                 id: *id,
@@ -106,24 +106,20 @@ impl RecoverySnapshot {
     /// Returns None when the document is identical to the previous snapshot.
     pub fn encode_delta(&self, current: &Self) -> Result<Option<Vec<u8>>> {
         let mut changes = Vec::new();
-        let mut change_count = 0usize;
         for current_layer in &current.layers {
             let previous_layer = self.layers.iter().find(|layer| layer.id == current_layer.id);
-            for (coord, allocation) in &current_layer.tiles {
+            for (coord, allocation_weak) in &current_layer.tiles {
                 let unchanged = previous_layer
                     .and_then(|previous| previous.tiles.get(coord))
-                    .is_some_and(|previous| Arc::ptr_eq(previous, allocation));
+                    .is_some_and(|previous| Weak::ptr_eq(previous, allocation_weak));
                 if !unchanged {
-                    change_count = change_count.checked_add(1).ok_or_else(|| {
-                        RpxError::ResourceLimit {
-                            requested_bytes: usize::MAX,
-                            budget_bytes: MAX_JOURNAL_RECORD_BYTES,
-                        }
+                    let allocation = allocation_weak.upgrade().ok_or_else(|| {
+                        RpxError::Internal("current recovery snapshot lost a live tile allocation".into())
                     })?;
                     changes.push(TileDelta {
                         layer: current_layer.id,
                         coord: *coord,
-                        bytes: Some(allocation.as_bytes()),
+                        allocation: Some(allocation),
                     });
                 }
             }
@@ -134,16 +130,10 @@ impl RecoverySnapshot {
             };
             for coord in previous_layer.tiles.keys() {
                 if !current_layer.tiles.contains_key(coord) {
-                    change_count = change_count.checked_add(1).ok_or_else(|| {
-                        RpxError::ResourceLimit {
-                            requested_bytes: usize::MAX,
-                            budget_bytes: MAX_JOURNAL_RECORD_BYTES,
-                        }
-                    })?;
                     changes.push(TileDelta {
                         layer: previous_layer.id,
                         coord: *coord,
-                        bytes: None,
+                        allocation: None,
                     });
                 }
             }
@@ -174,11 +164,11 @@ impl RecoverySnapshot {
         }
         for change in &changes {
             total = total.checked_add(17).ok_or_else(|| record_limit_error(usize::MAX))?;
-            if let Some(bytes) = change.bytes {
-                if bytes.len() != TILE_BYTES {
+            if let Some(allocation) = &change.allocation {
+                if allocation.as_bytes().len() != TILE_BYTES {
                     return Err(RpxError::Internal("recovery snapshot contains a malformed tile".into()));
                 }
-                total = total.checked_add(bytes.len()).ok_or_else(|| record_limit_error(usize::MAX))?;
+                total = total.checked_add(TILE_BYTES).ok_or_else(|| record_limit_error(usize::MAX))?;
             }
         }
         if total > MAX_JOURNAL_RECORD_BYTES {
@@ -207,10 +197,10 @@ impl RecoverySnapshot {
             put_u64(&mut output, change.layer.0);
             put_u32(&mut output, change.coord.x);
             put_u32(&mut output, change.coord.y);
-            match change.bytes {
-                Some(bytes) => {
+            match change.allocation {
+                Some(allocation) => {
                     output.push(1);
-                    output.extend_from_slice(bytes);
+                    output.extend_from_slice(allocation.as_bytes());
                 }
                 None => output.push(0),
             }
