@@ -2,11 +2,13 @@ pub mod input_filter;
 pub mod brush;
 pub mod dab;
 pub mod stroke;
+pub mod stylus_guard;
 pub(crate) mod stroke_buffer;
 
 pub use brush::{Brush, BrushKind};
 pub use input_filter::{OneEuroConfig, OneEuroFilter2D};
 pub use stroke::StrokeState;
+pub use stylus_guard::{PointerAction, PointerToolType, StylusGuard};
 pub use stroke_buffer::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 
 /// Failure raised when a single active stroke would exceed its reserved-memory budget.
