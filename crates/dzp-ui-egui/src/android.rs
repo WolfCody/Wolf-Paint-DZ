@@ -431,7 +431,7 @@ impl DzpApp {
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_layers = false;
                 } else {
-                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                    self.dismiss_drawer_after_outside_tap();
                 }
             }
         }
@@ -474,7 +474,7 @@ impl DzpApp {
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_color_picker = false;
                 } else {
-                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                    self.dismiss_drawer_after_outside_tap();
                 }
             }
         }
