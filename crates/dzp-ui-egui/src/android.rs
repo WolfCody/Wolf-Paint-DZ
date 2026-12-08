@@ -1670,6 +1670,7 @@ impl DzpApp {
                 }
                 self.active_pointer_tool = None;
                 self.stroke_filter.reset();
+                self.leave_canvas_focus();
                 ui.ctx().request_repaint();
             } else if active_stroke {
                 self.cancel_canvas_pointer_stroke();
