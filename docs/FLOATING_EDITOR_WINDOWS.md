@@ -1,36 +1,31 @@
 # Floating editor windows
 
-The Android egui editor uses native foreground `egui::Window` panels for Layers and Brush settings.
+The Android egui editor presents Brush settings, Layers and Color as independent foreground windows. The three panels can be open together.
 
 ## Interaction
 
-- **Open/close:** use the Layers and Brush settings toolbar actions. Each panel has its own open state; both windows can be visible simultaneously.
-- **Move:** drag a window by its title bar. egui maintains the window position under its stable ID.
-- **Resize:** drag an edge or corner. The windows have a minimum size and are capped to the current safe content area.
-- **Collapse:** use the title-bar disclosure control to reduce a panel to its header without closing it.
-- **Close:** use the title-bar close control. The matching toolbar action opens it again.
-- **Layer operations:** the Layers panel uses the editor runtime for add, select, visibility, lock, rename, reorder and remove operations. Each layer's Opacity slider updates the runtime layer opacity.
+- **Open/close:** use the matching toolbar action. Each window has a stable egui ID, so its position and size are retained by egui while the editor context remains alive.
+- **Move:** drag the title bar. egui owns pointer capture and foreground ordering; the most recently interacted window is brought forward.
+- **Resize:** drag an edge or corner. Each panel has explicit minimum and maximum dimensions.
+- **Viewport changes:** every window is constrained to the current safe content rectangle. The geometry model reclamps tracked rectangles when the device rotates or the available area changes.
+- **Collapse:** use the native egui title-bar collapse control. The geometry model also preserves the expanded height when its own collapse/expand API is used.
+- **Canvas input:** the floating-window model provides topmost hit testing. Native stylus, finger-stroke and multi-touch camera routing reject contacts that begin inside a tracked window; contacts outside windows can still reach the canvas.
+- **Layer operations:** the Layers panel continues to call the editor runtime for add, select, visibility, lock, rename, reorder, opacity and remove.
+- **Color operations:** the Color window edits the active runtime brush color and palette swatches use 44 dp targets.
 
 ## Implementation
 
-The windows are created in `crates/dzp-ui-egui/src/android.rs` with stable IDs:
-
-- `dzp-brush-floating-window`
-- `dzp-layers-floating-window`
-
-Their contents remain implemented in `crates/dzp-ui-egui/src/android/panels.rs`; the window shell does not duplicate editor state or layer data. Brush settings continue to update `EditorRuntime`, and layer controls call the runtime's layer APIs.
-
-The floating windows replace the previous mobile-only modal drawers and desktop side panels for these two tools. The color picker and import preview retain their existing presentation and are not yet part of this window system.
+- `crates/dzp-ui-egui/src/floating_windows.rs` is a platform-independent geometry/state model. It implements viewport clamping, bounded resizing, drag positioning, collapse/expand, visibility, z-order and topmost hit testing.
+- Unit tests cover edge clamping, resize limits, viewport changes, overlapping-window z-order, canvas input pass-through and collapse/expand.
+- `crates/dzp-ui-egui/src/android.rs` uses the model to seed and track the three egui windows. egui remains responsible for native window drawing, drag/resize chrome and interaction.
+- `crates/dzp-ui-egui/src/android/input_router.rs` checks the model before accepting stylus/finger strokes or applying multi-touch gestures.
 
 ## Verification checklist
 
-On an Android build, verify:
+1. Run `cargo fmt --package dzp-ui-egui -- --check`.
+2. Run `cargo test --locked --workspace` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
+3. Run the Pure Rust Android ARM64 workflow and inspect the produced APK.
+4. On an Android phone and tablet, open all three windows together; drag, resize, collapse and reopen each; rotate the device; verify all windows remain inside safe bounds.
+5. Draw and navigate the canvas both inside and outside the window rectangles to verify input ownership and pass-through.
 
-1. Open Layers and Brush settings; both remain visible together.
-2. Drag each panel by its title bar and confirm the canvas remains usable outside the window.
-3. Resize from an edge and a corner; confirm the window respects its minimum size and screen bounds.
-4. Collapse and expand each panel; close and reopen it from the toolbar.
-5. Add a layer, select it, toggle visibility, change opacity, lock/unlock, rename, reorder and remove it.
-6. Change brush profile, size, hardness, opacity, flow and color; confirm the active brush settings update.
-
-This implementation is source-level complete, but it still requires Android compilation and on-device interaction testing before being considered device-verified.
+This is a source-level implementation slice. It is not yet device-verified, and does not claim that advanced blend modes, layer masks, full brush dynamics or all requested ibis Paint tools are implemented.

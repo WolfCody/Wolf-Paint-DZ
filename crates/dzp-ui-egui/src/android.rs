@@ -65,6 +65,7 @@ struct DzpApp {
     panel_opacity: f32,
     finger_drawing: bool,
     show_color_picker: bool,
+    floating_windows: Option<crate::floating_windows::FloatingWindowManager>,
     frame_render_ms: f32,
     frame_copy_ms: f32,
     stroke_filter: OneEuroFilter2D,
@@ -150,6 +151,7 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             show_color_picker: false,
+            floating_windows: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
             stroke_filter: OneEuroFilter2D::default(),
@@ -235,6 +237,17 @@ impl DzpApp {
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let safe_area_rect = ui.max_rect();
+        let viewport = crate::floating_windows::WindowRect {
+            x: safe_area_rect.min.x,
+            y: safe_area_rect.min.y,
+            width: safe_area_rect.width(),
+            height: safe_area_rect.height(),
+        };
+        if let Some(windows) = &mut self.floating_windows {
+            windows.set_viewport(viewport);
+        } else {
+            self.floating_windows = Some(crate::floating_windows::FloatingWindowManager::new(viewport));
+        }
         let phone_layout = ui.available_width() < 600.0;
         if self.touch_style_phone != Some(phone_layout) {
             touch::apply_touch_style(ui.ctx(), ui.available_width());
@@ -356,10 +369,6 @@ impl DzpApp {
                         }
                         Action::OpenColorPicker => {
                             self.show_color_picker = !self.show_color_picker;
-                            if self.show_color_picker {
-                                self.show_brush = false;
-                                self.show_layers = false;
-                            }
                         }
                     }
                 }
@@ -457,39 +466,106 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        // Brush and Layers are independent, draggable egui windows. Their state
-        // is still owned by the Rust runtime and both can remain open together.
+        if let Some(windows) = &mut self.floating_windows {
+            windows.set_visible(
+                crate::floating_windows::FloatingWindowKind::BrushSettings,
+                self.show_brush,
+            );
+            windows.set_visible(
+                crate::floating_windows::FloatingWindowKind::Layers,
+                self.show_layers,
+            );
+            windows.set_visible(
+                crate::floating_windows::FloatingWindowKind::Color,
+                self.show_color_picker,
+            );
+        }
+
+        // All three tool windows are independent. egui owns their interactive
+        // chrome; the platform-independent model supplies tested geometry and
+        // keeps the hit-test/z-order contract aligned with canvas input routing.
         if self.show_brush {
             let mut open = self.show_brush;
-            egui::Window::new("Brush settings")
+            let state = self
+                .floating_windows
+                .as_ref()
+                .and_then(|windows| windows.window(crate::floating_windows::FloatingWindowKind::BrushSettings))
+                .copied();
+            let default_pos = state.map_or_else(
+                || egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0),
+                |window| egui::pos2(window.rect.x, window.rect.y),
+            );
+            let default_size = state.map_or(egui::vec2(220.0, 320.0), |window| {
+                egui::vec2(window.rect.width, window.rect.height)
+            });
+            let response = egui::Window::new("Brush settings")
                 .id(egui::Id::new("dzp-brush-window"))
                 .open(&mut open)
-                .default_pos(egui::pos2(
-                    safe_area_rect.left() + 12.0,
-                    safe_area_rect.top() + 72.0,
-                ))
-                .default_width((safe_area_rect.width() - 24.0).min(420.0).max(220.0))
+                .default_pos(default_pos)
+                .default_size(default_size)
+                .min_size(egui::vec2(180.0, 120.0))
+                .max_size(egui::vec2(420.0, 640.0))
+                .constrain_to(safe_area_rect)
                 .resizable(true)
+                .collapsible(true)
                 .show(ui.ctx(), |ui| self.show_brush_panel(ui));
+            if let (Some(response), Some(windows)) = (response, &mut self.floating_windows) {
+                let rect = response.response.rect;
+                windows.set_rect(
+                    crate::floating_windows::FloatingWindowKind::BrushSettings,
+                    crate::floating_windows::WindowRect {
+                        x: rect.min.x,
+                        y: rect.min.y,
+                        width: rect.width(),
+                        height: rect.height(),
+                    },
+                );
+            }
             self.show_brush = open;
         }
 
         if self.show_layers {
             let mut open = self.show_layers;
-            egui::Window::new("Layers")
+            let state = self
+                .floating_windows
+                .as_ref()
+                .and_then(|windows| windows.window(crate::floating_windows::FloatingWindowKind::Layers))
+                .copied();
+            let default_pos = state.map_or_else(
+                || egui::pos2((safe_area_rect.right() - 228.0).max(safe_area_rect.left()), safe_area_rect.top() + 60.0),
+                |window| egui::pos2(window.rect.x, window.rect.y),
+            );
+            let default_size = state.map_or(egui::vec2(220.0, 380.0), |window| {
+                egui::vec2(window.rect.width, window.rect.height)
+            });
+            let response = egui::Window::new("Layers")
                 .id(egui::Id::new("dzp-layers-window"))
                 .open(&mut open)
-                .default_pos(egui::pos2(
-                    (safe_area_rect.right() - 292.0).max(safe_area_rect.left() + 12.0),
-                    safe_area_rect.top() + 72.0,
-                ))
-                .default_width((safe_area_rect.width() - 24.0).min(280.0).max(220.0))
+                .default_pos(default_pos)
+                .default_size(default_size)
+                .min_size(egui::vec2(180.0, 160.0))
+                .max_size(egui::vec2(360.0, 720.0))
+                .constrain_to(safe_area_rect)
                 .resizable(true)
+                .collapsible(true)
                 .show(ui.ctx(), |ui| self.show_layer_panel(ui));
+            if let (Some(response), Some(windows)) = (response, &mut self.floating_windows) {
+                let rect = response.response.rect;
+                windows.set_rect(
+                    crate::floating_windows::FloatingWindowKind::Layers,
+                    crate::floating_windows::WindowRect {
+                        x: rect.min.x,
+                        y: rect.min.y,
+                        width: rect.width(),
+                        height: rect.height(),
+                    },
+                );
+            }
             self.show_layers = open;
         }
 
         if self.show_color_picker {
+            let mut open = self.show_color_picker;
             let mut settings = self.runtime.brush_settings();
             let mut color = Color32::from_rgba_unmultiplied(
                 settings.color[0],
@@ -498,16 +574,33 @@ impl DzpApp {
                 settings.color[3],
             );
             let mut changed = false;
-            let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
-                ui.ctx(),
-                safe_area_rect,
-                "dzp-color-picker-drawer",
-                "Color",
-                egui::Align2::RIGHT_TOP,
-                egui::vec2(-12.0, 62.0),
-                (safe_area_rect.width() - 24.0).min(280.0),
-                |ui| {
-                    changed = ui.color_edit_button_srgba(&mut color).changed();
+            let state = self
+                .floating_windows
+                .as_ref()
+                .and_then(|windows| windows.window(crate::floating_windows::FloatingWindowKind::Color))
+                .copied();
+            let default_pos = state.map_or_else(
+                || egui::pos2(
+                    (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
+                    (safe_area_rect.bottom() - 268.0).max(safe_area_rect.top()),
+                ),
+                |window| egui::pos2(window.rect.x, window.rect.y),
+            );
+            let default_size = state.map_or(egui::vec2(220.0, 260.0), |window| {
+                egui::vec2(window.rect.width, window.rect.height)
+            });
+            let response = egui::Window::new("Color")
+                .id(egui::Id::new("dzp-color-window"))
+                .open(&mut open)
+                .default_pos(default_pos)
+                .default_size(default_size)
+                .min_size(egui::vec2(180.0, 140.0))
+                .max_size(egui::vec2(360.0, 520.0))
+                .constrain_to(safe_area_rect)
+                .resizable(true)
+                .collapsible(true)
+                .show(ui.ctx(), |ui| {
+                    changed |= ui.color_edit_button_srgba(&mut color).changed();
                     const PALETTE: [[u8; 3]; 12] = [
                         [0, 0, 0],
                         [255, 255, 255],
@@ -522,13 +615,14 @@ impl DzpApp {
                         [120, 80, 55],
                         [128, 128, 128],
                     ];
+                    ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         for [red, green, blue] in PALETTE {
                             let swatch = Color32::from_rgb(red, green, blue);
                             let button = egui::Button::new("")
                                 .fill(swatch)
                                 .stroke(egui::Stroke::new(1.0, Color32::WHITE));
-                            if ui.add_sized(egui::vec2(26.0, 26.0), button).clicked() {
+                            if ui.add_sized(egui::vec2(44.0, 44.0), button).clicked() {
                                 color = swatch;
                                 changed = true;
                             }
@@ -540,22 +634,37 @@ impl DzpApp {
                         color.g(),
                         color.b()
                     ));
-                },
-            );
-            if changed {
+                });
+            if let Some(response) = response {
+                let rect = response.response.rect;
+                if let Some(windows) = &mut self.floating_windows {
+                    windows.set_rect(
+                        crate::floating_windows::FloatingWindowKind::Color,
+                        crate::floating_windows::WindowRect {
+                            x: rect.min.x,
+                            y: rect.min.y,
+                            width: rect.width(),
+                            height: rect.height(),
+                        },
+                    );
+                }
+            }
+            if changed || color.to_array() != settings.color {
                 settings.color = color.to_array();
                 if let Err(error) = self.runtime.set_brush_settings(settings) {
                     self.last_error = Some(error.to_string());
                 }
             }
-            if close {
-                let position = ui.ctx().input(|input| input.pointer.interact_pos());
-                if position.is_some_and(|position| drawer_rect.contains(position)) {
-                    self.show_color_picker = false;
-                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
-                    && !ui.ctx().is_pointer_over_egui()
-                {
-                    self.dismiss_drawer_after_outside_tap();
+            self.show_color_picker = open;
+        }
+
+        if let (Some(position), Some(windows)) = (
+            ui.ctx().input(|input| input.pointer.interact_pos()),
+            &mut self.floating_windows,
+        ) {
+            if ui.ctx().input(|input| input.pointer.button_pressed(egui::PointerButton::Primary)) {
+                if let Some(kind) = windows.topmost_at(position.x, position.y) {
+                    windows.bring_to_front(kind);
                 }
             }
         }

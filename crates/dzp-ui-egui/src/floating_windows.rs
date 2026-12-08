@@ -206,18 +206,15 @@ impl FloatingWindowManager {
         }
     }
 
+    /// Records the rectangle reported by egui, including its compact title-only state.
     pub fn set_rect(&mut self, kind: FloatingWindowKind, rect: WindowRect) {
         if let Some(window) = self.windows.get_mut(&kind) {
-            let mut candidate = rect;
-            if window.collapsed {
-                window.expanded_height = rect.height.max(window.min_size[1]);
-                candidate.height = COLLAPSED_HEIGHT;
-            } else {
+            if rect.height >= window.min_size[1] {
                 window.expanded_height = rect.height;
             }
-            window.rect = candidate.clamp_to(
+            window.rect = rect.clamp_to(
                 self.viewport,
-                [window.min_size[0], if window.collapsed { 1.0 } else { window.min_size[1] }],
+                [window.min_size[0], 1.0],
                 window.max_size,
             );
         }
@@ -384,6 +381,14 @@ mod tests {
     #[test]
     fn visible_windows_raise_on_open_and_hit_testing_respects_z_order() {
         let mut manager = manager();
+        manager.set_rect(
+            FloatingWindowKind::BrushSettings,
+            WindowRect { x: 80.0, y: 80.0, width: 220.0, height: 240.0 },
+        );
+        manager.set_rect(
+            FloatingWindowKind::Layers,
+            WindowRect { x: 120.0, y: 100.0, width: 220.0, height: 240.0 },
+        );
         manager.set_visible(FloatingWindowKind::BrushSettings, true);
         manager.set_visible(FloatingWindowKind::Layers, true);
         let brush = manager.window(FloatingWindowKind::BrushSettings).unwrap();
