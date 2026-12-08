@@ -82,7 +82,9 @@ pub fn show_side_brush_rail(
                         }
 
                         ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
+                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
+                            .clicked()
+                        {
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
@@ -104,8 +106,7 @@ pub fn vertical_brush_slider(
     logarithmic: bool,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
@@ -173,7 +174,11 @@ fn value_to_norm(value: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
     } else {
         (value - min) / (max - min)
     };
-    if normalized.is_finite() { normalized.clamp(0.0, 1.0) } else { 0.0 }
+    if normalized.is_finite() {
+        normalized.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
@@ -189,8 +194,16 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 }
 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
-    settings.size = if state.brush_size.is_finite() { state.brush_size.max(1.0) } else { settings.size };
-    settings.opacity = if state.opacity.is_finite() { state.opacity.clamp(0.0, 1.0) } else { settings.opacity };
+    settings.size = if state.brush_size.is_finite() {
+        state.brush_size.clamp(1.0, 512.0)
+    } else {
+        settings.size
+    };
+    settings.opacity = if state.opacity.is_finite() {
+        state.opacity.clamp(0.0, 1.0)
+    } else {
+        settings.opacity
+    };
 }
 
 #[cfg(test)]
