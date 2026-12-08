@@ -19,13 +19,13 @@ Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-0
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
 | Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
 | Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
-| Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation before brush resampling, release-coordinate delivery, basic two-touch pan/zoom/rotation and cancel on recognised second contact; hardware ToolType/stylus metadata and palm rejection remain pending |
+| Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation, NativeActivity historical/current MotionEvent tool metadata, stylus pressure/tilt/buttons, ambiguous-gesture palm classification, two-touch pan/zoom/rotation and focus-loss cancellation; physical Android 15 hardware verification remains pending |
 | Persistence | Versioned `.rpx` v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, debounced full-RPX checkpoints, append-only `DZPWAL01` transaction journal with checkpoint fingerprint/sequence/CRC, torn-tail truncation and corrupt-record fallback; startup recovers the latest valid state |
 | Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
 
 ### Still incomplete or not accepted
 
-- Android `ToolType::Stylus` classification, verified hardware pressure/tilt/buttons and palm rejection; broader pointer-priority and multitouch edge-case handling.
+- Physical Android 15 verification of the actual digitizer's `ToolType`, pressure/tilt/buttons, palm-filter accuracy, and broader pointer-priority/multitouch edge cases.
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
