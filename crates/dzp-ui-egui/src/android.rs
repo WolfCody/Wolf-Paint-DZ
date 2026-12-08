@@ -370,70 +370,57 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        if self.show_brush && ui.available_width() >= 600.0 {
-            egui::Panel::left("dzp-brush-settings")
-                .default_size(230.0)
-                .min_size(190.0)
+        // Editor tools are independent foreground windows on every screen size.
+        // egui supplies draggable title bars, collapse controls, close buttons and
+        // edge/corner resizing; window state is persisted by stable IDs.
+        if self.show_brush {
+            let mut open = self.show_brush;
+            egui::Window::new("Brush settings")
+                .id(egui::Id::new("dzp-brush-floating-window"))
+                .open(&mut open)
+                .collapsible(true)
                 .resizable(true)
-                .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(
-                    25,
-                    30,
-                    37,
-                    (self.panel_opacity * 255.0).round() as u8,
-                )))
-                .show(ui, |ui| self.show_brush_panel(ui));
-        } else if self.show_brush {
-            let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
-                ui.ctx(),
-                safe_area_rect,
-                "dzp-brush-drawer",
-                "Brush settings",
-                egui::Align2::RIGHT_TOP,
-                egui::vec2(-12.0, 62.0),
-                (safe_area_rect.width() - 24.0).min(260.0),
-                |ui| self.show_brush_panel(ui),
-            );
-            if close {
-                let position = ui.ctx().input(|input| input.pointer.interact_pos());
-                if position.is_some_and(|position| drawer_rect.contains(position)) {
-                    self.show_brush = false;
-                } else {
-                    self.dismiss_drawer_after_outside_tap();
-                }
-            }
+                .default_pos(safe_area_rect.center() - egui::vec2(150.0, 190.0))
+                .default_size(egui::vec2(
+                    safe_area_rect.width().min(320.0),
+                    safe_area_rect.height().min(380.0),
+                ))
+                .min_size(egui::vec2(220.0, 120.0))
+                .max_size(safe_area_rect.size())
+                .order(egui::Order::Foreground)
+                .frame(egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(
+                        25, 31, 40, (self.panel_opacity * 255.0).round() as u8,
+                    ))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(30)))
+                    .corner_radius(10.0))
+                .show(ui.ctx(), |ui| self.show_brush_panel(ui));
+            self.show_brush = open;
         }
 
-        if self.show_layers && ui.available_width() >= 600.0 {
-            egui::Panel::right("dzp-layers")
-                .default_size(240.0)
-                .min_size(190.0)
+        if self.show_layers {
+            let mut open = self.show_layers;
+            egui::Window::new("Layers")
+                .id(egui::Id::new("dzp-layers-floating-window"))
+                .open(&mut open)
+                .collapsible(true)
                 .resizable(true)
-                .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(
-                    25,
-                    30,
-                    37,
-                    (self.panel_opacity * 255.0).round() as u8,
-                )))
-                .show(ui, |ui| self.show_layer_panel(ui));
-        } else if self.show_layers {
-            let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
-                ui.ctx(),
-                safe_area_rect,
-                "dzp-layers-drawer",
-                "Layers",
-                egui::Align2::RIGHT_TOP,
-                egui::vec2(-12.0, 62.0),
-                (safe_area_rect.width() - 24.0).min(260.0),
-                |ui| self.show_layer_panel(ui),
-            );
-            if close {
-                let position = ui.ctx().input(|input| input.pointer.interact_pos());
-                if position.is_some_and(|position| drawer_rect.contains(position)) {
-                    self.show_layers = false;
-                } else {
-                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
-                }
-            }
+                .default_pos(safe_area_rect.center() - egui::vec2(155.0, 150.0))
+                .default_size(egui::vec2(
+                    safe_area_rect.width().min(340.0),
+                    safe_area_rect.height().min(360.0),
+                ))
+                .min_size(egui::vec2(220.0, 120.0))
+                .max_size(safe_area_rect.size())
+                .order(egui::Order::Foreground)
+                .frame(egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(
+                        25, 31, 40, (self.panel_opacity * 255.0).round() as u8,
+                    ))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(30)))
+                    .corner_radius(10.0))
+                .show(ui.ctx(), |ui| self.show_layer_panel(ui));
+            self.show_layers = open;
         }
 
         if self.show_color_picker {
