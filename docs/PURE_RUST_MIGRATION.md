@@ -98,9 +98,9 @@ PR #182 (engine connection), #188 (segment-wide dirty rects), #190 (64 MiB frame
 - **PR #182:** connects egui directly to the Rust raster engine and `core-session`. The new path now supports a starter sparse document, brush strokes, Undo/Redo, Touch force where available, canvas two-finger gestures and a persistent Glow texture updated by dirty-rectangle `tex_sub_image_2d` transfers.
 - **PR #188:** expands dirty rectangles over the full pointer segment between samples and invalidates the complete active-stroke region on cancel. This protects resampled brush dabs from disappearing between GPU uploads.
 - **PR #190:** imposes a 64 MiB logical RGBA8 CPU presentation-buffer budget, rejects larger targets before allocation, and skips CPU recompositing when the frame dimensions and dirty state are unchanged.
-- The CPU compositor still renders a full viewport for a dirty frame; only the GPU texture transfer is partial. This is not incremental CPU tile compositing.
+- The CPU compositor now updates only the requested dirty frame region; the GLES presenter uploads the same region. This is dirty-rectangle frame-region composition, not a tile-local GPU renderer.
 - egui Touch force is forwarded when available and multi-touch deltas pan/zoom/rotate. Android ToolType classification, device-specific stylus pressure/tilt/buttons and palm rejection remain unverified/unimplemented in the Pure Rust path.
-- Gallery/document lifecycle, lazy thumbnails, complete layers UI, brush library/settings parity, SAF import/transform/Apply and persistent `.rpx` save/reopen remain pending.
+- Gallery/document lifecycle, lazy thumbnails, runtime-backed layers, bounded SAF image import/transform/Apply and app-private `.rpx` save/reopen are implemented; remaining work is stylus/input parity, user-selected project-file export/import and full device acceptance.
 - The original Kotlin/Compose/Gradle/JNI app remains in main as a compatibility fallback. The owner approved its eventual removal after the complete feature, CI, offline, 16 KiB and physical-device acceptance gates; no legacy deletion has happened.
 
 **Memory qualification:** the presentation-frame cap is 64 MiB of logical RGBA8 data. It is separate from the existing 512 MiB unique tile-payload, 128 MiB shared active-stroke, 64 MiB per-stroke and 256 MiB history budgets. None of these alone is a total process RSS limit.
@@ -237,11 +237,11 @@ This section supersedes earlier status statements in this document where they co
 
 ### Still incomplete or not accepted
 
-- Native durable `.rpx` save/open, working-copy journal, autosave and crash recovery. The gallery is session-local; unsaved in-memory documents are lost when the process terminates.
+- User-selected SAF `.rpx` Open/Save As, flattened PNG/JPEG/WebP export and append-only operation/tile journal replay remain pending. Current app-private RPX snapshots persist across process restarts; autosave is not a WAL.
 - Android `ToolType::Stylus` classification and verified hardware pressure/tilt/buttons, eraser-tool metadata and palm rejection. Passing egui touch force is not proof of full stylus support.
 - Complete pointer-priority routing and exhaustive multitouch conflict behavior on Android hardware.
 - R/C/S phase timing HUD; current HUD reports FPS and selected memory categories, not the full requested timing breakdown.
-- Incremental tile-local CPU compositing. Current dirty-rectangle optimization is on the GPU upload path only.
+- Tile-local dirty compositing below the frame-region API is a future optimization; the current CPU compositor already recomputes only dirty frame rectangles.
 - Physical Android 15 device acceptance for launch, drawing, stylus, lifecycle, keyboard, rotation/resume and sustained performance.
 - A fully modular UI source tree. `android.rs` remains a large app/screen/controller module and should be split before adding more editor features, with UI state kept separate from `EditorRuntime`.
 
