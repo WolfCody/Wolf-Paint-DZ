@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use core_model::raster_layer::LayerId;
-use core_model::{Document, TileAllocation, TileCoord};
+use core_model::{Document, DocumentLayerSnapshot, TileAllocation, TileCoord};
 
 pub const DEFAULT_BUDGET: usize = 256 * 1024 * 1024;
 
@@ -33,6 +33,32 @@ impl HistoryMemoryBudget {
         let mut current = self.used_bytes.load(Ordering::Acquire);
         loop {
             let Some(next) = current.checked_add(bytes) else {
+                return false;
+            };
+            if next > self.budget_bytes {
+                return false;
+            }
+            match self.used_bytes.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    /// Atomically replaces reservations owned by one history with a new entry.
+    /// No other history is disturbed if the replacement cannot fit.
+    fn try_replace(&self, release_bytes: usize, reserve_bytes: usize) -> bool {
+        let mut current = self.used_bytes.load(Ordering::Acquire);
+        loop {
+            let Some(base) = current.checked_sub(release_bytes) else {
+                return false;
+            };
+            let Some(next) = base.checked_add(reserve_bytes) else {
                 return false;
             };
             if next > self.budget_bytes {
@@ -87,6 +113,46 @@ pub struct StrokeEntry {
     pub tiles: Vec<TileSnapshot>,
 }
 
+/// Failure to reserve an atomic layer-creation history action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryPushError {
+    pub requested_bytes: usize,
+    pub budget_bytes: usize,
+}
+
+#[derive(Debug)]
+enum HistoryEntry {
+    Tiles(StrokeEntry),
+    CreatedLayer(DocumentLayerSnapshot),
+}
+
+impl HistoryEntry {
+    fn cost_bytes(&self) -> usize {
+        match self {
+            Self::Tiles(entry) => entry.cost_bytes(),
+            Self::CreatedLayer(layer) => layer.store.len().saturating_mul(TILE_BYTES),
+        }
+    }
+
+    fn remove_layer(&mut self, layer: LayerId) {
+        match self {
+            Self::Tiles(entry) => entry.remove_layer(layer),
+            Self::CreatedLayer(snapshot) if snapshot.metadata.id == layer => {
+                // A deleted imported layer can no longer be restored by history.
+                snapshot.metadata.id = LayerId(0);
+            }
+            Self::CreatedLayer(_) => {}
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Tiles(entry) => entry.tiles.is_empty(),
+            Self::CreatedLayer(snapshot) => snapshot.metadata.id.0 == 0,
+        }
+    }
+}
+
 impl StrokeEntry {
     fn cost_bytes(&self) -> usize {
         self.tiles.len().saturating_mul(TILE_BYTES)
@@ -98,8 +164,8 @@ impl StrokeEntry {
 }
 
 pub struct History {
-    past: VecDeque<StrokeEntry>,
-    future: Vec<StrokeEntry>,
+    past: VecDeque<HistoryEntry>,
+    future: Vec<HistoryEntry>,
     budget: usize,
     past_used: usize,
     future_used: usize,
@@ -172,8 +238,93 @@ impl History {
         }
 
         self.past_used = self.past_used.saturating_add(cost);
-        self.past.push_back(entry);
+        self.past.push_back(HistoryEntry::Tiles(entry));
         true
+    }
+
+    /// Retains a just-created raster layer as one atomic Undo/Redo operation.
+    ///
+    /// Unlike the regular stroke path, this reserves the replacement budget before
+    /// discarding the Redo branch or evicting old Undo entries. A failed reservation
+    /// leaves both stacks and their accounting byte-for-byte unchanged.
+    pub fn push_created_layer(
+        &mut self,
+        layer: DocumentLayerSnapshot,
+    ) -> Result<(), HistoryPushError> {
+        let entry = HistoryEntry::CreatedLayer(layer);
+        let cost = entry.cost_bytes();
+        if cost > self.budget {
+            return Err(HistoryPushError {
+                requested_bytes: cost,
+                budget_bytes: self.budget,
+            });
+        }
+
+        let future_release = self.future_used;
+        let mut past_release = 0usize;
+        let mut evict_count = 0usize;
+
+        // First satisfy this session's cap without changing the live queues.
+        while self.past_used.saturating_sub(past_release).saturating_add(cost) > self.budget {
+            let Some(candidate) = self.past.get(evict_count) else {
+                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: self.budget });
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        }
+
+        // The shared process cap may require further eviction from this history.
+        // Never evict another document's entries and never partially clear this one.
+        let shared_limit = self.shared_budget.budget_bytes();
+        let total_release = loop {
+            let Some(release) = future_release.checked_add(past_release) else {
+                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: shared_limit });
+            };
+            let used = self.shared_budget.used_bytes();
+            let projected = used.checked_sub(release).and_then(|base| base.checked_add(cost));
+            if projected.is_some_and(|next| next <= shared_limit) {
+                if self.shared_budget.try_replace(release, cost) {
+                    break release;
+                }
+                // A concurrent session changed the shared reservation while the
+                // preflight was running. Refuse without mutating this history.
+                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: shared_limit });
+            }
+            let Some(candidate) = self.past.get(evict_count) else {
+                return Err(HistoryPushError { requested_bytes: cost, budget_bytes: shared_limit });
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        };
+
+        debug_assert_eq!(total_release, future_release.saturating_add(past_release));
+        self.future.clear();
+        self.future_used = 0;
+        for _ in 0..evict_count {
+            let _ = self.past.pop_front();
+        }
+        self.past_used = self.past_used.saturating_sub(past_release);
+        self.past_used = self.past_used.saturating_add(cost);
+        self.past.push_back(entry);
+        Ok(())
+    }
+
+    pub fn undo_created_layer_id(&self) -> Option<LayerId> {
+        match self.past.back()? {
+            HistoryEntry::CreatedLayer(snapshot) if snapshot.metadata.id.0 != 0 => {
+                Some(snapshot.metadata.id)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn redo_created_layer_id(&self) -> Option<LayerId> {
+        match self.future.last()? {
+            HistoryEntry::CreatedLayer(snapshot) if snapshot.metadata.id.0 != 0 => {
+                Some(snapshot.metadata.id)
+            }
+            _ => None,
+        }
     }
 
     fn clear_future(&mut self) {
@@ -209,46 +360,76 @@ impl History {
         for entry in &mut self.future {
             entry.remove_layer(layer);
         }
-        self.past.retain(|entry| !entry.tiles.is_empty());
-        self.future.retain(|entry| !entry.tiles.is_empty());
+        self.past.retain(|entry| !entry.is_empty());
+        self.future.retain(|entry| !entry.is_empty());
         self.recalculate_used();
         self.shared_budget
             .release(previous_used.saturating_sub(self.resident_bytes()));
     }
 
     pub fn undo(&mut self, document: &mut Document) -> bool {
-        let Some(entry) = self.past.pop_back() else {
+        if let Some(layer_id) = self.undo_created_layer_id() {
+            // Move the current layer state (including any metadata edits) into the
+            // history entry. If taking it fails, keep the Undo stack untouched.
+            let Ok(snapshot) = document.take_layer_snapshot(layer_id) else {
+                return false;
+            };
+            let Some(HistoryEntry::CreatedLayer(stored)) = self.past.back_mut() else {
+                let _ = document.restore_layer_snapshot(&snapshot);
+                return false;
+            };
+            *stored = snapshot;
+            let Some(entry) = self.past.pop_back() else { return false; };
+            let cost = entry.cost_bytes();
+            self.past_used = self.past_used.saturating_sub(cost);
+            self.future_used = self.future_used.saturating_add(cost);
+            self.future.push(entry);
+            return true;
+        }
+
+        let Some(HistoryEntry::Tiles(entry)) = self.past.pop_back() else {
             return false;
         };
         let previous_cost = entry.cost_bytes();
         self.past_used = self.past_used.saturating_sub(previous_cost);
-
         let inverse = swap_tiles(entry, document);
         let inverse_cost = inverse.cost_bytes();
         if !inverse.tiles.is_empty() {
             self.future_used = self.future_used.saturating_add(inverse_cost);
-            self.future.push(inverse);
+            self.future.push(HistoryEntry::Tiles(inverse));
         }
-        self.shared_budget
-            .release(previous_cost.saturating_sub(inverse_cost));
+        self.shared_budget.release(previous_cost.saturating_sub(inverse_cost));
         true
     }
 
     pub fn redo(&mut self, document: &mut Document) -> bool {
-        let Some(entry) = self.future.pop() else {
+        if let Some(layer_id) = self.redo_created_layer_id() {
+            let Some(HistoryEntry::CreatedLayer(snapshot)) = self.future.last() else {
+                return false;
+            };
+            if snapshot.metadata.id != layer_id || document.restore_layer_snapshot(snapshot).is_err() {
+                return false;
+            }
+            let Some(entry) = self.future.pop() else { return false; };
+            let cost = entry.cost_bytes();
+            self.future_used = self.future_used.saturating_sub(cost);
+            self.past_used = self.past_used.saturating_add(cost);
+            self.past.push_back(entry);
+            return true;
+        }
+
+        let Some(HistoryEntry::Tiles(entry)) = self.future.pop() else {
             return false;
         };
         let previous_cost = entry.cost_bytes();
         self.future_used = self.future_used.saturating_sub(previous_cost);
-
         let inverse = swap_tiles(entry, document);
         let inverse_cost = inverse.cost_bytes();
         if !inverse.tiles.is_empty() {
             self.past_used = self.past_used.saturating_add(inverse_cost);
-            self.past.push_back(inverse);
+            self.past.push_back(HistoryEntry::Tiles(inverse));
         }
-        self.shared_budget
-            .release(previous_cost.saturating_sub(inverse_cost));
+        self.shared_budget.release(previous_cost.saturating_sub(inverse_cost));
         true
     }
 

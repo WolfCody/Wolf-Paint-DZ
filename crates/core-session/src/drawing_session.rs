@@ -14,6 +14,8 @@ use core_render::compositor::RenderWorkspace;
 /// shared between the document and history can be counted in more than one
 /// category, intentionally avoiding under-reporting during budget planning.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub const MAX_IMAGE_IMPORT_OPERATION_PIXELS: u64 = 16 * 1024 * 1024;
+
 pub struct MemoryUsage {
     /// Pixel bytes in the document's currently allocated raster tiles.
     pub document_tile_bytes: usize,
@@ -276,6 +278,94 @@ impl DrawingSession {
             .map_err(map_image_import_error)
     }
 
+    /// Rasterizes the current transformed preview into a new layer and commits
+    /// exactly one layer-level Undo/Redo action. Any failure removes the candidate
+    /// layer and leaves the preview, existing pixels and history stacks unchanged.
+    pub fn apply_image_import(&mut self, document: &mut Document, layer_name: &str) -> Result<LayerId> {
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        let (left, top, right, bottom) = {
+            let preview = self.image_import_preview.as_ref().ok_or_else(|| {
+                RpxError::InvalidArgument("no image-import preview is active".into())
+            })?;
+            let points = preview.destination().points();
+            let min_x = points.iter().map(|point| point.x).fold(f64::INFINITY, f64::min);
+            let min_y = points.iter().map(|point| point.y).fold(f64::INFINITY, f64::min);
+            let max_x = points.iter().map(|point| point.x).fold(f64::NEG_INFINITY, f64::max);
+            let max_y = points.iter().map(|point| point.y).fold(f64::NEG_INFINITY, f64::max);
+            let canvas = document.canvas();
+            let left = min_x.floor().clamp(0.0, f64::from(canvas.width())) as u32;
+            let top = min_y.floor().clamp(0.0, f64::from(canvas.height())) as u32;
+            let right = max_x.ceil().clamp(0.0, f64::from(canvas.width())) as u32;
+            let bottom = max_y.ceil().clamp(0.0, f64::from(canvas.height())) as u32;
+            (left, top, right, bottom)
+        };
+
+        if right <= left || bottom <= top {
+            return Err(RpxError::InvalidArgument(
+                "the transformed image does not overlap the document canvas".into(),
+            ));
+        }
+        let operation_pixels = u64::from(right - left)
+            .checked_mul(u64::from(bottom - top))
+            .ok_or_else(|| RpxError::InvalidArgument("image-import operation size overflow".into()))?;
+        if operation_pixels > MAX_IMAGE_IMPORT_OPERATION_PIXELS {
+            return Err(RpxError::ResourceLimit {
+                requested_bytes: usize::try_from(operation_pixels.saturating_mul(4)).unwrap_or(usize::MAX),
+                budget_bytes: usize::try_from(MAX_IMAGE_IMPORT_OPERATION_PIXELS * 4).unwrap_or(usize::MAX),
+            });
+        }
+
+        let layer = document.add_layer(layer_name)?;
+        let raster_result = (|| -> Result<()> {
+            let preview = self.image_import_preview.as_ref().ok_or_else(|| {
+                RpxError::InvalidArgument("image-import preview was cancelled".into())
+            })?;
+            let store = document.layer_store_mut(layer).ok_or_else(|| {
+                RpxError::Internal("new image-import layer has no tile store".into())
+            })?;
+            for y in top..bottom {
+                for x in left..right {
+                    let Some(pixel) = preview.sample_document_pixel(x, y) else {
+                        continue;
+                    };
+                    if pixel[3] == 0 {
+                        continue;
+                    }
+                    store.try_set_pixel(x, y, pixel).map_err(|error| RpxError::ResourceLimit {
+                        requested_bytes: error.requested_bytes,
+                        budget_bytes: error.budget_bytes,
+                    })?;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = raster_result {
+            let _ = document.remove_layer(layer);
+            return Err(error);
+        }
+
+        let snapshot = match document.snapshot_layer(layer) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let _ = document.remove_layer(layer);
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.history.push_created_layer(snapshot) {
+            let _ = document.remove_layer(layer);
+            return Err(RpxError::ResourceLimit {
+                requested_bytes: error.requested_bytes,
+                budget_bytes: error.budget_bytes,
+            });
+        }
+
+        self.active_layer = Some(layer);
+        self.image_import_preview = None;
+        Ok(layer)
+    }
+
     /// Drops only the temporary source; document tiles and history remain unchanged.
     pub fn cancel_image_import(&mut self) {
         self.image_import_preview = None;
@@ -476,7 +566,12 @@ impl DrawingSession {
         if self.stroke.is_some() {
             self.stroke_cancel(document);
         }
-        self.history.undo(document)
+        let created_layer = self.history.undo_created_layer_id();
+        let changed = self.history.undo(document);
+        if changed && created_layer == self.active_layer {
+            self.active_layer = document.layer_ids().last().copied();
+        }
+        changed
     }
 
     /// Redo has the same live-preview hazard as undo; discard an unfinished stroke first.
@@ -487,7 +582,12 @@ impl DrawingSession {
         if self.stroke.is_some() {
             self.stroke_cancel(document);
         }
-        self.history.redo(document)
+        let created_layer = self.history.redo_created_layer_id();
+        let changed = self.history.redo(document);
+        if changed && let Some(layer) = created_layer {
+            self.active_layer = Some(layer);
+        }
+        changed
     }
 
     /// Transparent compositor output for export-oriented callers and regression tests.
@@ -1191,6 +1291,136 @@ mod tests {
             Err(RpxError::ResourceLimit { .. }),
         ));
         assert_eq!(document.tiles_allocated(), 0);
+    }
+
+    #[test]
+    fn applying_import_creates_one_layer_and_one_atomic_undo_redo_action() {
+        let (mut document, mut session, base_layer) = setup();
+        let source = [
+            255, 0, 0, 255, 0, 255, 0, 255,
+            0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        session.begin_image_import(&mut document, 2, 2, &source).unwrap();
+        let layer = session.apply_image_import(&mut document, "Imported").unwrap();
+
+        assert_eq!(document.layer_ids().len(), 2);
+        assert_eq!(session.active_layer_id(), Some(layer));
+        assert_eq!(document.layer(layer).unwrap().name, "Imported");
+        assert!(document.layer_store(layer).unwrap().len() > 0);
+        assert_eq!(document.layer_store(base_layer).unwrap().len(), 0);
+        assert!(session.history.can_undo());
+        assert!(!session.history.can_redo());
+        assert_eq!(session.memory_usage(&document).image_import_source_bytes, 0);
+
+        assert!(session.undo(&mut document));
+        assert_eq!(document.layer_ids(), &[base_layer]);
+        assert_eq!(session.active_layer_id(), Some(base_layer));
+        assert!(!session.history.can_undo());
+        assert!(session.history.can_redo());
+
+        assert!(session.redo(&mut document));
+        assert_eq!(document.layer_ids().len(), 2);
+        assert_eq!(document.layer_ids()[1], layer);
+        assert_eq!(document.layer(layer).unwrap().name, "Imported");
+        assert!(document.layer_store(layer).unwrap().len() > 0);
+        assert_eq!(session.active_layer_id(), Some(layer));
+        assert!(!session.history.can_redo());
+    }
+
+    #[test]
+    fn import_tile_budget_failure_rolls_back_layer_and_preserves_redo_history() {
+        use core_model::TileMemoryBudget;
+        use core_raster::TILE_BYTES;
+
+        let canvas = CanvasSize::new(256, 256).unwrap();
+        let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES));
+        let mut document = Document::new_with_tile_memory_budget(
+            "image-import-rollback",
+            DocumentMode::Raster,
+            canvas,
+            budget,
+        ).unwrap();
+        let base_layer = document.add_layer("Base").unwrap();
+        document.set_pixel(base_layer.0, 4, 4, 0xFFFF_0000).unwrap();
+
+        let mut session = DrawingSession::new(256, 256);
+        session.add_layer(base_layer);
+        session.set_active_layer(&document, base_layer).unwrap();
+        let before = document.layer_store(base_layer).unwrap().snapshot();
+        let coord = TileCoord::new(0, 0);
+        assert!(session.history.push(StrokeEntry {
+            tiles: vec![TileSnapshot { layer: base_layer, coord, before: None }],
+        }));
+        assert!(session.undo(&mut document));
+        assert!(session.history.can_redo());
+        let history_bytes = session.history.resident_bytes();
+        let base_pixels_after_undo = document.layer_store(base_layer).unwrap().pixel(4, 4);
+        assert_eq!(base_pixels_after_undo, [0, 0, 0, 0]);
+        drop(before);
+
+        session.begin_image_import(&mut document, 1, 1, &[0, 255, 0, 255]).unwrap();
+        let layer_count = document.layer_ids().len();
+        let error = session.apply_image_import(&mut document, "Must roll back").unwrap_err();
+        assert!(matches!(error, RpxError::ResourceLimit { .. }));
+        assert_eq!(document.layer_ids().len(), layer_count);
+        assert_eq!(document.tiles_allocated(), 0);
+        assert_eq!(document.layer_store(base_layer).unwrap().pixel(4, 4), [0, 0, 0, 0]);
+        assert_eq!(session.history.resident_bytes(), history_bytes);
+        assert!(session.history.can_redo(), "a failed Apply must not clear Redo");
+        assert_eq!(session.active_layer_id(), Some(base_layer));
+        assert!(session.memory_usage(&document).image_import_source_bytes > 0);
+        assert!(session.redo(&mut document), "the pre-existing Redo action must remain usable");
+        assert_eq!(document.layer_store(base_layer).unwrap().pixel(4, 4), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn import_operation_pixel_limit_rejects_before_creating_a_layer() {
+        let canvas = CanvasSize::new(4097, 4097).unwrap();
+        let mut document = Document::new(
+            "image-import-operation-bound",
+            DocumentMode::Raster,
+            canvas,
+        ).unwrap();
+        let base = document.add_layer("Base").unwrap();
+        let mut session = DrawingSession::new(4097, 4097);
+        session.add_layer(base);
+        session.begin_image_import(&mut document, 1, 1, &[255, 255, 255, 255]).unwrap();
+
+        let error = session.apply_image_import(&mut document, "Too large").unwrap_err();
+        assert!(matches!(error, RpxError::ResourceLimit { .. }));
+        assert_eq!(document.layer_ids(), &[base]);
+        assert_eq!(document.tiles_allocated(), 0);
+        assert!(!session.history.can_undo());
+        assert!(session.memory_usage(&document).image_import_source_bytes > 0);
+    }
+
+    #[test]
+    fn failed_history_reservation_does_not_mutate_existing_undo_or_redo_stacks() {
+        use core_history::{History, HistoryMemoryBudget};
+        use core_raster::TILE_BYTES;
+
+        let (mut document, layer) = setup();
+        let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
+        let mut history = History::with_shared_budget(TILE_BYTES, Arc::clone(&shared));
+        assert!(history.push(StrokeEntry {
+            tiles: vec![TileSnapshot { layer, coord: TileCoord::new(0, 0), before: None }],
+        }));
+        assert!(history.undo(&mut document));
+        let before = history.resident_bytes();
+        let snapshot = document.snapshot_layer(layer).unwrap();
+        // The layer snapshot itself is empty, but the shared reservation is occupied
+        // by the pre-existing Redo branch; a non-empty replacement cannot be retained.
+        let imported_layer = document.add_layer("temporary").unwrap();
+        document.set_pixel(imported_layer.0, 0, 0, 0xFFFFFFFF).unwrap();
+        let imported_snapshot = document.snapshot_layer(imported_layer).unwrap();
+        let error = history.push_created_layer(imported_snapshot).unwrap_err();
+        assert_eq!(error.budget_bytes, TILE_BYTES);
+        assert_eq!(history.resident_bytes(), before);
+        assert!(history.can_redo());
+        assert!(!history.can_undo());
+        assert_eq!(document.layer_ids().len(), 2);
+        document.remove_layer(imported_layer).unwrap();
+        drop(snapshot);
     }
 
 
