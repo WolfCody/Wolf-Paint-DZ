@@ -1,6 +1,6 @@
 use crate::brush::{Brush, BrushKind, BrushTip};
-use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
-use core_raster::{TILE_SIZE, TileCoord, TileStore, TileStoreMutationError};
+use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
+use core_raster::{TileCoord, TileStore, TileStoreMutationError, TILE_SIZE};
 
 #[inline]
 pub fn paint_dab(
@@ -149,7 +149,7 @@ pub fn paint_dab(
                         };
                         let grain_hash = (grain_x.wrapping_mul(0x9E37_79B9)
                             ^ grain_y.wrapping_mul(0x85EB_CA6B))
-                        .rotate_left(13);
+                            .rotate_left(13);
                         (grain_hash >> 24) as f32 / 255.0
                     } else {
                         0.0
@@ -204,7 +204,8 @@ pub fn paint_dab(
                             if normalized_distance <= hardness.max(0.72) {
                                 1.0
                             } else {
-                                (1.0 - normalized_distance) / (1.0 - hardness.max(0.72) + 1e-6)
+                                (1.0 - normalized_distance)
+                                    / (1.0 - hardness.max(0.72) + 1e-6)
                             }
                         }
                         BrushTip::Round | BrushTip::Chisel | BrushTip::Smudge => {
@@ -215,8 +216,9 @@ pub fn paint_dab(
                             }
                         }
                     };
-                    let coverage =
-                        (edge_alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let coverage = (edge_alpha * alpha_base * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     if coverage == 0 {
                         continue;
                     }
@@ -226,18 +228,13 @@ pub fn paint_dab(
                     }
                     let tile = tile
                         .as_deref_mut()
-                        .expect("tile is acquired after non-zero coverage");
+                        .ok_or(core_raster::TileStoreMutationError::InvariantViolation)?;
 
                     let local_x = (px - tile_origin_x) as usize;
                     let local_y = (py - tile_origin_y) as usize;
                     let offset = (local_y * TILE_SIZE as usize + local_x) * 4;
                     let data = tile.as_bytes();
-                    let destination = [
-                        data[offset],
-                        data[offset + 1],
-                        data[offset + 2],
-                        data[offset + 3],
-                    ];
+                    let destination = [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]];
 
                     let output = if erase {
                         // Destination-out: scale premultiplied RGB and alpha by
@@ -258,7 +255,7 @@ pub fn paint_dab(
                             new_alpha,
                         ]
                     } else {
-                        let source = source.expect("non-eraser dabs have a premultiplied source");
+                        let source = source.ok_or(core_raster::TileStoreMutationError::InvariantViolation)?;
                         let coverage_f = coverage as f32 / 255.0;
                         let source_alpha = source[3] * coverage_f;
                         let destination_alpha = destination[3] as f32 / 255.0;
@@ -334,7 +331,9 @@ mod tests {
                 } else {
                     1.0 - (distance - soft_start) / (radius - soft_start + 1e-6)
                 };
-                let coverage = (alpha * alpha_base * 255.0).round().clamp(0.0, 255.0) as u8;
+                let coverage = (alpha * alpha_base * 255.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
                 if coverage == 0 {
                     continue;
                 }
@@ -342,7 +341,9 @@ mod tests {
                 if erase {
                     let old = store.pixel(px, py);
                     let remaining = 1.0 - coverage as f32 / 255.0;
-                    let new_alpha = (old[3] as f32 * remaining).round().clamp(0.0, 255.0) as u8;
+                    let new_alpha = (old[3] as f32 * remaining)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     let scale = if old[3] > 0 {
                         new_alpha as f32 / old[3] as f32
                     } else {
@@ -537,8 +538,12 @@ mod tests {
         ] {
             let mut expected = patterned_store(600, 600);
             let mut actual = expected.clone();
-            legacy_paint_dab(&mut expected, 600, 600, &brush, center_x, center_y, 0.77);
-            paint_dab(&mut actual, 600, 600, &brush, center_x, center_y, 0.77).unwrap();
+            legacy_paint_dab(
+                &mut expected, 600, 600, &brush, center_x, center_y, 0.77,
+            );
+            paint_dab(
+                &mut actual, 600, 600, &brush, center_x, center_y, 0.77,
+            ).unwrap();
 
             assert_eq!(actual.sorted_coords(), expected.sorted_coords());
             for y in 0..600 {
@@ -602,11 +607,7 @@ mod tests {
         paint_dab(&mut store, 256, 256, &brush, 20.0, 20.0, 1.0).unwrap();
 
         assert_eq!(store.pixel(20, 20), before.pixel(20, 20));
-        assert_eq!(
-            store.shared_tiles(),
-            1,
-            "transparent paint must not trigger COW"
-        );
+        assert_eq!(store.shared_tiles(), 1, "transparent paint must not trigger COW");
         assert_eq!(store.len(), 1);
     }
 
@@ -690,10 +691,7 @@ mod tests {
             &mut spray,
             64,
             64,
-            &Brush {
-                tip: BrushTip::Spray,
-                ..common
-            },
+            &Brush { tip: BrushTip::Spray, ..common },
             32.0,
             32.0,
             1.0,
@@ -725,4 +723,5 @@ mod tests {
 
         assert_eq!(store.pixel(35, 32), [0, 200, 0, 255]);
     }
+
 }
