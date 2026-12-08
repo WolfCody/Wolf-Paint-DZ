@@ -349,7 +349,7 @@ mod tests {
                     } else {
                         0.0
                     };
-                    store.set_pixel(
+                    store.try_set_pixel(
                         px,
                         py,
                         [
@@ -372,7 +372,7 @@ mod tests {
                             + dst as f32 / 255.0 * inverse_source_alpha;
                         (premultiplied * 255.0).round().clamp(0.0, 255.0) as u8
                     };
-                    store.set_pixel(
+                    store.try_set_pixel(
                         px,
                         py,
                         [
@@ -398,7 +398,7 @@ mod tests {
                     ((x + y * 3) % 255) as u8,
                     alpha,
                 ];
-                store.set_pixel(x, y, core_raster::premultiply(color));
+                store.try_set_pixel(x, y, core_raster::premultiply(color))?;
             }
         }
         store
