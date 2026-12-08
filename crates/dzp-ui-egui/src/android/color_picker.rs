@@ -1,6 +1,6 @@
 //! Touch-friendly HSV picker with a hue strip and a square saturation/value field.
 
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
 
 const HUE_SEGMENTS: usize = 180;
 const SV_STEPS: usize = 64;
@@ -16,6 +16,34 @@ struct Hsv {
 struct PickerState {
     hsv: Hsv,
     rgb: [u8; 3],
+}
+
+#[derive(Clone)]
+struct SvTextureCache {
+    hue_bits: u32,
+    texture: TextureHandle,
+}
+
+fn build_sv_image(hue: f32) -> Option<egui::ColorImage> {
+    let side = SV_STEPS.checked_add(1)?;
+    let pixel_count = side.checked_mul(side)?;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(pixel_count).ok()?;
+
+    for y in 0..=SV_STEPS {
+        let value = 1.0 - y as f32 / SV_STEPS as f32;
+        for x in 0..=SV_STEPS {
+            let saturation = x as f32 / SV_STEPS as f32;
+            let [r, g, b] = hsv_to_rgb(Hsv {
+                h: hue,
+                s: saturation,
+                v: value,
+            });
+            pixels.push(Color32::from_rgb(r, g, b));
+        }
+    }
+
+    Some(egui::ColorImage::new([side, side], pixels))
 }
 
 fn rgb_to_hsv(rgb: [u8; 3]) -> Hsv {
@@ -138,7 +166,7 @@ fn draw_hue_strip(ui: &Ui, rect: Rect) {
     );
 }
 
-fn draw_sv_square(ui: &Ui, rect: Rect, hue: f32) {
+fn draw_sv_square_mesh(ui: &Ui, rect: Rect, hue: f32) {
     let mut mesh = egui::Mesh::default();
     let stride = SV_STEPS + 1;
     for y in 0..=SV_STEPS {
@@ -169,6 +197,52 @@ fn draw_sv_square(ui: &Ui, rect: Rect, hue: f32) {
         }
     }
     ui.painter().add(Shape::mesh(mesh));
+}
+
+fn draw_sv_square(ui: &Ui, rect: Rect, hue: f32, cache_id: Id) {
+    let context = ui.ctx();
+    let hue_bits = hue.rem_euclid(360.0).to_bits();
+    let mut cache = context.data(|data| data.get_temp::<SvTextureCache>(cache_id));
+    let mut store_cache = false;
+
+    let texture_id = if let Some(existing) = cache.as_mut() {
+        if existing.hue_bits == hue_bits {
+            Some(existing.texture.id())
+        } else if let Some(image) = build_sv_image(hue) {
+            existing.texture.set(image, TextureOptions::LINEAR);
+            existing.hue_bits = hue_bits;
+            store_cache = true;
+            Some(existing.texture.id())
+        } else {
+            None
+        }
+    } else if let Some(image) = build_sv_image(hue) {
+        let texture = context.load_texture("dzp-hsv-sv-field", image, TextureOptions::LINEAR);
+        let texture_id = texture.id();
+        cache = Some(SvTextureCache { hue_bits, texture });
+        store_cache = true;
+        Some(texture_id)
+    } else {
+        None
+    };
+
+    if store_cache && let Some(cache) = cache {
+        context.data_mut(|data| data.insert_temp(cache_id, cache));
+    }
+
+    if let Some(texture_id) = texture_id {
+        ui.painter().image(
+            texture_id,
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        // Allocation failure is contained: preserve the current field using
+        // the original immediate-mode mesh path for this frame.
+        draw_sv_square_mesh(ui, rect, hue);
+    }
+
     ui.painter().line_segment(
         [rect.left_top(), rect.right_top()],
         Stroke::new(1.0, Color32::from_black_alpha(190)),
@@ -243,7 +317,8 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     );
 
     draw_hue_strip(ui, hue_rect);
-    draw_sv_square(ui, square_rect, hsv.h);
+    let sv_texture_id = ui.id().with("hsv-square-picker-texture");
+    draw_sv_square(ui, square_rect, hsv.h, sv_texture_id);
 
     let drag_region_id = ui.id().with("hsv-square-picker-drag-region");
     let active_region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id));
