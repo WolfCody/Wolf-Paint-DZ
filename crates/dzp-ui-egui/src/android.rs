@@ -283,8 +283,7 @@ impl DzpApp {
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.set_min_height(88.0);
-                ui.set_max_height(88.0);
+                ui.set_min_height(52.0);
                 let brush = self.runtime.brush_settings();
                 let actions = crate::ui::top_bar::show_top_bar(
                     ui,
@@ -304,8 +303,8 @@ impl DzpApp {
                     },
                 );
 
+                use crate::ui::top_bar::TopBarAction as Action;
                 for action in actions {
-                    use crate::ui::top_bar::TopBarAction as Action;
                     match action {
                         Action::Gallery => return_to_gallery = true,
                         Action::Save => {
@@ -362,6 +361,29 @@ impl DzpApp {
                         }
                     }
                 }
+
+                if let Some(status) = &self.last_status {
+                    ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
+                }
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    if ui.available_width() >= 600.0
+                        && ui
+                            .button(if self.left_handed {
+                                "Right-handed"
+                            } else {
+                                "Left-handed"
+                            })
+                            .clicked()
+                    {
+                        self.left_handed = !self.left_handed;
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
+                            .text("Panel opacity"),
+                    );
+                });
 
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
