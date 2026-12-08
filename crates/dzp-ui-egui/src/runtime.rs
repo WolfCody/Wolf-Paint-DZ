@@ -19,6 +19,7 @@ const DEFAULT_CANVAS_WIDTH: u32 = 2048;
 const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
 /// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
 const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_FLATTENED_EXPORT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
 const PROJECT_DIRECTORY: &str = "projects";
 const AUTOSAVE_DIRECTORY: &str = "autosaves";
@@ -567,6 +568,37 @@ impl EditorRuntime {
         );
         self.frame_size = [width, height];
         Ok(())
+    }
+
+    /// Returns a transparent, flattened RGBA8 image at the document's native size.
+    ///
+    /// The export compositor uses a temporary identity viewport, so editor zoom, pan,
+    /// rotation and UI workspace backing are never baked into the image.
+    pub fn render_flattened_rgba(&mut self) -> Result<(u32, u32, Vec<u8>)> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before exporting".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
+        let document = self.document.clone();
+        let document = document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let canvas = document.canvas();
+        let width = canvas.width();
+        let height = canvas.height();
+        let byte_len = checked_frame_buffer_len(width, height, MAX_FLATTENED_EXPORT_BYTES)?;
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(byte_len)
+            .map_err(|error| RpxError::Internal(format!("unable to reserve export pixels: {error}")))?;
+        pixels.resize(byte_len, 0);
+        self.session.render_canvas_to_buffer(&document, &mut pixels);
+        Ok((width, height, pixels))
     }
 
     pub fn frame_rgba(&self) -> &[u8] {
