@@ -8,7 +8,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed 
 
 ## Pure Rust status
 
-Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-08, after One-Euro input stabilisation, canvas pointer ownership, JPEG/WebP SAF export and WAL recovery integration tests). Current CI status must be checked against the exact head.
+Reviewed source: `main` at `0ef802aaa13f371118482f43f0ece92081cd1c74` (2026-12-09, after fallible tile/stroke allocation, zoom-aware bounded stroke resampling, 64 brush recipes and the HSV square picker). Current CI status must be checked against the exact head.
 
 | Area | Pure Rust status |
 |---|---|
@@ -17,7 +17,7 @@ Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-0
 | Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor both update only the accumulated dirty rectangle; GLES uses `glTexSubImage2D` |
 | Gallery | Durable local `.rpx` project list plus in-memory open-document sessions; create/list/select/close, custom canvas name/dimensions, lazy visible-row thumbnails and 32-entry texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
-| Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
+| Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
 | Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
 | Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation, NativeActivity system-bar/cutout/IME insets with a safe-area-aware egui layout and window-space pointer coordinates, historical/current MotionEvent tool metadata, stylus pressure/tilt/buttons, ambiguous-gesture palm classification, two-touch pan/zoom/rotation and focus-loss cancellation; physical Android 15 hardware verification remains pending |
 | Persistence | Versioned `.rpx` v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, debounced full-RPX checkpoints, append-only `DZPWAL01` transaction journal with checkpoint fingerprint/sequence/CRC, torn-tail truncation and corrupt-record fallback; startup recovers the latest valid state |
