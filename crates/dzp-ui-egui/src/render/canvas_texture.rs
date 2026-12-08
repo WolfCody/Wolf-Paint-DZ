@@ -1,6 +1,20 @@
 //! CPU frame composition cache and Glow texture presentation.
 
 use super::*;
+use std::sync::Arc;
+
+use eframe::egui::{self, TextureHandle, TextureOptions};
+use eframe::glow::{self, HasContext, PixelUnpackData};
+
+#[derive(Default)]
+pub(super) struct RenderState {
+    pub(super) gl_texture: Option<glow::Texture>,
+    pub(super) gl_texture_id: Option<egui::TextureId>,
+    pub(super) gl_context: Option<Arc<glow::Context>>,
+    pub(super) gl_texture_size: [u32; 2],
+    pub(super) frame_render_ms: f32,
+    pub(super) frame_copy_ms: f32,
+}
 
 impl DzpApp {
     fn update_canvas_texture(
@@ -12,27 +26,27 @@ impl DzpApp {
     ) {
         let render_started = Instant::now();
         if let Err(error) = self.runtime.render_frame(width, height) {
-            self.last_error = Some(error.to_string());
+            self.ui.last_error = Some(error.to_string());
             return;
         }
-        self.frame_render_ms = render_started.elapsed().as_secs_f32() * 1000.0;
+        self.render.frame_render_ms = render_started.elapsed().as_secs_f32() * 1000.0;
         let copy_started = Instant::now();
 
         // Android may destroy/recreate the EGL context while the Activity is
         // backgrounded or its surface is replaced. A glow texture name belongs
         // to one GL context only; never reuse it with a different context.
         let current_gl = frame.gl().cloned();
-        let context_changed = match (&self.gl_context, &current_gl) {
+        let context_changed = match (&self.render.gl_context, &current_gl) {
             (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
             (None, Some(_)) | (Some(_), None) => true,
             (None, None) => false,
         };
         if context_changed {
-            self.gl_texture = None;
-            self.gl_texture_id = None;
-            self.gl_texture_size = [0, 0];
+            self.render.gl_texture = None;
+            self.render.gl_texture_id = None;
+            self.render.gl_texture_size = [0, 0];
         }
-        self.gl_context = current_gl.clone();
+        self.render.gl_context = current_gl.clone();
 
         let dirty = self.runtime.take_dirty_rect();
         let has_dirty = dirty.is_some();
@@ -40,7 +54,7 @@ impl DzpApp {
 
         if let Some(gl) = current_gl {
             unsafe {
-                if self.gl_texture.is_none() {
+                if self.render.gl_texture.is_none() {
                     match gl.create_texture() {
                         Ok(texture) => {
                             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -75,18 +89,18 @@ impl DzpApp {
                                 glow::UNSIGNED_BYTE,
                                 PixelUnpackData::Slice(None),
                             );
-                            self.gl_texture_id = Some(frame.register_native_glow_texture(texture));
-                            self.gl_texture = Some(texture);
-                            self.gl_texture_size = [width, height];
+                            self.render.gl_texture_id = Some(frame.register_native_glow_texture(texture));
+                            self.render.gl_texture = Some(texture);
+                            self.render.gl_texture_size = [width, height];
                         }
                         Err(error) => {
-                            self.last_error =
+                            self.ui.last_error =
                                 Some(format!("OpenGL texture creation failed: {error}"));
                             return;
                         }
                     }
-                } else if self.gl_texture_size != [width, height] {
-                    gl.bind_texture(glow::TEXTURE_2D, self.gl_texture);
+                } else if self.render.gl_texture_size != [width, height] {
+                    gl.bind_texture(glow::TEXTURE_2D, self.render.gl_texture);
                     gl.tex_image_2d(
                         glow::TEXTURE_2D,
                         0,
@@ -98,7 +112,7 @@ impl DzpApp {
                         glow::UNSIGNED_BYTE,
                         PixelUnpackData::Slice(None),
                     );
-                    self.gl_texture_size = [width, height];
+                    self.render.gl_texture_size = [width, height];
                 }
 
                 // A newly-created texture has undefined contents. Upload the
@@ -110,7 +124,7 @@ impl DzpApp {
                     dirty.map(|rect| (rect.x, rect.y, rect.width, rect.height))
                 };
                 if let (Some(texture), Some((x, y, rect_width, rect_height))) =
-                    (self.gl_texture, upload_rect)
+                    (self.render.gl_texture, upload_rect)
                 {
                     let x = x.min(width);
                     let y = y.min(height);
@@ -140,18 +154,18 @@ impl DzpApp {
                 }
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
-            self.last_error = None;
+            self.ui.last_error = None;
         } else if context_changed || has_dirty {
             // Host/headless fallback: egui owns the texture if no native GL context exists.
             let image =
                 egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], pixels);
-            if let Some(texture) = self.texture.as_mut() {
+            if let Some(texture) = self.ui.texture.as_mut() {
                 texture.set(image, TextureOptions::LINEAR);
             } else {
-                self.texture =
+                self.ui.texture =
                     Some(ctx.load_texture("dzp-canvas-fallback", image, TextureOptions::LINEAR));
             }
         }
-        self.frame_copy_ms = copy_started.elapsed().as_secs_f32() * 1000.0;
+        self.render.frame_copy_ms = copy_started.elapsed().as_secs_f32() * 1000.0;
     }
 }

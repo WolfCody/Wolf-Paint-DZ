@@ -7,7 +7,7 @@ impl DzpApp {
         const PROFILES: [&str; 6] = ["Soft", "Balanced", "Crisp", "Sketch", "Wash", "Custom"];
 
         ui.heading("Brush");
-        let mut selected = self.brush_profile.min(PROFILES.len() - 1);
+        let mut selected = self.ui.brush_profile.min(PROFILES.len() - 1);
         egui::ComboBox::from_id_salt("dzp-brush-profile")
             .selected_text(PROFILES[selected])
             .show_ui(ui, |ui| {
@@ -15,11 +15,11 @@ impl DzpApp {
                     ui.selectable_value(&mut selected, index, *name);
                 }
             });
-        if selected != self.brush_profile {
-            self.brush_profile = selected;
+        if selected != self.ui.brush_profile {
+            self.ui.brush_profile = selected;
             if selected < 5 {
                 if let Err(error) = self.runtime.apply_brush_profile(selected) {
-                    self.last_error = Some(error.to_string());
+                    self.ui.last_error = Some(error.to_string());
                 }
             }
         }
@@ -59,9 +59,9 @@ impl DzpApp {
         });
 
         if changed {
-            self.brush_profile = 5;
+            self.ui.brush_profile = 5;
             if let Err(error) = self.runtime.set_brush_settings(settings) {
-                self.last_error = Some(error.to_string());
+                self.ui.last_error = Some(error.to_string());
             }
         }
     }
@@ -95,7 +95,7 @@ impl DzpApp {
                         42,
                         51,
                         63,
-                        (self.panel_opacity * 255.0).round() as u8,
+                        (self.ui.panel_opacity * 255.0).round() as u8,
                     ))
                     .inner_margin(egui::Margin::same(4));
                 let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
@@ -149,7 +149,7 @@ impl DzpApp {
             }
         });
 
-        if let Some((layer_id, name)) = &mut self.rename_layer {
+        if let Some((layer_id, name)) = &mut self.ui.rename_layer {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Rename");
@@ -164,14 +164,14 @@ impl DzpApp {
             });
         }
         if finish_rename {
-            self.rename_layer = None;
+            self.ui.rename_layer = None;
         }
 
         if add_layer {
             let name = format!("Layer {}", layers.len() + 1);
             match self.runtime.add_layer(&name) {
-                Ok(_) => self.last_error = None,
-                Err(error) => self.last_error = Some(error.to_string()),
+                Ok(_) => self.ui.last_error = None,
+                Err(error) => self.ui.last_error = Some(error.to_string()),
             }
         }
         if let Some(id) = activate_layer {
@@ -195,7 +195,7 @@ impl DzpApp {
             self.record_result(result);
         }
         if let Some((id, name)) = rename_start {
-            self.rename_layer = Some((id, name));
+            self.ui.rename_layer = Some((id, name));
         }
         if let Some(id) = remove_layer {
             let result = self.runtime.remove_layer(id);
