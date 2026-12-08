@@ -9,7 +9,9 @@ pub(crate) struct TouchStyle {
 
 impl TouchStyle {
     pub(crate) fn for_width(screen_width: f32) -> Self {
-        Self { phone: screen_width < 600.0 }
+        Self {
+            phone: screen_width < 600.0,
+        }
     }
 
     pub(crate) fn apply(self, ctx: &Context) {
@@ -28,9 +30,15 @@ impl TouchStyle {
                 egui::vec2(8.0, 7.0)
             };
             style.spacing.slider_width = if self.phone { 150.0 } else { 130.0 };
-            style.text_styles.insert(TextStyle::Body, FontId::proportional(body_size));
-            style.text_styles.insert(TextStyle::Button, FontId::proportional(body_size));
-            style.text_styles.insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
+            style
+                .text_styles
+                .insert(TextStyle::Body, FontId::proportional(body_size));
+            style
+                .text_styles
+                .insert(TextStyle::Button, FontId::proportional(body_size));
+            style
+                .text_styles
+                .insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
         });
     }
 }
@@ -56,7 +64,11 @@ pub(crate) struct CanvasInputGate {
 
 impl CanvasInputGate {
     pub(crate) fn begin(&mut self, started_on_canvas: bool) -> bool {
-        self.owner = if started_on_canvas { PointerOwner::Canvas } else { PointerOwner::Ui };
+        self.owner = if started_on_canvas {
+            PointerOwner::Canvas
+        } else {
+            PointerOwner::Ui
+        };
         started_on_canvas
     }
 
@@ -86,9 +98,7 @@ pub(crate) fn started_over_widget(
     match ctx.layer_id_at(position) {
         Some(layer) if layer != canvas_layer => true,
         Some(_) => widget_hit,
-        None => {
-            widget_hit || ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()
-        }
+        None => widget_hit || ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui(),
     }
 }
 
@@ -108,10 +118,16 @@ mod tests {
         let ctx = Context::default();
 
         TouchStyle::for_width(599.0).apply(&ctx);
-        assert_eq!(ctx.global_style().spacing.interact_size, egui::Vec2::splat(48.0));
+        assert_eq!(
+            ctx.global_style().spacing.interact_size,
+            egui::Vec2::splat(48.0)
+        );
 
         TouchStyle::for_width(600.0).apply(&ctx);
-        assert_eq!(ctx.global_style().spacing.interact_size, egui::Vec2::splat(44.0));
+        assert_eq!(
+            ctx.global_style().spacing.interact_size,
+            egui::Vec2::splat(44.0)
+        );
     }
 
     #[test]

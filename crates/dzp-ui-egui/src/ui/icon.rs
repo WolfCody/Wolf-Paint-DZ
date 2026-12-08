@@ -1,4 +1,4 @@
-use eframe::egui::{self, pos2, vec2, Color32, Rect, Response, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorIcon {
@@ -95,11 +95,17 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             painter.line_segment([start, pos2(end.x, start.y)], stroke);
             painter.line_segment([pos2(end.x, start.y), end], stroke);
             painter.line_segment(
-                [start, pos2(start.x + direction * width * 0.22, start.y - height * 0.20)],
+                [
+                    start,
+                    pos2(start.x + direction * width * 0.22, start.y - height * 0.20),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [start, pos2(start.x + direction * width * 0.22, start.y + height * 0.20)],
+                [
+                    start,
+                    pos2(start.x + direction * width * 0.22, start.y + height * 0.20),
+                ],
                 stroke,
             );
         }

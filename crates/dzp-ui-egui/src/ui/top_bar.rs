@@ -14,7 +14,6 @@ pub enum TopBarAction {
     ExportWebp,
     ToggleDebugHud,
     ToggleHandedness,
-    ToggleRailSide,
     Undo,
     Redo,
     Brush,
@@ -31,9 +30,6 @@ pub struct TopBarState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub debug_hud: bool,
-    pub rail_left: bool,
-    pub color: Color32,
-    pub show_handedness: bool,
     pub left_handed: bool,
     pub color: Color32,
 }
@@ -53,16 +49,17 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 }
                 ui.menu_button("📁", |ui| {
                     let enabled = state.can_edit;
-                    if ui.add_enabled(enabled, egui::Button::new("Save .rpx")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Save .rpx"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::Save);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Save As .rpx…")).clicked() {
-                    if ui.add_enabled(state.can_edit, egui::Button::new("Save .rpx")).clicked() {
-                        actions.push(TopBarAction::Save);
-                        ui.close();
-                    }
-                    if ui.add_enabled(state.can_edit, egui::Button::new("Save As .rpx")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Save As .rpx…"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::SaveAs);
                         ui.close();
                     }
@@ -73,27 +70,32 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         actions.push(TopBarAction::OpenProject);
                         ui.close();
                     }
+                    ui.separator();
                     if ui
-                        .add_enabled(enabled, egui::Button::new("Export project as RPX…"))
+                        .add_enabled(enabled, egui::Button::new("Import image"))
                         .clicked()
                     {
-                        actions.push(TopBarAction::ExportRpx);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.add_enabled(state.can_edit, egui::Button::new("Import image")).clicked() {
                         actions.push(TopBarAction::ImportImage);
                         ui.close();
                     }
-                    if ui.add_enabled(state.can_edit, egui::Button::new("Export PNG")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export PNG"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportPng);
                         ui.close();
                     }
-                    if ui.add_enabled(state.can_edit, egui::Button::new("Export JPEG")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export JPEG"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportJpeg);
                         ui.close();
                     }
-                    if ui.add_enabled(state.can_edit, egui::Button::new("Export WebP")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export WebP"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportWebp);
                         ui.close();
                     }
@@ -104,11 +106,11 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         ui.close();
                     }
                     let mut left_handed = state.left_handed;
-                    if ui.checkbox(&mut left_handed, "Left-handed layout").changed() {
+                    if ui
+                        .checkbox(&mut left_handed, "Left-handed layout")
+                        .changed()
+                    {
                         actions.push(TopBarAction::ToggleHandedness);
-                    let mut rail_left = state.rail_left;
-                    if ui.checkbox(&mut rail_left, "Brush rail on left").changed() {
-                        actions.push(TopBarAction::ToggleRailSide);
                         ui.close();
                     }
                 });
@@ -141,10 +143,6 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     ui.painter().circle_stroke(
                         rect.center(),
                         18.0,
-                    ui.painter().circle_filled(rect.center(), 15.0, state.color);
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        15.0,
                         egui::Stroke::new(1.5, Color32::WHITE),
                     );
                 }
