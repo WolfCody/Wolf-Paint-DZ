@@ -14,7 +14,7 @@ This section is the current source-of-truth for pure-rust-only-release. All date
 | Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. |
 | Gallery / RPX / autosave / recovery | Implemented in Rust | App-private projects, versioned RPX persistence, WAL recovery and multi-document UI. |
 | Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock; duplicate/merge/masks/advanced blend modes remain unimplemented. |
-| Brush profiles | Implemented subset | Five parameter profiles and editable size/hardness/opacity/flow/colour; exact legacy parity must be tested. |
+| Brush profiles | Implemented parameter-profile subset | Twelve categorized profiles (Pen, Pencil-like, Airbrush-like, Paint-like) tune the existing round tip's hardness/flow/opacity; textures, wet mixing, smudge and tilt-shaped stamps remain unimplemented. |
 | Custom texture brushes / .ipcfg import | Not implemented | Wait for the clean-settings .ipcfg sample before defining the format; do not guess the binary schema. |
 | Stylus and palm rejection | Code present; device acceptance pending | MotionEvent data is routed to Rust; physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
 | Release packaging | Checks implemented; CI pending | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. Actual APK size and final build status require a green run on this branch head. |
