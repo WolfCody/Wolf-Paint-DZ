@@ -143,7 +143,7 @@ jobs:
       - name: Build Pure Rust NativeActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
-        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release
+        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release --locked
 
       - name: Verify APK manifest, native ELF segments and zip alignment
         shell: bash
@@ -184,7 +184,7 @@ jobs:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
         run: |
           set -euo pipefail
-          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android --release
+          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android --release --locked
           APK="target/release/apk/main.apk"
           test -s "$APK"
           cp "$APK" "$RUNNER_TEMP/dzp-pure-rust-x86_64.apk"
