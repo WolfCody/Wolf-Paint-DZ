@@ -49,32 +49,53 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 }
                 ui.menu_button("📁", |ui| {
                     let enabled = state.can_edit;
-                    if ui.add_enabled(enabled, egui::Button::new("Save .rpx")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Save .rpx"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::Save);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Save As .rpx…")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Save As .rpx…"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::SaveAs);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Open RPX from device…")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::OpenProject);
                         ui.close();
                     }
                     ui.separator();
-                    if ui.add_enabled(enabled, egui::Button::new("Import image")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Import image"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ImportImage);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Export PNG")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export PNG"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportPng);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Export JPEG")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export JPEG"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportJpeg);
                         ui.close();
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Export WebP")).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Export WebP"))
+                        .clicked()
+                    {
                         actions.push(TopBarAction::ExportWebp);
                         ui.close();
                     }
@@ -85,7 +106,10 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         ui.close();
                     }
                     let mut left_handed = state.left_handed;
-                    if ui.checkbox(&mut left_handed, "Left-handed layout").changed() {
+                    if ui
+                        .checkbox(&mut left_handed, "Left-handed layout")
+                        .changed()
+                    {
                         actions.push(TopBarAction::ToggleHandedness);
                         ui.close();
                     }
@@ -96,10 +120,14 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if icon_button(ui, VectorIcon::Redo, false, state.can_redo).clicked() {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit).clicked() {
+                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit)
+                    .clicked()
+                {
                     actions.push(TopBarAction::Brush);
                 }
-                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit).clicked() {
+                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit)
+                    .clicked()
+                {
                     actions.push(TopBarAction::Eraser);
                 }
                 if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
