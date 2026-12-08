@@ -170,6 +170,7 @@ struct DzpApp {
     focus_restore: Option<(bool, bool)>,
     left_handed: bool,
     brush_preview_active: bool,
+    touch_style_phone: Option<bool>,
 }
 
 impl DzpApp {
@@ -250,6 +251,7 @@ impl DzpApp {
             focus_restore: None,
             left_handed: false,
             brush_preview_active: false,
+            touch_style_phone: None,
         })
     }
 
@@ -485,7 +487,11 @@ impl DzpApp {
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        touch::apply_style(ui.ctx(), ui.available_width());
+        let phone_layout = ui.available_width() < 600.0;
+        if self.touch_style_phone != Some(phone_layout) {
+            touch::apply_style(ui.ctx(), ui.available_width());
+            self.touch_style_phone = Some(phone_layout);
+        }
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
