@@ -557,9 +557,9 @@ impl DzpApp {
                             self.last_error = Some(error.to_string());
                         }
                     }
-                    brush_preview = rail_result.preview.map(|(size, opacity)| {
-                        (size, opacity, response.rect.center())
-                    });
+                    brush_preview = rail_result
+                        .preview
+                        .map(|(size, opacity)| (size, opacity, response.rect.center()));
                     match rail_result.action {
                         Some(crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing) => {
                             self.finger_drawing = !self.finger_drawing;
