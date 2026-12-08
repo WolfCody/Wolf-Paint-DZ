@@ -26,8 +26,7 @@ pub fn show_floating_drawer(
     safe_rect: Rect,
     id: &'static str,
     title: &'static str,
-    anchor: Align2,
-    offset: Vec2,
+    initial_pos: egui::Pos2,
     width: f32,
     collapsed: bool,
     add_contents: impl FnOnce(&mut Ui),
@@ -38,7 +37,7 @@ pub fn show_floating_drawer(
     if collapsed {
         let response = egui::Area::new(Id::new(id))
             .order(Order::Foreground)
-            .anchor(anchor, offset)
+            .default_pos(initial_pos)
             .movable(true)
             .show(ctx, |ui| {
                 egui::Frame::default()
@@ -70,7 +69,7 @@ pub fn show_floating_drawer(
 
     let response = egui::Area::new(Id::new(id))
         .order(Order::Foreground)
-        .anchor(anchor, offset)
+        .default_pos(initial_pos)
         .movable(true)
         .show(ctx, |ui| {
             egui::Frame::default()

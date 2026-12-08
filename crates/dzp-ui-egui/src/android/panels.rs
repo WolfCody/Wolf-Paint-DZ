@@ -290,138 +290,109 @@ impl DzpApp {
                     ))
                     .inner_margin(egui::Margin::same(4));
                 let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
-                    ui.dnd_drag_source(
-                        egui::Id::new(("dzp-layer-row", layer.id)),
-                        layer.id,
-                        |ui| {
-                            ui.horizontal_wrapped(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        // Only the explicit grip starts a reorder drag. Buttons and
+                        // layer-name selection retain ordinary click semantics.
+                        ui.dnd_drag_source(
+                            egui::Id::new(("dzp-layer-drag-handle", layer.id)),
+                            layer.id,
+                            |ui| {
                                 icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
                                     .on_hover_text("Drag this handle to reorder the layer");
+                            },
+                        );
 
-                                if icon_button_sized(
-                                    ui,
-                                    if layer.visible {
-                                        VectorIcon::Visible
-                                    } else {
-                                        VectorIcon::Hidden
-                                    },
-                                    layer.visible,
-                                    true,
-                                    44.0,
-                                )
-                                .on_hover_text(if layer.visible {
-                                    "Hide layer"
-                                } else {
-                                    "Show layer"
-                                })
-                                .clicked()
-                                {
-                                    visibility_change = Some((layer.id, !layer.visible));
-                                }
+                        if icon_button_sized(
+                            ui,
+                            if layer.visible { VectorIcon::Visible } else { VectorIcon::Hidden },
+                            layer.visible,
+                            true,
+                            44.0,
+                        )
+                        .on_hover_text(if layer.visible { "Hide layer" } else { "Show layer" })
+                        .clicked()
+                        {
+                            visibility_change = Some((layer.id, !layer.visible));
+                        }
 
-                                if ui.selectable_label(layer.active, &layer.name).clicked() {
-                                    activate_layer = Some(layer.id);
-                                }
+                        if ui.selectable_label(layer.active, &layer.name).clicked() {
+                            activate_layer = Some(layer.id);
+                        }
 
-                                if icon_button_sized(
-                                    ui,
-                                    if layer.locked {
-                                        VectorIcon::Locked
-                                    } else {
-                                        VectorIcon::Unlocked
-                                    },
-                                    layer.locked,
-                                    true,
-                                    44.0,
-                                )
-                                .on_hover_text(if layer.locked {
-                                    "Unlock layer"
-                                } else {
-                                    "Lock layer"
-                                })
-                                .clicked()
-                                {
-                                    lock_change = Some((layer.id, !layer.locked));
-                                }
+                        if icon_button_sized(
+                            ui,
+                            if layer.locked { VectorIcon::Locked } else { VectorIcon::Unlocked },
+                            layer.locked,
+                            true,
+                            44.0,
+                        )
+                        .on_hover_text(if layer.locked { "Unlock layer" } else { "Lock layer" })
+                        .clicked()
+                        {
+                            lock_change = Some((layer.id, !layer.locked));
+                        }
 
-                                if icon_button_sized(
-                                    ui,
-                                    VectorIcon::MoveUp,
-                                    false,
-                                    display_index > 0,
-                                    44.0,
-                                )
-                                .on_hover_text("Move layer up")
-                                .clicked()
-                                {
-                                    reorder = adjacent_layer_document_index(
-                                        layers.len(),
-                                        display_index,
-                                        -1,
-                                    )
-                                    .map(|index| (layer.id, index));
-                                }
+                        if icon_button_sized(ui, VectorIcon::MoveUp, false, display_index > 0, 44.0)
+                            .on_hover_text("Move layer up")
+                            .clicked()
+                        {
+                            reorder = adjacent_layer_document_index(layers.len(), display_index, -1)
+                                .map(|index| (layer.id, index));
+                        }
 
-                                if icon_button_sized(
-                                    ui,
-                                    VectorIcon::MoveDown,
-                                    false,
-                                    display_index + 1 < layers.len(),
-                                    44.0,
-                                )
-                                .on_hover_text("Move layer down")
-                                .clicked()
-                                {
-                                    reorder = adjacent_layer_document_index(
-                                        layers.len(),
-                                        display_index,
-                                        1,
-                                    )
-                                    .map(|index| (layer.id, index));
-                                }
+                        if icon_button_sized(
+                            ui,
+                            VectorIcon::MoveDown,
+                            false,
+                            display_index + 1 < layers.len(),
+                            44.0,
+                        )
+                        .on_hover_text("Move layer down")
+                        .clicked()
+                        {
+                            reorder = adjacent_layer_document_index(layers.len(), display_index, 1)
+                                .map(|index| (layer.id, index));
+                        }
 
-                                if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
-                                    .on_hover_text("Duplicate layer")
-                                    .clicked()
-                                {
-                                    duplicate_layer =
-                                        Some((layer.id, format!("{} copy", layer.name)));
-                                }
+                        if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                            .on_hover_text("Duplicate layer")
+                            .clicked()
+                        {
+                            duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
+                        }
 
-                                if icon_button_sized(ui, VectorIcon::Rename, false, true, 44.0)
-                                    .on_hover_text("Rename layer")
-                                    .clicked()
-                                {
-                                    rename_start = Some((layer.id, layer.name.clone()));
-                                }
+                        if icon_button_sized(ui, VectorIcon::Rename, false, true, 44.0)
+                            .on_hover_text("Rename layer")
+                            .clicked()
+                        {
+                            rename_start = Some((layer.id, layer.name.clone()));
+                        }
 
-                                if icon_button_sized(
-                                    ui,
-                                    VectorIcon::Delete,
-                                    false,
-                                    layers.len() > 1,
-                                    44.0,
-                                )
-                                .on_hover_text("Remove layer")
-                                .clicked()
-                                {
-                                    remove_layer = Some(layer.id);
-                                }
-                            });
+                        if icon_button_sized(
+                            ui,
+                            VectorIcon::Delete,
+                            false,
+                            layers.len() > 1,
+                            44.0,
+                        )
+                        .on_hover_text("Remove layer")
+                        .clicked()
+                        {
+                            remove_layer = Some(layer.id);
+                        }
+                    });
 
-                            let mut opacity = layer.opacity;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut opacity, 0.0..=1.0)
-                                        .show_value(false)
-                                        .text("Opacity"),
-                                )
-                                .changed()
-                            {
-                                opacity_change = Some((layer.id, opacity));
-                            }
-                        },
-                    );
+                    let mut opacity = layer.opacity;
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut opacity, 0.0..=1.0)
+                                .show_value(false)
+                                .text("Opacity"),
+                        )
+                        .changed()
+                    {
+                        opacity_change = Some((layer.id, opacity));
+                    }
                 });
                 if let Some(dragged_id) = dropped {
                     reorder = Some((*dragged_id, target_index));
