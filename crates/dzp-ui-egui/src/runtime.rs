@@ -114,8 +114,12 @@ struct DocumentStorage {
 
 fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
     (
-        work_dir.join(PROJECT_DIRECTORY).join(format!("project-{id}.rpx")),
-        work_dir.join(AUTOSAVE_DIRECTORY).join(format!("autosave-{id}.rpx")),
+        work_dir
+            .join(PROJECT_DIRECTORY)
+            .join(format!("project-{id}.rpx")),
+        work_dir
+            .join(AUTOSAVE_DIRECTORY)
+            .join(format!("autosave-{id}.rpx")),
     )
 }
 
@@ -135,7 +139,9 @@ fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, Path
         let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
             continue;
         };
-        let Some(raw_id) = stem.strip_prefix(prefix) else { continue; };
+        let Some(raw_id) = stem.strip_prefix(prefix) else {
+            continue;
+        };
         let Ok(id) = raw_id.parse::<u64>() else { continue; };
         if id != 0 {
             files.insert(id, path);
@@ -145,7 +151,10 @@ fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, Path
 }
 
 fn next_storage_id(ids: &BTreeSet<u64>) -> Result<u64> {
-    ids.last().copied().unwrap_or(0).checked_add(1)
+    ids.last()
+        .copied()
+        .unwrap_or(0)
+        .checked_add(1)
         .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))
 }
 
@@ -219,7 +228,11 @@ impl EditorRuntime {
             let (project_path, autosave_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
-            let primary = if has_autosave { &autosave_path } else { &project_path };
+            let primary = if has_autosave {
+                &autosave_path
+            } else {
+                &project_path
+            };
             let mut recovered = has_autosave;
             let loaded = match engine.open_rpx(primary) {
                 Ok(handle) => Some(handle),
@@ -234,7 +247,8 @@ impl EditorRuntime {
                             Some(handle)
                         }
                         Err(project_error) => {
-                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                            warnings
+                                .push(format!("Project {id} could not be opened: {project_error}"));
                             None
                         }
                     }
@@ -244,17 +258,22 @@ impl EditorRuntime {
                     None
                 }
             };
-            let Some(handle) = loaded else { continue; };
+            let Some(handle) = loaded else {
+                continue;
+            };
             let document = engine.document(handle)?;
             let session = {
                 let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 make_session(&guard)?
             };
-            storage.insert(handle, DocumentStorage {
-                project_path,
-                autosave_path,
-                recovered,
-            });
+            storage.insert(
+                handle,
+                DocumentStorage {
+                    project_path,
+                    autosave_path,
+                    recovered,
+                },
+            );
             if first.is_some() {
                 sessions.insert(handle, session);
             } else {
@@ -299,7 +318,11 @@ impl EditorRuntime {
             autosaves_dir,
             next_document_id,
             dirty_since: HashMap::new(),
-            startup_warning: if warnings.is_empty() { None } else { Some(warnings.join("; ")) },
+            startup_warning: if warnings.is_empty() {
+                None
+            } else {
+                Some(warnings.join("; "))
+            },
         };
 
         // The first-run empty canvas is a valid project recovery point too.
@@ -312,13 +335,18 @@ impl EditorRuntime {
 
     fn register_new_storage(&mut self, handle: Handle) -> Result<()> {
         let id = self.next_document_id;
-        self.next_document_id = self.next_document_id.checked_add(1)
+        self.next_document_id = self
+            .next_document_id
+            .checked_add(1)
             .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))?;
-        self.storage.insert(handle, DocumentStorage {
-            project_path: self.projects_dir.join(format!("project-{id}.rpx")),
-            autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
-            recovered: false,
-        });
+        self.storage.insert(
+            handle,
+            DocumentStorage {
+                project_path: self.projects_dir.join(format!("project-{id}.rpx")),
+                autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
+                recovered: false,
+            },
+        );
         Ok(())
     }
 
@@ -327,8 +355,9 @@ impl EditorRuntime {
     }
 
     fn autosave_document(&mut self, handle: Handle) -> Result<()> {
-        let storage = self.storage.get(&handle).cloned()
-            .ok_or_else(|| RpxError::Internal("document has no persistent storage identity".into()))?;
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
         self.engine.save_rpx(handle, &storage.autosave_path)?;
         self.dirty_since.remove(&handle);
         Ok(())
@@ -338,7 +367,9 @@ impl EditorRuntime {
     /// the same debounce interval rather than spinning the Android event loop.
     pub fn autosave_if_due(&mut self) -> Result<bool> {
         let now = Instant::now();
-        let due: Vec<Handle> = self.dirty_since.iter()
+        let due: Vec<Handle> = self
+            .dirty_since
+            .iter()
             .filter_map(|(handle, changed)| {
                 (now.duration_since(*changed) >= AUTOSAVE_DEBOUNCE).then_some(*handle)
             })
@@ -356,7 +387,8 @@ impl EditorRuntime {
 
     pub fn autosave_delay(&self) -> Option<Duration> {
         let now = Instant::now();
-        self.dirty_since.values()
+        self.dirty_since
+            .values()
             .map(|changed| AUTOSAVE_DEBOUNCE.saturating_sub(now.duration_since(*changed)))
             .min()
     }
@@ -376,8 +408,9 @@ impl EditorRuntime {
         if handle == self.document_handle && self.has_active_stroke() {
             self.stroke_end()?;
         }
-        let storage = self.storage.get(&handle).cloned()
-            .ok_or_else(|| RpxError::Internal("document has no persistent storage identity".into()))?;
+        let storage = self.storage.get(&handle).cloned().ok_or_else(|| {
+            RpxError::Internal("document has no persistent storage identity".into())
+        })?;
         self.engine.save_rpx(handle, &storage.project_path)?;
         match fs::remove_file(&storage.autosave_path) {
             Ok(()) => {}
