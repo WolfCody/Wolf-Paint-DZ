@@ -1564,6 +1564,34 @@ impl EditorRuntime {
         usage
     }
 
+    /// Current editor zoom used by both pinch gestures and the toolbar control.
+    pub fn viewport_zoom(&self) -> f32 {
+        self.session.viewport.zoom
+    }
+
+    /// Sets an absolute zoom while keeping the canvas point at the viewport centre stationary.
+    /// The value is clamped to the same limits as Viewport::apply_zoom.
+    pub fn set_viewport_zoom(&mut self, zoom: f32) {
+        if !zoom.is_finite()
+            || !self.session.viewport.zoom.is_finite()
+            || self.session.viewport.zoom <= 0.0
+        {
+            return;
+        }
+
+        let target_zoom = zoom.clamp(1.0 / 1024.0, 64.0);
+        let factor = target_zoom / self.session.viewport.zoom;
+        if (factor - 1.0).abs() <= f32::EPSILON {
+            return;
+        }
+
+        let pivot_x = self.session.viewport.screen_w as f32 * 0.5;
+        let pivot_y = self.session.viewport.screen_h as f32 * 0.5;
+        self.session.viewport.apply_zoom(factor, pivot_x, pivot_y);
+        self.active_stroke_rect = None;
+        self.mark_full_frame_dirty();
+    }
+
     pub fn document_name(&self) -> String {
         let document = self
             .document
@@ -2442,4 +2470,28 @@ mod tests {
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
+
+    #[test]
+    fn zoom_control_sets_absolute_scale_without_shifting_the_centre_anchor() {
+        let work_dir = temp_work_dir("zoom-control");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let pivot_x = runtime.session.viewport.screen_w as f32 * 0.5;
+        let pivot_y = runtime.session.viewport.screen_h as f32 * 0.5;
+        let before = runtime.session.viewport.screen_to_canvas(pivot_x, pivot_y);
+
+        runtime.set_viewport_zoom(2.5);
+        assert!((runtime.viewport_zoom() - 2.5).abs() < 0.001);
+        let after = runtime.session.viewport.screen_to_canvas(pivot_x, pivot_y);
+        assert!((before.0 - after.0).abs() < 0.001);
+        assert!((before.1 - after.1).abs() < 0.001);
+
+        runtime.set_viewport_zoom(1000.0);
+        assert_eq!(runtime.viewport_zoom(), 64.0);
+        runtime.set_viewport_zoom(f32::NAN);
+        assert_eq!(runtime.viewport_zoom(), 64.0);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
 }
