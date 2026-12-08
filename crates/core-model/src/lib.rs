@@ -12,15 +12,17 @@ pub mod journal;
 pub mod raster_layer;
 pub mod rpx;
 
-pub use document::{
-    CanvasSize, Document, DocumentInfo, DocumentLayerSnapshot, DocumentMode, TileGrid, BYTES_PER_PIXEL,
-    MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_NAME_CHARS, TILE_SIZE,
+pub use core_raster::{
+    Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileMemoryBudget, TileStore,
 };
-pub use engine::{Engine, EngineConfig, DEFAULT_TILE_MEMORY_BUDGET_BYTES};
+pub use document::{
+    BYTES_PER_PIXEL, CanvasSize, Document, DocumentInfo, DocumentLayerSnapshot, DocumentMode,
+    MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_NAME_CHARS, TILE_SIZE, TileGrid,
+};
+pub use engine::{DEFAULT_TILE_MEMORY_BUDGET_BYTES, Engine, EngineConfig};
 pub use error::{ErrorKind, Result, RpxError};
 pub use handle::{Handle, Registry};
-pub use journal::{RecoveryJournal, RecoverySnapshot, MAX_JOURNAL_RECORD_BYTES};
-pub use core_raster::{Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileMemoryBudget, TileStore};
+pub use journal::{MAX_JOURNAL_RECORD_BYTES, RecoveryJournal, RecoverySnapshot};
 
 /// Crate version, reported to the UI through `nativeVersion`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
