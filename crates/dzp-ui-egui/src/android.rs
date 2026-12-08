@@ -221,6 +221,9 @@ impl DzpApp {
         if let Err(error) = self.runtime.autosave_if_due() {
             self.last_error = Some(format!("Autosave failed: {error}"));
         }
+        if let Some(warning) = self.runtime.take_persistence_warning() {
+            self.last_error = Some(warning);
+        }
         if let Some(delay) = self.runtime.autosave_delay() {
             context.request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
         }
