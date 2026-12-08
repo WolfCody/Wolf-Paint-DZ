@@ -7,12 +7,42 @@ use core_brush::BUILTIN_BRUSH_PRESETS;
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         const CATEGORIES: [&str; 8] = [
-            "Pen", "Pencil", "Airbrush", "Paint & Mix",
-            "Marker", "Ink", "Texture", "Special",
+            "Pen",
+            "Pencil",
+            "Airbrush",
+            "Paint & Mix",
+            "Marker",
+            "Ink",
+            "Texture",
+            "Special",
         ];
 
         ui.heading("Brush library");
-        ui.label("48 built-in brush recipes · size and colour are preserved");
+        ui.label("48 built-in brush profiles · size and colour are preserved");
+
+        // Keep the search query in egui's temporary UI memory so it survives
+        // immediate-mode redraws without adding application-global state.
+        let search_id = egui::Id::new("dzp-brush-library-search");
+        let mut search = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(search_id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            let search_width = (ui.available_width() - 58.0).max(80.0);
+            ui.add_sized(
+                [search_width, 44.0],
+                egui::TextEdit::singleline(&mut search).hint_text("Search in category"),
+            );
+            if !search.is_empty()
+                && ui
+                    .add_sized([54.0, 44.0], egui::Button::new("Clear"))
+                    .clicked()
+            {
+                search.clear();
+            }
+        });
+        ui.ctx().data_mut(|data| data.insert_temp(search_id, search.clone()));
+        let search_query = search.trim().to_lowercase();
 
         let mut stabilizer = self.stabilizer_level;
         if ui
@@ -52,8 +82,11 @@ impl DzpApp {
 
         let first_in_category = BUILTIN_BRUSH_PRESETS
             .iter()
-            .position(|preset| preset.category == CATEGORIES[category])
-            .unwrap_or(0);
+            .position(|preset| {
+                preset.category == CATEGORIES[category]
+                    && preset.name.to_lowercase().contains(&search_query)
+            })
+            .unwrap_or(usize::MAX);
         let mut selected = if category != original_category {
             first_in_category
         } else if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
@@ -67,23 +100,30 @@ impl DzpApp {
             .max_height(220.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let mut visible_count = 0usize;
                 ui.columns(2, |columns| {
                     for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
-                        if preset.category != CATEGORIES[category] {
+                        if preset.category != CATEGORIES[category]
+                            || !preset.name.to_lowercase().contains(&search_query)
+                        {
                             continue;
                         }
+                        visible_count += 1;
                         let column = index % 2;
-                        let response = columns[column]
-                            .add_sized(
-                                [columns[column].available_width(), 42.0],
-                                egui::Button::selectable(selected == index, preset.name),
-                            );
+                        let width = columns[column].available_width();
+                        let response = columns[column].add_sized(
+                            [width, 44.0],
+                            egui::Button::selectable(selected == index, preset.name),
+                        );
                         if response.clicked() {
                             selected = index;
                             profile_changed = true;
                         }
                     }
                 });
+                if visible_count == 0 {
+                    ui.label("No brushes found in this category");
+                }
             });
 
         if profile_changed && selected < BUILTIN_BRUSH_PRESETS.len() {
