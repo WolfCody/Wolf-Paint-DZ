@@ -75,6 +75,7 @@ struct DzpApp {
     hardware_eraser_restore: Option<BrushSettings>,
     fps: f32,
     last_error: Option<String>,
+    // Last successful SAF operation or cancellation, shown in the foreground status toast.
     last_status: Option<String>,
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
