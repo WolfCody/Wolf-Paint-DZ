@@ -17,23 +17,46 @@ pub fn is_phone(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < PHONE_MAX_WIDTH
 }
 
+#[derive(Clone, Copy)]
+struct HeaderPressState {
+    pressed_at: f64,
+    start_position: egui::Pos2,
+    start_pointer: egui::Pos2,
+}
+
 fn update_header_drag(
     ctx: &egui::Context,
     id: &'static str,
     position: &mut egui::Pos2,
     response: &egui::Response,
 ) {
-    let drag_start_id = Id::new((id, "header-drag-start"));
-    if response.drag_started() {
-        ctx.data_mut(|data| data.insert_temp(drag_start_id, *position));
-    }
-    if response.dragged() {
-        if let Some(start) = ctx.data(|data| data.get_temp::<egui::Pos2>(drag_start_id)) {
-            *position = start + response.drag_delta();
+    const LONG_PRESS_SECONDS: f64 = 0.4;
+    let press_id = Id::new((id, "header-long-press"));
+    if response.is_pointer_button_down_on() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let now = ctx.input(|input| input.time);
+            let state = ctx.data(|data| data.get_temp::<HeaderPressState>(press_id));
+            match state {
+                Some(state) if now - state.pressed_at >= LONG_PRESS_SECONDS => {
+                    *position = state.start_position + (pointer - state.start_pointer);
+                }
+                Some(_) => {}
+                None => {
+                    ctx.data_mut(|data| {
+                        data.insert_temp(
+                            press_id,
+                            HeaderPressState {
+                                pressed_at: now,
+                                start_position: *position,
+                                start_pointer: pointer,
+                            },
+                        )
+                    });
+                }
+            }
         }
-    }
-    if response.drag_stopped() {
-        ctx.data_mut(|data| data.remove::<egui::Pos2>(drag_start_id));
+    } else {
+        ctx.data_mut(|data| data.remove::<HeaderPressState>(press_id));
     }
 }
 
@@ -137,12 +160,14 @@ pub fn show_floating_drawer(
                 .rect
         });
     let mut drawer_rect = response.inner;
-    position.x = position
-        .x
-        .clamp(safe_rect.left(), (safe_rect.right() - drawer_rect.width()).max(safe_rect.left()));
-    position.y = position
-        .y
-        .clamp(safe_rect.top(), (safe_rect.bottom() - drawer_rect.height()).max(safe_rect.top()));
+    position.x = position.x.clamp(
+        safe_rect.left(),
+        (safe_rect.right() - drawer_rect.width()).max(safe_rect.left()),
+    );
+    position.y = position.y.clamp(
+        safe_rect.top(),
+        (safe_rect.bottom() - drawer_rect.height()).max(safe_rect.top()),
+    );
     drawer_rect = drawer_rect.translate(position - drawer_rect.min);
     ctx.data_mut(|data| data.insert_temp(position_id, position));
 
