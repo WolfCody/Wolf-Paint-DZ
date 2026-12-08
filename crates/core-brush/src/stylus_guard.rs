@@ -50,7 +50,6 @@ impl PointerAction {
     }
 }
 
-
 /// Classification for a native pointer release relative to the pointer that owns
 /// the current canvas stroke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
