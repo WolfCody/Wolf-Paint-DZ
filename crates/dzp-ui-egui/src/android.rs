@@ -754,7 +754,7 @@ impl DzpApp {
                         self.panel_opacity,
                     );
                 }
-                if response.rect.width() >= 600.0 && !self.runtime.has_active_stroke() {
+                if safe_area_rect.width() >= 600.0 && !self.runtime.has_active_stroke() {
                     let mut settings = self.runtime.brush_settings();
                     let mut rail_state = crate::ui::side_brush_rail::RailState {
                         brush_size: settings.size,
