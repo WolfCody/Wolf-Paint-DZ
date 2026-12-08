@@ -736,6 +736,7 @@ impl EditorRuntime {
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
+        let had_active_stroke = self.last_pointer.is_some();
         let mut document = self
             .document
             .lock()
