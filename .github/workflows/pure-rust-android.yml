@@ -1,4 +1,5 @@
 name: Pure Rust Android APK
+# One workflow, one Android target, one distributable APK.
 
 on:
   push:
