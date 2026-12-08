@@ -1339,10 +1339,13 @@ impl DzpApp {
             return;
         }
 
-        // Image-import transforms use the same strict canvas ownership.
-        if import_active && self.import_drag.is_some() && !response.hovered() {
-            self.import_drag = None;
-            ui.ctx().request_repaint();
+        // A pointer press outside the canvas must never begin a stroke, and
+        // an image-import drag must not continue underneath another UI target.
+        if !response.hovered() {
+            if import_active && self.import_drag.is_some() {
+                self.import_drag = None;
+                ui.ctx().request_repaint();
+            }
             return;
         }
 
@@ -1398,9 +1401,6 @@ impl DzpApp {
             return;
         }
 
-        if !response.hovered() && !pressed {
-            return;
-        }
         if !self.finger_drawing && !active_stroke {
             return;
         }
