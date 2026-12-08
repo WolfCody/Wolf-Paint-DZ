@@ -2,38 +2,38 @@
 
 DZP is an offline Android raster-painting application. Its active migration target is a Pure Rust UI built with egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
 
-The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and already contains the Welcome screen, a session-local multi-document gallery, drawing tools, brush settings, layer controls, basic multi-touch viewport gestures and an Android image-import/transform/Apply flow. The Kotlin/Jetpack Compose/Gradle/JNI application remains as a fallback until durable storage, input parity, packaging, CI and physical-device acceptance are complete.
+The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and contains the Welcome/Gallery/Editor flow, runtime-backed documents and layers, brush controls, multi-touch viewport gestures, Android image import/transform/Apply, versioned `.rpx` projects and app-private crash-recovery snapshots. The legacy Kotlin/Jetpack Compose/Gradle/JNI application remains as a fallback until input parity, user-selected SAF project import/export, full packaging/CI acceptance and physical-device validation are complete.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
 
 ## Pure Rust status
 
-Reviewed source: `main` at `efbb0e8a63641fce898a4b03704abf6d8640277b`; PR #247 contains the pending JNI 0.22.4 compatibility correction for the image-picker callbacks.
+Reviewed source: `main` at `8d9356484bfe424733acfe07cd38162f319fe9aa` (2026-12-08, after PRs #264–#266). Recheck the exact latest Actions runs before calling CI green.
 
 | Area | Pure Rust status |
 |---|---|
 | Android entry | `dzp-ui-egui`, eframe/egui, winit, Android NativeActivity and Glow; idle `ControlFlow::Wait` |
 | Raster engine | Reuses `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
 | Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture with dirty-rectangle `glTexSubImage2D`; CPU still recomposites the full viewport on a dirty frame |
-| Gallery | In-memory create/list/select/close, per-document session/history, validated custom canvas dimensions, lazy visible-row thumbnails and 32-entry texture cache |
+| Gallery | Welcome/Gallery/Editor flow; runtime-backed create/list/select/close, per-document session/history, lazy visible-row thumbnails and a bounded texture cache; saved projects restore from app-private storage |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
 | Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
-| Image import | Android SAF picker shim, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and Apply into a raster layer |
+| Image import | NativeActivity SAF picker shim, bounded 64 MiB RGBA8 decode, Rust-owned transform preview, corner/move and two-touch transforms, Cancel and atomic Apply into one raster-layer/Undo operation |
 | Input | Finger-drawing toggle, egui touch force when supplied, basic two-touch pan/zoom/rotation and cancel on recognised second contact |
-| Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
+| Persistence | Versioned RPX v1 save/open, app-private project snapshots, debounced full-RPX autosave and restart recovery; autosave is not an append-only WAL |\n| Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
 
 ### Still incomplete or not accepted
 
-- Durable `.rpx` save/reopen, autosave, crash recovery and persistent gallery storage. Current open documents exist only in memory and are lost when the process terminates.
+- User-selected SAF `.rpx` Open/Save As and flattened PNG/JPEG/WebP export. Current project files and recovery snapshots are app-private.
 - Android `ToolType::Stylus` classification, verified hardware pressure/tilt/buttons and palm rejection; broader pointer-priority and multitouch edge-case handling.
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Incremental tile-local CPU compositing. Dirty rectangles currently constrain GPU upload size, not CPU compositor work.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
-- Further UI module separation; `android.rs` is still a large UI/controller source file.
+- Incremental append-only tile/operation WAL and recovery replay; current autosaves are complete atomic RPX snapshots.\n- Further UI module separation; `android.rs` is still a large UI/controller source file.
 
 ## Legacy Android fallback (preserved, not yet retired)
 
-The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy JNI engine adapter, lifecycle and original SurfaceView/Bitmap presenter. It remains a working fallback while Pure Rust parity and device acceptance are completed. A legacy-only feature is not considered ported until an equivalent Pure Rust path is connected to the shared engine and covered by meaningful tests.
+The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy JNI engine adapter, lifecycle and original SurfaceView/Bitmap presenter. The new NativeActivity app also retains a narrow Java/JNI shim for Android's system image picker; brush, document, layer, history and canvas-rendering operations run directly through Rust. The legacy project remains a fallback while Pure Rust parity and device acceptance are completed. A legacy-only feature is not considered ported until an equivalent Pure Rust path is connected to the shared engine and covered by meaningful tests.
 
 ## Raster engine invariants
 
