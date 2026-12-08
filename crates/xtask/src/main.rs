@@ -143,7 +143,7 @@ fn check_apk(path: &Path) -> Result<(), String> {
         if parts.len() != 3 {
             return Err(format!("unexpected native library path: {}", entry.name));
         }
-        if !packaged_abis.contains(&parts[1]) {
+        if !packaged_abis.iter().any(|abi| abi == parts[1]) {
             packaged_abis.push(parts[1].to_owned());
         }
         if parts[1] != "arm64-v8a" {
@@ -183,7 +183,7 @@ fn check_apk(path: &Path) -> Result<(), String> {
     if !found_main {
         return Err("APK does not contain lib/arm64-v8a/libmain.so".into());
     }
-    if packaged_abis.as_slice() != ["arm64-v8a"] {
+    if packaged_abis.len() != 1 || packaged_abis[0] != "arm64-v8a" {
         return Err(format!("expected only arm64-v8a, found {packaged_abis:?}"));
     }
     println!("APK size, ABI, ZIP data offsets and ELF PT_LOAD alignment checks passed");
@@ -355,7 +355,7 @@ fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
 
 fn check_project(root: &Path) -> Result<(), String> {
     let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
+    collect_files(root, &mut files)?;
     let mut errors = Vec::new();
     for path in files {
         let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
@@ -381,7 +381,7 @@ fn check_project(root: &Path) -> Result<(), String> {
         .filter(|name| name.ends_with(".yml") || name.ends_with(".yaml"))
         .collect::<Vec<_>>();
     workflows.sort();
-    if workflows != ["pure-rust-android.yml"] {
+    if workflows.len() != 1 || workflows[0] != "pure-rust-android.yml" {
         errors.push(format!("expected only pure-rust-android.yml, found {workflows:?}"));
     }
 
@@ -393,7 +393,7 @@ fn check_project(root: &Path) -> Result<(), String> {
     }
 }
 
-fn collect_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|error| format!("cannot scan {}: {error}", dir.display()))? {
         let entry = entry.map_err(|error| format!("cannot read directory entry: {error}"))?;
         let path = entry.path();
@@ -402,7 +402,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
             continue;
         }
         if path.is_dir() {
-            collect_files(root, &path, out)?;
+            collect_files(&path, out)?;
         } else {
             out.push(path);
         }
