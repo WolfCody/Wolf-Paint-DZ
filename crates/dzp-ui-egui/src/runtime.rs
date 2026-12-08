@@ -244,8 +244,17 @@ impl EditorRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session.prepare_viewport(&document, width, height);
-        self.session
-            .render_editor_frame_to_buffer(&document, &mut self.frame_rgba);
+        let dirty = self.dirty_rect.unwrap_or(DirtyRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        self.session.render_editor_frame_rect_to_buffer(
+            &document,
+            &mut self.frame_rgba,
+            (dirty.x, dirty.y, dirty.width, dirty.height),
+        );
         self.frame_size = [width, height];
         Ok(())
     }

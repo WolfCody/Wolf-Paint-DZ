@@ -621,6 +621,27 @@ impl DrawingSession {
         );
     }
 
+    /// Updates only a dirty screen rectangle in the retained opaque editor frame.
+    pub fn render_editor_frame_rect_to_buffer(
+        &mut self,
+        document: &Document,
+        out: &mut [u8],
+        dirty_rect: (u32, u32, u32, u32),
+    ) {
+        let canvas = document.canvas();
+        core_render::compositor::composite_editor_iter_with_sampling_rect(
+            document_layers(document),
+            canvas.width(),
+            canvas.height(),
+            &self.viewport,
+            self.image_import_preview.as_ref(),
+            &mut self.render_workspace,
+            out,
+            false,
+            dirty_rect,
+        );
+    }
+
     /// Renders a fit-to-canvas editor preview without changing the interactive viewport.
     pub fn render_thumbnail_to_buffer(
         &mut self,
