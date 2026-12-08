@@ -57,7 +57,9 @@ pub fn paint_brush_stroke_sample(
 
     let width = clip.width().max(1.0);
     let height = clip.height().max(1.0);
-    let size_factor = (brush_size.clamp(1.0, 1000.0) / 42.0).sqrt().clamp(0.45, 1.6);
+    let size_factor = (brush_size.clamp(1.0, 1000.0) / 42.0)
+        .sqrt()
+        .clamp(0.45, 1.6);
     let max_radius = (height * 0.24).max(1.0);
     let angle = angle_degrees.to_radians();
     let axis = egui::vec2(angle.cos(), angle.sin());
@@ -96,8 +98,7 @@ pub fn paint_brush_stroke_sample(
                         color.r(),
                         color.g(),
                         color.b(),
-                        (alpha * (0.38 + hardness.clamp(0.0, 1.0) * 0.3) * 220.0)
-                            .round() as u8,
+                        (alpha * (0.38 + hardness.clamp(0.0, 1.0) * 0.3) * 220.0).round() as u8,
                     ),
                 );
                 for grain_index in 0..3u32 {
@@ -105,14 +106,8 @@ pub fn paint_brush_stroke_sample(
                         .wrapping_mul(0x9E37_79B9)
                         .wrapping_add(grain_index.wrapping_mul(0x85EB_CA6B));
                     let offset_x = ((hash & 0xff) as f32 / 255.0 - 0.5) * radius * 1.4;
-                    let offset_y = (((hash >> 8) & 0xff) as f32 / 255.0 - 0.5)
-                        * radius
-                        * 1.4;
-                    painter.circle_filled(
-                        center + egui::vec2(offset_x, offset_y),
-                        0.65,
-                        fill,
-                    );
+                    let offset_y = (((hash >> 8) & 0xff) as f32 / 255.0 - 0.5) * radius * 1.4;
+                    painter.circle_filled(center + egui::vec2(offset_x, offset_y), 0.65, fill);
                 }
             }
             core_brush::BrushTip::Airbrush => {
@@ -157,7 +152,10 @@ pub fn paint_brush_stroke_sample(
             }
             core_brush::BrushTip::Smudge => {
                 painter.line_segment(
-                    [center - egui::vec2(radius, 0.0), center + egui::vec2(radius, 0.0)],
+                    [
+                        center - egui::vec2(radius, 0.0),
+                        center + egui::vec2(radius, 0.0),
+                    ],
                     Stroke::new(
                         (radius * 1.35).max(1.0),
                         Color32::from_rgba_unmultiplied(
@@ -175,9 +173,7 @@ pub fn paint_brush_stroke_sample(
                         .wrapping_mul(0x9E37_79B9)
                         .wrapping_add(particle.wrapping_mul(0x85EB_CA6B));
                     let offset_x = ((hash & 0xff) as f32 / 255.0 - 0.5) * radius * 2.2;
-                    let offset_y = (((hash >> 8) & 0xff) as f32 / 255.0 - 0.5)
-                        * radius
-                        * 2.2;
+                    let offset_y = (((hash >> 8) & 0xff) as f32 / 255.0 - 0.5) * radius * 2.2;
                     painter.circle_filled(
                         center + egui::vec2(offset_x, offset_y),
                         0.55 + (hash & 0x3) as f32 * 0.18,
