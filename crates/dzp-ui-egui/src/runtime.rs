@@ -2036,7 +2036,7 @@ mod tests {
         let (width, height, expected) = runtime.render_flattened_rgba().unwrap();
         assert_eq!((width, height), (64, 48));
         assert_eq!(expected.len(), 64 * 48 * 4);
-        assert!(expected.chunks_exact(4).any(|pixel| pixel[3] > 0));
+        assert!(expected.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
 
         // Editor camera gestures must not change a full-resolution file export.
         runtime.apply_viewport_gesture(37.0, -19.0, 2.4, 43.0, 32.0, 24.0);
