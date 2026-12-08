@@ -1,5 +1,6 @@
 package com.dzekiwolf.wolfpaintdz;
 
+import android.app.NativeActivity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -23,10 +24,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * NativeActivity subclass that provides the system Storage Access Framework picker
- * and a strictly bounded image decoder for the Pure Rust UI.
+ * NativeActivity adapter for the Pure Rust UI.
  *
- * This is intentionally isolated from the legacy app/ Kotlin and JNI fallback.
+ * The Android system owns SAF access and image decoding; Rust owns project parsing,
+ * PNG generation, editor state and all file-format validation. Every transfer is
+ * streamed through a bounded buffer and no INTERNET permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
     private static final String TAG = "WolfPaintSAF";
@@ -56,6 +58,17 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 return thread;
             });
 
+    private static final ExecutorService FILE_EXCHANGE =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "wolf-paint-saf-files");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    // Accessed only on the Android UI thread.
+    private String pendingProjectExportPath;
+    private String pendingPngExportPath;
+
     private static native void nativeOnImagePicked(
             int width, int height, ByteBuffer rgba, String displayName);
     private static native void nativeOnImageFailed(String message);
@@ -65,6 +78,12 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static native void nativeOnPngExported(String displayName);
     private static native void nativeOnJpegExported(String displayName);
     private static native void nativeOnWebpExported(String displayName);
+    private static native void nativeOnFileOperationFailed(String message);
+    private static native void nativeOnFileOperationCancelled();
+
+    private static native void nativeOnProjectOpened(String localPath, String displayName);
+    private static native void nativeOnProjectSaved(String displayName);
+    private static native void nativeOnPngExported(String displayName);
     private static native void nativeOnFileOperationFailed(String message);
     private static native void nativeOnFileOperationCancelled();
 
