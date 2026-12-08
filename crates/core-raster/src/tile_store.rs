@@ -104,8 +104,12 @@ impl fmt::Display for TileStoreMutationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BudgetExceeded(error) => fmt::Display::fmt(error, f),
-            Self::Allocation(error) => write!(f, "unable to reserve sparse tile index memory: {error}"),
-            Self::InvariantViolation => write!(f, "raster tile store mutable-access invariant was violated"),
+            Self::Allocation(error) => {
+                write!(f, "unable to reserve sparse tile index memory: {error}")
+            }
+            Self::InvariantViolation => {
+                write!(f, "raster tile store mutable-access invariant was violated")
+            }
         }
     }
 }
