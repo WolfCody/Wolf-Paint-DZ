@@ -820,6 +820,45 @@ impl EditorRuntime {
         Ok(())
     }
 
+    /// Samples the currently rendered editor frame at a screen-space pixel.
+    ///
+    /// Coordinates are relative to the rendered canvas viewport, in physical pixels.
+    /// Points outside the transformed document canvas return no sample, so the workspace
+    /// background can never be picked as a document colour.
+    pub fn sample_visible_color(&self, screen_x: f32, screen_y: f32) -> Option<[u8; 4]> {
+        if !screen_x.is_finite() || !screen_y.is_finite() || screen_x < 0.0 || screen_y < 0.0 {
+            return None;
+        }
+
+        let pixel_x = screen_x.floor() as u32;
+        let pixel_y = screen_y.floor() as u32;
+        let [frame_width, frame_height] = self.frame_size;
+        if pixel_x >= frame_width || pixel_y >= frame_height {
+            return None;
+        }
+
+        let (canvas_x, canvas_y) = self
+            .session
+            .viewport
+            .screen_to_canvas(screen_x + 0.5, screen_y + 0.5);
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let canvas = document.canvas();
+        if canvas_x < 0.0
+            || canvas_y < 0.0
+            || canvas_x >= canvas.width() as f32
+            || canvas_y >= canvas.height() as f32
+        {
+            return None;
+        }
+
+        let offset = ((pixel_y as usize * frame_width as usize) + pixel_x as usize) * 4;
+        let pixel = self.frame_rgba.get(offset..offset + 4)?;
+        Some([pixel[0], pixel[1], pixel[2], pixel[3]])
+    }
+
     /// Returns a transparent, flattened RGBA8 image at the document's native size.
     ///
     /// The export compositor uses a temporary identity viewport, so editor zoom, pan,
@@ -2535,6 +2574,22 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_ne!(remaining[0].handle, handle);
         assert!(remaining[0].active);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn visible_color_sampling_uses_the_rendered_frame_and_rejects_workspace() {
+        let work_dir = temp_work_dir("visible-color-sampling");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 48).unwrap();
+        runtime.render_frame(64, 48).unwrap();
+
+        assert!(runtime.sample_visible_color(32.0, 24.0).is_some());
+        assert!(runtime.sample_visible_color(-1.0, 24.0).is_none());
+        assert!(runtime.sample_visible_color(64.0, 24.0).is_none());
+        assert!(runtime.sample_visible_color(32.0, 48.0).is_none());
+        assert!(runtime.sample_visible_color(f32::NAN, 1.0).is_none());
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
