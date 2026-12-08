@@ -55,6 +55,12 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Rust formatting, tests and lint
+        run: |
+          cargo fmt --package dzp-ui-egui -- --check
+          cargo test --locked --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
       - name: Install and verify Android SDK packages
         shell: bash
         run: |
@@ -108,12 +114,6 @@ jobs:
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
           cargo fetch --locked --target aarch64-linux-android
-
-      - name: Rust formatting, tests and lint
-        run: |
-          cargo fmt --package dzp-ui-egui -- --check
-          cargo test --locked --workspace
-          cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Android target compile checks
         run: |
