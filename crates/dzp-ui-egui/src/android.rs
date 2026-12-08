@@ -296,6 +296,7 @@ impl DzpApp {
         };
         let mut window_open = self.show_saved_projects;
         let mut selected_project = None;
+        let mut open_from_device = false;
 
         egui::Window::new("Saved .rpx projects")
             .id(egui::Id::new("dzp-saved-projects-window"))
@@ -304,6 +305,16 @@ impl DzpApp {
             .default_width(360.0)
             .open(&mut window_open)
             .show(context, |ui| {
+                if ui
+                    .add_enabled(
+                        !self.file_transfer_in_progress,
+                        egui::Button::new("Open .rpx from device…"),
+                    )
+                    .clicked()
+                {
+                    open_from_device = true;
+                }
+                ui.separator();
                 if projects.is_empty() {
                     ui.label("No saved projects yet. Save a canvas from the editor.");
                 } else {
@@ -334,6 +345,10 @@ impl DzpApp {
                 }
             });
         self.show_saved_projects = window_open;
+        if open_from_device {
+            self.show_saved_projects = false;
+            self.begin_open_project_from_device();
+        }
 
         if let Some(path) = selected_project {
             match self.runtime.open_document_rpx(&path) {
@@ -662,6 +677,7 @@ impl DzpApp {
 
     fn show_welcome(&mut self, ui: &mut egui::Ui) {
         let mut next_screen = None;
+        let mut open_external = false;
         egui::Panel::top("dzp-welcome-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
@@ -706,10 +722,22 @@ impl DzpApp {
                     if ui.button("Open gallery").clicked() {
                         next_screen = Some(AppScreen::Gallery);
                     }
+                    if ui
+                        .add_enabled(
+                            !self.file_transfer_in_progress,
+                            egui::Button::new("Open .rpx project…"),
+                        )
+                        .clicked()
+                    {
+                        open_external = true;
+                    }
                 });
             });
         if let Some(screen) = next_screen {
             self.screen = screen;
+        }
+        if open_external {
+            self.begin_open_project_from_device();
         }
     }
 
@@ -728,6 +756,7 @@ impl DzpApp {
         let mut create_new = false;
         let mut open_document = None;
         let mut close_document = None;
+        let mut open_external = false;
 
         egui::Panel::top("dzp-gallery-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
@@ -742,8 +771,17 @@ impl DzpApp {
                         if ui.button("+ New document").clicked() {
                             create_new = true;
                         }
-                        if ui.button("Open .rpx").clicked() {
+                        if ui.button("Saved projects").clicked() {
                             self.show_saved_projects = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.file_transfer_in_progress,
+                                egui::Button::new("Open from device"),
+                            )
+                            .clicked()
+                        {
+                            open_external = true;
                         }
                     });
                 });
