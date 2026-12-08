@@ -72,17 +72,54 @@ jobs:
           set -o pipefail
 
           PACKAGES=("platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}")
-          "$SDKMANAGER" "${PACKAGES[@]}"
-          INSTALLED="$("$SDKMANAGER" --list_installed 2>/dev/null)"
-          for package in "${PACKAGES[@]}"; do
-            printf '%s\n' "$INSTALLED" | grep -qF "$package" || {
-              echo "::error::Android SDK package not installed: $package"
-              exit 1
-            }
+          SDK_READY=false
+          for attempt in 1 2 3; do
+            echo "Installing Android SDK packages (attempt $attempt/3)"
+            if "$SDKMANAGER" "${PACKAGES[@]}"; then
+              if INSTALLED="$("$SDKMANAGER" --list_installed 2>/dev/null)"; then
+                ALL_INSTALLED=true
+                for package in "${PACKAGES[@]}"; do
+                  if ! printf '%s\n' "$INSTALLED" | grep -qF "$package"; then
+                    echo "::warning::Android SDK package not installed: $package"
+                    ALL_INSTALLED=false
+                  fi
+                done
+              else
+                echo "::warning::sdkmanager could not report installed packages"
+                ALL_INSTALLED=false
+              fi
+
+              if [[ "$ALL_INSTALLED" == true ]] \
+                && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
+                && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" \
+                && test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}" \
+                && test -s "${ANDROID_HOME}/ndk/${NDK_VERSION}/source.properties" \
+                && awk -F= -v expected="${NDK_VERSION}" \
+                  '$1 ~ /^[[:space:]]*Pkg\.Revision[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); found = ($2 == expected) } END { exit !found }' \
+                  "${ANDROID_HOME}/ndk/${NDK_VERSION}/source.properties" \
+                && test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
+                && test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"; then
+                SDK_READY=true
+                break
+              fi
+            else
+              echo "::warning::sdkmanager failed during package installation"
+            fi
+
+            # sdkmanager can leave both a partial package directory and a
+            # temporary archive after a truncated download. Clear only this
+            # pinned NDK and SDK-root temporary directories before retrying.
+            rm -rf "${ANDROID_HOME}/ndk/${NDK_VERSION}"
+            find "${ANDROID_HOME}" -maxdepth 1 -type d -name 'tmp*' -exec rm -rf -- {} +
+            if (( attempt < 3 )); then
+              sleep $((attempt * 5))
+            fi
           done
-          test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
-          test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign"
-          test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}"
+
+          if [[ "$SDK_READY" != true ]]; then
+            echo "::error::Android SDK/NDK installation did not pass verification after 3 attempts"
+            exit 1
+          fi
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
 
