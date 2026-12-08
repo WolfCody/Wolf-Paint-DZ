@@ -169,3 +169,15 @@ The bridge used by the image picker is a small Java/JNI platform adapter, not th
 8. Autosave journal, crash recovery, corruption tests and Android acceptance — pending.
 
 Do not carry forward the earlier statements that steps 3–5 are wholly pending. The current next product milestone is persistent editable projects, not a second implementation of image Apply.
+
+## Current implementation addendum — NativeActivity, Apply and RPX (2026-12-08)
+
+Earlier milestones in this document are historical snapshots. The active Pure Rust picker uses the Android framework `NativeActivity` adapter and `ACTION_OPEN_DOCUMENT`, not GameActivity or the legacy Compose ActivityResult flow. It decodes a local image into bounded straight-alpha RGBA8 and sends the bytes through the isolated JNI 0.22 bridge. No code in `app/` is changed.
+
+**Implemented:** move, scale/rotate and perspective-corner preview; non-destructive Cancel; transactional Apply into a new sparse raster layer as exactly one Undo/Redo operation. Tile-memory or allocation failure leaves existing pixels/layers/history unchanged.
+
+**Implemented:** RPX v1 save/open in `core-model`/Engine. It uses deterministic ZIP32 stored-only entries, bounded manifest parsing, CRC checks, strict archive paths, atomic file replacement, and candidate-only document publication. Tile restoration reserves the Engine-wide 512 MiB budget. The Pure Rust app-private gallery supports saving and opening RPX files.
+
+**Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. PR #268 repairs the restore-match syntax detected by the main CI run; the exact PR checks must pass before it is accepted.
+
+Current app-private Save is separate from SAF export; flattened PNG/JPEG/WebP export, raster-to-vector conversion, and vector/animation RPX content are not included. RPX v1 is raster-only.
