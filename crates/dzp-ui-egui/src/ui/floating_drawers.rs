@@ -83,10 +83,7 @@ pub fn show_floating_drawer(
                     ui.horizontal(|ui| {
                         ui.strong(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_sized(Vec2::splat(44.0), Button::new("×"))
-                                .clicked()
-                            {
+                            if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
                                 action = DrawerAction::Close;
                             }
                             if ui.add_sized(Vec2::splat(44.0), Button::new("—")).clicked() {
