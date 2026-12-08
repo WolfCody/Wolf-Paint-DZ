@@ -98,7 +98,13 @@ jobs:
               if [[ "$ALL_INSTALLED" == true ]] \
                 && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
                 && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" \
-                && test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}"; then
+                && test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}" \
+                && test -s "${ANDROID_HOME}/ndk/${NDK_VERSION}/source.properties" \
+                && awk -F= -v expected="${NDK_VERSION}" \
+                  '$1 ~ /^[[:space:]]*Pkg\.Revision[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); found = ($2 == expected) } END { exit !found }' \
+                  "${ANDROID_HOME}/ndk/${NDK_VERSION}/source.properties" \
+                && test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
+                && test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"; then
                 SDK_READY=true
                 break
               fi
