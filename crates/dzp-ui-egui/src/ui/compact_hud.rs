@@ -4,7 +4,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 pub struct FrameTimings {
     pub render_ms: f32,
     pub copy_ms: f32,
-    pub surface_ms: f32,
+    pub surface_ms: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,8 +40,11 @@ pub fn paint_compact_hud(
     );
 
     let first = format!(
-        "FPS: {:.0} | R/C/S: {:.1}/{:.1}/{:.1} ms",
-        fps, timings.render_ms, timings.copy_ms, timings.surface_ms
+        "FPS: {:.0} | R/C/S: {:.1}/{:.1}/{} ms",
+        fps,
+        timings.render_ms,
+        timings.copy_ms,
+        timings.surface_ms.map_or_else(|| "—".to_owned(), |value| format!("{value:.1}"))
     );
     let second = format!(
         "Mem: T {}M · S {}M · H {}M",
