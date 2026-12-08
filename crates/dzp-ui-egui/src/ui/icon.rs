@@ -329,8 +329,13 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             let left = pos2(rect.left() + width * 0.05, center.y);
             let right = pos2(rect.right() - width * 0.05, center.y);
             painter.add(egui::Shape::line(
-                vec![left, pos2(center.x, rect.top() + height * 0.12), right,
-                     pos2(center.x, rect.bottom() - height * 0.12), left],
+                vec![
+                    left,
+                    pos2(center.x, rect.top() + height * 0.12),
+                    right,
+                    pos2(center.x, rect.bottom() - height * 0.12),
+                    left,
+                ],
                 stroke,
             ));
             painter.line_segment(
