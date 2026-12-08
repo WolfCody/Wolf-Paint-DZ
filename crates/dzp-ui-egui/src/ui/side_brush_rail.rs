@@ -164,15 +164,29 @@ pub fn vertical_brush_slider(
 }
 
 fn value_to_norm(value: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
+    if !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
+        return 0.0;
+    }
+
     let value = value.clamp(min, max);
-    if logarithmic && min > 0.0 {
+    let normalized = if logarithmic && min > 0.0 {
         (value / min).ln() / (max / min).ln()
     } else {
         (value - min) / (max - min)
+    };
+
+    if normalized.is_finite() {
+        normalized.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
 fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
+    if !normalized.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
+        return min;
+    }
+
     let normalized = normalized.clamp(0.0, 1.0);
     if logarithmic && min > 0.0 {
         min * (max / min).powf(normalized)
@@ -182,8 +196,16 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 }
 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
-    settings.size = state.brush_size;
-    settings.opacity = state.opacity;
+    settings.size = if state.brush_size.is_finite() {
+        state.brush_size.clamp(1.0, 512.0)
+    } else {
+        settings.size
+    };
+    settings.opacity = if state.opacity.is_finite() {
+        state.opacity.clamp(0.0, 1.0)
+    } else {
+        settings.opacity
+    };
 }
 
 #[cfg(test)]
@@ -201,5 +223,13 @@ mod tests {
     fn linear_slider_clamps_to_its_range() {
         assert_eq!(norm_to_value(-1.0, 0.0, 1.0, false), 0.0);
         assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
+    }
+
+    #[test]
+    fn invalid_ranges_and_non_finite_values_are_safe() {
+        assert_eq!(value_to_norm(f32::NAN, 1.0, 10.0, false), 0.0);
+        assert_eq!(value_to_norm(5.0, 2.0, 2.0, false), 0.0);
+        assert_eq!(norm_to_value(0.5, 2.0, 2.0, false), 2.0);
+        assert!(value_to_norm(5.0, 1.0, 10.0, false).is_finite());
     }
 }
