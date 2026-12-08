@@ -5,6 +5,7 @@
 //! crate for the pinned Android targets.
 
 pub mod runtime;
+pub mod floating_windows;
 
 #[cfg(target_os = "android")]
 pub(crate) mod touch;
