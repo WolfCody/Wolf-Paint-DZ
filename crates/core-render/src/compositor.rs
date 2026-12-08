@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use core_model::raster_layer::LayerId;
-use core_raster::{TileAllocation, TileCoord, TileStore, TILE_SIZE};
 use crate::image_import::ImageImportSession;
 use crate::viewport::Viewport;
+use core_model::raster_layer::LayerId;
+use core_raster::{TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
 /// The small tile window that can contribute pixels to the current viewport.
 #[derive(Clone, Copy)]
@@ -31,12 +31,7 @@ impl TileWindow {
         // bound every canvas coordinate touched by any output pixel.
         let right = vp.screen_w as f32 - 0.5;
         let bottom = vp.screen_h as f32 - 0.5;
-        let corners = [
-            (0.5, 0.5),
-            (right, 0.5),
-            (0.5, bottom),
-            (right, bottom),
-        ];
+        let corners = [(0.5, 0.5), (right, 0.5), (0.5, bottom), (right, bottom)];
 
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
@@ -60,8 +55,12 @@ impl TileWindow {
 
         // Add a one-pixel guard band around floating-point boundaries. Saturating
         // arithmetic also keeps extreme, but finite, viewport pans from overflowing.
-        let canvas_min_x = ((min_x.floor() as i64).saturating_sub(1)).max(0).min(cw as i64);
-        let canvas_min_y = ((min_y.floor() as i64).saturating_sub(1)).max(0).min(ch as i64);
+        let canvas_min_x = ((min_x.floor() as i64).saturating_sub(1))
+            .max(0)
+            .min(cw as i64);
+        let canvas_min_y = ((min_y.floor() as i64).saturating_sub(1))
+            .max(0)
+            .min(ch as i64);
         let canvas_max_x = (max_x.floor() as i64).saturating_add(1).min(cw as i64 - 1);
         let canvas_max_y = (max_y.floor() as i64).saturating_add(1).min(ch as i64 - 1);
 
@@ -120,9 +119,7 @@ impl LayerTileCache {
         self.tiles.clear();
 
         let tile_count = window.width as usize * window.height as usize;
-        if self.tiles.capacity() < tile_count
-            && self.tiles.try_reserve_exact(tile_count).is_err()
-        {
+        if self.tiles.capacity() < tile_count && self.tiles.try_reserve_exact(tile_count).is_err() {
             return false;
         }
         self.tiles.resize(tile_count, None);
@@ -158,12 +155,8 @@ impl LayerTileCache {
         } else {
             for relative_y in 0..window.height {
                 for relative_x in 0..window.width {
-                    let coord = TileCoord::new(
-                        window.x0 + relative_x,
-                        window.y0 + relative_y,
-                    );
-                    let index = relative_y as usize * window.width as usize
-                        + relative_x as usize;
+                    let coord = TileCoord::new(window.x0 + relative_x, window.y0 + relative_y);
+                    let index = relative_y as usize * window.width as usize + relative_x as usize;
                     if let Some(tile) = store.shared_tile(coord) {
                         self.tiles[index] = Some(Arc::clone(tile));
                         visible_mask[index] = 1;
@@ -219,19 +212,35 @@ impl RenderWorkspace {
     /// Cached Arc values are cleared after every frame; this counts their slots,
     /// not the underlying tile pixel buffers.
     pub fn scratch_bytes(&self) -> usize {
-        let layer_slots = self.layers.capacity()
+        let layer_slots = self
+            .layers
+            .capacity()
             .saturating_mul(std::mem::size_of::<LayerTileCache>());
-        let tile_slots = self.layers.iter()
-            .map(|layer| layer.tiles.capacity()
-                .saturating_mul(std::mem::size_of::<Option<Arc<TileAllocation>>>()))
+        let tile_slots = self
+            .layers
+            .iter()
+            .map(|layer| {
+                layer
+                    .tiles
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Option<Arc<TileAllocation>>>())
+            })
             .fold(0usize, usize::saturating_add);
-        let visible_tile_slots = self.visible_tiles.capacity()
+        let visible_tile_slots = self
+            .visible_tiles
+            .capacity()
             .saturating_mul(std::mem::size_of::<TileCoord>());
-        let visible_mask_slots = self.visible_tile_mask.capacity()
+        let visible_mask_slots = self
+            .visible_tile_mask
+            .capacity()
             .saturating_mul(std::mem::size_of::<u8>());
-        let screen_x_slots = self.screen_x_offsets.capacity()
+        let screen_x_slots = self
+            .screen_x_offsets
+            .capacity()
             .saturating_mul(std::mem::size_of::<(f32, f32)>());
-        let screen_y_slots = self.screen_y_offsets.capacity()
+        let screen_y_slots = self
+            .screen_y_offsets
+            .capacity()
             .saturating_mul(std::mem::size_of::<f32>());
         layer_slots
             .saturating_add(tile_slots)
@@ -320,13 +329,25 @@ fn composite_pixel(
 #[inline]
 #[allow(clippy::too_many_arguments)] // Private per-pixel hot path keeps scalar inputs explicit.
 fn composite_pixel_interpolated(
-    layers: &[LayerTileCache], window: TileWindow, cw: u32, ch: u32,
-    canvas_x: f32, canvas_y: f32, output_index: usize, out: &mut [u8],
+    layers: &[LayerTileCache],
+    window: TileWindow,
+    cw: u32,
+    ch: u32,
+    canvas_x: f32,
+    canvas_y: f32,
+    output_index: usize,
+    out: &mut [u8],
     opaque_backdrop: bool,
 ) {
-    if !canvas_x.is_finite() || !canvas_y.is_finite()
-        || canvas_x < 0.0 || canvas_y < 0.0
-        || canvas_x >= cw as f32 || canvas_y >= ch as f32 { return; }
+    if !canvas_x.is_finite()
+        || !canvas_y.is_finite()
+        || canvas_x < 0.0
+        || canvas_y < 0.0
+        || canvas_x >= cw as f32
+        || canvas_y >= ch as f32
+    {
+        return;
+    }
     let sample_x = (canvas_x - 0.5).clamp(0.0, (cw - 1) as f32);
     let sample_y = (canvas_y - 0.5).clamp(0.0, (ch - 1) as f32);
     let x0 = sample_x.floor() as u32;
@@ -345,15 +366,25 @@ fn composite_pixel_interpolated(
     for layer in layers {
         let mut sample = [0.0f32; 4];
         for (px, py, weight) in samples {
-            if weight <= 0.0 { continue; }
-            let Some(tile_index) = window.tile_index(px, py) else { continue; };
-            let offset = (((py % TILE_SIZE) as usize) * TILE_SIZE as usize
-                + (px % TILE_SIZE) as usize) * 4;
-            let Some(pixel) = layer.pixel_at(tile_index, offset) else { continue; };
-            for channel in 0..4 { sample[channel] += pixel[channel] as f32 * weight; }
+            if weight <= 0.0 {
+                continue;
+            }
+            let Some(tile_index) = window.tile_index(px, py) else {
+                continue;
+            };
+            let offset =
+                (((py % TILE_SIZE) as usize) * TILE_SIZE as usize + (px % TILE_SIZE) as usize) * 4;
+            let Some(pixel) = layer.pixel_at(tile_index, offset) else {
+                continue;
+            };
+            for channel in 0..4 {
+                sample[channel] += pixel[channel] as f32 * weight;
+            }
         }
         let alpha = sample[3] / 255.0 * layer.opacity;
-        if alpha <= 0.0 { continue; }
+        if alpha <= 0.0 {
+            continue;
+        }
         let inverse = 1.0 - alpha;
         r = sample[0] / 255.0 * layer.opacity + r * inverse;
         g = sample[1] / 255.0 * layer.opacity + g * inverse;
@@ -471,9 +502,12 @@ fn initialize_editor_backdrop(
             let canvas_x = x_cos - dy * sin;
             let canvas_y = x_sin + dy * cos;
             let index = (sy * sw + sx) * 4;
-            let value = if cw > 0 && ch > 0
-                && canvas_x >= 0.0 && canvas_y >= 0.0
-                && canvas_x < cw as f32 && canvas_y < ch as f32
+            let value = if cw > 0
+                && ch > 0
+                && canvas_x >= 0.0
+                && canvas_y >= 0.0
+                && canvas_x < cw as f32
+                && canvas_y < ch as f32
             {
                 255
             } else {
@@ -498,8 +532,7 @@ pub fn composite_iter<'a, I>(
     vp: &Viewport,
     workspace: &mut RenderWorkspace,
     out: &mut [u8],
-)
-where
+) where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     composite_iter_with_sampling(layers, cw, ch, vp, workspace, out, false);
@@ -507,10 +540,14 @@ where
 
 /// Bilinear sampling is performed on premultiplied RGBA pixels in Rust.
 pub fn composite_iter_with_sampling<'a, I>(
-    layers: I, cw: u32, ch: u32, vp: &Viewport,
-    workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
-)
-where
+    layers: I,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+    interpolate: bool,
+) where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     composite_iter_with_sampling_mode(layers, cw, ch, vp, workspace, out, interpolate, false, None);
@@ -518,12 +555,16 @@ where
 
 #[allow(clippy::too_many_arguments)] // Render options are intentionally explicit at this internal boundary.
 fn composite_iter_with_sampling_mode<'a, I>(
-    layers: I, cw: u32, ch: u32, vp: &Viewport,
-    workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
+    layers: I,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+    interpolate: bool,
     opaque_backdrop: bool,
     dirty_rect: Option<(u32, u32, u32, u32)>,
-)
-where
+) where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     workspace.allocation_failed = false;
@@ -555,7 +596,11 @@ where
 
     // Rotation is constant for the entire frame. Computing sin/cos inside
     // Viewport::screen_to_canvas for every output pixel made this a hot-loop cost.
-    let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 { vp.zoom } else { 1.0 };
+    let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 {
+        vp.zoom
+    } else {
+        1.0
+    };
     let (sin, cos) = (-vp.rotation_deg).to_radians().sin_cos();
 
     // Preserve the exact inverse-transform operation order used by the reference
@@ -592,7 +637,12 @@ where
     let Some(window) = TileWindow::for_viewport(cw, ch, vp, zoom, sin, cos) else {
         if opaque_backdrop {
             initialize_editor_backdrop(
-                cw, ch, sw, sh, sin, cos,
+                cw,
+                ch,
+                sw,
+                sh,
+                sin,
+                cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
                 (dirty_left, dirty_top, dirty_right, dirty_bottom),
@@ -608,7 +658,10 @@ where
     let tile_count = window.width as usize * window.height as usize;
     workspace.visible_tile_mask.clear();
     if workspace.visible_tile_mask.capacity() < tile_count
-        && workspace.visible_tile_mask.try_reserve_exact(tile_count).is_err()
+        && workspace
+            .visible_tile_mask
+            .try_reserve_exact(tile_count)
+            .is_err()
     {
         workspace.allocation_failed = true;
         workspace.release_tiles();
@@ -619,7 +672,10 @@ where
 
     workspace.visible_tiles.clear();
     if workspace.visible_tiles.capacity() < tile_count
-        && workspace.visible_tiles.try_reserve_exact(tile_count).is_err()
+        && workspace
+            .visible_tiles
+            .try_reserve_exact(tile_count)
+            .is_err()
     {
         workspace.allocation_failed = true;
         workspace.release_tiles();
@@ -661,7 +717,12 @@ where
     if active_layers == 0 {
         if opaque_backdrop {
             initialize_editor_backdrop(
-                cw, ch, sw, sh, sin, cos,
+                cw,
+                ch,
+                sw,
+                sh,
+                sin,
+                cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
                 (dirty_left, dirty_top, dirty_right, dirty_bottom),
@@ -689,7 +750,12 @@ where
     if workspace.visible_tiles.is_empty() {
         if opaque_backdrop {
             initialize_editor_backdrop(
-                cw, ch, sw, sh, sin, cos,
+                cw,
+                ch,
+                sw,
+                sh,
+                sin,
+                cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
                 (dirty_left, dirty_top, dirty_right, dirty_bottom),
@@ -702,7 +768,8 @@ where
 
     // Dense canvases are cheaper to scan once. Sparse canvases use one conservative
     // screen-space rectangle per occupied tile and test the inverse-mapped tile owner.
-    let use_sparse_scan = !interpolate && workspace.visible_tiles.len().saturating_mul(2) < tile_count;
+    let use_sparse_scan =
+        !interpolate && workspace.visible_tiles.len().saturating_mul(2) < tile_count;
     workspace.last_frame_used_sparse_scan = use_sparse_scan;
     let visible_layers = &workspace.layers[..active_layers];
 
@@ -711,7 +778,12 @@ where
             // Sparse rendering touches only the screen rectangles of occupied tiles,
             // so initialize the untouched page/workspace pixels in one shared pass.
             initialize_editor_backdrop(
-                cw, ch, sw, sh, sin, cos,
+                cw,
+                ch,
+                sw,
+                sh,
+                sin,
+                cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
                 (dirty_left, dirty_top, dirty_right, dirty_bottom),
@@ -720,9 +792,9 @@ where
         }
         let (forward_sin, forward_cos) = vp.rotation_deg.to_radians().sin_cos();
         for coord in workspace.visible_tiles.iter().copied() {
-            let Some((tile_left, tile_top, tile_right, tile_bottom)) = tile_screen_bounds(
-                coord, cw, ch, vp, zoom, forward_sin, forward_cos,
-            ) else {
+            let Some((tile_left, tile_top, tile_right, tile_bottom)) =
+                tile_screen_bounds(coord, cw, ch, vp, zoom, forward_sin, forward_cos)
+            else {
                 continue;
             };
             let left = tile_left.max(dirty_left);
@@ -770,9 +842,7 @@ where
                     // Dense rendering already visits every screen pixel. Set its
                     // page/workspace backing here and composite the layer stack over
                     // it in this same loop, eliminating a separate frame traversal.
-                    let value = if cx >= 0.0 && cy >= 0.0
-                        && cx < cw as f32 && cy < ch as f32
-                    {
+                    let value = if cx >= 0.0 && cy >= 0.0 && cx < cw as f32 && cy < ch as f32 {
                         255
                     } else {
                         128
@@ -789,13 +859,25 @@ where
                 }
                 if interpolate {
                     composite_pixel_interpolated(
-                        visible_layers, window, cw, ch, cx, cy, output_index, out,
+                        visible_layers,
+                        window,
+                        cw,
+                        ch,
+                        cx,
+                        cy,
+                        output_index,
+                        out,
                         opaque_backdrop,
                     );
                 } else {
                     composite_pixel(
-                        visible_layers, window, px as u32, py as u32,
-                        output_index, out, opaque_backdrop,
+                        visible_layers,
+                        window,
+                        px as u32,
+                        py as u32,
+                        output_index,
+                        out,
+                        opaque_backdrop,
                     );
                 }
             }
@@ -813,9 +895,15 @@ pub fn composite(
     vp: &Viewport,
     out: &mut [u8],
 ) {
-    composite_iter(layers.iter().copied(), cw, ch, vp, &mut RenderWorkspace::default(), out);
+    composite_iter(
+        layers.iter().copied(),
+        cw,
+        ch,
+        vp,
+        &mut RenderWorkspace::default(),
+        out,
+    );
 }
-
 
 /// Editor-only presentation pass: opaque workspace outside the document and a white
 /// backing surface inside it. The backing is never written to document tiles, so a
@@ -827,8 +915,7 @@ pub fn composite_editor_iter<'a, I>(
     vp: &Viewport,
     workspace: &mut RenderWorkspace,
     out: &mut [u8],
-)
-where
+) where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     composite_editor_iter_with_sampling(layers, cw, ch, vp, None, workspace, out, false);
@@ -848,18 +935,32 @@ pub fn composite_editor_iter_with_sampling_rect<'a, I>(
     out: &mut [u8],
     interpolate: bool,
     dirty_rect: (u32, u32, u32, u32),
-)
-where
+) where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     if image_import.is_some() {
         composite_editor_iter_with_sampling(
-            layers, cw, ch, vp, image_import, workspace, out, interpolate,
+            layers,
+            cw,
+            ch,
+            vp,
+            image_import,
+            workspace,
+            out,
+            interpolate,
         );
         return;
     }
     composite_iter_with_sampling_mode(
-        layers, cw, ch, vp, workspace, out, interpolate, true, Some(dirty_rect),
+        layers,
+        cw,
+        ch,
+        vp,
+        workspace,
+        out,
+        interpolate,
+        true,
+        Some(dirty_rect),
     );
 }
 
@@ -873,9 +974,12 @@ fn draw_import_line(
     color: [u8; 4],
     radius: i32,
 ) {
-    if screen_w == 0 || screen_h == 0
-        || !from.0.is_finite() || !from.1.is_finite()
-        || !to.0.is_finite() || !to.1.is_finite()
+    if screen_w == 0
+        || screen_h == 0
+        || !from.0.is_finite()
+        || !from.1.is_finite()
+        || !to.0.is_finite()
+        || !to.1.is_finite()
     {
         return;
     }
@@ -918,12 +1022,7 @@ fn draw_import_line(
     }
 }
 
-fn draw_import_corner_handle(
-    out: &mut [u8],
-    screen_w: usize,
-    screen_h: usize,
-    center: (f32, f32),
-) {
+fn draw_import_corner_handle(out: &mut [u8], screen_w: usize, screen_h: usize, center: (f32, f32)) {
     if !center.0.is_finite() || !center.1.is_finite() {
         return;
     }
@@ -954,19 +1053,16 @@ fn draw_import_corner_handle(
 }
 
 /// Transient transform affordances belong only to the opaque editor frame.
-fn draw_image_import_handles(
-    vp: &Viewport,
-    image_import: &ImageImportSession,
-    out: &mut [u8],
-) {
+fn draw_image_import_handles(vp: &Viewport, image_import: &ImageImportSession, out: &mut [u8]) {
     let screen_w = vp.screen_w as usize;
     let screen_h = vp.screen_h as usize;
     if screen_w == 0 || screen_h == 0 || out.len() != screen_w * screen_h * 4 {
         return;
     }
-    let corners = image_import.destination().points().map(|point| {
-        vp.canvas_to_screen(point.x as f32, point.y as f32)
-    });
+    let corners = image_import
+        .destination()
+        .points()
+        .map(|point| vp.canvas_to_screen(point.x as f32, point.y as f32));
     for index in 0..4 {
         draw_import_line(
             out,
@@ -986,16 +1082,28 @@ fn draw_image_import_handles(
 /// Opaque editor frame with optional temporary image preview and Rust-side pixel interpolation.
 #[allow(clippy::too_many_arguments)] // This is the public renderer entry point; each argument is an independent input/output.
 pub fn composite_editor_iter_with_sampling<'a, I>(
-    layers: I, cw: u32, ch: u32, vp: &Viewport,
+    layers: I,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
     image_import: Option<&ImageImportSession>,
-    workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
-)
-where
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+    interpolate: bool,
+) where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     if image_import.is_none() {
         composite_iter_with_sampling_mode(
-            layers, cw, ch, vp, workspace, out, interpolate, true, None,
+            layers,
+            cw,
+            ch,
+            vp,
+            workspace,
+            out,
+            interpolate,
+            true,
+            None,
         );
         return;
     }
@@ -1015,7 +1123,11 @@ where
         return;
     }
 
-    let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 { vp.zoom } else { 1.0 };
+    let zoom = if vp.zoom.is_finite() && vp.zoom > 0.0 {
+        vp.zoom
+    } else {
+        1.0
+    };
     let (sin, cos) = (-vp.rotation_deg).to_radians().sin_cos();
     let half_w = vp.screen_w as f32 * 0.5;
     let half_h = vp.screen_h as f32 * 0.5;
@@ -1045,11 +1157,7 @@ where
             let canvas_y = x_sin + dy * cos;
             let index = (sy * sw + sx) * 4;
 
-            if canvas_x >= 0.0
-                && canvas_y >= 0.0
-                && canvas_x < cw as f32
-                && canvas_y < ch as f32
-            {
+            if canvas_x >= 0.0 && canvas_y >= 0.0 && canvas_x < cw as f32 && canvas_y < ch as f32 {
                 // composite_iter stores premultiplied RGBA. Composite that result
                 // over white and make the display frame opaque.
                 let alpha = out[index + 3] as f32 / 255.0;
@@ -1066,11 +1174,14 @@ where
                     // opaque document page without writing to any raster tile.
                     let inverse = 1.0 - source[3] as f32 / 255.0;
                     out[index] = (source[0] as f32 + out[index] as f32 * inverse)
-                        .round().clamp(0.0, 255.0) as u8;
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     out[index + 1] = (source[1] as f32 + out[index + 1] as f32 * inverse)
-                        .round().clamp(0.0, 255.0) as u8;
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     out[index + 2] = (source[2] as f32 + out[index + 2] as f32 * inverse)
-                        .round().clamp(0.0, 255.0) as u8;
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     out[index + 3] = 255;
                 }
             } else {
@@ -1110,10 +1221,17 @@ mod tests {
             &mut out,
         );
 
-        assert_eq!(&out[0..4], &[128, 128, 128, 255], "outside the canvas is #808080");
+        assert_eq!(
+            &out[0..4],
+            &[128, 128, 128, 255],
+            "outside the canvas is #808080"
+        );
         let center = (10 * 20 + 10) * 4;
-        assert_eq!(&out[center..center + 4],
-            &[255, 255, 255, 255], "an empty canvas is white and centred");
+        assert_eq!(
+            &out[center..center + 4],
+            &[255, 255, 255, 255],
+            "an empty canvas is white and centred"
+        );
     }
 
     #[test]
@@ -1135,15 +1253,10 @@ mod tests {
         assert_eq!(out, [255, 127, 127, 255]);
     }
 
-
     #[test]
     fn layer_cache_uses_occupied_iteration_for_sparse_layers_and_lookup_for_dense_layers() {
         let mut sparse_store = TileStore::new();
-        sparse_store.set_pixel(
-            2 * TILE_SIZE + 8,
-            2 * TILE_SIZE + 8,
-            [255, 0, 0, 255],
-        );
+        sparse_store.set_pixel(2 * TILE_SIZE + 8, 2 * TILE_SIZE + 8, [255, 0, 0, 255]);
         let sparse_window = TileWindow {
             x0: 1,
             y0: 1,
@@ -1157,7 +1270,11 @@ mod tests {
         assert!(sparse_cache.last_prepare_used_occupied_scan);
         assert_eq!(sparse_cache.tiles.len(), 12);
         assert_eq!(
-            sparse_cache.tiles.iter().filter(|tile| tile.is_some()).count(),
+            sparse_cache
+                .tiles
+                .iter()
+                .filter(|tile| tile.is_some())
+                .count(),
             1,
         );
         // (2, 2) is at relative column 1, row 1 in the row-major 4x3 window.
@@ -1217,11 +1334,15 @@ mod tests {
         // Hidden layers are filtered by composite_iter and never mark the mask.
 
         assert_eq!(mask, vec![0, 1, 1, 1]);
-        let visible_coords: Vec<_> = mask.iter().enumerate()
-            .filter_map(|(index, visible)| (*visible != 0).then_some(TileCoord::new(
-                window.x0 + (index % window.width as usize) as u32,
-                window.y0 + (index / window.width as usize) as u32,
-            )))
+        let visible_coords: Vec<_> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(index, visible)| {
+                (*visible != 0).then_some(TileCoord::new(
+                    window.x0 + (index % window.width as usize) as u32,
+                    window.y0 + (index / window.width as usize) as u32,
+                ))
+            })
             .collect();
         assert_eq!(
             visible_coords,
@@ -1241,7 +1362,13 @@ mod tests {
         store.set_pixel(0, 0, [128, 0, 0, 128]);
         let viewport = Viewport::new(1, 1);
         let mut out = [0u8; 4];
-        composite(&[(LayerId(1), &store, true, 1.0)], 1, 1, &viewport, &mut out);
+        composite(
+            &[(LayerId(1), &store, true, 1.0)],
+            1,
+            1,
+            &viewport,
+            &mut out,
+        );
         assert_eq!(out, [128, 0, 0, 128]);
     }
 
@@ -1251,10 +1378,15 @@ mod tests {
         store.set_pixel(0, 0, [128, 0, 0, 128]);
         let viewport = Viewport::new(1, 1);
         let mut out = [0u8; 4];
-        composite(&[(LayerId(1), &store, true, 0.5)], 1, 1, &viewport, &mut out);
+        composite(
+            &[(LayerId(1), &store, true, 0.5)],
+            1,
+            1,
+            &viewport,
+            &mut out,
+        );
         assert_eq!(out, [64, 0, 0, 64]);
     }
-
 
     #[test]
     fn layered_semitransparent_output_preserves_premultiplied_rgba() {
@@ -1348,7 +1480,10 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(actual, expected, "render mismatch for zoom={zoom}, rotation={rotation}");
+            assert_eq!(
+                actual, expected,
+                "render mismatch for zoom={zoom}, rotation={rotation}"
+            );
         }
     }
 
@@ -1358,7 +1493,13 @@ mod tests {
         let mut viewport = Viewport::new(32, 24);
         viewport.apply_pan(100_000.0, 100_000.0);
         let mut out = vec![7u8; 32 * 24 * 4];
-        composite(&[(LayerId(1), &store, true, 1.0)], 64, 64, &viewport, &mut out);
+        composite(
+            &[(LayerId(1), &store, true, 1.0)],
+            64,
+            64,
+            &viewport,
+            &mut out,
+        );
         assert!(out.iter().all(|byte| *byte == 0));
     }
 
@@ -1375,13 +1516,31 @@ mod tests {
         let mut workspace = RenderWorkspace::default();
         let mut out = vec![0u8; 32 * 32 * 4];
 
-        composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
+        composite_iter(
+            layers.iter().copied(),
+            512,
+            512,
+            &viewport,
+            &mut workspace,
+            &mut out,
+        );
         assert_eq!(workspace.cached_layer_slots(), 1);
         let first_capacity = workspace.cached_tile_capacity();
         assert!(first_capacity > 0);
-        assert_eq!(store.shared_tiles(), 0, "render workspace must release its Arc tile refs");
+        assert_eq!(
+            store.shared_tiles(),
+            0,
+            "render workspace must release its Arc tile refs"
+        );
 
-        composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
+        composite_iter(
+            layers.iter().copied(),
+            512,
+            512,
+            &viewport,
+            &mut workspace,
+            &mut out,
+        );
         assert_eq!(workspace.cached_tile_capacity(), first_capacity);
         assert_eq!(store.shared_tiles(), 0, "no Arc refs may survive a frame");
     }
@@ -1441,8 +1600,15 @@ mod tests {
                 }
             }
 
-            assert_eq!(actual, expected, "sparse output differs at rotation={rotation}");
-            assert_eq!(store.shared_tiles(), 0, "tile Arcs must be released after every sparse frame");
+            assert_eq!(
+                actual, expected,
+                "sparse output differs at rotation={rotation}"
+            );
+            assert_eq!(
+                store.shared_tiles(),
+                0,
+                "tile Arcs must be released after every sparse frame"
+            );
         }
     }
 
@@ -1454,7 +1620,14 @@ mod tests {
         let mut workspace = RenderWorkspace::default();
         let mut output = vec![0x7Fu8; 320 * 480 * 4];
 
-        composite_iter(layers.iter().copied(), 4096, 4096, &viewport, &mut workspace, &mut output);
+        composite_iter(
+            layers.iter().copied(),
+            4096,
+            4096,
+            &viewport,
+            &mut workspace,
+            &mut output,
+        );
 
         assert!(output.iter().all(|byte| *byte == 0));
         assert!(workspace.cached_layer_slots() > 0);
@@ -1469,10 +1642,16 @@ mod tests {
         let mut out = vec![0u8; 32 * 32 * 4];
 
         assert_eq!(workspace.scratch_bytes(), 0);
-        composite_iter(layers.iter().copied(), 512, 512, &viewport, &mut workspace, &mut out);
+        composite_iter(
+            layers.iter().copied(),
+            512,
+            512,
+            &viewport,
+            &mut workspace,
+            &mut out,
+        );
         assert!(workspace.scratch_bytes() > 0);
     }
-
 
     #[test]
     fn editor_sparse_path_preserves_opaque_page_and_workspace_backdrops() {
@@ -1486,14 +1665,7 @@ mod tests {
 
         let mut workspace = RenderWorkspace::default();
         let mut out = vec![0u8; 64 * 64 * 4];
-        composite_editor_iter(
-            layers,
-            768,
-            768,
-            &viewport,
-            &mut workspace,
-            &mut out,
-        );
+        composite_editor_iter(layers, 768, 768, &viewport, &mut workspace, &mut out);
 
         assert!(
             workspace.last_frame_used_sparse_scan(),
@@ -1594,5 +1766,4 @@ mod tests {
         );
         assert_eq!(partial, expected);
     }
-
 }

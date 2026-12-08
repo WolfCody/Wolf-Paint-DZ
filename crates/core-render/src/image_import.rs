@@ -24,36 +24,35 @@ struct SourceImage {
 }
 
 impl SourceImage {
-fn validated_source_byte_count(width: u32, height: u32) -> Result<usize, ImageImportError> {
-    if width == 0 || height == 0 {
-        return Err(ImageImportError::InvalidDimensions);
-    }
-    if width > MAX_CANVAS_DIMENSION || height > MAX_CANVAS_DIMENSION {
-        return Err(ImageImportError::DimensionLimitExceeded {
-            width,
-            height,
-            max_dimension: MAX_CANVAS_DIMENSION,
-        });
-    }
-    let expected_bytes = u64::from(width)
-        .checked_mul(u64::from(height))
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(ImageImportError::SourceBufferTooLarge {
-            requested_bytes: u64::MAX,
-            max_bytes: MAX_IMPORT_SOURCE_BYTES,
-        })?;
-    if expected_bytes > MAX_IMPORT_SOURCE_BYTES as u64 {
-        return Err(ImageImportError::SourceBufferTooLarge {
+    fn validated_source_byte_count(width: u32, height: u32) -> Result<usize, ImageImportError> {
+        if width == 0 || height == 0 {
+            return Err(ImageImportError::InvalidDimensions);
+        }
+        if width > MAX_CANVAS_DIMENSION || height > MAX_CANVAS_DIMENSION {
+            return Err(ImageImportError::DimensionLimitExceeded {
+                width,
+                height,
+                max_dimension: MAX_CANVAS_DIMENSION,
+            });
+        }
+        let expected_bytes = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(ImageImportError::SourceBufferTooLarge {
+                requested_bytes: u64::MAX,
+                max_bytes: MAX_IMPORT_SOURCE_BYTES,
+            })?;
+        if expected_bytes > MAX_IMPORT_SOURCE_BYTES as u64 {
+            return Err(ImageImportError::SourceBufferTooLarge {
+                requested_bytes: expected_bytes,
+                max_bytes: MAX_IMPORT_SOURCE_BYTES,
+            });
+        }
+        usize::try_from(expected_bytes).map_err(|_| ImageImportError::SourceBufferTooLarge {
             requested_bytes: expected_bytes,
             max_bytes: MAX_IMPORT_SOURCE_BYTES,
-        });
+        })
     }
-    usize::try_from(expected_bytes).map_err(|_| ImageImportError::SourceBufferTooLarge {
-        requested_bytes: expected_bytes,
-        max_bytes: MAX_IMPORT_SOURCE_BYTES,
-    })
-}
-
 
     fn copy_from_rgba8(width: u32, height: u32, rgba: &[u8]) -> Result<Self, ImageImportError> {
         let expected_bytes = Self::validated_source_byte_count(width, height)?;
@@ -83,7 +82,11 @@ fn validated_source_byte_count(width: u32, height: u32) -> Result<usize, ImageIm
                 actual_bytes: pixels.len(),
             });
         }
-        Ok(Self { width, height, pixels })
+        Ok(Self {
+            width,
+            height,
+            pixels,
+        })
     }
 
     /// Bilinear sample at normalized source coordinates, returned premultiplied.
@@ -113,13 +116,11 @@ fn validated_source_byte_count(width: u32, height: u32) -> Result<usize, ImageIm
 
         let mut result = [0_u8; 4];
         for channel in 0..4 {
-            let top = f64::from(top_left[channel]) * (1.0 - tx)
-                + f64::from(top_right[channel]) * tx;
+            let top =
+                f64::from(top_left[channel]) * (1.0 - tx) + f64::from(top_right[channel]) * tx;
             let bottom = f64::from(bottom_left[channel]) * (1.0 - tx)
                 + f64::from(bottom_right[channel]) * tx;
-            result[channel] = (top * (1.0 - ty) + bottom * ty)
-                .round()
-                .clamp(0.0, 255.0) as u8;
+            result[channel] = (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8;
         }
         result
     }
@@ -318,7 +319,7 @@ mod tests {
     fn bilinear_sampling_avoids_colour_fringes_from_transparent_texels() {
         let rgba = [
             255, 0, 0, 255, // opaque red
-            0, 255, 0, 0,   // transparent green; its RGB must not bleed
+            0, 255, 0, 0, // transparent green; its RGB must not bleed
         ];
         let session = ImageImportSession::new(2, 1, &rgba, rectangle(2.0, 1.0)).unwrap();
 
@@ -353,7 +354,9 @@ mod tests {
 
         assert_eq!(
             session.update_destination(invalid),
-            Err(ImageImportError::InvalidTransform(TransformError::NonConvexQuad)),
+            Err(ImageImportError::InvalidTransform(
+                TransformError::NonConvexQuad
+            )),
         );
         assert_eq!(session.destination(), previous);
         assert_eq!(session.sample_document_pixel(0, 0), Some([255, 0, 0, 255]));
@@ -388,13 +391,8 @@ mod tests {
     #[test]
     fn source_dimension_cap_is_checked_before_buffer_length() {
         assert_eq!(
-            ImageImportSession::new(
-                MAX_CANVAS_DIMENSION + 1,
-                1,
-                &[],
-                rectangle(1.0, 1.0),
-            )
-            .unwrap_err(),
+            ImageImportSession::new(MAX_CANVAS_DIMENSION + 1, 1, &[], rectangle(1.0, 1.0),)
+                .unwrap_err(),
             ImageImportError::DimensionLimitExceeded {
                 width: MAX_CANVAS_DIMENSION + 1,
                 height: 1,

@@ -92,7 +92,9 @@ impl<T> Registry<T> {
     // Poisoning is recoverable here: every operation below leaves `Inner` consistent at each
     // step that can panic (there are none today), so we keep serving instead of bricking the app.
     fn lock(&self) -> MutexGuard<'_, Inner<T>> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn insert(&self, value: T) -> Result<Handle> {
@@ -131,9 +133,11 @@ impl<T> Registry<T> {
         let mut inner = self.lock();
         let index = handle.index();
         let removed = match inner.slots.get_mut(index) {
-            Some(slot) if slot.generation == handle.generation() => slot.value.take().inspect(|_| {
-                slot.generation = next_generation(slot.generation);
-            }),
+            Some(slot) if slot.generation == handle.generation() => {
+                slot.value.take().inspect(|_| {
+                    slot.generation = next_generation(slot.generation);
+                })
+            }
             _ => None,
         };
         match removed {
@@ -158,7 +162,11 @@ impl<T> Registry<T> {
     }
 
     pub fn len(&self) -> usize {
-        self.lock().slots.iter().filter(|slot| slot.value.is_some()).count()
+        self.lock()
+            .slots
+            .iter()
+            .filter(|slot| slot.value.is_some())
+            .count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -233,7 +241,10 @@ mod tests {
         assert!(Handle::from_raw(5).is_none(), "generation 0");
         assert!(Handle::from_raw(1u64 << 32).is_none(), "slot field 0");
         assert!(Handle::from_raw(u64::MAX).is_none());
-        assert!(Handle::from_raw((1u64 << 63) | 1).is_none(), "negative as i64");
+        assert!(
+            Handle::from_raw((1u64 << 63) | 1).is_none(),
+            "negative as i64"
+        );
         assert!(Handle::from_raw((1u64 << 32) | 1).is_some());
     }
 
