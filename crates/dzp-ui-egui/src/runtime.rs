@@ -142,7 +142,9 @@ fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, Path
         let Some(raw_id) = stem.strip_prefix(prefix) else {
             continue;
         };
-        let Ok(id) = raw_id.parse::<u64>() else { continue; };
+        let Ok(id) = raw_id.parse::<u64>() else {
+            continue;
+        };
         if id != 0 {
             files.insert(id, path);
         }
@@ -263,7 +265,9 @@ impl EditorRuntime {
             };
             let document = engine.document(handle)?;
             let session = {
-                let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 make_session(&guard)?
             };
             storage.insert(
@@ -296,7 +300,9 @@ impl EditorRuntime {
             let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
             session.add_layer(LayerId(layer_id));
             {
-                let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 session.set_active_layer(&guard, LayerId(layer_id))?;
             }
             (handle, document, session)
