@@ -1,15 +1,15 @@
+pub mod input_filter;
 pub mod brush;
 pub mod dab;
-pub mod input_filter;
 pub mod stroke;
-pub(crate) mod stroke_buffer;
 pub mod stylus_guard;
+pub(crate) mod stroke_buffer;
 
-pub use brush::{BUILTIN_BRUSH_PRESETS, Brush, BrushKind, BrushPreset, BrushTip};
+pub use brush::{Brush, BrushKind, BrushPreset, BrushTip, BUILTIN_BRUSH_PRESETS};
 pub use input_filter::{OneEuroConfig, OneEuroFilter2D};
 pub use stroke::StrokeState;
-pub use stroke_buffer::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 pub use stylus_guard::{PointerAction, PointerToolType, StylusGuard};
+pub use stroke_buffer::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 
 /// Failure raised when a single active stroke would exceed its reserved-memory budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,24 +33,15 @@ pub enum StrokeError {
 impl std::fmt::Display for StrokeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MemoryBudgetExceeded {
-                requested_bytes,
-                budget_bytes,
-            } => write!(
+            Self::MemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
                 formatter,
                 "active stroke requires {requested_bytes} bytes, exceeding its {budget_bytes}-byte reservation budget"
             ),
-            Self::TileMemoryBudgetExceeded {
-                requested_bytes,
-                budget_bytes,
-            } => write!(
+            Self::TileMemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
                 formatter,
                 "raster tile allocation requires {requested_bytes} bytes, exceeding the shared {budget_bytes}-byte tile budget"
             ),
-            Self::EngineMemoryBudgetExceeded {
-                requested_bytes,
-                budget_bytes,
-            } => write!(
+            Self::EngineMemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
                 formatter,
                 "active stroke reservations require {requested_bytes} bytes, exceeding the engine-wide {budget_bytes}-byte active-stroke budget"
             ),
