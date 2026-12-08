@@ -111,12 +111,20 @@ jobs:
             echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$X86_64_CC"
           } >> "$GITHUB_ENV"
 
-      - name: Verify the committed lockfile and fetch Android dependencies
+      - name: Resolve Android-target dependency graph for lockfile refresh
         run: |
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
-          cargo fetch --locked --target aarch64-linux-android
-          cargo fetch --locked --target x86_64-linux-android
+          cargo fetch --target aarch64-linux-android
+          cargo fetch --target x86_64-linux-android
+
+      - name: Upload regenerated Cargo.lock candidate
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dzp-cargo-lock-native-activity-candidate
+          path: Cargo.lock
+          if-no-files-found: error
 
       - name: Rust formatting, tests and lint
         run: |

@@ -46,7 +46,7 @@ The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy 
 
 ## Offline and reproducible builds
 
-The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. Build-time retrieval of pinned Cargo/Maven dependencies is not runtime network access.
+The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. The Pure Rust NativeActivity frontend does not require AndroidX Maven AARs; Cargo dependencies are pinned in `Cargo.lock` and built with `--locked`. Build-time dependency retrieval is separate from runtime permissions.
 
 The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a NativeActivity APK with 16 KiB page-size configuration, checks the merged manifest/ELF segments and verifies APK zip alignment. A successful host test alone is not an installable APK or physical-device acceptance.
 
