@@ -1301,17 +1301,18 @@ mod tests {
         // Save finalizes the current stroke before taking the archive snapshot.
         runtime.save_active_document_rpx(&path).unwrap();
 
-        let saved_preview = runtime.thumbnail_rgba(
-            runtime.active_document_handle(),
-            64,
-            48,
-        ).unwrap();
+        let saved_preview = runtime
+            .thumbnail_rgba(runtime.active_document_handle(), 64, 48)
+            .unwrap();
 
         runtime.create_document("Temporary", 64, 64).unwrap();
         let opened = runtime.open_document_rpx(&path).unwrap();
         assert_eq!(runtime.active_document_handle(), opened);
         assert_eq!(runtime.document_name(), "Untitled");
-        let summary = runtime.documents().unwrap().into_iter()
+        let summary = runtime
+            .documents()
+            .unwrap()
+            .into_iter()
             .find(|item| item.handle == opened)
             .expect("opened document should be registered");
         assert_eq!((summary.width, summary.height), (128, 96));
@@ -1330,7 +1331,9 @@ mod tests {
         let work_dir = temp_work_dir("rpx-preview-guard");
         let path = work_dir.with_extension("rpx");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
-        runtime.begin_image_import_owned(1, 1, vec![255, 0, 0, 255]).unwrap();
+        runtime
+            .begin_image_import_owned(1, 1, vec![255, 0, 0, 255])
+            .unwrap();
 
         let error = runtime.save_active_document_rpx(&path).unwrap_err();
         assert!(matches!(error, RpxError::InvalidArgument(_)));
