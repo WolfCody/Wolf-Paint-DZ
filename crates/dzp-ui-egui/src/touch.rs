@@ -1,0 +1,93 @@
+//! Touch-first editor primitives shared by the Android egui shell.
+use eframe::egui::{self, Context, FontId, LayerId, Pos2, TextStyle};
+
+/// Applies density-independent touch targets and readable typography.
+///
+/// egui points are logical pixels (dp-like on Android); do not multiply these
+/// dimensions by pixels_per_point.
+pub(crate) fn apply_touch_style(ctx: &Context, screen_width: f32) {
+    let phone = screen_width < 600.0;
+    let target = if phone { 48.0 } else { 44.0 };
+    let body_size = if phone { 16.0 } else { 15.0 };
+    ctx.global_style_mut(|style| {
+        style.spacing.interact_size = egui::Vec2::splat(target);
+        style.spacing.button_padding = if phone {
+            egui::vec2(12.0, 8.0)
+        } else {
+            egui::vec2(10.0, 6.0)
+        };
+        style.spacing.item_spacing = if phone {
+            egui::vec2(10.0, 9.0)
+        } else {
+            egui::vec2(8.0, 7.0)
+        };
+        style.spacing.slider_width = if phone { 150.0 } else { 130.0 };
+        style.text_styles.insert(TextStyle::Body, FontId::proportional(body_size));
+        style.text_styles.insert(TextStyle::Button, FontId::proportional(body_size));
+        style.text_styles.insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
+    });
+}
+
+/// Tracks which surface owned the initial pointer-down. Ownership is retained
+/// until Up/Cancel, so dragging off a button can never become a canvas stroke.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PointerOwner {
+    #[default]
+    Idle,
+    Canvas,
+    Ui,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CanvasInputGate {
+    owner: PointerOwner,
+}
+
+impl CanvasInputGate {
+    pub(crate) fn begin(&mut self, started_on_canvas: bool) -> bool {
+        self.owner = if started_on_canvas { PointerOwner::Canvas } else { PointerOwner::Ui };
+        started_on_canvas
+    }
+
+    pub(crate) fn owns_canvas(&self) -> bool {
+        self.owner == PointerOwner::Canvas
+    }
+
+    pub(crate) fn finish(&mut self) {
+        self.owner = PointerOwner::Idle;
+    }
+
+    pub(crate) fn owner(&self) -> PointerOwner {
+        self.owner
+    }
+}
+
+/// Detects a higher egui layer at the original contact position. The two
+/// Context flags are included as a conservative fallback for popup/widget
+/// interaction; the canvas's own layer is explicitly exempted.
+pub(crate) fn started_over_widget(ctx: &Context, position: Pos2, canvas_layer: LayerId) -> bool {
+    let another_layer = ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer);
+    another_layer
+        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui())
+            && ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_owner_is_latched_until_release() {
+        let mut gate = CanvasInputGate::default();
+        assert!(!gate.begin(false));
+        assert_eq!(gate.owner(), PointerOwner::Ui);
+        assert!(!gate.owns_canvas());
+        gate.finish();
+        assert_eq!(gate.owner(), PointerOwner::Idle);
+
+        assert!(gate.begin(true));
+        assert!(gate.owns_canvas());
+        gate.finish();
+        assert!(!gate.owns_canvas());
+    }
+}
