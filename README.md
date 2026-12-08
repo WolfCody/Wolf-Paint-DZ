@@ -8,7 +8,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the owner-app
 
 ## Pure Rust status on main
 
-Reviewed source: `3f024a3ab76030995527a37903bdb707369b1ee5` (PR #222 merge).
+Reviewed source: `f3b7777b4aa1b8a6f7bc95e6c55767e0c8bbcd65` (PR #240 merge; CI-only correction, feature status unchanged).
 
 | Area | Pure Rust status |
 |---|---|
