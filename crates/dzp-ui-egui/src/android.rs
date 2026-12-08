@@ -399,7 +399,7 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        if self.show_brush && ui.available_width() >= 600.0 {
+        if self.show_brush && ui.available_width() >= 900.0 {
             egui::Panel::left("dzp-brush-settings")
                 .default_size(230.0)
                 .min_size(190.0)
@@ -425,7 +425,7 @@ impl DzpApp {
             if close { self.show_brush = false; }
         }
 
-        if self.show_layers && ui.available_width() >= 600.0 {
+        if self.show_layers && ui.available_width() >= 900.0 {
             egui::Panel::right("dzp-layers")
                 .default_size(240.0)
                 .min_size(190.0)
