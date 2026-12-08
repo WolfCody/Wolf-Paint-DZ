@@ -2,7 +2,7 @@
 
 DZP is an offline Android raster-painting application. Its active migration target is a Pure Rust UI built with egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
 
-The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, Android image import/transform/transactional Apply, SAF RPX Open/Save As and flattened PNG export. The legacy Kotlin/Jetpack Compose/Gradle/JNI application remains a fallback until stylus/input parity, complete export parity, packaging/CI and physical-device acceptance are complete.
+The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, Android image import/transform/transactional Apply, SAF RPX Open/Save As and flattened PNG/JPEG/lossless-WebP export. The legacy Kotlin/Jetpack Compose/Gradle/JNI application remains a fallback until stylus/input parity, complete export parity, packaging/CI and physical-device acceptance are complete.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
 
@@ -29,7 +29,7 @@ Reviewed source: `main` at `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-0
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
-- JPEG/WebP flattened export, append-only tile/operation WAL journaling, Android hardware stylus/palm-rejection parity and physical-device acceptance. RPX SAF Open/Save As and PNG export are now connected through NativeActivity.
+- Append-only tile/operation WAL journaling, Android hardware stylus/palm-rejection parity and physical-device acceptance. RPX SAF Open/Save As and PNG/JPEG/lossless-WebP export are connected through NativeActivity.
 
 ## Legacy Android fallback (preserved, not yet retired)
 
