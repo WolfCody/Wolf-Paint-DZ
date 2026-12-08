@@ -1938,7 +1938,10 @@ mod tests {
         let mut restored = EditorRuntime::new(&work_dir).unwrap();
         let documents = restored.documents().unwrap();
         assert_eq!(documents.len(), 1);
-        assert!(documents[0].recovered, "the newest autosave checkpoint must win");
+        assert!(
+            documents[0].recovered,
+            "the newest autosave checkpoint must win"
+        );
         assert!(
             restored.startup_warning().is_some_and(|warning| {
                 warning.contains("did not match the newest valid checkpoint")
