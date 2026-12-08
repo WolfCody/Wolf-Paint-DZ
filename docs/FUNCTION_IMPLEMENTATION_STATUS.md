@@ -1,6 +1,6 @@
 # Wolf Paint DZ — function implementation status
 
-> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+> **Current source snapshot:** main `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-08). The newest Pure Rust implementation matrix is at the end of this file; older sections are historical audits.
 
 **Audit date:** 2026-12-07  
 **Audited base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129 merge). The current source includes functional layer locking, a Rust projective-geometry foundation and the adaptive wide-screen layer/colour dock.  
