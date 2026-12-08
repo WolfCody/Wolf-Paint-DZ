@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use core_raster::{TileCoord, TileMemoryBudget, TILE_BYTES, TILE_SIZE};
+use core_raster::{TileCoord, TileMemoryBudget, TILE_BYTES};
 
 use crate::document::{CanvasSize, Document, DocumentMode};
 use crate::error::{Result, RpxError};
@@ -181,9 +181,11 @@ pub(crate) fn load_document(
         )?;
     }
 
-    let by_name: HashMap<&str, &CentralEntry> = entries.iter()
-        .map(|entry| (entry.name.as_str(), entry))
-        .collect();
+    let mut by_name: HashMap<&str, &CentralEntry> = HashMap::new();
+    by_name.try_reserve(entries.len()).map_err(allocation_error)?;
+    for entry in &entries {
+        by_name.insert(entry.name.as_str(), entry);
+    }
     for layer in &manifest.layers {
         for tile in &layer.tiles {
             let name = tile_entry_name(layer.id, tile.coord);
@@ -535,8 +537,11 @@ fn write_zip_entry(
     write_u16(file, 0)?;
     file.write_all(name.as_bytes()).map_err(io_error)?;
     file.write_all(bytes).map_err(io_error)?;
+    let mut owned_name = String::new();
+    owned_name.try_reserve_exact(name.len()).map_err(allocation_error)?;
+    owned_name.push_str(name);
     entries.push(CentralEntry {
-        name: name.to_owned(),
+        name: owned_name,
         crc32: checksum,
         size,
         local_offset: offset,
@@ -589,11 +594,14 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
     file.seek(SeekFrom::Start(file_len - tail_len as u64)).map_err(io_error)?;
     file.read_exact(&mut tail).map_err(io_error)?;
 
-    let eocd_index = tail.windows(4).rposition(|window| {
-        u32::from_le_bytes(window.try_into().expect("four bytes")) == ZIP_EOCD_SIGNATURE
-    }).ok_or_else(|| RpxError::InvalidArgument("RPX ZIP end record is missing".into()))?;
-    if tail.len().saturating_sub(eocd_index) < ZIP_EOCD_LEN {
+    // RPX v1 never writes a ZIP comment, so EOCD must occupy the final 22 bytes.
+    // Do not scan arbitrary central-directory bytes for a forged signature.
+    if tail.len() < ZIP_EOCD_LEN {
         return Err(RpxError::InvalidArgument("RPX ZIP end record is truncated".into()));
+    }
+    let eocd_index = tail.len() - ZIP_EOCD_LEN;
+    if read_u32_at(&tail, eocd_index)? != ZIP_EOCD_SIGNATURE {
+        return Err(RpxError::InvalidArgument("RPX ZIP end record is missing".into()));
     }
     let eocd = &tail[eocd_index..];
     let comment_len = usize::from(read_u16_at(eocd, 20)?);
@@ -642,7 +650,7 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
         let comment_len = usize::from(read_u16_at(&header, 32)?);
         let disk = read_u16_at(&header, 34)?;
         let local_offset = read_u32_at(&header, 42)?;
-        if flags & !ZIP_UTF8_FLAG != 0 || method != 0 || compressed != uncompressed || disk != 0 {
+        if flags != ZIP_UTF8_FLAG || method != 0 || compressed != uncompressed || disk != 0 {
             return Err(RpxError::Unsupported("RPX must use single-disk, unencrypted ZIP stored entries"));
         }
         if compressed == u32::MAX || local_offset == u32::MAX || name_len == 0 || name_len > 255 {
@@ -691,7 +699,7 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
         let mut header = [0u8; ZIP_LOCAL_LEN];
         file.read_exact(&mut header).map_err(io_error)?;
         if read_u32_at(&header, 0)? != ZIP_LOCAL_SIGNATURE
-            || read_u16_at(&header, 6)? & !ZIP_UTF8_FLAG != 0
+            || read_u16_at(&header, 6)? != ZIP_UTF8_FLAG
             || read_u16_at(&header, 8)? != 0
             || read_u32_at(&header, 14)? != entry.crc32
             || read_u32_at(&header, 18)? != entry.size
@@ -764,9 +772,11 @@ fn validate_archive_entries(entries: &[CentralEntry], manifest: &ProjectManifest
         return Err(RpxError::InvalidArgument("RPX manifest references missing tile entries".into()));
     }
 
-    let by_name: HashMap<&str, &CentralEntry> = entries.iter()
-        .map(|entry| (entry.name.as_str(), entry))
-        .collect();
+    let mut by_name: HashMap<&str, &CentralEntry> = HashMap::new();
+    by_name.try_reserve(entries.len()).map_err(allocation_error)?;
+    for entry in entries {
+        by_name.insert(entry.name.as_str(), entry);
+    }
     for layer in &manifest.layers {
         for tile in &layer.tiles {
             let name = tile_entry_name(layer.id, tile.coord);
@@ -798,7 +808,7 @@ fn read_entry(file: &mut File, entry: &CentralEntry, max_size: usize) -> Result<
     Ok(bytes)
 }
 
-fn crc32_file(file: &mut File, offset: u64, size: u64) -> Result<u32> {
+pub(crate) fn crc32_file(file: &mut File, offset: u64, size: u64) -> Result<u32> {
     file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
     let mut remaining = size;
     let mut checksum = !0u32;
@@ -830,7 +840,7 @@ const fn make_crc_table() -> [u32; 256] {
 
 const CRC32_TABLE: [u32; 256] = make_crc_table();
 
-fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
+pub(crate) fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     for byte in bytes {
         let index = ((checksum ^ u32::from(*byte)) & 0xff) as usize;
         checksum = CRC32_TABLE[index] ^ (checksum >> 8);
@@ -838,7 +848,7 @@ fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     checksum
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     !crc32_update(!0u32, bytes)
 }
 
@@ -1022,12 +1032,16 @@ mod tests {
         let path = temp_file("replace");
         let mut first = source_document();
         save_document(&first, &path).unwrap();
-        let layer = first.layer_ids().iter().copied()
-            .find(|id| !first.layer(*id).unwrap().locked)
-            .unwrap();
-        first.set_pixel(layer.0, 8, 8, 0xffab_cdef).unwrap();
+        let writable_layer = first
+            .layer_ids()
+            .iter()
+            .copied()
+            .find(|id| first.layer(*id).is_some_and(|metadata| !metadata.locked))
+            .expect("source fixture contains an unlocked layer");
+        first.set_pixel(writable_layer.0, 8, 8, 0xffab_cdef).unwrap();
         save_document(&first, &path).unwrap();
         let loaded = load_document(&path, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES))).unwrap();
+        let layer = writable_layer;
         assert_eq!(
             loaded.layer_store(layer).unwrap().pixel(8, 8),
             first.layer_store(layer).unwrap().pixel(8, 8)

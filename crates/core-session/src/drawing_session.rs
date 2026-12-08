@@ -418,6 +418,11 @@ impl DrawingSession {
         Ok(layer)
     }
 
+    /// Returns true while an image-import preview is awaiting Apply or Cancel.
+    pub fn has_image_import_preview(&self) -> bool {
+        self.image_import_preview.is_some()
+    }
+
     /// Drops only the temporary source; document tiles and history remain unchanged.
     pub fn cancel_image_import(&mut self) {
         self.image_import_preview = None;
@@ -689,6 +694,24 @@ impl DrawingSession {
             out,
             false,
             dirty_rect,
+        );
+    }
+
+    /// Composites the document at native canvas resolution with transparent background.
+    ///
+    /// This does not alter the interactive viewport, pending dirty rectangle or GL frame.
+    pub fn render_canvas_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
+        let canvas = document.canvas();
+        let width = canvas.width();
+        let height = canvas.height();
+        let export_viewport = Viewport::new(width, height);
+        core_render::compositor::composite_iter(
+            document_layers(document),
+            width,
+            height,
+            &export_viewport,
+            &mut self.render_workspace,
+            out,
         );
     }
 

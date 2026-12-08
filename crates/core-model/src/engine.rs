@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(document.canvas(), canvas);
         assert_eq!(document.layer_ids(), &[crate::raster_layer::LayerId(ink), crate::raster_layer::LayerId(base)]);
         assert_eq!(document.layer(crate::raster_layer::LayerId(ink)).unwrap().name, "Lines");
-        assert_eq!(document.layer(crate::raster_layer::LayerId(base)).unwrap().visible, false);
+        assert!(!document.layer(crate::raster_layer::LayerId(base)).unwrap().visible);
         assert_eq!(document.layer(crate::raster_layer::LayerId(ink)).unwrap().opacity, 0.75);
         assert_eq!(document.layer_store(crate::raster_layer::LayerId(base)).unwrap().pixel(4, 7), core_raster::premultiply([255, 0, 0, 255]));
         assert_eq!(document.layer_store(crate::raster_layer::LayerId(ink)).unwrap().pixel(300, 30), core_raster::premultiply([0, 255, 0, 128]));

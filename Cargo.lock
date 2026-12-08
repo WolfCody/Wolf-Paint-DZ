@@ -56,7 +56,6 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "simd_cesu8",
  "thiserror 2.0.21",
 ]
 
@@ -320,7 +319,6 @@ dependencies = [
  "core-raster",
 ]
 
-
 [[package]]
 name = "core-model"
 version = "0.1.0"
@@ -412,16 +410,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
-name = "dzp-app"
-version = "0.1.0"
-dependencies = [
- "android_logger",
- "eframe",
- "log",
- "winit",
-]
-
-[[package]]
 name = "dzp-ui-egui"
 version = "0.1.0"
 dependencies = [
@@ -430,9 +418,9 @@ dependencies = [
  "core-model",
  "core-session",
  "eframe",
+ "jni 0.22.4",
  "log",
  "winit",
- "jni 0.22.4",
 ]
 
 [[package]]
@@ -444,7 +432,6 @@ dependencies = [
  "bytemuck",
  "emath",
 ]
-
 
 [[package]]
 name = "eframe"

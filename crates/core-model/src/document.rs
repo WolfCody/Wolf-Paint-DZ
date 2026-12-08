@@ -178,6 +178,52 @@ impl Document {
     pub fn mode(&self) -> DocumentMode { self.mode }
     pub fn canvas(&self) -> CanvasSize { self.canvas }
 
+    /// Makes a fallible copy-on-write candidate for atomic recovery replay.
+    /// Tile payloads remain shared until a recovered delta replaces them.
+    pub(crate) fn try_clone_for_recovery(&self) -> Result<Self> {
+        let mut name = String::new();
+        name.try_reserve_exact(self.name.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery document name: {error}"))
+        })?;
+        name.push_str(&self.name);
+
+        let mut layer_order = Vec::new();
+        layer_order.try_reserve_exact(self.layer_order.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer order: {error}"))
+        })?;
+        layer_order.extend_from_slice(&self.layer_order);
+
+        let mut layers = std::collections::HashMap::new();
+        layers.try_reserve(self.layers.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer metadata: {error}"))
+        })?;
+        for (id, metadata) in &self.layers {
+            layers.insert(*id, metadata.try_clone()?);
+        }
+
+        let mut stores = std::collections::HashMap::new();
+        stores.try_reserve(self.stores.len()).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve recovery layer stores: {error}"))
+        })?;
+        for (id, store) in &self.stores {
+            let snapshot = store.try_snapshot().map_err(|error| {
+                RpxError::Internal(format!("unable to snapshot recovery tiles for layer {}: {error}", id.0))
+            })?;
+            stores.insert(*id, snapshot);
+        }
+
+        Ok(Self {
+            name,
+            mode: self.mode,
+            canvas: self.canvas,
+            next_layer_id: self.next_layer_id,
+            layer_order,
+            layers,
+            stores,
+            tile_memory_budget: self.tile_memory_budget.as_ref().map(Arc::clone),
+        })
+    }
+
     pub fn add_layer(&mut self, name: &str) -> Result<crate::raster_layer::LayerId> {
         use crate::raster_layer::{LayerId, LayerMeta};
 

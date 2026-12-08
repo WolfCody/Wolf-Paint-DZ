@@ -17,11 +17,10 @@
 | kotlinx-coroutines | 1.11.0 | Latest stable (May 2026). |
 | androidx.test ext-junit / runner | 1.3.0 / 1.7.0 | AndroidX test release page. |
 | JUnit | 4.13.2 | |
-| eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-game-activity. |
-| winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and GameActivity glue; matches egui-winit 0.38.0. |
+| eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-native-activity. |
+| winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and NativeActivity glue; matches egui-winit 0.38.0. |
 | android-activity | 0.6.x (resolved by winit) | Do not add directly: use Winit's re-export so only one Android entry-point glue implementation is linked. |
-| AndroidX GameActivity | 4.4.2 | Pinned Maven AAR required by the android-activity game-activity backend; resolved without a Gradle project or project Kotlin source. |
-| cargo-rapk | 0.24.0 | Pinned build-time APK packager with Maven AAR resolution and 16 KiB alignment support; not shipped in the APK. MSRV 1.88. |
+| cargo-rapk | 0.24.0 | Pinned build-time APK packager with 16 KiB alignment support; not shipped in the APK. MSRV 1.88. |
 | Rust | 1.99.1 (edition 2024, workspace MSRV 1.95) | 1.99.0 had a C-ABI return-value bug on some x86-64 targets, fixed in 1.99.1. |
 | cargo-ndk | 4.1.2 | MSRV 1.86 (fine with 1.99.1). Flags used: `-t`, `-P`, `-o`; passes `--locked` through to cargo. |
 | jni crate | 0.21.1 | 0.22.x is current but is a breaking redesign (`EnvUnowned`/`Env`, new class-loading rules on Android). I verified the 0.21 API (`throw_new` signature) and the 0.22 migration is a planned task, not a hidden assumption. |
@@ -66,10 +65,9 @@ These versions have **not been proven to build together** by a command run in th
 | Rust toolchain | 1.99.1 | Reuses the exact workspace toolchain |
 | eframe / egui | 0.38.0 | Rust UI/runtime; default features disabled, glow selected |
 | winit | 0.30.13 | Android windowing and android-activity 0.6 glue |
-| Android GameActivity | androidx.games:games-activity 4.4.2 | Thin Android activity/bootstrap and text-input support |
-| cargo-rapk | 0.24.0 | Pinned Gradle-free APK packager for the GameActivity AAR; runtime app contains no build tool. |
+| cargo-rapk | 0.24.0 | Pinned Gradle-free APK packager; runtime app contains no build tool. |
 | Android SDK platform | android-37.0 | Target SDK 37 |
 | Build Tools | 36.0.0 | AAPT2 and APK packaging |
 | Android NDK | 28.2.13676358 | Native cross-compilation and 16 KB page-size support |
 
-The AndroidX GameActivity 4.4.2 artifact is resolved by the pinned cargo-rapk build tooling from the Android manifest metadata. The current workflow uses `cargo-rapk 0.24.0` and Android platform `android-37.0`; the earlier `cargo-apk2` bootstrap is obsolete. This is build-time dependency resolution only; the installed application remains offline and declares no INTERNET permission.
+The Pure Rust UI uses the framework `android.app.NativeActivity` backend and does not need AndroidX GameActivity or Core AARs. The pinned `cargo-rapk 0.24.0` builder still supports Maven artifacts for other projects, but none are configured for the NativeActivity frontend. The current workflow uses Android platform `android-37.0`; the earlier `cargo-apk2` bootstrap is obsolete. The installed application remains offline and declares no INTERNET permission.

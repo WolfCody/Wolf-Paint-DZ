@@ -38,7 +38,7 @@ env:
 
 jobs:
   pure-rust-android:
-    name: Rust validation and Pure Rust GameActivity APK
+    name: Rust validation and Pure Rust NativeActivity APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -111,7 +111,7 @@ jobs:
             echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$X86_64_CC"
           } >> "$GITHUB_ENV"
 
-      - name: Verify the committed lockfile and fetch Android dependencies
+      - name: Verify committed lockfile and fetch Android dependencies
         run: |
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
@@ -140,7 +140,7 @@ jobs:
       - name: Install pinned cargo-rapk
         run: cargo install cargo-rapk --version "$CARGO_RAPK_VERSION" --locked
 
-      - name: Build Pure Rust GameActivity APK (16 KiB pages)
+      - name: Build Pure Rust NativeActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
         run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
