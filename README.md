@@ -2,13 +2,13 @@
 
 DZP is an offline Android raster-painting application. Its active migration target is a Pure Rust UI built with egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
 
-The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and already contains the Welcome screen, a session-local multi-document gallery, drawing tools, brush settings, layer controls, basic multi-touch viewport gestures and an Android image-import/transform/Apply flow. The Kotlin/Jetpack Compose/Gradle/JNI application remains as a fallback until durable storage, input parity, packaging, CI and physical-device acceptance are complete.
+The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private `.rpx` projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation and Android image-import/transform/transactional Apply. The legacy Kotlin/Jetpack Compose/Gradle/JNI application remains a fallback until input parity, user-selected file export, packaging/CI and physical-device acceptance are complete.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
 
 ## Pure Rust status
 
-Reviewed source: `main` at `e091ba9df5c5b1ed938fe93a02fb245797a664a8` (2026-12-08, after RPX persistence, recovery-selection and live-stroke transition fixes). Current CI status must be checked against the exact head.
+Reviewed source: `main` at `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-08, after RPX persistence, recovery-selection and live-stroke transition fixes). Current CI status must be checked against the exact head.
 
 | Area | Pure Rust status |
 |---|---|
