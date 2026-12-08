@@ -149,6 +149,17 @@ fn next_storage_id(ids: &BTreeSet<u64>) -> Result<u64> {
         .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))
 }
 
+fn autosave_is_newer(project: &Path, autosave: &Path) -> bool {
+    let Ok(autosave_time) = fs::metadata(autosave).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    match fs::metadata(project).and_then(|meta| meta.modified()) {
+        Ok(project_time) => autosave_time > project_time,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -219,29 +230,42 @@ impl EditorRuntime {
             let (project_path, autosave_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
-            let primary = if has_autosave { &autosave_path } else { &project_path };
-            let mut recovered = has_autosave;
-            let loaded = match engine.open_rpx(primary) {
-                Ok(handle) => Some(handle),
-                Err(primary_error) if has_autosave && has_project => {
-                    warnings.push(format!(
-                        "Autosave for project {id} could not be restored ({primary_error}); the last saved project was opened instead"
-                    ));
-                    recovered = false;
-                    match engine.open_rpx(&project_path) {
-                        Ok(handle) => {
-                            let _ = fs::remove_file(&autosave_path);
-                            Some(handle)
-                        }
-                        Err(project_error) => {
-                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
-                            None
+            let prefer_autosave = has_autosave
+                && (!has_project || autosave_is_newer(&project_path, &autosave_path));
+            let recovered = prefer_autosave;
+            let loaded = if prefer_autosave {
+                match engine.open_rpx(&autosave_path) {
+                    Ok(handle) => Some(handle),
+                    Err(autosave_error) if has_project => {
+                        warnings.push(format!(
+                            "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                        ));
+                        match engine.open_rpx(&project_path) {
+                            Ok(handle) => {
+                                let _ = fs::remove_file(&autosave_path);
+                                Some(handle)
+                            }
+                            Err(project_error) => {
+                                warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                                None
+                            }
                         }
                     }
+                    Err(error) => {
+                        warnings.push(format!("Recovery file {id} could not be opened: {error}"));
+                        None
+                    }
                 }
-                Err(error) => {
-                    warnings.push(format!("Project {id} could not be opened: {error}"));
-                    None
+            } else {
+                if has_autosave {
+                    let _ = fs::remove_file(&autosave_path);
+                }
+                match engine.open_rpx(&project_path) {
+                    Ok(handle) => Some(handle),
+                    Err(error) => {
+                        warnings.push(format!("Project {id} could not be opened: {error}"));
+                        None
+                    }
                 }
             };
             let Some(handle) = loaded else { continue; };
@@ -435,6 +459,7 @@ impl EditorRuntime {
         let layer = self.session.apply_image_import(&mut document, layer_name)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(layer.0)
     }
 
@@ -627,6 +652,7 @@ impl EditorRuntime {
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
+        let had_active_stroke = self.last_pointer.is_some();
         let mut document = self
             .document
             .lock()
@@ -637,6 +663,9 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
+        if result.is_ok() && had_active_stroke {
+            self.mark_document_dirty(self.document_handle);
+        }
         result
     }
 
@@ -687,7 +716,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.undo(&mut document)
+        let changed = self.session.undo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+        }
+        changed
     }
 
     pub fn redo(&mut self) -> bool {
@@ -696,7 +730,12 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.session.redo(&mut document)
+        let changed = self.session.redo(&mut document);
+        drop(document);
+        if changed {
+            self.mark_document_dirty(self.document_handle);
+        }
+        changed
     }
 
     pub fn layers(&self) -> Vec<LayerSummary> {
@@ -732,6 +771,7 @@ impl EditorRuntime {
         self.session.set_active_layer(&document, id)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(id.0)
     }
 
@@ -756,6 +796,7 @@ impl EditorRuntime {
         }
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -764,7 +805,10 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        document.rename_layer(LayerId(id), name)
+        document.rename_layer(LayerId(id), name)?;
+        drop(document);
+        self.mark_document_dirty(self.document_handle);
+        Ok(())
     }
 
     pub fn set_active_layer(&mut self, id: u64) -> Result<()> {
@@ -787,6 +831,7 @@ impl EditorRuntime {
         document.set_layer_visible(LayerId(id), visible)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -798,6 +843,7 @@ impl EditorRuntime {
         document.set_layer_opacity(LayerId(id), opacity)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -811,7 +857,10 @@ impl EditorRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.session
-            .set_layer_locked(&mut document, layer_id, locked)
+            .set_layer_locked(&mut document, layer_id, locked)?;
+        drop(document);
+        self.mark_document_dirty(self.document_handle);
+        Ok(())
     }
 
     pub fn move_layer(&mut self, id: u64, target_index: usize) -> Result<()> {
@@ -822,6 +871,7 @@ impl EditorRuntime {
         document.move_layer(LayerId(id), target_index)?;
         drop(document);
         self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
         Ok(())
     }
 
@@ -954,6 +1004,14 @@ impl EditorRuntime {
             }
         };
 
+        if let Err(error) = self.register_new_storage(handle)
+            .and_then(|()| self.autosave_document(handle))
+        {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -962,7 +1020,7 @@ impl EditorRuntime {
         Ok(handle)
     }
 
-    /// Lists all open in-memory documents. Thumbnail pixels are generated separately
+    /// Lists all open durable documents. Thumbnail pixels are generated separately
     /// so the gallery can request them only for visible cards.
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
         let mut summaries = Vec::new();
@@ -979,6 +1037,8 @@ impl EditorRuntime {
                 height: canvas.height(),
                 layer_count: document.layer_ids().len(),
                 active: handle == self.document_handle,
+                saved: self.storage.get(&handle).is_some_and(|entry| entry.project_path.exists()),
+                recovered: self.storage.get(&handle).is_some_and(|entry| entry.recovered),
             });
         }
         Ok(summaries)
@@ -1016,6 +1076,14 @@ impl EditorRuntime {
             }
         }
 
+        if let Err(error) = self.register_new_storage(handle)
+            .and_then(|()| self.autosave_document(handle))
+        {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -1028,6 +1096,14 @@ impl EditorRuntime {
     pub fn select_document(&mut self, handle: Handle) -> Result<()> {
         if handle == self.document_handle {
             return Ok(());
+        }
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before switching documents".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
         }
         let document = self.engine.document(handle)?;
         let session = if let Some(session) = self.sessions.remove(&handle) {
@@ -1054,6 +1130,17 @@ impl EditorRuntime {
         if !open.contains(&handle) {
             return Err(RpxError::InvalidHandle(handle.raw()));
         }
+        if handle == self.document_handle {
+            if self.session.has_image_import_preview() {
+                return Err(RpxError::InvalidArgument(
+                    "apply or cancel the image-import preview before closing the document".into(),
+                ));
+            }
+            if self.has_active_stroke() {
+                self.stroke_end()?;
+            }
+        }
+        self.autosave_document(handle)?;
 
         if open.len() == 1 && handle == self.document_handle {
             let canvas = {
@@ -1073,6 +1160,8 @@ impl EditorRuntime {
         }
 
         self.sessions.remove(&handle);
+        self.dirty_since.remove(&handle);
+        self.storage.remove(&handle);
         self.engine.close_document(handle)
     }
 
