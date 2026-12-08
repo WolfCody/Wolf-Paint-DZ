@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status:** Rust perspective geometry, bounded native image-import source storage, Android bounded decode, the SAF picker, a Rust/JNI preview with Cancel, screen-space quad access/update APIs, Rust-rendered perspective handles, drag-to-move, corner-drag perspective editing and two-finger scale/rotate are implemented in the current transform slice. Apply/raster-layer commit, .rpx save/open and PNG/JPEG/WebP export remain unimplemented.
+**Status on main 4e49ae563295abb3d8a8a10fb560b7da527becd5 (2026-12-08):** projective geometry, bounded Android image decode, the GameActivity ACTION_OPEN_DOCUMENT picker, Rust-owned preview, move/scale/rotate, perspective-corner editing, Apply into a new sparse raster layer as one history operation, and non-destructive Cancel are implemented. Durable .rpx save/open, autosave/recovery and PNG/JPEG/WebP export remain unimplemented.
 
 ## Product behavior
 
@@ -139,3 +139,33 @@ This is not yet the full feature. Transform gestures now update the temporary qu
 ## Transactional assertion clarification — 2026-12-07
 
 The viewport round-trip test now compares the transformed document-space corners with a 0.001 tolerance after f32 screen-coordinate conversion. After that valid update, the test stores the new quad as the last accepted transform. A subsequent invalid/self-intersecting update must leave that exact stored value unchanged. This separates expected float quantization from the atomic rejection guarantee.
+
+
+## Current-main implementation refresh — PRs #243–#247 (2026-12-08)
+
+This section supersedes earlier milestone paragraphs above wherever they say that Apply or the current picker integration is still pending.
+
+### Implemented import path
+
+- The Pure Rust egui editor exposes the system image picker through the Android GameActivity subclass in crates/dzp-ui-egui/android/java. It launches Intent.ACTION_OPEN_DOCUMENT with an image/* filter; no broad storage permission or INTERNET permission is added.
+- Decode is performed off the UI thread after bounds, dimension and 64 MiB RGBA8 payload validation. The temporary Android bitmap is converted to a top-down straight-alpha direct ByteBuffer.
+- The Rust JNI callback validates positive dimensions, checked byte length, the direct-buffer capacity and non-null address before copying the bytes into a bounded Rust-owned allocation. The JNI bridge is pinned to 0.22.4 and uses typed jni_str!, jni_sig! and JString::try_to_string APIs (PR #247).
+- The temporary source and transform belong to the active DrawingSession; egui drives the Rust runtime. The canvas preview is composed by Rust and does not create a second Compose/Android overlay.
+- Single-pointer movement and perspective-corner editing plus two-finger scale/rotation update the Rust-owned quadrilateral through the existing viewport mapping.
+- Apply rasterizes the preview into a new sparse raster layer and records exactly one created-layer history entry. Undo removes the import and Redo restores it (PR #243).
+- Layer/tile snapshot allocation is fallible; if a snapshot reservation or tile allocation cannot be completed, the operation returns an error without publishing a partial layer/history transition (PRs #244–#246).
+
+The bridge used by the image picker is a small Java/JNI platform adapter, not the legacy ViewModel-to-Rust raster command queue. It remains a known boundary if the final requirement is zero project-owned Java/JNI code.
+
+### Implementation sequence status
+
+1. Native projective geometry and validation — implemented.
+2. Bounded straight-alpha RGBA8 source session — implemented.
+3. Android bounded decode, OpenDocument picker, Rust preview and Cancel — implemented.
+4. Move, perspective-corner editing and two-finger scale/rotation — implemented in the Pure Rust UI.
+5. Apply into a sparse raster layer with transactional allocation and one Undo/Redo entry — implemented; retain regression tests for success and failure paths.
+6. Versioned .rpx archive save/open with transactional loading — next persistence milestone.
+7. Flattened PNG/JPEG/WebP export through SAF — pending after project persistence contracts are defined.
+8. Autosave journal, crash recovery, corruption tests and Android acceptance — pending.
+
+Do not carry forward the earlier statements that steps 3–5 are wholly pending. The current next product milestone is persistent editable projects, not a second implementation of image Apply.
