@@ -121,6 +121,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivityForResult(intent, REQUEST_SAVE_PROJECT);
             } catch (Exception exception) {
+                if (stagedPath != null && stagedPath.equals(pendingProjectExportPath)) {
+                    pendingProjectExportPath = null;
+                }
                 deleteQuietly(stagedPath);
                 nativeOnFileOperationFailed("Could not launch RPX export: "
                         + safeMessage(exception));
@@ -145,6 +148,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivityForResult(intent, REQUEST_EXPORT_PNG);
             } catch (Exception exception) {
+                if (stagedPath != null && stagedPath.equals(pendingPngExportPath)) {
+                    pendingPngExportPath = null;
+                }
                 deleteQuietly(stagedPath);
                 nativeOnFileOperationFailed("Could not launch PNG export: "
                         + safeMessage(exception));
@@ -209,9 +215,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         File staged = null;
         try {
             String displayName = queryDisplayName(uri);
-            if (!displayName.toLowerCase(Locale.ROOT).endsWith(".rpx")) {
-                throw new IOException("Select a Wolf Paint .rpx project file");
-            }
             staged = File.createTempFile("wolf-project-import-", ".rpx", getCacheDir());
             try (InputStream input = getContentResolver().openInputStream(uri);
                  OutputStream output = new FileOutputStream(staged, false)) {
@@ -263,6 +266,11 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         } catch (OutOfMemoryError error) {
             nativeOnFileOperationFailed("Not enough memory to export this file");
         } catch (Exception error) {
+            try {
+                getContentResolver().delete(destination, null, null);
+            } catch (RuntimeException ignored) {
+                // Some document providers do not support deleting a partial target.
+            }
             nativeOnFileOperationFailed("File export failed: " + safeMessage(error));
         } finally {
             if (stagedPath != null) {
