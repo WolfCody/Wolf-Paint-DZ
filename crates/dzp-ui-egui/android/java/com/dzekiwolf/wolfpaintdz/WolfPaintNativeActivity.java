@@ -1,13 +1,16 @@
 package com.dzekiwolf.wolfpaintdz;
 
+import android.app.NativeActivity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.MotionEvent;
 
 import android.app.NativeActivity;
 
@@ -23,10 +26,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * NativeActivity subclass that provides the system Storage Access Framework picker
- * and a strictly bounded image decoder for the Pure Rust UI.
+ * NativeActivity adapter for the Pure Rust UI.
  *
- * This is intentionally isolated from the legacy app/ Kotlin and JNI fallback.
+ * The Android system owns SAF access and image decoding; Rust owns project parsing,
+ * PNG generation, editor state and all file-format validation. Every transfer is
+ * streamed through a bounded buffer and no INTERNET permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
     private static final String TAG = "WolfPaintSAF";
@@ -34,14 +38,20 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_OPEN_PROJECT = 0xD30;
     private static final int REQUEST_SAVE_PROJECT = 0xD31;
     private static final int REQUEST_EXPORT_PNG = 0xD32;
+    private static final int REQUEST_EXPORT_JPEG = 0xD33;
+    private static final int REQUEST_EXPORT_WEBP = 0xD34;
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
     private static final int MAX_DIMENSION = 32768;
     private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
     private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
+    private static final long MAX_JPEG_TRANSFER_BYTES = 272L * 1024L * 1024L;
+    private static final long MAX_WEBP_TRANSFER_BYTES = 272L * 1024L * 1024L;
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
     private static final String STAGING_DIRECTORY = "saved-projects";
     private static final String STAGING_RPX_NAME = ".dzp-saf-export.rpx";
     private static final String STAGING_PNG_NAME = ".dzp-saf-export.png";
+    private static final String STAGING_JPEG_NAME = ".dzp-saf-export.jpg";
+    private static final String STAGING_WEBP_NAME = ".dzp-saf-export.webp";
 
     private static final ExecutorService BACKGROUND_IO =
             Executors.newSingleThreadExecutor(runnable -> {
@@ -50,10 +60,41 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 return thread;
             });
 
+    private static final ExecutorService FILE_EXCHANGE =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "wolf-paint-saf-files");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    // Accessed only on the Android UI thread.
+    private String pendingProjectExportPath;
+    private String pendingPngExportPath;
+
     private static native void nativeOnImagePicked(
             int width, int height, ByteBuffer rgba, String displayName);
     private static native void nativeOnImageFailed(String message);
+    private static native void nativeOnPointerSample(
+            int action,
+            int pointerId,
+            int toolType,
+            float x,
+            float y,
+            float pressure,
+            float tilt,
+            float orientation,
+            int buttonState,
+            long eventTimeNanos);
+    private static native void nativeOnPointerFocusLost();
     private static native void nativeOnImageCancelled();
+    private static native void nativeOnProjectOpened(String localPath, String displayName);
+    private static native void nativeOnProjectSaved(String displayName);
+    private static native void nativeOnPngExported(String displayName);
+    private static native void nativeOnJpegExported(String displayName);
+    private static native void nativeOnWebpExported(String displayName);
+    private static native void nativeOnFileOperationFailed(String message);
+    private static native void nativeOnFileOperationCancelled();
+
     private static native void nativeOnProjectOpened(String localPath, String displayName);
     private static native void nativeOnProjectSaved(String displayName);
     private static native void nativeOnPngExported(String displayName);
@@ -108,6 +149,16 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         launchCreateDocumentPicker(REQUEST_EXPORT_PNG, "image/png", "DZP-Export.png");
     }
 
+    /** Exports a flattened JPEG composited over white through ACTION_CREATE_DOCUMENT. */
+    public void launchJpegExportPicker() {
+        launchCreateDocumentPicker(REQUEST_EXPORT_JPEG, "image/jpeg", "DZP-Export.jpg");
+    }
+
+    /** Exports a flattened lossless WebP with alpha through ACTION_CREATE_DOCUMENT. */
+    public void launchWebpExportPicker() {
+        launchCreateDocumentPicker(REQUEST_EXPORT_WEBP, "image/webp", "DZP-Export.webp");
+    }
+
     private void launchCreateDocumentPicker(int requestCode, String mimeType, String title) {
         runOnUiThread(() -> {
             try {
@@ -141,7 +192,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
 
         if (requestCode != REQUEST_OPEN_PROJECT
                 && requestCode != REQUEST_SAVE_PROJECT
-                && requestCode != REQUEST_EXPORT_PNG) {
+                && requestCode != REQUEST_EXPORT_PNG
+                && requestCode != REQUEST_EXPORT_JPEG
+                && requestCode != REQUEST_EXPORT_WEBP) {
             return;
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
@@ -154,10 +207,16 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             BACKGROUND_IO.execute(() -> copyProjectToStaging(selectedUri));
         } else if (requestCode == REQUEST_SAVE_PROJECT) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, false));
+                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, "rpx"));
+        } else if (requestCode == REQUEST_EXPORT_PNG) {
+            BACKGROUND_IO.execute(() -> copyStagingToSaf(
+                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, "png"));
+        } else if (requestCode == REQUEST_EXPORT_JPEG) {
+            BACKGROUND_IO.execute(() -> copyStagingToSaf(
+                    selectedUri, STAGING_JPEG_NAME, MAX_JPEG_TRANSFER_BYTES, "jpeg"));
         } else {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, true));
+                    selectedUri, STAGING_WEBP_NAME, MAX_WEBP_TRANSFER_BYTES, "webp"));
         }
     }
 
@@ -199,7 +258,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     }
 
     private void copyStagingToSaf(
-            Uri destination, String stagingName, long maximumBytes, boolean png) {
+            Uri destination, String stagingName, long maximumBytes, String format) {
         File source = new File(new File(getFilesDir(), STAGING_DIRECTORY), stagingName);
         try {
             if (!source.isFile()) {
@@ -219,12 +278,25 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 output.flush();
             }
 
-            String displayName = queryDisplayName(
-                    destination, png ? "DZP-Export.png" : "DZP-Project.rpx");
+            String fallbackName;
+            if ("png".equals(format)) {
+                fallbackName = "DZP-Export.png";
+            } else if ("jpeg".equals(format)) {
+                fallbackName = "DZP-Export.jpg";
+            } else if ("webp".equals(format)) {
+                fallbackName = "DZP-Export.webp";
+            } else {
+                fallbackName = "DZP-Project.rpx";
+            }
+            String displayName = queryDisplayName(destination, fallbackName);
             //noinspection ResultOfMethodCallIgnored
             source.delete();
-            if (png) {
+            if ("png".equals(format)) {
                 nativeOnPngExported(displayName);
+            } else if ("jpeg".equals(format)) {
+                nativeOnJpegExported(displayName);
+            } else if ("webp".equals(format)) {
+                nativeOnWebpExported(displayName);
             } else {
                 nativeOnProjectSaved(displayName);
             }
@@ -327,6 +399,129 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 bitmap.recycle();
             }
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            nativeOnPointerFocusLost();
+        }
+    }
+
+    /**
+     * Mirror raw pointer data to Rust before forwarding the original MotionEvent.
+     * The NativeActivity/winit input path remains authoritative for UI routing;
+     * this side-channel only preserves Android-specific tool and stylus metadata.
+     */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        forwardPointerEvent(event);
+        return super.dispatchTouchEvent(event);
+    }
+
+    /**
+     * Hover and stylus-button events are generic motion events rather than touch
+     * events on Android. Mirror pen/eraser events without consuming them.
+     */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (containsStylusTool(event)) {
+            forwardPointerEvent(event);
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private static int normalizedToolType(MotionEvent event, int pointerIndex) {
+        int toolType = event.getToolType(pointerIndex);
+        // Android 10+ marks ambiguous contact gestures. Treat ambiguous finger
+        // contacts as non-drawing palm input; two-finger navigation is routed
+        // separately by egui before the finger drawing path.
+        if (toolType == MotionEvent.TOOL_TYPE_FINGER
+                && Build.VERSION.SDK_INT >= 29
+                && event.getClassification() == MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE) {
+            return MotionEvent.TOOL_TYPE_PALM;
+        }
+        return toolType;
+    }
+
+    private static boolean containsStylusTool(MotionEvent event) {
+        for (int index = 0; index < event.getPointerCount(); index++) {
+            int toolType = event.getToolType(index);
+            if (toolType == MotionEvent.TOOL_TYPE_STYLUS
+                    || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void forwardPointerEvent(MotionEvent event) {
+        final int action = event.getActionMasked();
+        final int pointerCount = event.getPointerCount();
+        if (pointerCount <= 0) {
+            return;
+        }
+
+        // Android may batch several hardware samples into one UI frame. Forward
+        // every historical point in timestamp order before the current sample.
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
+            final int historySize = event.getHistorySize();
+            for (int history = 0; history < historySize; history++) {
+                final long eventTimeNanos = event.getHistoricalEventTime(history) * 1000000L;
+                for (int pointer = 0; pointer < pointerCount; pointer++) {
+                    sendPointerSample(
+                            MotionEvent.ACTION_MOVE,
+                            event.getPointerId(pointer),
+                            normalizedToolType(event, pointer),
+                            event.getHistoricalX(pointer, history),
+                            event.getHistoricalY(pointer, history),
+                            event.getHistoricalPressure(pointer, history),
+                            event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointer, history),
+                            event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pointer, history),
+                            event.getButtonState(),
+                            eventTimeNanos);
+                }
+            }
+        }
+
+        final int actionIndex = Math.min(event.getActionIndex(), pointerCount - 1);
+        final long eventTimeNanos = event.getEventTime() * 1000000L;
+        for (int pointer = 0; pointer < pointerCount; pointer++) {
+            int pointerAction = action;
+            if ((action == MotionEvent.ACTION_POINTER_DOWN
+                    || action == MotionEvent.ACTION_POINTER_UP)
+                    && pointer != actionIndex) {
+                pointerAction = MotionEvent.ACTION_MOVE;
+            }
+            sendPointerSample(
+                    pointerAction,
+                    event.getPointerId(pointer),
+                    event.getToolType(pointer),
+                    event.getX(pointer),
+                    event.getY(pointer),
+                    event.getPressure(pointer),
+                    event.getAxisValue(MotionEvent.AXIS_TILT, pointer),
+                    event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pointer),
+                    event.getButtonState(),
+                    eventTimeNanos);
+        }
+    }
+
+    private static void sendPointerSample(
+            int action,
+            int pointerId,
+            int toolType,
+            float x,
+            float y,
+            float pressure,
+            float tilt,
+            float orientation,
+            int buttonState,
+            long eventTimeNanos) {
+        nativeOnPointerSample(
+                action, pointerId, toolType, x, y, pressure,
+                tilt, orientation, buttonState, eventTimeNanos);
     }
 
     private String queryDisplayName(Uri uri) {

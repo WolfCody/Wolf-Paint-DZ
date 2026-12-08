@@ -28,6 +28,8 @@ allow = [
     "Ubuntu-font-1.0",
     "Zlib",
     "ISC",
+    # Required by jpeg-encoder for the IJG-derived DCT implementation.
+    "IJG",
 ]
 confidence-threshold = 0.93
 

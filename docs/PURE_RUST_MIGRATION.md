@@ -305,3 +305,12 @@ PR #289 wires the existing bounded Rust/NativeActivity file bridge to the editor
 - **Export PNG:** Rust renders the full document at document resolution (not the rotated/zoomed editor viewport), encodes a bounded RGBA PNG with the internal streaming encoder, then NativeActivity streams it to the chosen destination.
 - **Bridge boundary:** Rust calls the zero-argument Java NativeActivity picker methods; Java owns only system intents and bounded ContentResolver file-copy. Pixel/document rendering and archive validation remain in Rust. This is still a narrow Java/JNI platform shim, not a Kotlin UI or drawing-command bridge.
 - **Still pending:** flattened JPEG/WebP, append-only operation/tile WAL, advanced export options, stylus ToolType/tilt/buttons/palm rejection, and physical Android 15 validation. Keep app/ and Gradle fallback until all feature/CI/device gates pass.
+
+
+## Native stylus input bridge (implemented, device acceptance pending)
+
+The Android NativeActivity adapter mirrors touch and stylus MotionEvent data into a bounded Rust queue before forwarding the original event to the platform. Samples include pointer ID, ToolType, historical and current coordinates/timestamps, pressure, tilt, orientation and button-state bits. The Rust UI consumes this metadata on the egui thread and uses the same One-Euro filter/brush resampler for stylus paths.
+
+The pure-Rust StylusGuard blocks finger drawing while a stylus/eraser is hovering or in contact and for 450 ms after exit/release. Palm tool events are never treated as drawing input. Two-finger navigation remains independent and cancels an in-flight stroke on gesture handoff. Hardware eraser events temporarily enable the engine eraser and restore the previous brush settings on release/cancel.
+
+Still required before deleting legacy Android components: verify ToolType and hover routing on a physical Android 15 device, measure pressure curves across supported pens, exercise palm rejection on real hardware, and decide whether tilt/orientation should drive brush-shape dynamics. The current code captures tilt/orientation and exposes them in the pen status line but does not yet alter brush geometry based on tilt.

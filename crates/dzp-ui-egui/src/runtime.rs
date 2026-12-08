@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
-    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, RecoveryJournal,
-    RecoverySnapshot, Result, RpxError, MAX_JOURNAL_RECORD_BYTES,
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
+    RecoveryJournal, RecoverySnapshot, Result, RpxError,
 };
 use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
 
@@ -263,36 +263,11 @@ impl EditorRuntime {
             } else {
                 project_path.clone()
             };
-            let alternate_path = if prefer_autosave {
-                project_path.clone()
-            } else {
-                autosave_path.clone()
-            };
-
-            // A journal is replayed only against the exact checkpoint it was
-            // created for. Prefer a matching base even when another snapshot
-            // has a newer mtime; the journal may contain edits after it.
-            let mut matching_base = None;
-            if journal_path.is_file() {
-                for candidate in [&preferred_path, &alternate_path] {
-                    if !candidate.is_file() {
-                        continue;
-                    }
-                    match RecoveryJournal::matches_base(&journal_path, candidate, id) {
-                        Ok(true) => {
-                            matching_base = Some(candidate.clone());
-                            break;
-                        }
-                        Ok(false) => {}
-                        Err(error) => warnings.push(format!(
-                            "Recovery journal for project {id} could not be checked: {error}"
-                        )),
-                    }
-                }
-            }
-
-            let mut journal_matches_source = matching_base.is_some();
-            let mut source_path = matching_base.unwrap_or(preferred_path);
+            // Always prefer the newest checkpoint first. A journal that still
+            // matches an older RPX must never make us discard a newer, valid
+            // autosave (for example, when checkpoint commit succeeded but WAL
+            // rebase was interrupted).
+            let mut source_path = preferred_path;
             let mut recovered = source_path == autosave_path;
             let mut handle = match engine.open_rpx(&source_path) {
                 Ok(handle) => handle,
@@ -301,22 +276,40 @@ impl EditorRuntime {
                         "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
                     ));
                     source_path = project_path.clone();
-                    journal_matches_source = false;
                     recovered = false;
                     let _ = fs::remove_file(&autosave_path);
                     match engine.open_rpx(&source_path) {
                         Ok(handle) => handle,
                         Err(project_error) => {
-                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                            warnings
+                                .push(format!("Project {id} could not be opened: {project_error}"));
                             continue;
                         }
                     }
                 }
                 Err(error) => {
-                    warnings.push(format!("Project/recovery file {id} could not be opened: {error}"));
+                    warnings.push(format!(
+                        "Project/recovery file {id} could not be opened: {error}"
+                    ));
                     continue;
                 }
             };
+
+            // Only replay a WAL whose fingerprint matches the checkpoint that
+            // was actually selected and successfully opened. Never fall back
+            // to an older checkpoint just because the journal matches it.
+            let mut journal_matches_source = false;
+            if journal_path.is_file() {
+                match RecoveryJournal::matches_base(&journal_path, &source_path, id) {
+                    Ok(true) => journal_matches_source = true,
+                    Ok(false) => warnings.push(format!(
+                        "Recovery journal for project {id} did not match the newest valid checkpoint; the stale journal was not replayed"
+                    )),
+                    Err(error) => warnings.push(format!(
+                        "Recovery journal for project {id} could not be checked ({error}); it was not replayed"
+                    )),
+                }
+            }
 
             let mut journal_ready = false;
             let mut journal_was_corrupt = false;
@@ -546,7 +539,10 @@ impl EditorRuntime {
 
         let delta = match previous.encode_delta(&current) {
             Ok(delta) => delta,
-            Err(RpxError::ResourceLimit { requested_bytes, budget_bytes }) => {
+            Err(RpxError::ResourceLimit {
+                requested_bytes,
+                budget_bytes,
+            }) => {
                 if let Err(error) = self.autosave_document(handle) {
                     self.persistence_warning = Some(format!(
                         "Large edit needs a checkpoint ({requested_bytes} bytes, limit {budget_bytes}) and autosave failed: {error}"
@@ -602,11 +598,8 @@ impl EditorRuntime {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             RecoverySnapshot::capture(&guard)?
         };
-        let reset_result = RecoveryJournal::reset(
-            &storage.journal_path,
-            &storage.autosave_path,
-            storage.id,
-        );
+        let reset_result =
+            RecoveryJournal::reset(&storage.journal_path, &storage.autosave_path, storage.id);
         if let Some(record) = self.storage.get_mut(&handle) {
             record.journal_base_path = storage.autosave_path;
             record.recovery_snapshot = recovery_snapshot;
@@ -991,6 +984,7 @@ impl EditorRuntime {
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
+        let had_active_stroke = self.last_pointer.is_some();
         let mut document = self
             .document
             .lock()
@@ -1001,7 +995,7 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
-        if result.is_ok() {
+        if result.is_ok() && had_active_stroke {
             self.mark_document_dirty(self.document_handle);
         }
         result
@@ -1867,6 +1861,133 @@ mod tests {
             .thumbnail_rgba(documents[0].handle, 64, 48)
             .unwrap();
         assert_eq!(actual, expected);
+
+        drop(restored);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_replays_committed_wal_after_restart_before_autosave_debounce() {
+        let work_dir = temp_work_dir("wal-crash-recovery");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original_handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&original_handle).unwrap().clone();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+
+        // The append-only transaction is synced before the two-second full
+        // autosave debounce expires. Simulate process death at this boundary.
+        assert!(storage.journal_path.is_file());
+        assert!(std::fs::metadata(&storage.journal_path).unwrap().len() > 36);
+        assert!(!storage.autosave_path.exists());
+        let expected = runtime.thumbnail_rgba(original_handle, 64, 48).unwrap();
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let documents = recovered.documents().unwrap();
+        let restored = documents
+            .iter()
+            .find(|item| item.name == "Untitled")
+            .expect("WAL-recovered document should be present after restart");
+        assert_eq!((restored.width, restored.height), (128, 96));
+        assert_eq!(restored.layer_count, 1);
+        assert!(restored.recovered);
+        let actual = recovered.thumbnail_rgba(restored.handle, 64, 48).unwrap();
+        assert_eq!(actual, expected);
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn newest_valid_autosave_wins_when_journal_rebase_is_interrupted() {
+        let work_dir = temp_work_dir("newest-autosave-stale-wal");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+
+        runtime.stroke_begin(12.0, 18.0, 1.0).unwrap();
+        runtime.stroke_move(32.0, 26.0, 0.9).unwrap();
+        runtime.stroke_end().unwrap();
+        // Preserve a valid WAL bound to the original canonical project, before
+        // the later edit is incorporated into the autosave checkpoint.
+        let stale_project_wal = fs::read(&storage.journal_path).unwrap();
+
+        runtime.stroke_begin(72.0, 58.0, 1.0).unwrap();
+        runtime.stroke_move(102.0, 72.0, 0.85).unwrap();
+        runtime.stroke_end().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        runtime.autosave_document(handle).unwrap();
+        let expected = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+
+        // Simulate a crash after the RPX autosave has been committed but before
+        // its WAL rebase becomes durable: the old journal still matches project.rpx.
+        fs::write(&storage.journal_path, stale_project_wal).unwrap();
+        assert!(autosave_is_newer(
+            &storage.project_path,
+            &storage.autosave_path
+        ));
+        assert!(
+            RecoveryJournal::matches_base(&storage.journal_path, &storage.project_path, storage.id)
+                .unwrap()
+        );
+
+        drop(runtime);
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(
+            documents[0].recovered,
+            "the newest autosave checkpoint must win"
+        );
+        assert!(
+            restored.startup_warning().is_some_and(|warning| {
+                warning.contains("did not match the newest valid checkpoint")
+            }),
+            "the stale project-bound WAL should be reported and ignored"
+        );
+        let actual = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(actual, expected, "no committed edit may be lost");
+
+        drop(restored);
+        fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_wal_falls_back_to_the_last_valid_project_checkpoint() {
+        let work_dir = temp_work_dir("wal-corrupt-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+        let checkpoint_pixels = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        assert!(storage.journal_path.is_file());
+        drop(runtime);
+
+        let mut bytes = std::fs::read(&storage.journal_path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x80;
+        std::fs::write(&storage.journal_path, bytes).unwrap();
+
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(!documents[0].recovered);
+        assert!(
+            restored
+                .startup_warning()
+                .is_some_and(|warning| warning.contains("journal") && warning.contains("rejected"))
+        );
+        let pixels = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(pixels, checkpoint_pixels);
 
         drop(restored);
         std::fs::remove_dir_all(work_dir).unwrap();

@@ -10,6 +10,8 @@ publish.workspace = true
 core-brush.workspace = true
 core-model.workspace = true
 core-session.workspace = true
+image-webp.workspace = true
+jpeg-encoder.workspace = true
 
 [lib]
 # Winit's Android loader expects the native library named "main" by default.
