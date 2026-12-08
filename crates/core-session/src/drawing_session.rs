@@ -1353,7 +1353,7 @@ mod tests {
     #[test]
     fn import_tile_budget_failure_rolls_back_layer_and_preserves_redo_history() {
         use core_model::TileMemoryBudget;
-        use core_raster::TILE_BYTES;
+        use core_render::TILE_BYTES;
 
         let canvas = CanvasSize::new(256, 256).unwrap();
         let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES));
@@ -1420,7 +1420,7 @@ mod tests {
     #[test]
     fn failed_history_reservation_does_not_mutate_existing_undo_or_redo_stacks() {
         use core_history::HistoryMemoryBudget;
-        use core_raster::TILE_BYTES;
+        use core_render::TILE_BYTES;
 
         let canvas = CanvasSize::new(512, 256).unwrap();
         let mut document = Document::new("history-reservation-test", DocumentMode::Raster, canvas).unwrap();
