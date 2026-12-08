@@ -39,6 +39,10 @@ impl DzpApp {
         let pixels = self.runtime.frame_rgba();
 
         if let Some(gl) = current_gl {
+            // Reallocation invalidates every texel, not just the document's
+            // dirty region. Keep this flag local to the allocation attempt so
+            // a failed create is retried with a full upload on the next frame.
+            let mut texture_reallocated = false;
             unsafe {
                 if self.gl_texture.is_none() {
                     match gl.create_texture() {
@@ -78,6 +82,7 @@ impl DzpApp {
                             self.gl_texture_id = Some(frame.register_native_glow_texture(texture));
                             self.gl_texture = Some(texture);
                             self.gl_texture_size = [width, height];
+                            texture_reallocated = true;
                         }
                         Err(error) => {
                             self.last_error =
@@ -99,12 +104,13 @@ impl DzpApp {
                         PixelUnpackData::Slice(None),
                     );
                     self.gl_texture_size = [width, height];
+                    texture_reallocated = true;
                 }
 
-                // A newly-created texture has undefined contents. Upload the
-                // whole cached CPU frame after a context switch, even when no
-                // document pixels changed while Android was paused.
-                let upload_rect = if context_changed {
+                // A new or resized texture has undefined contents. Upload the
+                // entire cached CPU frame after allocation or context loss,
+                // even if the document dirty rectangle is empty or partial.
+                let upload_rect = if context_changed || texture_reallocated {
                     Some((0, 0, width, height))
                 } else {
                     dirty.map(|rect| (rect.x, rect.y, rect.width, rect.height))
