@@ -1379,7 +1379,7 @@ mod tests {
         assert_eq!(document.layer_ids().len(), 2);
         assert_eq!(session.active_layer_id(), Some(layer));
         assert_eq!(document.layer(layer).unwrap().name, "Imported");
-        assert!(document.layer_store(layer).unwrap().len() > 0);
+        assert!(!document.layer_store(layer).unwrap().is_empty());
         assert_eq!(document.layer_store(base_layer).unwrap().len(), 0);
         assert!(session.history.can_undo());
         assert!(!session.history.can_redo());
@@ -1395,7 +1395,7 @@ mod tests {
         assert_eq!(document.layer_ids().len(), 2);
         assert_eq!(document.layer_ids()[1], layer);
         assert_eq!(document.layer(layer).unwrap().name, "Imported");
-        assert!(document.layer_store(layer).unwrap().len() > 0);
+        assert!(!document.layer_store(layer).unwrap().is_empty());
         assert_eq!(session.active_layer_id(), Some(layer));
         assert!(!session.history.can_redo());
     }
