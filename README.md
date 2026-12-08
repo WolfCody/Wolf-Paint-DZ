@@ -2,7 +2,7 @@
 
 DZP is an offline Android raster-painting application. The only supported Android APK build is the Pure Rust application in `crates/dzp-ui-egui`, using egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
 
-The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, Android image import/transform/transactional Apply, SAF RPX Open/Save As and flattened PNG/JPEG/lossless-WebP export. The legacy Gradle workflow is retired from the active CI path; the remaining legacy source is being audited and removed only after its required behavior and platform services have Rust replacements.
+The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, Android image import/transform/transactional Apply, SAF RPX Open/Save As and flattened PNG/JPEG/lossless-WebP export. The Kotlin/Compose app, Gradle project, legacy `core-ffi` bridge and Python `scripts/` tooling have been removed from this migration branch. One Java NativeActivity adapter remains for Android SAF callbacks, MotionEvent metadata and window insets; replacing that final platform adapter is still required before claiming zero Java source.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
 
@@ -33,7 +33,7 @@ Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-0
 
 ## Build source of truth
 
-`.github/workflows/pure-rust-android.yml` is the single Android build workflow. It produces one distributable ARM64 Pure Rust APK; it does not build a Gradle APK or a second x86_64 APK. The legacy Android source tree is not an APK build target. Remaining Kotlin/Java/Python source retirement is tracked separately and must not be represented as complete until the native platform services and validation checks have been ported and tested.
+`.github/workflows/pure-rust-android.yml` is the single Android build workflow. It produces one distributable ARM64 Pure Rust APK; it does not build a Gradle APK or a second x86_64 APK. The legacy Android source tree is not an APK build target. The only remaining non-Rust source file is the NativeActivity platform adapter under `crates/dzp-ui-egui/android/java/`; it is not a second app or build target. The remaining Java-to-Rust platform migration is still open.
 
 ## Raster engine invariants
 
@@ -48,7 +48,7 @@ Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-0
 
 The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. The Pure Rust NativeActivity frontend does not require AndroidX Maven AARs; Cargo dependencies are pinned in `Cargo.lock` and built with `--locked`. Build-time dependency retrieval is separate from runtime permissions.
 
-The single Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches ARM64 Android dependencies, runs Rust formatting/tests/Clippy and the current build-time policy tests, checks the ARM64 Android target, runs cargo-deny, builds one size-optimized and symbol-stripped ARM64 release APK with 16 KiB page-size configuration, enforces a 48 MiB size ceiling and ARM64-only packaging, and verifies the manifest, ELF segments and APK zip alignment. The NativeActivity adapter applies Android 15 system-bar, cutout and IME insets to the content container; egui lays out controls inside AndroidApp's content rectangle while mirrored pointer samples remain in full-window physical-pixel coordinates. Insets changes request a repaint. A successful CI smoke test is not a substitute for physical-device stylus and lifecycle acceptance.
+The single Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches ARM64 Android dependencies, runs Rust formatting/tests/Clippy, the Rust `cargo xtask` offline and APK validators, checks the ARM64 Android target, runs cargo-deny, builds one size-optimized and symbol-stripped ARM64 release APK with 16 KiB page-size configuration, enforces a 48 MiB size ceiling and ARM64-only packaging, and verifies the manifest, ELF segments and APK zip alignment. The NativeActivity adapter applies Android 15 system-bar, cutout and IME insets to the content container; egui lays out controls inside AndroidApp's content rectangle while mirrored pointer samples remain in full-window physical-pixel coordinates. Insets changes request a repaint. A successful CI smoke test is not a substitute for physical-device stylus and lifecycle acceptance.
 
 
 ### Pure Rust local checks
@@ -58,24 +58,14 @@ With Rust 1.99.1, Android SDK platform `android-37.0`, Build Tools 36.0.0 and ND
 ```bash
 cargo metadata --locked --format-version 1
 cargo fetch --locked --target aarch64-linux-android
-cargo fmt --package dzp-ui-egui -- --check
+cargo fmt --all -- --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
-python3 -m unittest discover -s scripts/tests -v
 cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
-python3 scripts/check_lock_policy.py --target aarch64-linux-android
+cargo xtask check-offline
 cargo deny check bans licenses sources
 cargo install cargo-rapk --version 0.25.1 --locked
 CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release
 ```
 
-The legacy build can still be checked independently:
-
-```bash
-python3 scripts/check_project_consistency.py --strict
-python3 scripts/check_jni_symbols.py
-python3 scripts/check_lock_policy.py --target aarch64-linux-android
-./gradlew :app:testDebugUnitTest :app:assembleDebug
-```
-
-The legacy commands are fallback checks; they do not validate the Pure Rust APK. See [docs/CI.md](docs/CI.md), [docs/VERSIONS.md](docs/VERSIONS.md), [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md).
+See [docs/CI.md](docs/CI.md), [docs/VERSIONS.md](docs/VERSIONS.md), [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md).
