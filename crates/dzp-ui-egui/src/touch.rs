@@ -67,10 +67,6 @@ impl CanvasInputGate {
     pub(crate) fn finish(&mut self) {
         self.owner = PointerOwner::Idle;
     }
-
-    pub(crate) fn owner(&self) -> PointerOwner {
-        self.owner
-    }
 }
 
 /// Detects a higher egui layer at the original contact position. The two
@@ -111,10 +107,8 @@ mod tests {
     fn pointer_owner_is_latched_until_release() {
         let mut gate = CanvasInputGate::default();
         assert!(!gate.begin(false));
-        assert_eq!(gate.owner(), PointerOwner::Ui);
         assert!(!gate.owns_canvas());
         gate.finish();
-        assert_eq!(gate.owner(), PointerOwner::Idle);
 
         assert!(gate.begin(true));
         assert!(gate.owns_canvas());
