@@ -124,11 +124,13 @@ fn decode_action(action: i32) -> Option<PointerAction> {
 
 fn decode_tool(tool_type: i32) -> PointerToolType {
     match tool_type {
+        // -1 is the Java adapter's private sentinel for ambiguous palm contacts;
+        // it deliberately cannot collide with an Android MotionEvent tool type.
+        -1 => PointerToolType::Palm,
         1 => PointerToolType::Finger,
         2 => PointerToolType::Stylus,
         3 => PointerToolType::Mouse,
         4 => PointerToolType::Eraser,
-        5 => PointerToolType::Palm,
         _ => PointerToolType::Unknown,
     }
 }
