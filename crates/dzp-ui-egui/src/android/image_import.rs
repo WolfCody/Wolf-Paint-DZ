@@ -3,7 +3,7 @@
 use super::*;
 
 impl DzpApp {
-    fn poll_image_picker_events(&mut self) {
+    pub(super) fn poll_image_picker_events(&mut self) {
         if let Some(event) = image_picker::take_event() {
             match event {
                 ImagePickerEvent::Picked {
@@ -27,7 +27,7 @@ impl DzpApp {
         }
     }
 
-    fn show_import_preview_panel(&mut self, ctx: &egui::Context) {
+    pub(super) fn show_import_preview_panel(&mut self, ctx: &egui::Context) {
         if !self.import_preview_active {
             return;
         }
@@ -72,7 +72,7 @@ impl DzpApp {
         }
     }
 
-    fn update_import_quad(&mut self, points: [f32; 8]) {
+    pub(super) fn update_import_quad(&mut self, points: [f32; 8]) {
         match self.runtime.update_image_import_quad_from_screen(points) {
             Ok(()) => self.last_error = None,
             Err(error) => self.last_error = Some(error.to_string()),

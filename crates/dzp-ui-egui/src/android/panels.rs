@@ -3,7 +3,7 @@
 use super::*;
 
 impl DzpApp {
-    fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         const PROFILES: [&str; 6] = ["Soft", "Balanced", "Crisp", "Sketch", "Wash", "Custom"];
 
         ui.heading("Brush");
@@ -66,7 +66,7 @@ impl DzpApp {
         }
     }
 
-    fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
         let layers = self.runtime.layers();
         let mut add_layer = false;
         let mut remove_layer = None;
