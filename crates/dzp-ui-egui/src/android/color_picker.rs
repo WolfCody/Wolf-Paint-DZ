@@ -96,7 +96,7 @@ fn draw_hue_strip(ui: &Ui, rect: Rect) {
     let mut mesh = egui::Mesh::default();
     for segment in 0..=HUE_SEGMENTS {
         let t = segment as f32 / HUE_SEGMENTS as f32;
-        let x = egui::lerp(rect.left()..=rect.right(), t);
+        let x = rect.left() + rect.width() * t;
         let color = hue_color(t * 360.0);
         mesh.vertices.push(egui::epaint::Vertex {
             pos: Pos2::new(x, rect.top()),
@@ -132,10 +132,10 @@ fn draw_sv_square(ui: &Ui, rect: Rect, hue: f32) {
     let stride = SV_STEPS + 1;
     for y in 0..=SV_STEPS {
         let value = 1.0 - y as f32 / SV_STEPS as f32;
-        let py = egui::lerp(rect.top()..=rect.bottom(), y as f32 / SV_STEPS as f32);
+        let py = rect.top() + rect.height() * (y as f32 / SV_STEPS as f32);
         for x in 0..=SV_STEPS {
             let saturation = x as f32 / SV_STEPS as f32;
-            let px = egui::lerp(rect.left()..=rect.right(), saturation);
+            let px = rect.left() + rect.width() * saturation;
             let [r, g, b] = hsv_to_rgb(Hsv {
                 h: hue,
                 s: saturation,
@@ -229,7 +229,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let (picker_rect, response) =
         ui.allocate_exact_size(Vec2::new(side, total_height), Sense::click_and_drag());
     let hue_rect = Rect::from_min_size(picker_rect.min, Vec2::new(side, hue_height));
-    let square_rect = Rect::from_min_min(
+    let square_rect = Rect::from_min_max(
         Pos2::new(picker_rect.left(), picker_rect.top() + hue_height + gap),
         picker_rect.right_bottom(),
     );
@@ -374,8 +374,8 @@ mod tests {
     #[test]
     fn hue_strip_maps_both_ends_and_clamps() {
         let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 44.0));
-        assert_eq!(hue_from_pointer(rect, rect.left_center()), 0.0);
-        assert_eq!(hue_from_pointer(rect, rect.right_center()), 360.0);
+        assert_eq!(hue_from_pointer(rect, Pos2::new(rect.left(), rect.center().y)), 0.0);
+        assert_eq!(hue_from_pointer(rect, Pos2::new(rect.right(), rect.center().y)), 360.0);
         assert_eq!(hue_from_pointer(rect, Pos2::new(-100.0, 20.0)), 0.0);
         assert_eq!(hue_from_pointer(rect, Pos2::new(400.0, 20.0)), 360.0);
     }
