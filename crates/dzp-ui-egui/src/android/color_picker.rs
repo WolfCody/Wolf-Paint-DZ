@@ -93,23 +93,31 @@ fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
 fn draw_saturation_disk(ui: &Ui, center: Pos2, radius: f32, hue: f32) {
     let mut mesh = egui::Mesh::default();
     mesh.vertices.push(egui::epaint::Vertex {
-        pos: center, uv: egui::epaint::WHITE_UV, color: Color32::BLACK,
+        pos: center,
+        uv: egui::epaint::WHITE_UV,
+        color: Color32::BLACK,
     });
     for ring in 1..=DISK_RINGS {
         let value = ring as f32 / DISK_RINGS as f32;
         for segment in 0..RING_SEGMENTS {
             let saturation = segment as f32 / RING_SEGMENTS as f32;
             let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * saturation;
-            let [r, g, b] = hsv_to_rgb(Hsv { h: hue, s: saturation, v: value });
+            let [r, g, b] = hsv_to_rgb(Hsv {
+                h: hue,
+                s: saturation,
+                v: value,
+            });
             mesh.vertices.push(egui::epaint::Vertex {
                 pos: center + Vec2::angled(angle) * (radius * value),
-                uv: egui::epaint::WHITE_UV, color: Color32::from_rgb(r, g, b),
+                uv: egui::epaint::WHITE_UV,
+                color: Color32::from_rgb(r, g, b),
             });
         }
     }
     for segment in 0..RING_SEGMENTS {
         let next = (segment + 1) % RING_SEGMENTS;
-        mesh.indices.extend([0, (1 + segment) as u32, (1 + next) as u32]);
+        mesh.indices
+            .extend([0, (1 + segment) as u32, (1 + next) as u32]);
     }
     for ring in 1..DISK_RINGS {
         let inner_start = 1 + (ring - 1) * RING_SEGMENTS;
@@ -124,7 +132,11 @@ fn draw_saturation_disk(ui: &Ui, center: Pos2, radius: f32, hue: f32) {
         }
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.painter().circle_stroke(center, radius, Stroke::new(1.0, Color32::from_white_alpha(150)));
+    ui.painter().circle_stroke(
+        center,
+        radius,
+        Stroke::new(1.0, Color32::from_white_alpha(150)),
+    );
 }
 
 fn draw_handle(ui: &Ui, position: Pos2, radius: f32, active: bool) {
@@ -134,7 +146,11 @@ fn draw_handle(ui: &Ui, position: Pos2, radius: f32, active: bool) {
     painter.circle_filled(
         position,
         radius - 2.0,
-        if active { Color32::from_rgb(28, 34, 42) } else { Color32::WHITE },
+        if active {
+            Color32::from_rgb(28, 34, 42)
+        } else {
+            Color32::WHITE
+        },
     );
     painter.circle_stroke(position, radius - 2.0, Stroke::new(1.5, Color32::BLACK));
 }
@@ -282,8 +298,9 @@ mod tests {
         let radius = 100.0_f32;
         let point = Vec2::angled(std::f32::consts::FRAC_PI_2) * 50.0;
         let value = (point.length() / radius).clamp(0.0, 1.0);
-        let saturation = (point.angle() + std::f32::consts::FRAC_PI_2)
-            .rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+        let saturation_angle =
+            (point.angle() + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
+        let saturation = (1.0 - saturation_angle.cos()) * 0.5;
         assert!((value - 0.5).abs() < 1.0e-5);
         assert!((saturation - 0.5).abs() < 1.0e-5);
         assert_eq!((Vec2::new(180.0, 0.0).length() / radius).clamp(0.0, 1.0), 1.0);
