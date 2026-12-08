@@ -104,6 +104,17 @@ mod tests {
     }
 
     #[test]
+    fn touch_style_sets_phone_and_tablet_targets() {
+        let ctx = Context::default();
+
+        TouchStyle::for_width(599.0).apply(&ctx);
+        assert_eq!(ctx.global_style().spacing.interact_size, egui::Vec2::splat(48.0));
+
+        TouchStyle::for_width(600.0).apply(&ctx);
+        assert_eq!(ctx.global_style().spacing.interact_size, egui::Vec2::splat(44.0));
+    }
+
+    #[test]
     fn pointer_owner_is_latched_until_release() {
         let mut gate = CanvasInputGate::default();
         assert!(!gate.begin(false));
