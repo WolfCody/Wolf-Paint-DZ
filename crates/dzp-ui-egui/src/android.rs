@@ -12,6 +12,7 @@ use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::platform::android::activity::AndroidApp;
 
+mod color_picker;
 mod diagnostics;
 mod gallery;
 mod image_import;
@@ -65,6 +66,7 @@ struct DzpApp {
     panel_opacity: f32,
     finger_drawing: bool,
     show_color_picker: bool,
+    previous_color: [u8; 4],
     floating_windows: Option<crate::floating_windows::FloatingWindowManager>,
     frame_render_ms: f32,
     frame_copy_ms: f32,
@@ -154,6 +156,7 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             show_color_picker: false,
+            previous_color: [255, 255, 255, 255],
             floating_windows: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
@@ -583,12 +586,8 @@ impl DzpApp {
         if self.show_color_picker {
             let mut open = self.show_color_picker;
             let mut settings = self.runtime.brush_settings();
-            let mut color = Color32::from_rgba_unmultiplied(
-                settings.color[0],
-                settings.color[1],
-                settings.color[2],
-                settings.color[3],
-            );
+            let old_color = settings.color;
+            let mut color = settings.color;
             let mut changed = false;
             let state = self
                 .floating_windows
@@ -601,12 +600,12 @@ impl DzpApp {
                 || {
                     egui::pos2(
                         (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
-                        (safe_area_rect.bottom() - 268.0).max(safe_area_rect.top()),
+                        (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top()),
                     )
                 },
                 |window| egui::pos2(window.rect.x, window.rect.y),
             );
-            let default_size = state.map_or(egui::vec2(220.0, 260.0), |window| {
+            let default_size = state.map_or(egui::vec2(320.0, 470.0), |window| {
                 egui::vec2(window.rect.width, window.rect.height)
             });
             let response = egui::Window::new("Color")
@@ -614,46 +613,13 @@ impl DzpApp {
                 .open(&mut open)
                 .default_pos(default_pos)
                 .default_size(default_size)
-                .min_size(egui::vec2(180.0, 140.0))
-                .max_size(egui::vec2(360.0, 520.0))
+                .min_size(egui::vec2(220.0, 300.0))
+                .max_size(egui::vec2(420.0, 620.0))
                 .constrain_to(safe_area_rect)
                 .resizable(true)
                 .collapsible(true)
                 .show(ui.ctx(), |ui| {
-                    changed |= ui.color_edit_button_srgba(&mut color).changed();
-                    const PALETTE: [[u8; 3]; 12] = [
-                        [0, 0, 0],
-                        [255, 255, 255],
-                        [220, 38, 38],
-                        [249, 115, 22],
-                        [234, 179, 8],
-                        [34, 197, 94],
-                        [6, 182, 212],
-                        [59, 130, 246],
-                        [139, 92, 246],
-                        [236, 72, 153],
-                        [120, 80, 55],
-                        [128, 128, 128],
-                    ];
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for [red, green, blue] in PALETTE {
-                            let swatch = Color32::from_rgb(red, green, blue);
-                            let button = egui::Button::new("")
-                                .fill(swatch)
-                                .stroke(egui::Stroke::new(1.0, Color32::WHITE));
-                            if ui.add_sized(egui::vec2(44.0, 44.0), button).clicked() {
-                                color = swatch;
-                                changed = true;
-                            }
-                        }
-                    });
-                    ui.label(format!(
-                        "#{:02X}{:02X}{:02X}",
-                        color.r(),
-                        color.g(),
-                        color.b()
-                    ));
+                    changed = color_picker::show(ui, &mut color, self.previous_color);
                 });
             if let Some(response) = response {
                 let rect = response.response.rect;
@@ -669,8 +635,9 @@ impl DzpApp {
                     );
                 }
             }
-            if changed || color.to_array() != settings.color {
-                settings.color = color.to_array();
+            if changed || color != old_color {
+                self.previous_color = old_color;
+                settings.color = color;
                 if let Err(error) = self.runtime.set_brush_settings(settings) {
                     self.last_error = Some(error.to_string());
                 }
