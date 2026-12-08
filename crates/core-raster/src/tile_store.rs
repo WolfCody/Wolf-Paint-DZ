@@ -89,6 +89,35 @@ impl fmt::Display for TileBudgetExceeded {
 
 impl std::error::Error for TileBudgetExceeded {}
 
+/// Failure to obtain mutable access to a raster tile.
+///
+/// The error distinguishes payload-budget exhaustion from failure to grow the
+/// sparse tile index, so callers can report resource pressure without panicking.
+#[derive(Debug)]
+pub enum TileStoreMutationError {
+    BudgetExceeded(TileBudgetExceeded),
+    Allocation(std::collections::TryReserveError),
+    InvariantViolation,
+}
+
+impl fmt::Display for TileStoreMutationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BudgetExceeded(error) => fmt::Display::fmt(error, f),
+            Self::Allocation(error) => write!(f, "unable to reserve sparse tile index memory: {error}"),
+            Self::InvariantViolation => write!(f, "raster tile store mutable-access invariant was violated"),
+        }
+    }
+}
+
+impl std::error::Error for TileStoreMutationError {}
+
+impl From<TileBudgetExceeded> for TileStoreMutationError {
+    fn from(error: TileBudgetExceeded) -> Self {
+        Self::BudgetExceeded(error)
+    }
+}
+
 struct TileReservation {
     budget: Arc<TileMemoryBudget>,
     bytes: usize,
@@ -258,26 +287,38 @@ impl TileStore {
     pub fn try_tile_mut(
         &mut self,
         coord: TileCoord,
-    ) -> Result<&mut Tile, TileBudgetExceeded> {
+    ) -> Result<&mut Tile, TileStoreMutationError> {
         let needs_allocation = match self.tiles.get(&coord) {
             Some(allocation) => Arc::strong_count(allocation) > 1,
             None => true,
         };
 
         if needs_allocation {
+            // Reserve the HashMap slot before allocating the tile payload. This
+            // keeps the operation fallible all the way through and prevents a
+            // successful payload reservation from being followed by an
+            // infallible index growth on the drawing hot path.
+            if !self.tiles.contains_key(&coord) {
+                self.tiles
+                    .try_reserve(1)
+                    .map_err(TileStoreMutationError::Allocation)?;
+            }
+
             let replacement = match self.tiles.get(&coord) {
-                Some(shared) => shared.copy_for_write(self.memory_budget.as_ref())?,
-                None => TileAllocation::transparent(self.memory_budget.as_ref())?,
+                Some(shared) => shared
+                    .copy_for_write(self.memory_budget.as_ref())
+                    .map_err(TileStoreMutationError::BudgetExceeded)?,
+                None => TileAllocation::transparent(self.memory_budget.as_ref())
+                    .map_err(TileStoreMutationError::BudgetExceeded)?,
             };
             self.tiles.insert(coord, Arc::new(replacement));
         }
 
-        let allocation = Arc::get_mut(
-            self.tiles
-                .get_mut(&coord)
-                .expect("tile is inserted before mutable access"),
-        )
-        .expect("tile allocation is unique after try_tile_mut");
+        let allocation = self
+            .tiles
+            .get_mut(&coord)
+            .and_then(Arc::get_mut)
+            .ok_or(TileStoreMutationError::InvariantViolation)?;
         Ok(&mut allocation.tile)
     }
 
@@ -418,7 +459,7 @@ impl TileStore {
         px: u32,
         py: u32,
         color: Rgba,
-    ) -> Result<(), TileBudgetExceeded> {
+    ) -> Result<(), TileStoreMutationError> {
         let (coord, local_x, local_y) = TileCoord::locate(px, py);
         if color[3] == 0 && !self.tiles.contains_key(&coord) {
             return Ok(());
