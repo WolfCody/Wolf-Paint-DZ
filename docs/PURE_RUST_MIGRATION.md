@@ -340,8 +340,8 @@ Still required before deleting legacy Android components: verify ToolType and ho
 - **Legacy retirement remains blocked until all acceptance gates pass:** keep `app/`, Gradle/wrapper, `core-ffi` and legacy validation intact. The only Gradle module is the legacy `:app`; `core-ffi` supports that fallback, while the remaining Rust crates are part of the active shared engine/frontend.
 
 
-## Mobile-first egui editor layout (2026-12-08)
+## Current UI decomposition follow-up — 2026-12-08
 
-The editor now has a dedicated `src/ui/` component tree for the one-row top bar, side brush rail, floating phone drawers, compact diagnostic HUD, vector icons and brush preview. The layout uses a 600 dp phone/tablet breakpoint, keeps canvas input explicitly routed, and preserves `ControlFlow::Wait`. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) for the component map and diagnostic limitations.
+The Android egui shell is now split into dedicated gallery, image-import, input-router, panel, persistence, presentation and diagnostics modules. PR #339 adds reusable mobile-first UI components; PR #340 adds touch ownership and panel-priority handling. The next small structural slice moves the remaining SAF project exchange and project-directory scan into `android/persistence.rs`, and NativeActivity startup/event-loop ownership into `android/lifecycle.rs`.
 
-The HUD measures CPU frame rendering and GL texture transfer. Surface swap timing remains unavailable from the current eframe callback and is shown as `—`; do not interpret it as zero milliseconds. CI and physical-device acceptance must be checked on this exact branch head.
+See [ANDROID_UI_REFACTOR_PLAN.md](ANDROID_UI_REFACTOR_PLAN.md) for the dependency boundaries, R/C/S instrumentation design, tilt-sensitive brush plan, memory accounting rules and parity acceptance sequence. This does not change the fact that R/C/S timings and tilt-driven brush geometry are pending, and physical Android 15 acceptance remains mandatory.

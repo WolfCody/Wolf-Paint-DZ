@@ -5,6 +5,9 @@
 //! crate for the pinned Android targets.
 
 pub mod runtime;
+pub mod ui;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod touch;
 
 #[cfg(target_os = "android")]
 mod android;

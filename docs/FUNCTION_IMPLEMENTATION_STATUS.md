@@ -1,6 +1,6 @@
 # Wolf Paint DZ — function implementation status
 
-> **Current source snapshot:** main `025b236356667dc7ea8bcff781b15a5577bfa8cb` (2026-12-08). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
+> **Current source snapshot:** main `422531ee22f5481b64304201e167bf9a66ac766f` (2026-12-08). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits. The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
 
 **Audit date:** 2026-12-08  
 **Validation policy:** Do not copy a transient Actions state into this document. Check the exact current `main` commit in GitHub Actions before describing the repository as CI-green or device-accepted.  
@@ -495,8 +495,15 @@ Rust is therefore about **69.6%** of all counted non-empty .rs/.kt/.java lines w
 Do not delete the Kotlin/Compose app, Gradle project/wrapper, `core-ffi` or legacy CI merely to inflate the Rust percentage. Retire them only in a separate change after feature parity, exact-head CI, emulator smoke/lifecycle coverage and physical Android 15 acceptance pass; replace every legacy-only check with equivalent Pure Rust verification.
 
 
-### Mobile-first egui editor layout — 2026-12-08
+## Current UI architecture follow-up — PRs #336, #339 and #340 (2026-12-08)
 
-The Pure Rust editor now uses a one-row icon-led top bar, a vertical brush size/opacity rail, floating phone drawers with a 600 dp phone/tablet breakpoint, a compact opt-in two-line HUD, and centered brush preview. Toolbar actions call existing runtime and NativeActivity file operations. UI-owned pointer sequences are captured through release; canvas drawing uses a hover-only egui response and explicit pointer routing. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md).
+**Reviewed main:** `422531ee22f5481b64304201e167bf9a66ac766f`.
 
-The HUD measures runtime frame rendering and texture transfer. EGL swap/presentation timing is not exposed by the current eframe callback and is displayed as unavailable, not fabricated. Exact-head CI and physical Android device acceptance remain pending.
+- **PR #336:** the existing Android shell responsibilities were decomposed into private modules for gallery, image import, input routing, panels, persistence, presentation and diagnostics. The initial HUD extraction preserved the existing FPS/tile/stroke/history display; it did not implement R/C/S timing.
+- **PR #339:** added mobile-first egui UI components for the top bar, side brush rail, floating drawers, compact HUD, layout and icon rendering. These are UI primitives, not a claim that advanced editor functions have been ported.
+- **PR #340:** added touch-oriented layout/ownership and panel-priority handling across the Android input router, panels and touch helpers. Physical Android 15 stylus/palm validation remains separate.
+- **Remaining diagnostics gap:** measured Render/Composite/Submit phase timings are still not implemented as a complete optional HUD. Existing memory counters remain logical subsystem budgets, not process RSS.
+- **Remaining stylus gap:** native samples capture pressure, tilt, orientation and button state, but tilt-sensitive brush geometry is still not wired into `core-brush`; physical pressure curves and palm behaviour remain device-acceptance work.
+- **Follow-up refactor:** a separate branch extracts the remaining SAF project exchange and directory scanning into `android/persistence.rs`, and moves the NativeActivity entry/event-loop setup into `android/lifecycle.rs`. It preserves the current `DzpApp` state and rendering/input semantics.
+
+The legacy-only/not-yet-implemented function rows elsewhere in this document remain outstanding; PRs #339/#340 do not implement selection masks, advanced brush libraries/import, vector/SVG editing, production filters/materials, customizable command/HUD/gesture mapping, animation or timelapse. Keep `app/`, Gradle and `core-ffi` until the full retirement gates pass.
