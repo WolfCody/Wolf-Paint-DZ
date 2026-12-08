@@ -1,30 +1,14 @@
 //! Brush and layer editor panels.
 
 use super::*;
+use core_brush::BUILTIN_BRUSH_PRESETS;
 use crate::ui::icon::{VectorIcon, icon_button_sized};
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
-        // These are parameter profiles for the current round raster tip. They
-        // deliberately do not claim texture, wet-paint mixing or blend-mode
-        // behavior that the raster engine does not implement yet.
-        const CATEGORIES: [&str; 4] = ["Pen", "Pencil-like", "Airbrush-like", "Paint-like"];
-        const PROFILES: [(&str, f32, f32, f32); 12] = [
-            ("Dip Pen Hard", 1.00, 1.00, 1.00),
-            ("Dip Pen Soft", 0.62, 0.82, 0.92),
-            ("G-Pen", 0.94, 0.96, 1.00),
-            ("Mechanical Pencil", 0.88, 0.92, 0.94),
-            ("Graphite Pencil", 0.38, 0.62, 0.78),
-            ("Charcoal", 0.18, 0.74, 0.66),
-            ("Airbrush", 0.08, 0.48, 0.52),
-            ("Soft Glow", 0.04, 0.76, 0.40),
-            ("Fine Spray", 0.16, 0.34, 0.46),
-            ("Watercolor", 0.28, 0.44, 0.46),
-            ("Flat Brush", 0.86, 0.78, 0.92),
-            ("Wash", 0.34, 0.40, 0.54),
-        ];
+        const CATEGORIES: [&str; 4] = ["Pen", "Pencil", "Airbrush", "Paint & Mix"];
 
-        ui.heading("Brush");
+        ui.heading("Brush library");
 
         let mut stabilizer = self.stabilizer_level;
         if ui
@@ -43,8 +27,7 @@ impl DzpApp {
         });
 
         ui.separator();
-        ui.label("Preset library");
-        let original_category = if self.brush_profile < PROFILES.len() {
+        let original_category = if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
             self.brush_profile / 3
         } else {
             0
@@ -58,43 +41,41 @@ impl DzpApp {
 
         let mut selected = if category != original_category {
             category * 3
-        } else if self.brush_profile < PROFILES.len() {
+        } else if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
             self.brush_profile
         } else {
             usize::MAX
         };
         let mut profile_changed = category != original_category;
         ui.horizontal_wrapped(|ui| {
-            for (index, (name, _, _, _)) in PROFILES.iter().enumerate() {
+            for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
                 if index / 3 == category
-                    && ui.selectable_value(&mut selected, index, *name).changed()
+                    && ui.selectable_value(&mut selected, index, preset.name).changed()
                 {
                     profile_changed = true;
                 }
             }
         });
 
-        if profile_changed {
+        if profile_changed && selected < BUILTIN_BRUSH_PRESETS.len() {
             self.brush_profile = selected;
-            let mut preset = self.runtime.brush_settings();
-            let (_, hardness, flow, opacity) = PROFILES[selected];
-            preset.hardness = hardness;
-            preset.flow = flow;
-            preset.opacity = opacity;
-            preset.eraser = false;
-            let result = self.runtime.set_brush_settings(preset);
+            let preset = BUILTIN_BRUSH_PRESETS[selected];
+            let mut settings = self.runtime.brush_settings();
+            settings.tip = preset.tip;
+            settings.hardness = preset.hardness;
+            settings.flow = preset.flow;
+            settings.opacity = preset.opacity;
+            settings.angle_degrees = preset.angle_degrees;
+            settings.eraser = false;
+            let result = self.runtime.set_brush_settings(settings);
             self.record_result(result);
-        } else if self.brush_profile == 12 {
+        } else if self.brush_profile == BUILTIN_BRUSH_PRESETS.len() {
             ui.label("Custom settings");
         }
-        ui.small("Round-tip parameter profiles; texture and wet mixing are not enabled yet.");
 
         let mut settings = self.runtime.brush_settings();
-        ui.label(if settings.eraser {
-            "Eraser mode"
-        } else {
-            "Brush mode"
-        });
+        ui.separator();
+        ui.label(if settings.eraser { "Eraser mode" } else { "Brush mode" });
         let mut changed = false;
         changed |= ui
             .add(egui::Slider::new(&mut settings.size, 1.0..=1000.0).text("Size"))
@@ -108,6 +89,11 @@ impl DzpApp {
         changed |= ui
             .add(egui::Slider::new(&mut settings.flow, 0.0..=1.0).text("Flow"))
             .changed();
+        if settings.tip == core_brush::BrushTip::Chisel {
+            changed |= ui
+                .add(egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0).text("Tip angle"))
+                .changed();
+        }
 
         let mut color = Color32::from_rgba_unmultiplied(
             settings.color[0],
@@ -128,11 +114,22 @@ impl DzpApp {
         });
 
         if changed {
-            self.brush_profile = 12;
+            self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
             if let Err(error) = self.runtime.set_brush_settings(settings) {
                 self.last_error = Some(error.to_string());
             }
         }
+
+        ui.separator();
+        ui.small(match settings.tip {
+            core_brush::BrushTip::Round => "Round tip · pressure-responsive circular coverage",
+            core_brush::BrushTip::Chisel => "Chisel tip · rotated flat elliptical footprint",
+            core_brush::BrushTip::Pencil => "Graphite tip · deterministic grain pattern",
+            core_brush::BrushTip::Airbrush => "Airbrush tip · soft radial falloff",
+            core_brush::BrushTip::Watercolor => "Wash tip · soft edge with subtle paper-like grain",
+            core_brush::BrushTip::Smudge => "Smudge tip · samples and redistributes colour under the dab",
+        });
+        ui.small("Wet pigment mixing, pressure tilt and additive glow are not simulated yet.");
     }
 
     pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
