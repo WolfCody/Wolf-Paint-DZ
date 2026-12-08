@@ -191,3 +191,21 @@ mod tests {
         assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{norm_to_value, value_to_norm};
+
+    #[test]
+    fn logarithmic_slider_round_trips_midpoint() {
+        let normalized = value_to_norm(16.0, 1.0, 256.0, true);
+        assert!((normalized - 0.5).abs() < 0.0001);
+        assert!((norm_to_value(normalized, 1.0, 256.0, true) - 16.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn linear_slider_clamps_to_its_range() {
+        assert_eq!(norm_to_value(-1.0, 0.0, 1.0, false), 0.0);
+        assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
+    }
+}
