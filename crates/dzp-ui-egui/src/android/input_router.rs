@@ -337,9 +337,10 @@ impl DzpApp {
 
         if pressed {
             let started_on_canvas = response.rect.contains(position)
-                && self.floating_windows.as_ref().is_none_or(|windows| {
-                    windows.canvas_input_allowed(position.x, position.y)
-                })
+                && self
+                    .floating_windows
+                    .as_ref()
+                    .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
                 && !touch::started_over_widget(
                     ui.ctx(),
                     position,
