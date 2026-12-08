@@ -20,7 +20,7 @@ pub use engine::{Engine, EngineConfig, DEFAULT_TILE_MEMORY_BUDGET_BYTES};
 pub use error::{ErrorKind, Result, RpxError};
 pub use handle::{Handle, Registry};
 pub use journal::{RecoveryJournal, RecoverySnapshot, MAX_JOURNAL_RECORD_BYTES};
-pub use core_raster::{Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileMemoryBudget, TileStore};
+pub use core_raster::{Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileMemoryBudget, TileStore, TileStoreMutationError};
 
 /// Crate version, reported to the UI through `nativeVersion`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
