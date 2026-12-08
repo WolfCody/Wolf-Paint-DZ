@@ -11,7 +11,7 @@ pub mod handle;
 pub mod raster_layer;
 
 pub use document::{
-    CanvasSize, Document, DocumentInfo, DocumentMode, TileGrid, BYTES_PER_PIXEL,
+    CanvasSize, Document, DocumentInfo, DocumentLayerSnapshot, DocumentMode, TileGrid, BYTES_PER_PIXEL,
     MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_NAME_CHARS, TILE_SIZE,
 };
 pub use engine::{Engine, EngineConfig, DEFAULT_TILE_MEMORY_BUDGET_BYTES};

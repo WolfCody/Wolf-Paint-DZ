@@ -1,6 +1,7 @@
 //! Document model: canvas geometry, sparse raster layers and document metadata.
 
 use crate::error::{Result, RpxError};
+use crate::raster_layer::{LayerId, LayerMeta};
 use core_raster::{TileMemoryBudget, TileStore};
 use std::sync::Arc;
 
@@ -103,6 +104,14 @@ impl DocumentInfo {
     }
 }
 
+/// A bounded snapshot of one layer used by atomic layer-level Undo/Redo.
+#[derive(Debug)]
+pub struct DocumentLayerSnapshot {
+    pub metadata: LayerMeta,
+    pub index: usize,
+    pub store: TileStore,
+}
+
 /// The document is the single source of truth for layer metadata and raster pixels.
 #[derive(Debug)]
 pub struct Document {
@@ -202,11 +211,73 @@ impl Document {
     }
 
     pub fn remove_layer(&mut self, id: crate::raster_layer::LayerId) -> Result<()> {
-        if self.layers.remove(&id).is_none() {
-            return Err(RpxError::InvalidArgument(format!("layer {:?} not found", id)));
+        let _ = self.take_layer_snapshot(id)?;
+        Ok(())
+    }
+
+    /// Returns the current bottom-to-top index of a layer.
+    pub fn layer_index(&self, id: LayerId) -> Option<usize> {
+        self.layer_order.iter().position(|candidate| *candidate == id)
+    }
+
+    /// Retains an immutable COW snapshot of a layer without changing the document.
+    pub fn snapshot_layer(&self, id: LayerId) -> Result<DocumentLayerSnapshot> {
+        let metadata = self.layers.get(&id).cloned()
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        let index = self.layer_index(id)
+            .ok_or_else(|| RpxError::Internal(format!("layer {} has no order entry", id.0)))?;
+        let store = self.stores.get(&id)
+            .ok_or_else(|| RpxError::Internal(format!("layer {} has no tile store", id.0)))?
+            .snapshot();
+        Ok(DocumentLayerSnapshot { metadata, index, store })
+    }
+
+    /// Removes a layer and moves its complete current state into a snapshot.
+    pub fn take_layer_snapshot(&mut self, id: LayerId) -> Result<DocumentLayerSnapshot> {
+        let index = self.layer_index(id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", id.0)))?;
+        if !self.layers.contains_key(&id) || !self.stores.contains_key(&id) {
+            return Err(RpxError::Internal(format!("layer {} is missing metadata or tile storage", id.0)));
         }
-        self.layer_order.retain(|&layer| layer != id);
-        self.stores.remove(&id);
+        let metadata = self.layers.remove(&id)
+            .ok_or_else(|| RpxError::Internal(format!("layer {} metadata disappeared", id.0)))?;
+        let store = self.stores.remove(&id)
+            .ok_or_else(|| RpxError::Internal(format!("layer {} tile store disappeared", id.0)))?;
+        self.layer_order.remove(index);
+        Ok(DocumentLayerSnapshot { metadata, index, store })
+    }
+
+    /// Restores a layer snapshot at its original document order without reusing IDs.
+    /// All fallible container reservations happen before semantic state is mutated.
+    pub fn restore_layer_snapshot(&mut self, snapshot: &DocumentLayerSnapshot) -> Result<()> {
+        let id = snapshot.metadata.id;
+        if self.layers.contains_key(&id) || self.stores.contains_key(&id) {
+            return Err(RpxError::InvalidArgument(format!("layer {} already exists", id.0)));
+        }
+        let restore_index = snapshot.index.min(self.layer_order.len());
+        let next_layer_id = id.0.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
+        let mut metadata = LayerMeta::new(id, &snapshot.metadata.name)?;
+        if !snapshot.metadata.opacity.is_finite() || !(0.0..=1.0).contains(&snapshot.metadata.opacity) {
+            return Err(RpxError::InvalidArgument("layer snapshot opacity is invalid".into()));
+        }
+        metadata.visible = snapshot.metadata.visible;
+        metadata.locked = snapshot.metadata.locked;
+        metadata.opacity = snapshot.metadata.opacity;
+        self.layers.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve restored layer metadata: {error}"))
+        })?;
+        self.stores.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve restored layer storage: {error}"))
+        })?;
+        self.layer_order.try_reserve(1).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve restored layer order: {error}"))
+        })?;
+        let store = snapshot.store.snapshot();
+        self.layers.insert(id, metadata);
+        self.stores.insert(id, store);
+        self.layer_order.insert(restore_index, id);
+        self.next_layer_id = self.next_layer_id.max(next_layer_id);
         Ok(())
     }
 

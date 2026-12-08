@@ -166,6 +166,41 @@ impl EditorRuntime {
         })
     }
 
+    /// Starts a Rust-owned bounded image-import preview for the active raster document.
+    pub fn begin_image_import(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+        let document = self.document.clone();
+        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session.begin_image_import(&mut document, width, height, rgba)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
+    /// Commits the transformed import as one new layer and one history operation.
+    pub fn apply_image_import(&mut self, layer_name: &str) -> Result<u64> {
+        let document = self.document.clone();
+        let mut document = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let layer = self.session.apply_image_import(&mut document, layer_name)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(layer.0)
+    }
+
+    pub fn cancel_image_import(&mut self) {
+        self.session.cancel_image_import();
+        self.mark_full_frame_dirty();
+    }
+
+    pub fn image_import_quad_screen(&self) -> Result<[f32; 8]> {
+        self.session.image_import_quad_screen()
+    }
+
+    pub fn update_image_import_quad_from_screen(&mut self, points: [f32; 8]) -> Result<()> {
+        self.session.update_image_import_quad_from_screen(points)?;
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
     pub fn document_handle(&self) -> Handle {
         self.document_handle
     }
