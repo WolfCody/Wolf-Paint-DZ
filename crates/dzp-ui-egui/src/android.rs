@@ -704,8 +704,7 @@ impl DzpApp {
                                 } else {
                                     safe_area_rect.left() + 8.0
                                 },
-                                (safe_area_rect.bottom() - 500.0)
-                                    .max(safe_area_rect.top() + 60.0),
+                                (safe_area_rect.bottom() - 500.0).max(safe_area_rect.top() + 60.0),
                             )
                         },
                         |window| egui::pos2(window.rect.x, window.rect.y),
