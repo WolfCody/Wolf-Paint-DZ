@@ -420,7 +420,10 @@ impl DzpApp {
                 self.last_status = Some("Choose where to save the RPX project…".to_owned());
                 project_file_picker::launch_save_project(&self.android_app);
             }
-            Err(error) => self.last_error = Some(format!("Unable to prepare RPX export: {error}")),
+            Err(error) => {
+                let _ = std::fs::remove_file(destination);
+                self.last_error = Some(format!("Unable to prepare RPX export: {error}"));
+            }
         }
     }
 
@@ -1444,33 +1447,31 @@ impl eframe::App for DzpApp {
                             .unwrap_or_else(|| safe_project_stem(&self.runtime.document_name()));
                         self.show_save_dialog = true;
                     }
-                    if ui
-                        .add_enabled(
-                            !self.import_preview_active && !self.file_transfer_in_progress,
-                            egui::Button::new("Open .rpx"),
-                        )
-                        .clicked()
-                    {
-                        self.begin_open_project_from_device();
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.import_preview_active && !self.file_transfer_in_progress,
-                            egui::Button::new("Export .rpx"),
-                        )
-                        .clicked()
-                    {
-                        self.export_active_project_to_device();
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.import_preview_active && !self.file_transfer_in_progress,
-                            egui::Button::new("Export PNG"),
-                        )
-                        .clicked()
-                    {
-                        self.export_active_canvas_as_png();
-                    }
+                    ui.menu_button("File", |ui| {
+                        let enabled =
+                            !self.import_preview_active && !self.file_transfer_in_progress;
+                        if ui
+                            .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
+                            .clicked()
+                        {
+                            self.begin_open_project_from_device();
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(enabled, egui::Button::new("Export project as RPX…"))
+                            .clicked()
+                        {
+                            self.export_active_project_to_device();
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(enabled, egui::Button::new("Export flattened PNG…"))
+                            .clicked()
+                        {
+                            self.export_active_canvas_as_png();
+                            ui.close();
+                        }
+                    });
                     if let Some(status) = &self.last_status {
                         ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
                     }
