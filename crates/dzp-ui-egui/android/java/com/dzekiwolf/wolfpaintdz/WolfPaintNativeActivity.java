@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
@@ -422,6 +423,19 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         return super.dispatchGenericMotionEvent(event);
     }
 
+    private static int normalizedToolType(MotionEvent event, int pointerIndex) {
+        int toolType = event.getToolType(pointerIndex);
+        // Android 10+ marks ambiguous contact gestures. Treat ambiguous finger
+        // contacts as non-drawing palm input; two-finger navigation is routed
+        // separately by egui before the finger drawing path.
+        if (toolType == MotionEvent.TOOL_TYPE_FINGER
+                && Build.VERSION.SDK_INT >= 29
+                && event.getClassification() == MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE) {
+            return MotionEvent.TOOL_TYPE_PALM;
+        }
+        return toolType;
+    }
+
     private static boolean containsStylusTool(MotionEvent event) {
         for (int index = 0; index < event.getPointerCount(); index++) {
             int toolType = event.getToolType(index);
@@ -450,7 +464,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                     sendPointerSample(
                             MotionEvent.ACTION_MOVE,
                             event.getPointerId(pointer),
-                            event.getToolType(pointer),
+                            normalizedToolType(event, pointer),
                             event.getHistoricalX(pointer, history),
                             event.getHistoricalY(pointer, history),
                             event.getHistoricalPressure(pointer, history),
