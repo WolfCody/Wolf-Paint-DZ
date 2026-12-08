@@ -1,6 +1,6 @@
 # Wolf Paint DZ — function implementation status
 
-## Authoritative audit — Pure Rust migration branch, 2026-12-08
+## Authoritative audit — Pure Rust migration branch, 2026-12-09
 
 This section is the current source-of-truth for pure-rust-only-release. All dated matrices and PR notes below it are historical snapshots from earlier stages and must not be used as current implementation claims.
 
@@ -14,7 +14,7 @@ This section is the current source-of-truth for pure-rust-only-release. All date
 | Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. |
 | Gallery / RPX / autosave / recovery | Implemented in Rust | App-private projects, versioned RPX persistence, WAL recovery and multi-document UI. |
 | Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock; duplicate/merge/masks/advanced blend modes remain unimplemented. |
-| Brush profiles | Implemented parameter-profile subset | Twelve categorized profiles (Pen, Pencil-like, Airbrush-like, Paint-like) tune the existing round tip's hardness/flow/opacity; textures, wet mixing, smudge and tilt-shaped stamps remain unimplemented. |
+| Brush profiles | 64 built-in recipes in eight categories; nine procedural tip families | Presets tune tip, hardness, flow, opacity and angle. Pressure curves, tilt-shaped geometry, wet-pigment mixing, additive blend mode and saved/imported custom presets remain unimplemented. |
 | Custom texture brushes / .ipcfg import | Not implemented | Wait for the clean-settings .ipcfg sample before defining the format; do not guess the binary schema. |
 | Stylus and palm rejection | Code present; device acceptance pending | MotionEvent data is routed to Rust; physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
 | Release packaging | Checks implemented; CI pending | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. Actual APK size and final build status require a green run on this branch head. |
@@ -22,7 +22,7 @@ This section is the current source-of-truth for pure-rust-only-release. All date
 Retirement is not yet 100% complete: the Java platform adapter is the remaining non-Rust source. The branch is intentionally not described as zero-Java or release-accepted until that adapter is replaced and the exact branch workflow passes.
 
 
-> **Current source snapshot:** main `422531ee22f5481b64304201e167bf9a66ac766f` (2026-12-08). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits. The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
+> **Current source snapshot:** main `6981565f1a720fff4758bff108b4bb4ab7836e5b` (2026-12-09). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
 
 **Audit date:** 2026-12-08  
 **Validation policy:** Do not copy a transient Actions state into this document. Check the exact current `main` commit in GitHub Actions before describing the repository as CI-green or device-accepted.  
@@ -372,7 +372,7 @@ The owner has approved eventual removal of the legacy Android UI/build/JNI path 
 | Partial GPU transfer | Implemented using Glow/GLES dirty-rect `tex_sub_image_2d`; full viewport CPU composition remains |
 | Two-finger camera | Basic egui multi-touch pan/zoom/rotation implemented |
 | Layer panel | Add/remove/select/rename/reorder/visibility/opacity/lock connected to Rust Document; runtime tests exist |
-| Brush settings | Five parameter profiles, size/hardness/opacity/flow/colour and Brush/Eraser mode |
+| Brush settings | 64 built-in recipes, nine procedural tip families, size/hardness/opacity/flow/colour and Brush/Eraser mode |
 | Gallery/multiple documents/lazy thumbnails | Not yet ported |
 | Stylus ToolType, tilt/buttons and palm rejection | Not yet completed/device-validated |
 | Pressure curves and advanced/custom brush tips | Not implemented |
@@ -540,7 +540,7 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 
 ## Current-main feature audit — 2026-12-09
 
-**Audited main:** 57c9047dbcae3e45b7c3fbea8c1966df9898d840 (PR #443 merge). This section supersedes older feature snapshots in this file. The current color-picker replacement is being developed separately in PR #444 and is not part of this main SHA until merged.
+**Audited base main:** 6981565f1a720fff4758bff108b4bb4ab7836e5b (after PRs #480 and #482). The square HSV picker from PR #444 is already merged; this audit also records the 64-entry built-in brush library. The HSV field texture cache is proposed separately in PR #484.
 
 ### Verification evidence
 
@@ -561,7 +561,7 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 | Brush library | 48 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
 | Stabilizer | One-Euro pointer smoothing, level 0–10 | This smooths pointer samples; it is not a complete stroke taper/force-fade engine |
 | Layers | Add, remove, select, rename, reorder by dedicated drag grip or move buttons, visibility, opacity, lock and duplicate | No layer thumbnails, Alpha Lock, clipping masks, Merge Down, invert or advanced blend modes |
-| Color picker | Main at this audited SHA still has the experimental circular SV field | PR #444 replaces it with a hue strip and square SV field, with clamped drag mapping, retained hue for black/gray and unit tests; await PR CI before merging |
+| Color picker | Hue strip and square saturation/value field; current/previous previews, alpha slider, retained hue for black/gray, clamped drag mapping and unit tests | HSV field texture caching by hue is proposed in PR #484; device touch/visual acceptance remains pending |
 | Floating panels | Layers/Brush/Color drawers; position stored through floating-window manager; 400 ms header hold before panel drag; content buttons remain independently clickable | Persistent position across app restarts and device-specific touch acceptance are not established |
 | Image import | SAF image picker, bounded RGBA decode, transform preview, transactional Apply | Physical-device file-provider coverage pending |
 | Project persistence | RPX v1, atomic save/open, app-private snapshots, WAL recovery | Recovery and filesystem behaviour still need broader device fault testing |
