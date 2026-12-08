@@ -106,7 +106,6 @@ impl RecoverySnapshot {
     /// Returns None when the document is identical to the previous snapshot.
     pub fn encode_delta(&self, current: &Self) -> Result<Option<Vec<u8>>> {
         let mut changes = Vec::new();
-        let mut change_count = 0usize;
         for current_layer in &current.layers {
             let previous_layer = self.layers.iter().find(|layer| layer.id == current_layer.id);
             for (coord, allocation_weak) in &current_layer.tiles {
@@ -116,12 +115,6 @@ impl RecoverySnapshot {
                 if !unchanged {
                     let allocation = allocation_weak.upgrade().ok_or_else(|| {
                         RpxError::Internal("current recovery snapshot lost a live tile allocation".into())
-                    })?;
-                    change_count = change_count.checked_add(1).ok_or_else(|| {
-                        RpxError::ResourceLimit {
-                            requested_bytes: usize::MAX,
-                            budget_bytes: MAX_JOURNAL_RECORD_BYTES,
-                        }
                     })?;
                     changes.push(TileDelta {
                         layer: current_layer.id,
@@ -137,12 +130,6 @@ impl RecoverySnapshot {
             };
             for coord in previous_layer.tiles.keys() {
                 if !current_layer.tiles.contains_key(coord) {
-                    change_count = change_count.checked_add(1).ok_or_else(|| {
-                        RpxError::ResourceLimit {
-                            requested_bytes: usize::MAX,
-                            budget_bytes: MAX_JOURNAL_RECORD_BYTES,
-                        }
-                    })?;
                     changes.push(TileDelta {
                         layer: previous_layer.id,
                         coord: *coord,
