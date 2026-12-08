@@ -9,12 +9,26 @@ pub(super) fn apply_style(ctx: &Context, width_points: f32) {
     let body = if phone { 16.0 } else { 15.0 };
     ctx.global_style_mut(|style| {
         style.spacing.interact_size = egui::Vec2::splat(target);
-        style.spacing.button_padding = if phone { egui::vec2(12.0, 8.0) } else { egui::vec2(10.0, 6.0) };
-        style.spacing.item_spacing = if phone { egui::vec2(10.0, 9.0) } else { egui::vec2(8.0, 7.0) };
+        style.spacing.button_padding = if phone {
+            egui::vec2(12.0, 8.0)
+        } else {
+            egui::vec2(10.0, 6.0)
+        };
+        style.spacing.item_spacing = if phone {
+            egui::vec2(10.0, 9.0)
+        } else {
+            egui::vec2(8.0, 7.0)
+        };
         style.spacing.slider_width = if phone { 150.0 } else { 130.0 };
-        style.text_styles.insert(TextStyle::Body, FontId::proportional(body));
-        style.text_styles.insert(TextStyle::Button, FontId::proportional(body));
-        style.text_styles.insert(TextStyle::Small, FontId::proportional(body - 2.0));
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(body));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(body));
+        style
+            .text_styles
+            .insert(TextStyle::Small, FontId::proportional(body - 2.0));
     });
 }
 
@@ -35,7 +49,11 @@ pub(super) struct CanvasInputGate {
 
 impl CanvasInputGate {
     pub(super) fn begin(&mut self, canvas_owned: bool) -> bool {
-        self.owner = if canvas_owned { PointerOwner::Canvas } else { PointerOwner::Ui };
+        self.owner = if canvas_owned {
+            PointerOwner::Canvas
+        } else {
+            PointerOwner::Ui
+        };
         canvas_owned
     }
 
@@ -54,7 +72,9 @@ pub(super) fn started_over_widget(
     canvas_layer: LayerId,
     canvas_rect: egui::Rect,
 ) -> bool {
-    let top_layer_is_widget = ctx.layer_id_at(pos).is_some_and(|layer| layer != canvas_layer);
+    let top_layer_is_widget = ctx
+        .layer_id_at(pos)
+        .is_some_and(|layer| layer != canvas_layer);
     // Buttons in egui panels can share the background layer with the canvas.
     // Exclude the canvas's own drag response and test the remaining interactive
     // widget rectangles from the previous completed pass.

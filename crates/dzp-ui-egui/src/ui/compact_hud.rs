@@ -27,11 +27,7 @@ pub fn paint_compact_hud(
         Pos2::new(canvas_rect.left() + 8.0, canvas_rect.bottom() - 48.0),
         Vec2::new(width, 40.0),
     );
-    painter.rect_filled(
-        rect,
-        8.0,
-        Color32::from_rgba_unmultiplied(15, 20, 27, 196),
-    );
+    painter.rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(15, 20, 27, 196));
     painter.rect_stroke(
         rect,
         8.0,
@@ -45,6 +41,10 @@ pub fn paint_compact_hud(
     let first = format!(
         "FPS: {:.0} | R/C/S: {:.1}/{:.1}/{} ms",
         fps, timings.render_ms, timings.copy_ms, surface
+        fps,
+        timings.render_ms,
+        timings.copy_ms,
+        timings.surface_ms.map_or_else(|| "—".to_owned(), |value| format!("{value:.1}"))
     );
     let second = format!(
         "Mem: T {}M · S {}M · H {}M",

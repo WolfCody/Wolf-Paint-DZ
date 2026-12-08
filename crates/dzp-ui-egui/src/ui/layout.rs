@@ -36,6 +36,7 @@ mod tests {
 
     #[test]
     fn switches_to_tablet_at_six_hundred_logical_points() {
+    fn switches_to_tablet_at_six_hundred_dp() {
         assert_eq!(EditorLayout::from_width(599.9), EditorLayout::Phone);
         assert_eq!(EditorLayout::from_width(600.0), EditorLayout::Tablet);
     }

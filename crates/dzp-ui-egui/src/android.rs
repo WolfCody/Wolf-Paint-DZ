@@ -28,6 +28,13 @@ use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
 use crate::runtime::{BrushSettings, EditorRuntime};
+use crate::ui::brush_preview::paint_brush_preview;
+use crate::ui::compact_hud::{paint_compact_hud, FrameTimings, MemorySummary};
+use crate::ui::floating_drawers::{is_phone, show_floating_drawer};
+use crate::ui::side_brush_rail::{
+    apply_rail_to_brush, show_side_brush_rail, RailAction, RailState,
+};
+use crate::ui::top_bar::{show_top_bar, TopBarAction, TopBarState};
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -63,6 +70,13 @@ struct DzpApp {
     gl_texture_size: [u32; 2],
     panel_opacity: f32,
     finger_drawing: bool,
+    show_debug_hud: bool,
+    brush_rail_left: bool,
+    show_color_picker: bool,
+    ui_pointer_captured: bool,
+    drawer_restore: Option<(bool, bool, bool)>,
+    frame_render_ms: f32,
+    frame_copy_ms: f32,
     stroke_filter: OneEuroFilter2D,
     stylus_guard: StylusGuard,
     active_pointer_tool: Option<PointerToolType>,
@@ -147,6 +161,13 @@ impl DzpApp {
             gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
+            show_debug_hud: false,
+            brush_rail_left: true,
+            show_color_picker: false,
+            ui_pointer_captured: false,
+            drawer_restore: None,
+            frame_render_ms: 0.0,
+            frame_copy_ms: 0.0,
             stroke_filter: OneEuroFilter2D::default(),
             stylus_guard: StylusGuard::default(),
             active_pointer_tool: None,
@@ -495,7 +516,7 @@ impl DzpApp {
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
-                let response = ui.allocate_response(available, Sense::drag());
+                let response = ui.allocate_response(available, Sense::hover());
                 let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
                 let width = (response.rect.width() * pixels_per_point)
                     .round()
@@ -590,6 +611,22 @@ impl DzpApp {
                     );
                 }
             });
+        if let Some((size, opacity)) = rail_result.preview {
+            let settings = self.runtime.brush_settings();
+            let color = Color32::from_rgba_unmultiplied(
+                settings.color[0],
+                settings.color[1],
+                settings.color[2],
+                settings.color[3],
+            );
+            paint_brush_preview(
+                ui.ctx(),
+                size,
+                self.runtime.viewport_zoom(),
+                opacity,
+                color,
+            );
+        }
         self.process_autosave(ui.ctx());
     }
 }

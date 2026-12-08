@@ -1,8 +1,8 @@
-use eframe::egui::{self, pos2, vec2, Color32, Rect, Response, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::runtime::BrushSettings;
 
-use super::icon::{icon_button, VectorIcon};
+use super::icon::{VectorIcon, icon_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RailAction {
@@ -28,7 +28,11 @@ pub struct RailResult {
 }
 
 /// Draws the floating size/opacity rail and returns changes for the editor controller.
-pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut RailState) -> RailResult {
+pub fn show_side_brush_rail(
+    ctx: &egui::Context,
+    safe_rect: Rect,
+    state: &mut RailState,
+) -> RailResult {
     let screen = safe_rect;
     let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 64.0 };
     let y = screen.center().y - 164.0;
@@ -73,7 +77,8 @@ pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut Ra
                             result.preview = Some((state.brush_size, state.opacity));
                         }
                         ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
+                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
+                        {
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
@@ -95,8 +100,7 @@ pub fn vertical_brush_slider(
     logarithmic: bool,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
@@ -123,7 +127,8 @@ pub fn vertical_brush_slider(
             pos2(center_x, (top + bottom) * 0.5),
             vec2(width, bottom - top),
         );
-        ui.painter().rect_filled(track, width * 0.5, Color32::from_black_alpha(130));
+        ui.painter()
+            .rect_filled(track, width * 0.5, Color32::from_black_alpha(130));
         ui.painter().rect_stroke(
             track,
             width * 0.5,
@@ -143,6 +148,10 @@ pub fn vertical_brush_slider(
         ui.painter().circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
             pos2(center_x, thumb_y),
+        ui.painter()
+            .circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
+        ui.painter().circle_stroke(
+            center_x_pos(center_x, thumb_y),
             radius,
             Stroke::new(2.0, Color32::from_black_alpha(160)),
         );
