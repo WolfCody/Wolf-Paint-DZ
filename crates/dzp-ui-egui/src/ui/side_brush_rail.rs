@@ -82,7 +82,8 @@ pub fn show_side_brush_rail(
                         }
 
                         ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
+                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
+                        {
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
@@ -104,8 +105,7 @@ pub fn vertical_brush_slider(
     logarithmic: bool,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
