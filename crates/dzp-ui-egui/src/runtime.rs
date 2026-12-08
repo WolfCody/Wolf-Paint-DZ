@@ -980,6 +980,14 @@ impl EditorRuntime {
             }
         };
 
+        if let Err(error) = self.register_new_storage(handle)
+            .and_then(|()| self.autosave_document(handle))
+        {
+            self.storage.remove(&handle);
+            let _ = self.engine.close_document(handle);
+            return Err(error);
+        }
+
         let previous_session = std::mem::replace(&mut self.session, session);
         self.sessions.insert(self.document_handle, previous_session);
         self.document_handle = handle;
@@ -988,7 +996,7 @@ impl EditorRuntime {
         Ok(handle)
     }
 
-    /// Lists all open in-memory documents. Thumbnail pixels are generated separately
+    /// Lists all open durable documents and their recovery state. Thumbnail pixels are generated separately
     /// so the gallery can request them only for visible cards.
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
         let mut summaries = Vec::new();
@@ -1326,6 +1334,61 @@ mod tests {
         assert!(remaining[0].active);
 
         drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_autosaves_changes_and_recovers_them_after_restart() {
+        let work_dir = temp_work_dir("autosave-recovery");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original_handle = runtime.active_document_handle();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime.dirty_since.insert(original_handle, Instant::now() - AUTOSAVE_DEBOUNCE);
+        assert!(runtime.autosave_if_due().unwrap());
+
+        let expected = runtime.thumbnail_rgba(original_handle, 64, 48).unwrap();
+        drop(runtime);
+
+        let recovered = EditorRuntime::new(&work_dir).unwrap();
+        let documents = recovered.documents().unwrap();
+        let restored = documents.iter().find(|item| item.name == "Untitled")
+            .expect("autosaved document should be present after restart");
+        assert_eq!((restored.width, restored.height), (128, 96));
+        assert_eq!(restored.layer_count, 1);
+        assert!(restored.recovered, "autosave journal should be identified as recovery state");
+        let actual = {
+            let mut recovered = recovered;
+            recovered.thumbnail_rgba(restored.handle, 64, 48).unwrap()
+        };
+        assert_eq!(actual, expected);
+
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn manual_save_promotes_autosave_to_project_and_reopens_as_saved() {
+        let work_dir = temp_work_dir("manual-save");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime.save_active_document().unwrap();
+        assert!(storage.project_path.is_file());
+        assert!(!storage.autosave_path.exists());
+        drop(runtime);
+
+        let reopened = EditorRuntime::new(&work_dir).unwrap();
+        let summary = reopened.documents().unwrap().into_iter()
+            .find(|item| item.name == "Untitled")
+            .expect("saved project should be reopened");
+        assert!(summary.saved);
+        assert!(!summary.recovered);
+        assert_eq!((summary.width, summary.height), (96, 80));
+        drop(reopened);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 
