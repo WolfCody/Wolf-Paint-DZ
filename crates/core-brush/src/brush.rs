@@ -47,7 +47,7 @@ const fn preset(
     BrushPreset { name, category, tip, hardness, flow, opacity, angle_degrees }
 }
 
-/// 48 ready-to-use brush recipes in eight compact mobile-library categories.
+/// 64 ready-to-use brush recipes in eight compact mobile-library categories.
 /// Several recipes intentionally share a tip family but provide distinct
 /// pressure-independent edge, flow and opacity character.
 pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 64] = [
@@ -121,7 +121,7 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 64] = [
     preset("Chisel Detail", "Special", BrushTip::Chisel, 0.98, 0.88, 0.96, 12.0),
     preset("Round Detail", "Special", BrushTip::Round, 1.00, 0.94, 1.00, 0.0),
     preset("Wash Texture", "Special", BrushTip::Spray, 0.12, 0.40, 0.50, 0.0),
-    preset("Soft Blender", "Special", BrushTip::Smudge, 0.08, 0.24, 0.34, 0.0),
+    preset("Feather Blender", "Special", BrushTip::Smudge, 0.08, 0.24, 0.34, 0.0),
     preset("Hard Detail", "Special", BrushTip::Round, 1.00, 1.00, 1.00, 0.0),
 ];
 
@@ -159,7 +159,7 @@ mod preset_tests {
     use super::*;
 
     #[test]
-    fn built_in_library_has_48_named_presets_in_eight_categories() {
+    fn built_in_library_has_64_named_presets_in_eight_categories() {
         assert_eq!(BUILTIN_BRUSH_PRESETS.len(), 64);
         let categories = ["Pen", "Pencil", "Airbrush", "Paint & Mix", "Marker", "Ink", "Texture", "Special"];
         for category in categories {
