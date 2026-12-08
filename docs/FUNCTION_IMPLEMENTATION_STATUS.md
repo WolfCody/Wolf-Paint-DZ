@@ -406,3 +406,26 @@ The in-memory Gallery rows represent open runtime documents, not files on disk. 
 | Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved; retirement conditional on acceptance gates |
 
 Do not mark the legacy rows as ported to Pure Rust. The old Android application remains a compatibility fallback until the new UI has matching implementation and tests.
+
+## Pure Rust persistence and render audit — PRs #251, #258–#264 (2026-12-08)
+
+This section is the newest source audit and supersedes earlier rows in this document that say image Apply, RPX persistence, autosave, custom canvas dimensions or incremental CPU composition are unimplemented. PR #264 is the dirty-tracking/recovery hardening slice; acceptance depends on its full CI run.
+
+| Feature | Current Pure Rust state |
+|---|---|
+| NativeActivity SAF image picker and bounded decode | Implemented; uses Android's system document picker and a 64 MiB straight-alpha RGBA8 limit before Rust preview allocation |
+| Transform preview | Implemented; move, scale/rotate and perspective-corner editing use the Rust viewport mapping |
+| Transactional image Apply | Implemented in `core-session`; creates a separate raster layer and exactly one Undo/Redo unit; OOM/tile-budget failure rolls back pixels/layer/history |
+| `.rpx` save/open | Implemented in `core-model`/Engine; deterministic versioned ZIP32 stored-only archive, bounded manifest, CRC validation, sparse premultiplied tiles, atomic save and candidate-only open |
+| Autosave and crash recovery | Implemented in `EditorRuntime`; debounced app-private recovery snapshots, newest-snapshot selection at startup, gallery restoration and explicit recovery state |
+| Persistent gallery project list | Implemented for app-private `.rpx` projects; SAF export and flattened image export are not included |
+| Custom canvas name and dimensions | Implemented; dimensions validated by `CanvasSize`, 2048×2048 remains the default |
+| Incremental CPU compositor | Implemented; the accumulated dirty rectangle is passed to the compositor and only that frame region is recalculated |
+| Partial GLES texture upload | Implemented; uses the same dirty rectangle through `glTexSubImage2D` |
+| Dirty-composition correctness | Covered by core-render regression test comparing partial composition to full-frame output and checking pixels outside the dirty region |
+| Stylus ToolType, hardware pressure/tilt/buttons | Not yet implemented/device-validated in the Pure Rust path |
+| Palm rejection and raw-input priority | Not yet complete |
+| Physical Android 15 acceptance | Pending real-device validation |
+| Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved and not edited by the Pure Rust implementation PRs |
+
+RPX v1 is a local raster project format, not an interchange/export format. It rejects unsupported non-raster documents and unsupported ZIP features; it intentionally uses stored ZIP entries rather than unbounded decompression. The 512 MiB limit applies to Engine tile payload allocations, not total process RSS. App-private project files persist between launches; user-selected SAF export and PNG/JPEG/WebP export remain separate work.
