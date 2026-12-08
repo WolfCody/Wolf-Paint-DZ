@@ -107,7 +107,7 @@ impl DzpApp {
         })
     }
 
-    fn poll_image_picker_events(&mut self, ctx: &egui::Context) {
+    fn poll_image_picker_events(&mut self) {
         if let Some(event) = image_picker::take_event() {
             match event {
                 ImagePickerEvent::Picked {
@@ -129,7 +129,6 @@ impl DzpApp {
                 ImagePickerEvent::Cancelled => {}
             }
         }
-        ctx.request_repaint();
     }
 
     fn show_import_preview_panel(&mut self, ctx: &egui::Context) {
@@ -968,7 +967,7 @@ impl DzpApp {
 
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        self.poll_image_picker_events(ui.ctx());
+        self.poll_image_picker_events();
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
             self.fps = 1.0 / dt;
@@ -1009,10 +1008,6 @@ impl eframe::App for DzpApp {
                     }
                     if ui.add_enabled(!self.import_preview_active, egui::Button::new("Redo")).clicked() {
                         self.runtime.redo();
-                        ui.ctx().request_repaint();
-                    }
-                    if ui.add_enabled(!self.import_preview_active, egui::Button::new("Undo")).clicked() {
-                        self.runtime.undo();
                         ui.ctx().request_repaint();
                     }
                     if !self.import_preview_active && ui.button("Import image").clicked() {
