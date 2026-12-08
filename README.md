@@ -71,7 +71,7 @@ cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
 python3 scripts/check_lock_policy.py --target aarch64-linux-android
 cargo deny check bans licenses sources
 cargo install cargo-rapk --version 0.24.0 --locked
-CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --locked
+CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
 ```
 
 The legacy build can still be checked independently:
