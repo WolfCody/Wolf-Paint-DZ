@@ -7,6 +7,22 @@ impl DzpApp {
         const PROFILES: [&str; 6] = ["Soft", "Balanced", "Crisp", "Sketch", "Wash", "Custom"];
 
         ui.heading("Brush");
+
+        let mut stabilizer = self.stabilizer_level;
+        if ui
+            .add(egui::Slider::new(&mut stabilizer, 0..=10).text("Stabilizer"))
+            .changed()
+        {
+            self.stabilizer_level = stabilizer;
+            self.stroke_filter = OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
+            self.stroke_filter.reset();
+        }
+        ui.label(if stabilizer == 0 {
+            "Smoothing off"
+        } else {
+            "Adaptive smoothing · fast strokes retain low latency"
+        });
+
         let mut selected = self.brush_profile.min(PROFILES.len() - 1);
         egui::ComboBox::from_id_salt("dzp-brush-profile")
             .selected_text(PROFILES[selected])
