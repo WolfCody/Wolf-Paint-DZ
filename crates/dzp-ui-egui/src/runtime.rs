@@ -1020,24 +1020,27 @@ impl EditorRuntime {
         self.session
             .viewport
             .apply_rotation_at(rotation_radians.to_degrees(), pivot_x, pivot_y);
+        self.active_stroke_rect = None;
+        self.mark_full_frame_dirty();
+    }
 
-        // Snap the canvas to quarter turns when the user's gesture naturally
-        // settles close to a cardinal orientation. Apply the correction around
-        // the same pivot so the document point under the gesture centre stays put.
+    /// Snap the completed multi-touch gesture to the nearest quarter turn.
+    /// Kept separate from the per-frame gesture path to preserve free rotation.
+    pub fn snap_viewport_rotation(&mut self, pivot_x: f32, pivot_y: f32) -> bool {
         const SNAP_STEP_DEG: f32 = 90.0;
         const SNAP_THRESHOLD_DEG: f32 = 3.0;
         let current = self.session.viewport.rotation_deg.rem_euclid(360.0);
-        let target = (current / SNAP_STEP_DEG).round() * SNAP_STEP_DEG;
-        let target = target.rem_euclid(360.0);
+        let target = ((current / SNAP_STEP_DEG).round() * SNAP_STEP_DEG).rem_euclid(360.0);
         let correction = (target - current + 540.0).rem_euclid(360.0) - 180.0;
-        if correction.abs() <= SNAP_THRESHOLD_DEG {
-            self.session
-                .viewport
-                .apply_rotation_at(correction, pivot_x, pivot_y);
+        if correction.abs() > SNAP_THRESHOLD_DEG {
+            return false;
         }
 
-        self.active_stroke_rect = None;
+        self.session
+            .viewport
+            .apply_rotation_at(correction, pivot_x, pivot_y);
         self.mark_full_frame_dirty();
+        true
     }
 
     pub fn stroke_cancel(&mut self) {
@@ -2513,19 +2516,23 @@ mod tests {
     }
 
     #[test]
-    fn viewport_rotation_snaps_to_quarter_turns_near_cardinal_angles() {
+    fn viewport_rotation_snaps_only_after_the_gesture_finishes() {
         let work_dir = temp_work_dir("rotation-snap");
         let mut runtime = EditorRuntime::new(&work_dir).unwrap();
         runtime.create_document("Rotation", 64, 64).unwrap();
 
-        let radians = 88.0_f32.to_radians();
-        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, radians, 32.0, 32.0);
+        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, 1.0_f32.to_radians(), 32.0, 32.0);
+        assert!((runtime.session.viewport.rotation_deg - 1.0).abs() < 0.001);
+
+        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, 87.0_f32.to_radians(), 32.0, 32.0);
+        assert!((runtime.session.viewport.rotation_deg - 88.0).abs() < 0.001);
+        assert!(runtime.snap_viewport_rotation(32.0, 32.0));
         assert!((runtime.session.viewport.rotation_deg - 90.0).abs() < 0.001);
 
         runtime.apply_viewport_gesture(0.0, 0.0, 1.0, (-89.0_f32).to_radians(), 32.0, 32.0);
         assert!(runtime.session.viewport.rotation_deg.abs() < 0.001);
 
-        let _ = fs::remove_dir_all(work_dir);
+        std::fs::remove_dir_all(work_dir).unwrap();
     }
 
     #[test]
@@ -2535,9 +2542,10 @@ mod tests {
         runtime.create_document("Rotation", 64, 64).unwrap();
 
         runtime.apply_viewport_gesture(0.0, 0.0, 1.0, 85.0_f32.to_radians(), 32.0, 32.0);
+        assert!(!runtime.snap_viewport_rotation(32.0, 32.0));
         assert!((runtime.session.viewport.rotation_deg - 85.0).abs() < 0.001);
 
-        let _ = fs::remove_dir_all(work_dir);
+        std::fs::remove_dir_all(work_dir).unwrap();
     }
 
     #[test]

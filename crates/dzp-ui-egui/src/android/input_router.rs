@@ -221,6 +221,9 @@ impl DzpApp {
 
         let import_active = self.import_preview_active;
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
+            self.multi_touch_active = true;
+            self.last_gesture_pivot = None;
+
             // A second contact takes ownership from the brush before navigation
             // or image-preview transforms are applied.
             if self.runtime.has_active_stroke() {
@@ -262,12 +265,23 @@ impl DzpApp {
                         Err(error) => self.last_error = Some(error.to_string()),
                     }
                 } else {
+                    self.last_gesture_pivot = Some([pivot.x, pivot.y]);
                     self.runtime
                         .apply_viewport_gesture(pan.x, pan.y, zoom, rotation, pivot.x, pivot.y);
                 }
                 ui.ctx().request_repaint();
             }
             return;
+        }
+
+        // Snap once when all multi-touch contacts have been released. Applying
+        // a snap to every incremental delta would make cardinal angles sticky.
+        if self.multi_touch_active {
+            self.multi_touch_active = false;
+            if let Some([pivot_x, pivot_y]) = self.last_gesture_pivot.take() {
+                self.runtime.snap_viewport_rotation(pivot_x, pivot_y);
+                ui.ctx().request_repaint();
+            }
         }
 
         // Native pen samples already own the active stroke. Do not feed the same
