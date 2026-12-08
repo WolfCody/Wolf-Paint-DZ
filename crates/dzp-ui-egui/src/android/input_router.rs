@@ -305,15 +305,9 @@ impl DzpApp {
             if let Some((phase, position, force)) = touch_sample {
                 let pressure = force.unwrap_or(1.0).clamp(0.05, 1.0);
                 match phase {
-                    egui::TouchPhase::Start => {
-                        (Some(position), true, true, false, false, pressure)
-                    }
-                    egui::TouchPhase::Move => {
-                        (Some(position), false, true, false, false, pressure)
-                    }
-                    egui::TouchPhase::End => {
-                        (Some(position), false, false, true, false, pressure)
-                    }
+                    egui::TouchPhase::Start => (Some(position), true, true, false, false, pressure),
+                    egui::TouchPhase::Move => (Some(position), false, true, false, false, pressure),
+                    egui::TouchPhase::End => (Some(position), false, false, true, false, pressure),
                     egui::TouchPhase::Cancel => {
                         (Some(position), false, false, true, true, pressure)
                     }
