@@ -592,12 +592,32 @@ impl EditorRuntime {
         let height = canvas.height();
         let byte_len = checked_frame_buffer_len(width, height, MAX_FLATTENED_EXPORT_BYTES)?;
         let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(byte_len)
-            .map_err(|error| RpxError::Internal(format!("unable to reserve export pixels: {error}")))?;
+        pixels.try_reserve_exact(byte_len).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve export pixels: {error}"))
+        })?;
         pixels.resize(byte_len, 0);
         self.session.render_canvas_to_buffer(&document, &mut pixels);
         Ok((width, height, pixels))
+    }
+
+    /// Writes the flattened document as a straight-alpha PNG through the bounded
+    /// streaming encoder. The temporary viewport used by render_flattened_rgba
+    /// excludes editor zoom, pan, rotation and UI chrome.
+    pub fn export_flattened_png(&mut self, destination: impl AsRef<Path>) -> Result<()> {
+        let (width, height, pixels) = self.render_flattened_rgba()?;
+        crate::png_export::write_rgba_png_atomic(
+            destination.as_ref(),
+            width,
+            height,
+            &pixels,
+        )
+        .map_err(|error| RpxError::Io(format!("PNG export failed: {error}")))?;
+        Ok(())
+    }
+
+    /// Produces a safe Unicode filename stem for a Save As suggestion.
+    pub fn suggested_project_file_name(&self) -> String {
+        crate::project_paths::safe_project_stem(&self.document_name())
     }
 
     pub fn frame_rgba(&self) -> &[u8] {
@@ -721,7 +741,6 @@ impl EditorRuntime {
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
-        let had_active_stroke = self.last_pointer.is_some();
         let mut document = self
             .document
             .lock()
