@@ -73,11 +73,11 @@ impl DzpApp {
                             continue;
                         }
                         let column = index % 2;
-                        let response = columns[column]
-                            .add_sized(
-                                [columns[column].available_width(), 42.0],
-                                egui::Button::selectable(selected == index, preset.name),
-                            );
+                        let width = columns[column].available_width();
+                        let response = columns[column].add_sized(
+                            [width, 44.0],
+                            egui::Button::selectable(selected == index, preset.name),
+                        );
                         if response.clicked() {
                             selected = index;
                             profile_changed = true;
