@@ -1554,14 +1554,8 @@ impl DzpApp {
                         Err(error) => self.last_error = Some(error.to_string()),
                     }
                 } else {
-                    self.runtime.apply_viewport_gesture(
-                        pan.x,
-                        pan.y,
-                        zoom,
-                        rotation,
-                        pivot.x,
-                        pivot.y,
-                    );
+                    self.runtime
+                        .apply_viewport_gesture(pan.x, pan.y, zoom, rotation, pivot.x, pivot.y);
                 }
                 ui.ctx().request_repaint();
             }
