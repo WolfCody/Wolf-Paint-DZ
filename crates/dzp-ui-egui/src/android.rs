@@ -701,7 +701,8 @@ impl DzpApp {
             );
             if rail.size_changed || rail.opacity_changed {
                 crate::ui::side_brush_rail::apply_rail_to_brush(&mut brush_settings, &rail_state);
-                self.record_result(self.runtime.set_brush_settings(brush_settings));
+                let result = self.runtime.set_brush_settings(brush_settings);
+                self.record_result(result);
             }
             if let Some(action) = rail.action {
                 match action {
