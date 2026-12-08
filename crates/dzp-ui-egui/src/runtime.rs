@@ -1572,7 +1572,10 @@ impl EditorRuntime {
     /// Sets an absolute zoom while keeping the canvas point at the viewport centre stationary.
     /// The value is clamped to the same limits as Viewport::apply_zoom.
     pub fn set_viewport_zoom(&mut self, zoom: f32) {
-        if !zoom.is_finite() || !self.session.viewport.zoom.is_finite() || self.session.viewport.zoom <= 0.0 {
+        if !zoom.is_finite()
+            || !self.session.viewport.zoom.is_finite()
+            || self.session.viewport.zoom <= 0.0
+        {
             return;
         }
 
@@ -2467,6 +2470,7 @@ mod tests {
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
+
     #[test]
     fn zoom_control_sets_absolute_scale_without_shifting_the_centre_anchor() {
         let work_dir = temp_work_dir("zoom-control");
