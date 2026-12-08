@@ -579,7 +579,7 @@ impl StrokeBuffer {
                             }
                             coverage_tile
                                 .as_deref_mut()
-                                .expect("coverage tile is acquired for non-zero samples")
+                                .ok_or(StrokeError::TileStoreInvariantViolation)?
                                 .accumulate(index as u16, sample_u16)?;
                         }
 
@@ -608,7 +608,7 @@ impl StrokeBuffer {
                         }
                         let pixels = preview_pixels
                             .as_deref_mut()
-                            .expect("preview tile is acquired for visible coverage");
+                            .ok_or(StrokeError::TileStoreInvariantViolation)?;
                         let offset = index * 4;
                         let destination = [
                             pixels[offset],
@@ -635,7 +635,7 @@ impl StrokeBuffer {
                                 new_alpha,
                             ]
                         } else {
-                            let source = source.expect("paint dab has a premultiplied source");
+                            let source = source.ok_or(StrokeError::TileStoreInvariantViolation)?;
                             let coverage = preview_coverage as f32 / 255.0;
                             let source_alpha = source[3] as f32 / 255.0 * coverage;
                             let destination_alpha = destination[3] as f32 / 255.0;
@@ -675,17 +675,62 @@ impl StrokeBuffer {
     ) -> Result<Vec<StrokeTileSnapshot>, StrokeError> {
         let erase = matches!(brush.kind, BrushKind::Eraser);
 
-        // Capture originals for coverage-only tiles. Their 8-bit preview may
-        // have rounded to zero, but their u16 coverage can still be non-zero.
-        for coord in self.tiles.keys().copied().collect::<Vec<_>>() {
+        // Build every temporary list and reserve the output before touching
+        // the document. Allocation failure rolls the live preview back.
+        let mut tile_coords = Vec::new();
+        if tile_coords.try_reserve_exact(self.tiles.len()).is_err() {
+            self.cancel(store);
+            return Err(StrokeError::AllocationFailed);
+        }
+        tile_coords.extend(self.tiles.keys().copied());
+
+        let missing_snapshots = tile_coords
+            .iter()
+            .filter(|coord| !self.preview_before.contains_key(coord))
+            .count();
+        if self.preview_before.try_reserve(missing_snapshots).is_err() {
+            self.cancel(store);
+            return Err(StrokeError::AllocationFailed);
+        }
+        for coord in tile_coords.iter().copied() {
             self.preview_before
                 .entry(coord)
                 .or_insert_with(|| store.shared_tile(coord).cloned());
         }
 
+        let mut preview_only = Vec::new();
+        if preview_only
+            .try_reserve_exact(self.preview_before.len())
+            .is_err()
+        {
+            self.cancel(store);
+            return Err(StrokeError::AllocationFailed);
+        }
+        preview_only.extend(
+            self.preview_before
+                .keys()
+                .copied()
+                .filter(|coord| !self.tiles.contains_key(coord)),
+        );
+
+        let mut preview_coords = Vec::new();
+        if preview_coords
+            .try_reserve_exact(self.preview_before.len())
+            .is_err()
+        {
+            self.cancel(store);
+            return Err(StrokeError::AllocationFailed);
+        }
+
+        let mut committed = Vec::new();
+        if committed.try_reserve_exact(self.tiles.len()).is_err() {
+            self.cancel(store);
+            return Err(StrokeError::AllocationFailed);
+        }
+
         // Preflight all committed tiles before changing any pixel. COW clones
         // count as new unique allocations; a failure restores all earlier clones.
-        for coord in self.tiles.keys().copied().collect::<Vec<_>>() {
+        for coord in tile_coords.iter().copied() {
             if erase && !store.contains(coord) {
                 continue;
             }
@@ -697,12 +742,6 @@ impl StrokeBuffer {
 
         // Drop preview-only mutations first. Restoring the original Arc releases
         // the temporary preview allocation and its tile-budget reservation.
-        let preview_only = self
-            .preview_before
-            .keys()
-            .copied()
-            .filter(|coord| !self.tiles.contains_key(coord))
-            .collect::<Vec<_>>();
         for coord in preview_only {
             match self.preview_before.remove(&coord).flatten() {
                 Some(tile) => {
@@ -714,28 +753,42 @@ impl StrokeBuffer {
             }
         }
 
-        // Restore the pre-stroke pixels in the now-unique preview allocations.
-        // This reuses the preview tile instead of allocating another tile at commit.
-        for (coord, before) in &self.preview_before {
-            let pixels = store.tile_mut(*coord).as_bytes_mut();
+        // Restore pre-stroke pixels through the fallible API. Keep the snapshots
+        // available until the complete commit succeeds so any later failure can
+        // roll back every tile, including tiles already processed in this loop.
+        preview_coords.extend(self.preview_before.keys().copied());
+        for coord in preview_coords {
+            let before = self.preview_before.get(&coord).cloned().unwrap_or(None);
+            let pixels = match store.try_tile_mut(coord) {
+                Ok(tile) => tile.as_bytes_mut(),
+                Err(error) => {
+                    self.cancel(store);
+                    return Err(map_tile_mutation_error(error));
+                }
+            };
             match before {
                 Some(snapshot) => pixels.copy_from_slice(snapshot.as_bytes()),
                 None => pixels.fill(0),
             }
         }
 
-        let mut before_tiles = self.preview_before;
-        let mut committed = Vec::with_capacity(self.tiles.len());
-        for (coord, coverage) in self.tiles {
+        // Keep the original snapshots in self until all pixels are committed.
+        // This lets cancel() restore the complete pre-stroke document if an
+        // invariant unexpectedly fails after preflight.
+        let tiles = std::mem::take(&mut self.tiles);
+        for (coord, coverage) in tiles {
             if erase && !store.contains(coord) {
                 continue;
             }
 
-            let before = before_tiles.remove(&coord).unwrap_or(None);
-
-            // Preflight above guarantees unique mutable access and no further
-            // budget reservation is needed in this loop.
-            let pixels = store.tile_mut(coord).as_bytes_mut();
+            let before = self.preview_before.get(&coord).cloned().unwrap_or(None);
+            let pixels = match store.try_tile_mut(coord) {
+                Ok(tile) => tile.as_bytes_mut(),
+                Err(error) => {
+                    self.cancel(store);
+                    return Err(map_tile_mutation_error(error));
+                }
+            };
             coverage.for_each_nonzero(|index, coverage_value| {
                 let offset = index * 4;
                 let destination = [
