@@ -1,71 +1,93 @@
-# Editor performance diagnostics and acceptance
+# Performance diagnostics (Pure Rust Android UI)
 
-**Last updated:** 2026-12-07
+This document describes the current Rust/egui renderer. Older notes about the
+Kotlin/SurfaceView renderer no longer describe the active application.
 
-## Current diagnostics
+## Current frame path
 
-The debug-only SurfaceView HUD reports posted-frame throughput and average phase timings:
+1. Android delivers lifecycle and input events to the Rust `android-activity`
+   application. The thin Android activity adapter still handles platform
+   integration that is not exposed by the current Rust event path.
+2. `eframe` runs the egui UI. The application uses a wait-oriented event loop:
+   frames are requested by input or state changes rather than by an unconditional
+   per-frame repaint loop.
+3. `EditorRuntime::render_frame` asks the Rust compositor to update the CPU
+   presentation buffer. The renderer retains its `RenderWorkspace` and tracks
+   dirty screen regions.
+4. The presentation layer uploads only the dirty rectangle to the GLES texture
+   when possible. A new or recreated GL texture receives a full-frame upload,
+   because its contents are initially undefined.
+5. `eframe` submits the frame after the UI callback returns.
 
-- **FPS** is the number of successfully posted SurfaceView frames divided by the HUD measurement-window duration. A frame is counted only after `unlockCanvasAndPost` returns. It measures frame-posting throughput, not stylus sampling rate or touch-to-photon latency.
-- **Frame ms** is the elapsed time from the beginning of `drawFrame()` to the timestamp after `unlockCanvasAndPost`.
-- **R** is the elapsed synchronous call to `NativeEngine.renderEditorFrameToBuffer`, including JNI and Rust editor-frame composition.
-- **C** is `Bitmap.copyPixelsFromBuffer`, copying the direct RGBA8 output into the reusable Android Bitmap.
-- **S** begins immediately before `lockSurfaceCanvas()` and ends after `unlockCanvasAndPost()`; the presenter first tries `SurfaceHolder.lockHardwareCanvas()` and uses `lockCanvas()` as a stable fallback for that Surface lifetime. S therefore includes hardware/software surface lock wait, bitmap draw, and post. The debug HUD also labels the selected backend as HW or SW.
+The document model remains sparse and tile-based. A stroke accumulates coverage
+in the brush core, updates a live preview, and commits changed tiles to the
+document/history model.
 
-The values are averaged over a one-second window. They are debug-build diagnostics only. They do not include the time that a command spends waiting in the native input queue before Rust starts executing it, Android display scan-out, or hardware stylus latency.
+## Reading the on-screen diagnostics
 
-## Merged source-level optimizations
+The compact HUD reports the following values:
 
-| PR | Change | Expected effect / limitation |
+| Value | Meaning | Important limitation |
 |---|---|---|
-| #154 | Split frame time into R/C/S. | Makes a slow render phase distinguishable from a slow Bitmap copy or Surface post; does not speed up any phase by itself. |
-| #155 | Editor compositor initializes an opaque backing and composites into it rather than requiring the normal transparent-output composition path plus a separate complete backing blend. | Removes redundant full-frame work from the editor path while preserving the transparent document renderer. The exact benefit depends on sparse/dense tile coverage and layer count. |
-| #157 | Removed a full `drawColor` clear immediately before drawing a full-size opaque Bitmap to the same Surface. | Eliminates a redundant Surface fill; no document pixels or render semantics change. |
-| #159 | InputDispatcher requests the SurfaceView redraw directly instead of updating the editor ViewModel for every native input batch. | Avoids high-frequency whole-screen Compose recomposition. SurfaceView frame scheduling still coalesces redraws; input commands remain FIFO. |
-| #161 | Adds hardware-Canvas Surface presentation with a stable software fallback, and draws the editor chrome as adjustable translucent overlays above the full-size canvas. | May reduce presentation overhead on devices where the hardware Canvas path is available; no numeric FPS gain is claimed without physical-device measurements. The opacity control is a usability improvement, not a render-speed optimization. |
+| FPS | `1 / egui stable_dt` | UI frame-interval estimate, not a hardware presentation counter |
+| R | Time spent inside `EditorRuntime::render_frame` | CPU composition/update time |
+| C | Time spent preparing and updating the presentation texture | Includes dirty/full GLES upload or the egui texture fallback |
+| S | Not measured | `eframe` does not expose a per-frame EGL swap-completion callback; the HUD shows a dash |
 
-These are code-path improvements, not measured frame-rate gains. No numeric FPS increase is claimed without the physical-device test below.
+The FPS estimate is meaningful during active interaction. With the wait-oriented
+event loop, an idle editor intentionally does not render continuously, so a low
+idle FPS value does not by itself indicate a slow renderer.
 
-## Interpreting a low FPS reading
+Use R and C together:
 
-- High **R** points toward native composition, viewport sampling, layer/tile coverage, or the synchronous JNI render path.
-- High **C** points toward full-frame memory bandwidth or Bitmap buffer copying.
-- High **S** points toward Surface lock contention, drawing/post overhead, or system compositor pressure.
-- Low R/C/S with visibly delayed strokes suggests that the delay may be before the render call: input event delivery, queue backlog, worker scheduling, or stroke rasterization before the next posted frame. The current HUD does not yet expose queue wait or stylus-to-photon latency.
-- A low FPS number by itself does not identify the cause. The three phase averages are needed, together with a repeatable scene and device state.
+- High R with low C points toward CPU composition, document sampling, or dirty
+  region calculation.
+- Low R with high C points toward texture upload, texture recreation, or
+  presentation-buffer handling.
+- Low R and C with poor active-stroke responsiveness points toward input routing,
+  event scheduling, or a measurement issue. The current HUD does not measure
+  touch-to-photon latency.
 
-## Repeatable physical-device measurement
+## Existing performance safeguards
 
-Run on the supported Xiaomi Android 15/API 35 device using a debug APK so the HUD is enabled. Keep power mode, screen refresh rate, brightness and background-app load consistent. Use the same brush, brush size and path for each run.
+- `RenderWorkspace` is retained across frames to reuse compositor scratch storage.
+- The compositor updates dirty screen rectangles rather than recompositing the
+  full viewport after every small stroke.
+- GLES presentation uses the dirty rectangle and row-length unpacking where
+  supported; texture/context recreation forces a full upload.
+- Brush preset previews outside the visible scroll clip are not painted.
+- Static brush-size previews do not request a repaint on every UI frame.
+- Pointer samples are buffered in a bounded queue and routed after UI overlays
+  have registered their interactions.
 
-1. Open a blank 2048×2048 raster document; draw continuously for 30 seconds.
-2. Repeat with one sparse painted layer.
-3. Repeat with several visible layers.
-4. Repeat at a zoomed-in view.
-5. Repeat with a temporary image preview cancelled before drawing, ensuring no import source is retained.
+## Android validation checklist
 
-For every run, record the device model/API, display refresh rate and resolution, canvas size/zoom, visible layer count, brush settings, HUD FPS, Frame ms, R, C and S. Record sustained behavior rather than a single instantaneous reading; compare at least three runs and note both typical and worst visible stutter periods.
+CI verifies formatting, workspace tests, Clippy, ARM64 compilation, APK
+packaging, 16 KiB ELF alignment, manifest properties, and APK zip alignment.
+It does not measure real-device frame pacing or power consumption.
 
-Do not infer a particular target FPS from the emulator. Compare the measured frame time with the device's display interval and determine which phase dominates.
+For device profiling, compare the same document and viewport under these cases:
 
-## Remaining measurement work
+1. Idle editor after all interactions stop.
+2. Continuous stylus drawing with short and long strokes.
+3. Pan and zoom gestures.
+4. Scrolling through the brush preset list.
+5. Reopening the editor after Android backgrounds and recreates the EGL surface.
+6. A large sparse document with a small dirty region.
 
-- Add bounded input-queue depth and oldest-command age to distinguish queue backlog from render bottlenecks.
-- Measure stroke-command service time separately from render time.
-- Record per-frame percentiles (p50/p95/p99), not only one-second averages.
-- Validate actual SurfaceView output, background/resume, resize/rotation and sustained drawing on the physical device.
-- Keep the CPU renderer as the correctness oracle; a future GPU presenter must pass the existing pixel-equivalence and device acceptance gates before it is considered.
+Record active-interaction FPS plus R/C median and p95 values. Do not use idle FPS
+as a rendering-throughput target when the application is intentionally waiting
+for new events.
 
-## Current verification state
+## Known measurement gaps
 
-Main Actions run [#357](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47874397109) passed Bootstrap, supply-chain, Android debug APK/unit tests, and Rust host tests/Android-target checks. This verifies CI correctness only. Physical Android 15 FPS/stylus measurements have not been supplied or recorded yet.
-
-
-## Latest verification notes
-
-Main has merged PR #162 (f32/f64 round-trip tolerance) and PR #163 (Compose padding overload plus exhaustive queue-test cases). The next Rust run exposed a separate test setup issue: the rejected-quad assertion referenced the original pre-round-trip Quad instead of the last successfully accepted transformed Quad. PR #165 corrects that test oracle without altering production geometry or renderer behavior. Main Actions #367 and PR #165's own CI must complete before marking the current source green.
-
-
-## Display-level verification note — PR #170 (2026-12-07)
-
-Main run #376 passed Rust, Android target, unit tests and R8 checks but failed one PixelCopy/UiAutomation display assertion. Surface buffer assertions passed. The display capture sampled the SurfaceView's top-left corner, which is covered by the current translucent `EditorTopBar` overlay. PR #170 moves this sample to the left edge at vertical midpoint, an unobstructed workspace point outside the centered document. This is a test-coordinate correction, not evidence of a renderer failure or a measured FPS change.
+- The current UI does not measure EGL swap completion or touch-to-photon latency.
+- CI does not run on physical Android hardware and cannot validate stylus latency,
+  thermal throttling, or battery use.
+- The HSV picker currently builds its color mesh while visible; caching it should
+  be considered only after profiling shows that this work is material on target
+  devices.
+- One Java activity adapter remains for Android-specific integration. The editor
+  UI, document model, raster engine, compositor, and brush processing are Rust.
+  A zero-Java APK requires replacing those adapter responsibilities before the
+  project can be described as literally Rust-only.
