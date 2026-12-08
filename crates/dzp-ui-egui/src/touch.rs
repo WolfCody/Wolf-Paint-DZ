@@ -1,31 +1,42 @@
 //! Touch-first editor primitives shared by the Android egui shell.
 use eframe::egui::{self, Context, FontId, LayerId, Pos2, TextStyle};
 
-/// Applies density-independent touch targets and readable typography.
-///
-/// egui points are logical pixels (dp-like on Android); do not multiply these
-/// dimensions by pixels_per_point.
+/// Adaptive egui style measured in logical points (dp-like on Android).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TouchStyle {
+    pub(crate) phone: bool,
+}
+
+impl TouchStyle {
+    pub(crate) fn for_width(screen_width: f32) -> Self {
+        Self { phone: screen_width < 600.0 }
+    }
+
+    pub(crate) fn apply(self, ctx: &Context) {
+        let target = if self.phone { 48.0 } else { 44.0 };
+        let body_size = if self.phone { 16.0 } else { 15.0 };
+        ctx.global_style_mut(|style| {
+            style.spacing.interact_size = egui::Vec2::splat(target);
+            style.spacing.button_padding = if self.phone {
+                egui::vec2(12.0, 8.0)
+            } else {
+                egui::vec2(10.0, 6.0)
+            };
+            style.spacing.item_spacing = if self.phone {
+                egui::vec2(10.0, 9.0)
+            } else {
+                egui::vec2(8.0, 7.0)
+            };
+            style.spacing.slider_width = if self.phone { 150.0 } else { 130.0 };
+            style.text_styles.insert(TextStyle::Body, FontId::proportional(body_size));
+            style.text_styles.insert(TextStyle::Button, FontId::proportional(body_size));
+            style.text_styles.insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
+        });
+    }
+}
+
 pub(crate) fn apply_touch_style(ctx: &Context, screen_width: f32) {
-    let phone = screen_width < 600.0;
-    let target = if phone { 48.0 } else { 44.0 };
-    let body_size = if phone { 16.0 } else { 15.0 };
-    ctx.global_style_mut(|style| {
-        style.spacing.interact_size = egui::Vec2::splat(target);
-        style.spacing.button_padding = if phone {
-            egui::vec2(12.0, 8.0)
-        } else {
-            egui::vec2(10.0, 6.0)
-        };
-        style.spacing.item_spacing = if phone {
-            egui::vec2(10.0, 9.0)
-        } else {
-            egui::vec2(8.0, 7.0)
-        };
-        style.spacing.slider_width = if phone { 150.0 } else { 130.0 };
-        style.text_styles.insert(TextStyle::Body, FontId::proportional(body_size));
-        style.text_styles.insert(TextStyle::Button, FontId::proportional(body_size));
-        style.text_styles.insert(TextStyle::Small, FontId::proportional(body_size - 2.0));
-    });
+    TouchStyle::for_width(screen_width).apply(ctx);
 }
 
 /// Tracks which surface owned the initial pointer-down. Ownership is retained
