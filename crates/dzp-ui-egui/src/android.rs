@@ -28,13 +28,6 @@ use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
 use crate::runtime::{BrushSettings, EditorRuntime};
-use crate::ui::brush_preview::paint_brush_preview;
-use crate::ui::compact_hud::{paint_compact_hud, FrameTimings, MemorySummary};
-use crate::ui::floating_drawers::{is_phone, show_floating_drawer};
-use crate::ui::side_brush_rail::{
-    apply_rail_to_brush, show_side_brush_rail, RailAction, RailState,
-};
-use crate::ui::top_bar::{show_top_bar, TopBarAction, TopBarState};
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -317,7 +310,10 @@ impl DzpApp {
                         debug_hud: self.debug_hud,
                         left_handed: self.left_handed,
                         color: Color32::from_rgba_unmultiplied(
-                            brush.color[0], brush.color[1], brush.color[2], brush.color[3],
+                            brush.color[0],
+                            brush.color[1],
+                            brush.color[2],
+                            brush.color[3],
                         ),
                     },
                 );
@@ -493,7 +489,12 @@ impl DzpApp {
                 (safe_area_rect.width() - 24.0).min(260.0),
                 |ui| {
                     changed = ui.color_edit_button_srgba(&mut color).changed();
-                    ui.label(format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()));
+                    ui.label(format!(
+                        "#{:02X}{:02X}{:02X}",
+                        color.r(),
+                        color.g(),
+                        color.b()
+                    ));
                 },
             );
             if changed {
@@ -611,22 +612,6 @@ impl DzpApp {
                     );
                 }
             });
-        if let Some((size, opacity)) = rail_result.preview {
-            let settings = self.runtime.brush_settings();
-            let color = Color32::from_rgba_unmultiplied(
-                settings.color[0],
-                settings.color[1],
-                settings.color[2],
-                settings.color[3],
-            );
-            paint_brush_preview(
-                ui.ctx(),
-                size,
-                self.runtime.viewport_zoom(),
-                opacity,
-                color,
-            );
-        }
         self.process_autosave(ui.ctx());
     }
 }
