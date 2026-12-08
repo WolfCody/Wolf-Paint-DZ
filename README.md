@@ -48,7 +48,7 @@ The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy 
 
 The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. The Pure Rust NativeActivity frontend does not require AndroidX Maven AARs; Cargo dependencies are pinned in `Cargo.lock` and built with `--locked`. Build-time dependency retrieval is separate from runtime permissions.
 
-The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a NativeActivity APK with 16 KiB page-size configuration, checks the merged manifest/ELF segments and verifies APK zip alignment. A successful host test alone is not an installable APK or physical-device acceptance.
+The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a size-optimized and symbol-stripped ARM64 release APK with 16 KiB page-size configuration, enforces a 48 MiB size ceiling and ARM64-only packaging, and verifies the manifest, ELF segments and APK zip alignment. A separate x86_64 release APK is used for the API 35 emulator smoke test. A successful CI smoke test is not a substitute for physical-device stylus and lifecycle acceptance.
 
 The legacy Android fallback is checked separately by `.github/workflows/android.yml`. Its Gradle, JNI export, R8 and instrumentation checks remain relevant until legacy retirement is approved by all acceptance gates.
 
@@ -69,7 +69,7 @@ python3 scripts/check_lock_policy.py --target aarch64-linux-android
 python3 scripts/check_lock_policy.py --target x86_64-linux-android
 cargo deny check bans licenses sources
 cargo install cargo-rapk --version 0.25.1 --locked
-CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
+CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release
 ```
 
 The legacy build can still be checked independently:
