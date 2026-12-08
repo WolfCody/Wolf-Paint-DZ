@@ -569,6 +569,18 @@ impl DzpApp {
                 self.last_error = None;
                 self.last_status = Some(format!("Exported {display_name}"));
             }
+            ProjectFileEvent::JpegExported { display_name } => {
+                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
+                self.file_transfer_in_progress = false;
+                self.last_error = None;
+                self.last_status = Some(format!("Exported {display_name}"));
+            }
+            ProjectFileEvent::WebpExported { display_name } => {
+                let _ = std::fs::remove_file(self.saf_webp_staging_path());
+                self.file_transfer_in_progress = false;
+                self.last_error = None;
+                self.last_status = Some(format!("Exported {display_name}"));
+            }
             ProjectFileEvent::Failed(message) => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
