@@ -24,10 +24,7 @@ pub fn show_floating_drawer(
     let mut close_button = false;
     let mut drawer_rect = Rect::NOTHING;
 
-    let backdrop = ctx.layer_painter(LayerId::new(
-        Order::Middle,
-        Id::new((id, "backdrop")),
-    ));
+    let backdrop = ctx.layer_painter(LayerId::new(Order::Middle, Id::new((id, "backdrop"))));
     backdrop.rect_filled(safe_rect, 0.0, Color32::from_black_alpha(92));
 
     egui::Area::new(Id::new(id))
@@ -55,10 +52,9 @@ pub fn show_floating_drawer(
 
     let outside_pressed = ctx.input(|input| {
         input.pointer.button_pressed(egui::PointerButton::Primary)
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|position| safe_rect.contains(position) && !drawer_rect.contains(position))
+            && input.pointer.interact_pos().is_some_and(|position| {
+                safe_rect.contains(position) && !drawer_rect.contains(position)
+            })
     });
 
     (drawer_rect, close_button || outside_pressed)
