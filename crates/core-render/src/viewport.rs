@@ -60,8 +60,12 @@ impl Viewport {
     }
 
     pub fn apply_pan(&mut self, dx: f32, dy: f32) {
-        if dx.is_finite() { self.pan_x += dx; }
-        if dy.is_finite() { self.pan_y += dy; }
+        if dx.is_finite() {
+            self.pan_x += dx;
+        }
+        if dy.is_finite() {
+            self.pan_y += dy;
+        }
     }
 
     /// Zooms around a screen-space pivot without moving the canvas point under that pivot.
@@ -77,7 +81,9 @@ impl Viewport {
     }
 
     pub fn apply_rotation(&mut self, delta_deg: f32) {
-        if !delta_deg.is_finite() { return; }
+        if !delta_deg.is_finite() {
+            return;
+        }
         self.rotation_deg = (self.rotation_deg + delta_deg).rem_euclid(360.0);
     }
 
