@@ -282,8 +282,10 @@ impl DrawingSession {
     /// exactly one layer-level Undo/Redo action. Any failure removes the candidate
     /// layer and leaves the preview, existing pixels and history stacks unchanged.
     pub fn apply_image_import(&mut self, document: &mut Document, layer_name: &str) -> Result<LayerId> {
-        if self.stroke.is_some() {
-            self.stroke_cancel(document);
+        if self.image_import_preview.is_none() {
+            return Err(RpxError::InvalidArgument(
+                "no image-import preview is active".into(),
+            ));
         }
         let (left, top, right, bottom) = {
             let preview = self.image_import_preview.as_ref().ok_or_else(|| {
@@ -616,6 +618,27 @@ impl DrawingSession {
             &mut self.render_workspace,
             out,
             interpolate,
+        );
+    }
+
+    /// Updates only a dirty screen rectangle in the retained opaque editor frame.
+    pub fn render_editor_frame_rect_to_buffer(
+        &mut self,
+        document: &Document,
+        out: &mut [u8],
+        dirty_rect: (u32, u32, u32, u32),
+    ) {
+        let canvas = document.canvas();
+        core_render::compositor::composite_editor_iter_with_sampling_rect(
+            document_layers(document),
+            canvas.width(),
+            canvas.height(),
+            &self.viewport,
+            self.image_import_preview.as_ref(),
+            &mut self.render_workspace,
+            out,
+            false,
+            dirty_rect,
         );
     }
 
@@ -1399,7 +1422,9 @@ mod tests {
         use core_history::HistoryMemoryBudget;
         use core_raster::TILE_BYTES;
 
-        let (mut document, layer) = setup();
+        let canvas = CanvasSize::new(512, 256).unwrap();
+        let mut document = Document::new("history-reservation-test", DocumentMode::Raster, canvas).unwrap();
+        let layer = document.add_layer("Base").unwrap();
         let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
         let mut history = History::with_shared_budget(TILE_BYTES, Arc::clone(&shared));
         assert!(history.push(StrokeEntry {
@@ -1407,9 +1432,8 @@ mod tests {
         }));
         assert!(history.undo(&mut document));
         let before = history.resident_bytes();
-        let snapshot = document.snapshot_layer(layer).unwrap();
-        // The layer snapshot itself is empty, but the shared reservation is occupied
-        // by the pre-existing Redo branch; a non-empty replacement cannot be retained.
+        // The shared reservation is occupied by the pre-existing Redo branch;
+        // the two-tile created layer is larger than this history's one-tile cap.
         let imported_layer = document.add_layer("temporary").unwrap();
         document.set_pixel(imported_layer.0, 0, 0, 0xFFFFFFFF).unwrap();
         document.set_pixel(imported_layer.0, 300, 0, 0xFFFFFFFF).unwrap();
@@ -1421,7 +1445,6 @@ mod tests {
         assert!(!history.can_undo());
         assert_eq!(document.layer_ids().len(), 2);
         document.remove_layer(imported_layer).unwrap();
-        drop(snapshot);
     }
 
 

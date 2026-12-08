@@ -443,10 +443,14 @@ fn initialize_editor_backdrop(
     cos: f32,
     screen_x_offsets: &[(f32, f32)],
     screen_y_offsets: &[f32],
+    region: (usize, usize, usize, usize),
     out: &mut [u8],
 ) {
-    for (sy, &dy) in screen_y_offsets.iter().take(sh).enumerate() {
-        for (sx, &(x_cos, x_sin)) in screen_x_offsets.iter().take(sw).enumerate() {
+    let (left, top, right, bottom) = region;
+    for sy in top..bottom.min(sh) {
+        let dy = screen_y_offsets[sy];
+        for sx in left..right.min(sw) {
+            let (x_cos, x_sin) = screen_x_offsets[sx];
             let canvas_x = x_cos - dy * sin;
             let canvas_y = x_sin + dy * cos;
             let index = (sy * sw + sx) * 4;
@@ -500,14 +504,31 @@ fn composite_iter_with_sampling_mode<'a, I>(
     layers: I, cw: u32, ch: u32, vp: &Viewport,
     workspace: &mut RenderWorkspace, out: &mut [u8], interpolate: bool,
     opaque_backdrop: bool,
+    dirty_rect: Option<(u32, u32, u32, u32)>,
 )
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     let (sw, sh) = (vp.screen_w as usize, vp.screen_h as usize);
     assert_eq!(out.len(), sw * sh * 4);
+    let (dirty_left, dirty_top, dirty_right, dirty_bottom) = dirty_rect
+        .map(|(x, y, width, height)| {
+            let left = (x as usize).min(sw);
+            let top = (y as usize).min(sh);
+            let right = (x as usize).saturating_add(width as usize).min(sw);
+            let bottom = (y as usize).saturating_add(height as usize).min(sh);
+            (left, top, right, bottom)
+        })
+        .unwrap_or((0, 0, sw, sh));
+    if dirty_left >= dirty_right || dirty_top >= dirty_bottom {
+        return;
+    }
     if !opaque_backdrop {
-        out.fill(0);
+        for sy in dirty_top..dirty_bottom {
+            let start = (sy * sw + dirty_left) * 4;
+            let end = (sy * sw + dirty_right) * 4;
+            out[start..end].fill(0);
+        }
     }
 
     // Always drop any Arc references left by an interrupted/early-returned previous
@@ -548,6 +569,7 @@ where
                 cw, ch, sw, sh, sin, cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
+                (dirty_left, dirty_top, dirty_right, dirty_bottom),
                 out,
             );
         }
@@ -590,6 +612,7 @@ where
                 cw, ch, sw, sh, sin, cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
+                (dirty_left, dirty_top, dirty_right, dirty_bottom),
                 out,
             );
         }
@@ -617,6 +640,7 @@ where
                 cw, ch, sw, sh, sin, cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
+                (dirty_left, dirty_top, dirty_right, dirty_bottom),
                 out,
             );
         }
@@ -638,16 +662,21 @@ where
                 cw, ch, sw, sh, sin, cos,
                 &workspace.screen_x_offsets,
                 &workspace.screen_y_offsets,
+                (dirty_left, dirty_top, dirty_right, dirty_bottom),
                 out,
             );
         }
         let (forward_sin, forward_cos) = vp.rotation_deg.to_radians().sin_cos();
         for coord in workspace.visible_tiles.iter().copied() {
-            let Some((left, top, right, bottom)) = tile_screen_bounds(
+            let Some((tile_left, tile_top, tile_right, tile_bottom)) = tile_screen_bounds(
                 coord, cw, ch, vp, zoom, forward_sin, forward_cos,
             ) else {
                 continue;
             };
+            let left = tile_left.max(dirty_left);
+            let top = tile_top.max(dirty_top);
+            let right = tile_right.min(dirty_right);
+            let bottom = tile_bottom.min(dirty_bottom);
 
             for sy in top..bottom {
                 let dy = workspace.screen_y_offsets[sy];
@@ -678,9 +707,9 @@ where
             }
         }
     } else {
-        for sy in 0..sh {
+        for sy in dirty_top..dirty_bottom {
             let dy = workspace.screen_y_offsets[sy];
-            for sx in 0..sw {
+            for sx in dirty_left..dirty_right {
                 let (x_cos, x_sin) = workspace.screen_x_offsets[sx];
                 let cx = x_cos - dy * sin;
                 let cy = x_sin + dy * cos;
@@ -751,6 +780,35 @@ where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
     composite_editor_iter_with_sampling(layers, cw, ch, vp, None, workspace, out, false);
+}
+
+/// Composites only the requested screen-space rectangle into an existing opaque frame.
+/// Image-transform previews retain the full-frame reference path because their transient
+/// corner handles can overlap any part of the viewport.
+#[allow(clippy::too_many_arguments)]
+pub fn composite_editor_iter_with_sampling_rect<'a, I>(
+    layers: I,
+    cw: u32,
+    ch: u32,
+    vp: &Viewport,
+    image_import: Option<&ImageImportSession>,
+    workspace: &mut RenderWorkspace,
+    out: &mut [u8],
+    interpolate: bool,
+    dirty_rect: (u32, u32, u32, u32),
+)
+where
+    I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
+{
+    if image_import.is_some() {
+        composite_editor_iter_with_sampling(
+            layers, cw, ch, vp, image_import, workspace, out, interpolate,
+        );
+        return;
+    }
+    composite_iter_with_sampling_mode(
+        layers, cw, ch, vp, workspace, out, interpolate, true, Some(dirty_rect),
+    );
 }
 
 /// Draw a thin transient line into an opaque editor frame, clipping to a bounded range.
@@ -885,7 +943,7 @@ where
 {
     if image_import.is_none() {
         composite_iter_with_sampling_mode(
-            layers, cw, ch, vp, workspace, out, interpolate, true,
+            layers, cw, ch, vp, workspace, out, interpolate, true, None,
         );
         return;
     }
