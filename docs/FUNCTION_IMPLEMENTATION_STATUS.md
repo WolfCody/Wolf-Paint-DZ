@@ -1,13 +1,36 @@
 # Wolf Paint DZ — function implementation status
 
-> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+> **Current source snapshot:** the authoritative Pure Rust status is summarized below for main `8d9356484bfe424733acfe07cd38162f319fe9aa` (2026-12-08). Earlier implementation matrices remain as historical audit records.
 
 **Audit date:** 2026-12-07  
 **Audited base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129 merge). The current source includes functional layer locking, a Rust projective-geometry foundation and the adaptive wide-screen layer/colour dock.  
 **Latest main CI at this refresh:** Actions run [#289](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842720912) is still in progress. PR #129 validation run [#288](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842694563) is also in progress. Bootstrap, Rust host tests/Android target checks and supply-chain checks have passed in both runs; the Android debug-APK/unit-test jobs have not completed. Do not label this source snapshot CI-green yet.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
-This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
+This is an implementation audit, not a claim that the full product specification has been completed.\n\n## Current Pure Rust status — main `8d9356484bfe424733acfe07cd38162f319fe9aa` (2026-12-08)
+
+This summary supersedes older feature rows in the historical audit entries below where the status has advanced. Keep the old detailed audit trail, but use this table for current Pure Rust claims.
+
+| Feature | Current Pure Rust status |
+|---|---|
+| Android application shell | Implemented in `crates/dzp-ui-egui` using egui/eframe, winit and framework NativeActivity; Java/JNI remains only in the isolated system image-picker adapter. |
+| Shared raster/document engine | Implemented; UI uses `core-model` and `core-session` directly, without a second UI-owned pixel model. |
+| Welcome/Gallery/multiple documents | Implemented; app-private RPX projects and recovery snapshots load into the runtime gallery. |
+| Canvas, brush and eraser | Implemented; retained Glow GLES texture with dirty-rectangle uploads. CPU compositing still recomputes the viewport when dirty. |
+| Brush controls | Five built-in parameter profiles and size/hardness/opacity/flow/colour controls. Advanced custom texture brush library and pressure curves remain pending. |
+| Layer controls | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock. |
+| Image import | NativeActivity system picker shim, bounded decode, Rust-owned transform preview, move/perspective/two-touch transforms, Cancel and one-layer/one-history Apply. |
+| RPX projects | Versioned bounded RPX v1 codec, transactional open, app-private canonical project save and gallery restore. |
+| Autosave/recovery | Full atomic RPX recovery snapshots after debounce; startup restores the newest valid file and falls back to the canonical save. This is not append-only WAL replay. |
+| User-selected project files and flattened export | Pending: SAF RPX Open/Save As and PNG/JPEG/WebP export. |
+| Android stylus and touch arbitration | Partial: egui force/touch and two-contact camera gestures; Android ToolType, hardware pressure/tilt/buttons, palm rejection and panel-priority arbitration remain unaccepted. |
+| Android packaging | NativeActivity APK workflow with no-INTERNET, ELF PT_LOAD 16 KiB and APK zipalign checks. Exact current CI result must be checked per commit. |
+| Physical Android 15 acceptance | Pending; not implied by host tests or APK construction. |
+| Legacy retirement | Pending; retain `app/`, Gradle, `core-ffi`, JNI compatibility and legacy CI until every gate passes. |
+
+---
+
+Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
 
 ## Status key
 
