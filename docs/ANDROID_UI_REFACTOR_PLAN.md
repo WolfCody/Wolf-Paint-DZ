@@ -1,0 +1,192 @@
+# DZP Android UI decomposition and input diagnostics plan
+
+**Status:** design baseline / first implementation slice  
+**Base branch:** main  
+**Reviewed main SHA:** 519dbd3ae8ab0509d2d749dcfceea1f19e7be97f  
+**Scope:** `crates/dzp-ui-egui`; no legacy retirement in this change.
+
+## Audit findings
+
+The current Android frontend already has meaningful boundaries:
+- `runtime.rs` owns document/session operations and delegates pixels, history, persistence and memory accounting to the shared Rust core.
+- `android_input.rs` is the JNI trust boundary and bounded native pointer queue (512 samples).
+- `android/image_picker.rs` and `android/project_file_picker.rs` isolate platform picker bridges.
+- `android.rs` remains a 94,207-byte application shell that also owns gallery/project management, dialogs, import transforms, brush/layer panels, pointer routing, canvas presentation, HUD and NativeActivity startup.
+
+Do not infer implementation from stale historical tables. The latest `FUNCTION_IMPLEMENTATION_STATUS.md` audit records native pointer metadata (ToolType, pressure, tilt, orientation, buttons and historical/current samples) as captured, while tilt-sensitive brush geometry and the R/C/S phase HUD remain incomplete. Physical Android 15 validation is still outstanding. The migration guide and status matrix have historical sections; the verified-current-source addenda take precedence over older rows.
+
+## Target module layout
+
+```text
+src/
+  android.rs                    # app composition and eframe::App adapter
+  android/
+    mod.rs
+    lifecycle.rs                 # android_main, event loop, safe area/insets
+    input_router.rs              # stylus/finger arbitration and gesture policy
+    canvas.rs                    # canvas interaction and document/screen mapping
+    presentation.rs              # CPU frame + Glow texture + dirty uploads
+    diagnostics.rs               # R/C/S samples and memory HUD
+    brush_panel.rs               # brush controls/profile UI
+    layer_panel.rs               # layer dock UI
+    gallery.rs                   # welcome/gallery/document screen UI
+    persistence.rs               # saved-project list and save/open dialogs
+    image_picker.rs              # existing platform bridge (preserve)
+    project_file_picker.rs       # existing platform bridge (preserve)
+  android_input.rs               # JNI boundary / bounded sample queue
+  runtime.rs                     # platform-independent editor facade
+```
+
+The initial extraction should be mechanical and preserve the public behaviour. Do not combine a module move with a rendering algorithm change.
+
+## Dependency direction
+
+```text
+android.rs (composition root)
+  ├── lifecycle
+  ├── gallery / persistence
+  ├── brush_panel / layer_panel
+  ├── input_router -> android_input -> core-brush input types
+  └── canvas -> presentation -> runtime -> core-session/core-model
+```
+
+Rules:
+1. UI state may contain handles, IDs, settings, transient interaction state and GPU texture handles; it must not contain a second editable pixel buffer.
+2. `EditorRuntime` / core remains the sole owner of document pixels and history.
+3. CPU presentation memory is a separately bounded cache. GPU textures are disposable derived state.
+4. Modules receive narrow references or small value objects. Avoid a shared mutable global app singleton.
+5. Platform/JNI code must not leak into `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` or `core-session`.
+
+## Concrete extraction pattern
+
+Use a private submodule and narrow methods on `DzpApp` for the first pass. This minimizes churn while retaining a path to later state-ownership cleanup.
+
+In `android.rs`:
+
+```rust
+mod diagnostics;
+mod input_router;
+mod presentation;
+mod lifecycle;
+mod brush_panel;
+mod layer_panel;
+mod gallery;
+mod persistence;
+
+use diagnostics::FrameDiagnostics;
+```
+
+In `android/diagnostics.rs`, keep timing values independent of egui painting:
+
+```rust
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct PhaseTimes {
+    pub render: Duration,
+    pub composite: Duration,
+    pub submit: Duration,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct FrameDiagnostics {
+    pub phases: PhaseTimes,
+    pub enabled: bool,
+}
+
+impl FrameDiagnostics {
+    pub fn set_phases(
+        &mut self,
+        render: Duration,
+        composite: Duration,
+        submit: Duration,
+    ) {
+        self.phases = PhaseTimes { render, composite, submit };
+    }
+}
+```
+
+The presentation path should measure the real boundaries rather than estimate them:
+- **R / Render:** engine render request / dirty-region raster traversal.
+- **C / Composite:** CPU composition of the dirty frame region.
+- **S / Submit:** GLES texture upload and draw submission. Keep GPU execution time distinct from CPU command-submission time unless a supported GLES timer-query extension is available.
+
+Use `Instant::now()` around the existing calls and store `Duration` samples. Avoid synchronous `glFinish`, which would serialize the GPU and distort normal frame performance. Smooth display values with a bounded rolling window; preserve raw latest values for tests.
+
+The HUD should be optional and must not allocate a second frame or copy tile pixels. Read existing `EditorRuntime::memory_usage()` counters. Show each budget and its scope explicitly:
+- unique tile payload: 512 MiB Engine-wide;
+- active-stroke reservations: 128 MiB shared, plus 64 MiB per-stroke cap;
+- history: 256 MiB shared/default budget and per-session accounting as exposed by runtime;
+- presentation frame: 64 MiB logical RGBA8 cap;
+- report any additional render workspace only if a real counter exists.
+
+These are logical subsystem budgets, not process RSS. Do not sum them and label the result total RAM.
+
+## Input and tilt follow-up
+
+The NativeActivity adapter already supplies historical/current pointer samples with pointer ID, ToolType, pressure, tilt, orientation, button state and event timestamp. Preserve the bounded queue's overflow contract: if samples are dropped, cancel the live stroke before accepting another path.
+
+Next steps:
+1. Audit Java MotionEvent action-index handling and ensure ACTION_POINTER_DOWN/UP only changes the addressed pointer while ACTION_CANCEL cancels all tracked pointers.
+2. Define explicit active-pen ownership. A finger contact must never steal a live stylus stroke; a second contact must follow one documented policy (cancel/rollback pen stroke, or ignore gesture) and be covered by tests.
+3. Verify hover enter/move/exit and button press/release do not accidentally begin raster strokes.
+4. Normalize pressure, tilt and orientation once at the Android boundary; retain raw values only where diagnostics require them.
+5. Add tilt to a platform-neutral brush dynamics value in `core-brush`. Keep the default round-brush output byte-for-byte unchanged when tilt dynamics are disabled.
+6. Convert tilt/orientation into a bounded ellipse/footprint parameter with finite-value checks and documented angle convention. Do not infer physical azimuth from tilt alone.
+7. Add core-brush deterministic geometry tests for neutral tilt, maximum supported tilt, orientation wraparound, invalid values and pressure interaction; add Android queue/router tests for pointer interleaving and cancellation.
+
+Do not implement a UI-only ellipse approximation. Geometry must be generated by the shared brush core so previews, committed raster output, Undo/Redo and any future frontends agree.
+
+## Parity audit priorities
+
+The current Pure Rust path already has document/gallery lifecycle, RPX/WAL persistence, image import preview and transactional Apply, runtime-backed layer basics, five brush profiles, and SAF RPX/PNG/JPEG/WebP exchange. The remaining work should be tracked against the verified-current-source matrix, not copied from the legacy feature table.
+
+High-priority gaps:
+- tilt-sensitive brush geometry and real Android 15 pressure/tilt/button/palm validation;
+- R/C/S diagnostics HUD and measured performance baseline;
+- input arbitration edge cases and lifecycle/resume/rotation/IME tests;
+- full legacy parity for any feature still marked legacy-only in the current matrix (advanced brush library/texture tips and pressure curves, selection/masks, layer duplicate/merge/clipping/blend modes, shapes/fill/text/filters/materials, customizable HUD/shortcuts/gestures, animation/timelapse, editable vector/SVG).
+Do not present planned or placeholder controls as implemented.
+
+For each ported feature require:
+- a core unit test for deterministic engine behaviour;
+- a runtime integration test proving the UI-facing facade reaches the same core document/session;
+- an Android instrumentation/emulator test for platform interactions where applicable;
+- an explicit memory/error-path test for bounded allocations and rollback;
+- update to `FUNCTION_IMPLEMENTATION_STATUS.md` only after the implementation and tests land.
+
+## Implementation sequence
+
+1. **Mechanical UI extraction:** move one cohesive group at a time (diagnostics, presentation, input router, panels, gallery/persistence, lifecycle); no visual or raster changes.
+2. **R/C/S instrumentation:** add timing around existing render/composite/submit boundaries, add optional HUD and tests for disabled/default state and stable formatting.
+3. **Input contract:** audit Java and Rust sample mapping, multi-pointer ownership, hover/button semantics and overflow cancellation; add deterministic tests.
+4. **Tilt dynamics:** add platform-neutral core-brush API with disabled-by-default behaviour and geometry tests; wire NativePointerSample through runtime to brush core.
+5. **Parity matrix:** turn every current legacy-only row into a tracked issue/PR slice with acceptance tests.
+6. **Device acceptance:** Android 15 physical-device testing for stylus, palm, rotation/resume, IME, sustained drawing and memory pressure.
+7. **Legacy retirement:** separate PR only after feature, exact-head CI, offline, APK size, 16 KiB, emulator and physical-device gates pass.
+
+## Required checks per slice
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+python scripts/check_lock_policy.py
+cargo deny check
+```
+
+Android release candidate additionally requires ARM64 `aarch64-linux-android`, `CARGO_RAPK_PAGE_SIZE_KB=16`, merged-manifest offline check, ELF PT_LOAD and APK ZIP 16 KiB alignment, and APK size <= 48 MiB. Keep the legacy app and workflows until equivalent Pure Rust acceptance is proven.
+
+## Baseline note
+
+The inspected source at the time of this plan has a main ref `519dbd3ae8ab0509d2d749dcfceea1f19e7be97f`. The current status document names older audit SHAs in its tables; refresh its top-level snapshot and exact CI evidence as a separate documentation update after checking the latest workflow run. Do not silently rewrite historical audit records.
+
+## Progress on PR #336
+
+The first mechanical extraction slice is implemented on `refactor/android-ui-decomposition`:
+- the existing memory HUD painter is in `android/diagnostics.rs`;
+- brush and layer panel methods are in `android/panels.rs`;
+- Welcome and Gallery screen methods are in `android/gallery.rs`;
+- `android.rs` declares these private modules and retains the composition root.
+
+No runtime semantics, raster operations, memory limits, dependencies, Android manifest entries or legacy sources were changed. This is an intentionally behaviour-preserving extraction. R/C/S timings are still not implemented; the HUD currently reports the existing FPS/tile/stroke/history counters only. The PR CI must validate the latest branch head before this extraction is considered accepted.
