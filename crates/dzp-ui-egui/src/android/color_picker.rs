@@ -28,7 +28,15 @@ fn rgb_to_hsv(rgb: [u8; 3]) -> Hsv {
     } else {
         60.0 * (((r - g) / delta) + 4.0)
     };
-    Hsv { h: h.rem_euclid(360.0), s: if max <= f32::EPSILON { 0.0 } else { delta / max }, v: max }
+    Hsv {
+        h: h.rem_euclid(360.0),
+        s: if max <= f32::EPSILON {
+            0.0
+        } else {
+            delta / max
+        },
+        v: max,
+    }
 }
 
 fn hsv_to_rgb(hsv: Hsv) -> [u8; 3] {
@@ -86,7 +94,11 @@ fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     let wb = ((d11 * d20 - d01 * d21) / denom).clamp(0.0, 1.0);
     let wc = ((d00 * d21 - d01 * d20) / denom).clamp(0.0, 1.0);
     let sum = wb + wc;
-    let (wb, wc) = if sum > 1.0 { (wb / sum, wc / sum) } else { (wb, wc) };
+    let (wb, wc) = if sum > 1.0 {
+        (wb / sum, wc / sum)
+    } else {
+        (wb, wc)
+    };
     [1.0 - wb - wc, wb, wc]
 }
 
@@ -102,16 +114,19 @@ fn closest_triangle_point(p: Pos2, vertices: [Pos2; 3]) -> Pos2 {
         a + ab * t
     };
     let candidates = [project(p, a, b), project(p, b, c), project(p, c, a)];
-    *candidates.iter().min_by(|x, y| {
-        x.distance_sq(p).total_cmp(&y.distance_sq(p))
-    }).unwrap_or(&a)
+    *candidates
+        .iter()
+        .min_by(|x, y| x.distance_sq(p).total_cmp(&y.distance_sq(p)))
+        .unwrap_or(&a)
 }
 
 fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
     let mut mesh = egui::Mesh::default();
     for i in 0..RING_SEGMENTS {
-        let a0 = std::f32::consts::TAU * i as f32 / RING_SEGMENTS as f32 - std::f32::consts::FRAC_PI_2;
-        let a1 = std::f32::consts::TAU * (i + 1) as f32 / RING_SEGMENTS as f32 - std::f32::consts::FRAC_PI_2;
+        let a0 =
+            std::f32::consts::TAU * i as f32 / RING_SEGMENTS as f32 - std::f32::consts::FRAC_PI_2;
+        let a1 = std::f32::consts::TAU * (i + 1) as f32 / RING_SEGMENTS as f32
+            - std::f32::consts::FRAC_PI_2;
         let p0 = center + Vec2::angled(a0) * outer;
         let p1 = center + Vec2::angled(a1) * outer;
         let q0 = center + Vec2::angled(a0) * inner;
@@ -120,16 +135,41 @@ fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
         let c1 = hue_color(((i + 1) as f32 / RING_SEGMENTS as f32) * 360.0);
         let base = mesh.vertices.len() as u32;
         mesh.vertices.extend([
-            egui::epaint::Vertex { pos: p0, uv: egui::epaint::WHITE_UV, color: c0 },
-            egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c1 },
-            egui::epaint::Vertex { pos: q1, uv: egui::epaint::WHITE_UV, color: c1 },
-            egui::epaint::Vertex { pos: q0, uv: egui::epaint::WHITE_UV, color: c0 },
+            egui::epaint::Vertex {
+                pos: p0,
+                uv: egui::epaint::WHITE_UV,
+                color: c0,
+            },
+            egui::epaint::Vertex {
+                pos: p1,
+                uv: egui::epaint::WHITE_UV,
+                color: c1,
+            },
+            egui::epaint::Vertex {
+                pos: q1,
+                uv: egui::epaint::WHITE_UV,
+                color: c1,
+            },
+            egui::epaint::Vertex {
+                pos: q0,
+                uv: egui::epaint::WHITE_UV,
+                color: c0,
+            },
         ]);
-        mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        mesh.indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.painter().circle_stroke(center, outer, Stroke::new(1.0, Color32::from_black_alpha(100)));
-    ui.painter().circle_stroke(center, inner, Stroke::new(1.0, Color32::from_black_alpha(100)));
+    ui.painter().circle_stroke(
+        center,
+        outer,
+        Stroke::new(1.0, Color32::from_black_alpha(100)),
+    );
+    ui.painter().circle_stroke(
+        center,
+        inner,
+        Stroke::new(1.0, Color32::from_black_alpha(100)),
+    );
 }
 
 fn draw_sv_triangle(ui: &Ui, vertices: [Pos2; 3], hue: f32) {
@@ -144,12 +184,22 @@ fn draw_sv_triangle(ui: &Ui, vertices: [Pos2; 3], hue: f32) {
             let k = j as f32 / n as f32;
             let pos = white + (pure - white) * h + (black - white) * k;
             let value = w + h;
-            let saturation = if value <= f32::EPSILON { 0.0 } else { h / value };
-            let [r, g, b] = hsv_to_rgb(Hsv { h: hue, s: saturation, v: value });
+            let saturation = if value <= f32::EPSILON {
+                0.0
+            } else {
+                h / value
+            };
+            let [r, g, b] = hsv_to_rgb(Hsv {
+                h: hue,
+                s: saturation,
+                v: value,
+            });
             let index = mesh.vertices.len() as u32;
             indices[i][j] = index;
             mesh.vertices.push(egui::epaint::Vertex {
-                pos, uv: egui::epaint::WHITE_UV, color: Color32::from_rgb(r, g, b),
+                pos,
+                uv: egui::epaint::WHITE_UV,
+                color: Color32::from_rgb(r, g, b),
             });
         }
     }
@@ -172,7 +222,15 @@ fn draw_handle(ui: &Ui, position: Pos2, radius: f32, active: bool) {
     let painter = ui.painter();
     painter.circle_filled(position, radius + 2.0, Color32::BLACK);
     painter.circle_stroke(position, radius + 2.0, Stroke::new(2.0, Color32::WHITE));
-    painter.circle_filled(position, radius - 2.0, if active { Color32::from_rgb(28, 34, 42) } else { Color32::WHITE });
+    painter.circle_filled(
+        position,
+        radius - 2.0,
+        if active {
+            Color32::from_rgb(28, 34, 42)
+        } else {
+            Color32::WHITE
+        },
+    );
     painter.circle_stroke(position, radius - 2.0, Stroke::new(1.5, Color32::BLACK));
 }
 
@@ -183,10 +241,18 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     ui.horizontal(|ui| {
         ui.label("Current");
         let (rect, _) = ui.allocate_exact_size(Vec2::new(44.0, 28.0), Sense::hover());
-        ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]));
+        ui.painter().rect_filled(
+            rect,
+            5.0,
+            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
+        );
         ui.label("Previous");
         let (rect, _) = ui.allocate_exact_size(Vec2::new(44.0, 28.0), Sense::hover());
-        ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(previous[0], previous[1], previous[2], previous[3]));
+        ui.painter().rect_filled(
+            rect,
+            5.0,
+            Color32::from_rgba_unmultiplied(previous[0], previous[1], previous[2], previous[3]),
+        );
     });
 
     let available = ui.available_width().max(180.0);
@@ -207,13 +273,21 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let drag_region_id = ui.id().with("hsv-picker-drag-region");
     if response.drag_started() {
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            let region = if pointer.distance(center) >= ring_inner - 8.0 { 1_u8 } else { 2_u8 };
-            ui.ctx().data_mut(|data| data.insert_temp(drag_region_id, region));
+            let region = if pointer.distance(center) >= ring_inner - 8.0 {
+                1_u8
+            } else {
+                2_u8
+            };
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(drag_region_id, region));
         }
     }
     if response.dragged() {
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            let region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id)).unwrap_or(2);
+            let region = ui
+                .ctx()
+                .data(|data| data.get_temp::<u8>(drag_region_id))
+                .unwrap_or(2);
             if region == 1 {
                 // Keep the hue handle on the ring even when the finger leaves its bounds.
                 hsv.h = ((pointer - center).angle() + std::f32::consts::FRAC_PI_2)
@@ -226,7 +300,11 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
                 let white = weights[0].max(0.0);
                 let pure = weights[1].max(0.0);
                 hsv.v = (white + pure).clamp(0.0, 1.0);
-                hsv.s = if hsv.v <= f32::EPSILON { 0.0 } else { (pure / hsv.v).clamp(0.0, 1.0) };
+                hsv.s = if hsv.v <= f32::EPSILON {
+                    0.0
+                } else {
+                    (pure / hsv.v).clamp(0.0, 1.0)
+                };
             }
         }
     }
@@ -235,13 +313,22 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let tri_point = vertices[0] * (1.0 - hsv.s * hsv.v)
         + vertices[1] * (hsv.s * hsv.v)
         + vertices[2] * (1.0 - hsv.v);
-    draw_handle(ui, center + Vec2::angled((hsv.h - 90.0).to_radians()) * ring_mid, 10.0, response.dragged());
+    draw_handle(
+        ui,
+        center + Vec2::angled((hsv.h - 90.0).to_radians()) * ring_mid,
+        10.0,
+        response.dragged(),
+    );
     draw_handle(ui, tri_point, 10.0, response.dragged());
 
     ui.add_space(4.0);
     let alpha = &mut rgba[3];
     let mut alpha_f = *alpha as f32 / 255.0;
-    ui.add(egui::Slider::new(&mut alpha_f, 0.0..=1.0).text("Alpha").show_value(true));
+    ui.add(
+        egui::Slider::new(&mut alpha_f, 0.0..=1.0)
+            .text("Alpha")
+            .show_value(true),
+    );
     *alpha = (alpha_f.clamp(0.0, 1.0) * 255.0).round() as u8;
     let [r, g, b] = hsv_to_rgb(hsv);
     rgba[0] = r;
@@ -257,11 +344,21 @@ mod tests {
 
     #[test]
     fn hsv_round_trip_primary_colors() {
-        for rgb in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 0, 0], [255, 255, 255], [18, 64, 210]] {
+        for rgb in [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [0, 0, 0],
+            [255, 255, 255],
+            [18, 64, 210],
+        ] {
             let hsv = rgb_to_hsv(rgb);
             let actual = hsv_to_rgb(hsv);
             for channel in 0..3 {
-                assert!(actual[channel].abs_diff(rgb[channel]) <= 1, "{rgb:?} -> {hsv:?} -> {actual:?}");
+                assert!(
+                    actual[channel].abs_diff(rgb[channel]) <= 1,
+                    "{rgb:?} -> {hsv:?} -> {actual:?}"
+                );
             }
         }
     }
