@@ -23,7 +23,8 @@ fn adjacent_layer_document_index(
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
-        const CATEGORIES: [&str; 8] = [
+        const CATEGORIES: [&str; 9] = [
+            "All",
             "Pen",
             "Pencil",
             "Airbrush",
@@ -35,7 +36,7 @@ impl DzpApp {
         ];
 
         ui.heading("Brush library");
-        ui.label("48 built-in brush profiles · size and colour are preserved");
+        ui.label("64 built-in brushes · tap a brush to preview and select");
 
         let preview_settings = self.runtime.brush_settings();
         let preview_color = Color32::from_rgba_unmultiplied(
@@ -70,7 +71,7 @@ impl DzpApp {
             let search_width = (ui.available_width() - 58.0).max(80.0);
             ui.add_sized(
                 [search_width, 44.0],
-                egui::TextEdit::singleline(&mut search).hint_text("Search in category"),
+                egui::TextEdit::singleline(&mut search).hint_text("Search all brushes"),
             );
             if !search.is_empty()
                 && ui
@@ -105,7 +106,7 @@ impl DzpApp {
             CATEGORIES
                 .iter()
                 .position(|name| *name == BUILTIN_BRUSH_PRESETS[self.brush_profile].category)
-                .unwrap_or(0)
+                .map_or(0, |index| index + 1)
         } else {
             0
         };
@@ -115,7 +116,10 @@ impl DzpApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (index, name) in CATEGORIES.iter().enumerate() {
-                        ui.selectable_value(&mut category, index, *name);
+                        let width = (name.len() as f32 * 8.0 + 28.0).max(58.0);
+                        if ui.add_sized([width, 44.0], egui::Button::selectable(category == index, *name)).clicked() {
+                            category = index;
+                        }
                     }
                 });
             });
@@ -123,7 +127,7 @@ impl DzpApp {
         let first_in_category = BUILTIN_BRUSH_PRESETS
             .iter()
             .position(|preset| {
-                preset.category == CATEGORIES[category]
+                (category == 0 || preset.category == CATEGORIES[category])
                     && preset.name.to_lowercase().contains(&search_query)
             })
             .unwrap_or(usize::MAX);
@@ -143,7 +147,7 @@ impl DzpApp {
                 let mut visible_count = 0usize;
                 ui.columns(2, |columns| {
                     for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
-                        if preset.category != CATEGORIES[category]
+                        if (category != 0 && preset.category != CATEGORIES[category])
                             || !preset.name.to_lowercase().contains(&search_query)
                         {
                             continue;
@@ -152,8 +156,23 @@ impl DzpApp {
                         let column = index % 2;
                         let width = columns[column].available_width();
                         let response = columns[column].add_sized(
-                            [width, 44.0],
+                            [width, 68.0],
                             egui::Button::selectable(selected == index, preset.name),
+                        );
+                        let sample_rect = egui::Rect::from_min_max(
+                            response.rect.left_bottom() - egui::vec2(0.0, 25.0),
+                            response.rect.right_bottom() - egui::vec2(0.0, 3.0),
+                        );
+                        paint_brush_stroke_sample(
+                            columns[column].painter(),
+                            sample_rect,
+                            preset.tip,
+                            32.0,
+                            preset.hardness,
+                            preset.opacity,
+                            preset.flow,
+                            preset.angle_degrees,
+                            Color32::from_rgb(225, 230, 240),
                         );
                         if response.clicked() {
                             selected = index;
