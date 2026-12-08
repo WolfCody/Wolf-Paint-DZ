@@ -496,7 +496,7 @@ pub fn composite_iter_with_sampling<'a, I>(
 where
     I: IntoIterator<Item = (LayerId, &'a TileStore, bool, f32)>,
 {
-    composite_iter_with_sampling_mode(layers, cw, ch, vp, workspace, out, interpolate, false);
+    composite_iter_with_sampling_mode(layers, cw, ch, vp, workspace, out, interpolate, false, None);
 }
 
 #[allow(clippy::too_many_arguments)] // Render options are intentionally explicit at this internal boundary.
