@@ -364,6 +364,120 @@ impl DzpApp {
                                 self.show_layers = false;
                             }
                         }
+                    });
+                    if let Some(status) = &self.last_status {
+                        ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.import_preview_active,
+                            egui::Button::new("Export .rpx"),
+                        )
+                        .clicked()
+                    {
+                        export_rpx = true;
+                    }
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Export PNG"))
+                        .clicked()
+                    {
+                        export_png = true;
+                    }
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
+                        .clicked()
+                    {
+                        self.runtime.undo();
+                        ui.ctx().request_repaint();
+                    }
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Redo"))
+                        .clicked()
+                    {
+                        self.runtime.redo();
+                        ui.ctx().request_repaint();
+                    }
+                    if !self.import_preview_active && ui.button("Import image").clicked() {
+                        image_picker::launch(&self.android_app);
+                    }
+                    ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    if ui.available_width() >= 600.0
+                        && ui
+                            .button(if self.left_handed {
+                                "Right-handed"
+                            } else {
+                                "Left-handed"
+                            })
+                            .clicked()
+                    {
+                        self.left_handed = !self.left_handed;
+                    }
+                    if ui.button("Brush").clicked() {
+                        self.runtime.set_eraser_enabled(false);
+                        self.show_brush = true;
+                    }
+                    if ui.button("Eraser").clicked() {
+                        self.runtime.set_eraser_enabled(true);
+                        self.show_brush = true;
+                    }
+                    if ui.button("Brush settings").clicked() {
+                        self.show_brush = !self.show_brush;
+                    }
+                    if ui.button("Layers").clicked() {
+                        self.show_layers = !self.show_layers;
+                    }
+                    ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
+                });
+
+                // Keep the zoom control separate from drawing tools so it stays easy to reach
+                // on narrow phones. It edits the same Rust viewport used by pinch gestures.
+                ui.separator();
+                let mut zoom = self.runtime.viewport_zoom();
+                let mut zoom_changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("ZOOM")
+                            .strong()
+                            .color(Color32::from_rgb(232, 82, 91)),
+                    );
+
+                    if ui.small_button("−").clicked() {
+                        zoom = (zoom / 1.2).clamp(1.0 / 1024.0, 64.0);
+                        zoom_changed = true;
+                    }
+
+                    let zoom_slider = ui
+                        .scope(|ui| {
+                            let visuals = ui.visuals_mut();
+                            visuals.selection.bg_fill = Color32::from_rgb(198, 37, 47);
+                            visuals.widgets.inactive.bg_fill = Color32::from_rgb(45, 23, 28);
+                            visuals.widgets.hovered.bg_fill = Color32::from_rgb(88, 29, 38);
+                            visuals.widgets.active.bg_fill = Color32::from_rgb(153, 32, 43);
+                            ui.add_sized(
+                                egui::vec2(132.0, 24.0),
+                                egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
+                                    .logarithmic(true)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                            )
+                        })
+                        .inner;
+                    zoom_changed |= zoom_slider.changed();
+
+                    if ui.small_button("+").clicked() {
+                        zoom = (zoom * 1.2).clamp(1.0 / 1024.0, 64.0);
+                        zoom_changed = true;
+                    }
+
+                    ui.label(
+                        RichText::new(format!("{:.0}%", zoom * 100.0))
+                            .monospace()
+                            .color(Color32::from_rgb(191, 201, 211)),
+                    );
+
+                    if ui.small_button("100%").clicked() {
+                        zoom = 1.0;
+                        zoom_changed = true;
                     }
                 }
             });
@@ -400,6 +514,22 @@ impl DzpApp {
                 )))
                 .show(ui, |ui| self.show_brush_panel(ui));
         } else if self.show_brush {
+            let mut open = self.show_brush;
+            let window_response = egui::Window::new("Brush")
+                .open(&mut open)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+                .default_width((ui.available_width() - 24.0).min(460.0))
+                .resizable(true)
+                .show(ui.ctx(), |ui| self.show_brush_panel(ui));
+            if let Some(window_response) = window_response {
+                let outside_tap = ui.ctx().input(|input| {
+                    input.pointer.button_clicked(egui::PointerButton::Primary)
+                        && input.pointer.interact_pos().is_some_and(|position| {
+                            !window_response.response.rect.contains(position)
+                        })
+                });
+                if outside_tap {
+                    open = false;
             let (drawer_rect, close) = crate::ui::floating_drawers::show_floating_drawer(
                 ui.ctx(),
                 safe_area_rect,
@@ -577,6 +707,50 @@ impl DzpApp {
                     && !self.show_color_picker
                 {
                     let mut settings = self.runtime.brush_settings();
+                    let mut settings_changed = false;
+                    let mut dragging = false;
+                    let anchor = if self.left_handed {
+                        egui::Align2::LEFT_CENTER
+                    } else {
+                        egui::Align2::RIGHT_CENTER
+                    };
+                    let offset = if self.left_handed {
+                        egui::vec2(8.0, 0.0)
+                    } else {
+                        egui::vec2(-8.0, 0.0)
+                    };
+                    egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
+                        .order(egui::Order::Foreground)
+                        .anchor(anchor, offset)
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::default()
+                                .fill(Color32::from_rgba_unmultiplied(25, 30, 37, 225))
+                                .corner_radius(egui::CornerRadius::same(12))
+                                .inner_margin(egui::Margin::same(6))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(48.0);
+                                    ui.label("SIZE");
+                                    let size_response = ui.add_sized(
+                                        egui::vec2(36.0, 142.0),
+                                        egui::Slider::new(&mut settings.size, 1.0..=512.0)
+                                            .vertical()
+                                            .show_value(false),
+                                    );
+                                    ui.label("ALPHA");
+                                    let opacity_response = ui.add_sized(
+                                        egui::vec2(36.0, 112.0),
+                                        egui::Slider::new(&mut settings.opacity, 0.0..=1.0)
+                                            .vertical()
+                                            .show_value(false),
+                                    );
+                                    settings_changed =
+                                        size_response.changed() || opacity_response.changed();
+                                    dragging =
+                                        size_response.dragged() || opacity_response.dragged();
+                                });
+                        });
+                    self.brush_preview_active = dragging;
+                    if settings_changed {
                     let mut rail_state = crate::ui::side_brush_rail::RailState {
                         brush_size: settings.size,
                         opacity: settings.opacity,
@@ -596,6 +770,15 @@ impl DzpApp {
                             self.last_error = Some(error.to_string());
                         }
                     }
+                    if dragging {
+                        let radius =
+                            (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
+                        ui.painter().circle_stroke(
+                            response.rect.center(),
+                            radius,
+                            egui::Stroke::new(1.5, Color32::WHITE),
+                        );
+                        ui.ctx().request_repaint();
                     brush_preview = rail_result
                         .preview_size
                         .map(|size| (size, response.rect.center()));
