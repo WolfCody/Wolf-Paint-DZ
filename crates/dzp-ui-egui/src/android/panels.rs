@@ -1,6 +1,7 @@
 //! Brush and layer editor panels.
 
 use super::*;
+use crate::ui::brush_preview::paint_brush_stroke_sample;
 use crate::ui::icon::{VectorIcon, icon_button_sized};
 use core_brush::BUILTIN_BRUSH_PRESETS;
 
@@ -35,6 +36,28 @@ impl DzpApp {
 
         ui.heading("Brush library");
         ui.label("48 built-in brush profiles · size and colour are preserved");
+
+        let preview_settings = self.runtime.brush_settings();
+        let preview_color = Color32::from_rgba_unmultiplied(
+            preview_settings.color[0],
+            preview_settings.color[1],
+            preview_settings.color[2],
+            preview_settings.color[3],
+        );
+        let (preview_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 66.0), egui::Sense::hover());
+        paint_brush_stroke_sample(
+            ui.painter(),
+            preview_rect,
+            preview_settings.tip,
+            preview_settings.size,
+            preview_settings.hardness,
+            preview_settings.opacity,
+            preview_settings.flow,
+            preview_settings.angle_degrees,
+            preview_color,
+        );
+        ui.add_space(4.0);
 
         // Keep the search query in egui's temporary UI memory so it survives
         // immediate-mode redraws without adding application-global state.
