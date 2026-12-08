@@ -189,7 +189,7 @@ impl StrokeState {
         canvas_w: u32,
         canvas_h: u32,
     ) -> Result<(), StrokeError> {
-        self.move_to_with_zoom(x, y, pressure, store, canvas_w, canvas_h, 1.0)
+        self.move_to_with_zoom([x, y], pressure, store, [canvas_w, canvas_h], 1.0)
     }
 
     /// Resamples a pointer path using the current canvas zoom.
@@ -200,14 +200,14 @@ impl StrokeState {
     /// allowing the UI thread to execute an unbounded dab loop.
     pub fn move_to_with_zoom(
         &mut self,
-        x: f32,
-        y: f32,
+        position: [f32; 2],
         pressure: f32,
         store: &mut TileStore,
-        canvas_w: u32,
-        canvas_h: u32,
+        canvas_size: [u32; 2],
         zoom: f32,
     ) -> Result<(), StrokeError> {
+        let [x, y] = position;
+        let [canvas_w, canvas_h] = canvas_size;
         if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
@@ -353,7 +353,7 @@ mod tests {
         stroke.distance_acc = 0.25;
         stroke.last_spacing = 0.5;
         stroke
-            .move_to_with_zoom(30.0, 20.0, 1.0, &mut store, 64, 64, MIN_ZOOM)
+            .move_to_with_zoom([30.0, 20.0], 1.0, &mut store, [64, 64], MIN_ZOOM)
             .unwrap();
 
         assert!((stroke.last_spacing - 512.0).abs() < 0.001);
@@ -383,7 +383,7 @@ mod tests {
         let mut stroke = StrokeState::begin(0.0, 0.0, 1.0, &mut store, 64, 64, &brush).unwrap();
 
         stroke
-            .move_to_with_zoom(f32::MAX, f32::MAX, 1.0, &mut store, 64, 64, MIN_ZOOM)
+            .move_to_with_zoom([f32::MAX, f32::MAX], 1.0, &mut store, [64, 64], MIN_ZOOM)
             .unwrap();
 
         assert_eq!(stroke.last_x, f32::MAX);
