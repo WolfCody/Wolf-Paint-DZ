@@ -86,6 +86,12 @@ impl StylusGuard {
         action: PointerAction,
         at: Instant,
     ) {
+        if tool.is_stylus() {
+            self.last_stylus_seen = Some(
+                self.last_stylus_seen
+                    .map_or(at, |previous| previous.max(at)),
+            );
+        }
         if action == PointerAction::Cancel {
             self.active_stylus_pointers.clear();
             return;
@@ -93,11 +99,6 @@ impl StylusGuard {
         if !tool.is_stylus() {
             return;
         }
-
-        self.last_stylus_seen = Some(
-            self.last_stylus_seen
-                .map_or(at, |previous| previous.max(at)),
-        );
         if action.removes_stylus() {
             self.active_stylus_pointers
                 .retain(|active_id| *active_id != pointer_id);
@@ -174,6 +175,23 @@ mod tests {
         guard.observe(3, PointerToolType::Eraser, PointerAction::Cancel, start);
         assert!(!guard.has_active_stylus());
         assert!(guard.blocks_finger_drawing(start + Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn cancel_starts_a_fresh_finger_rejection_cooldown() {
+        let start = Instant::now();
+        let mut guard = StylusGuard::default();
+        guard.observe(4, PointerToolType::Stylus, PointerAction::Down, start);
+        let cancelled = start + Duration::from_secs(2);
+        guard.observe(
+            4,
+            PointerToolType::Stylus,
+            PointerAction::Cancel,
+            cancelled,
+        );
+        assert!(!guard.has_active_stylus());
+        assert!(guard.blocks_finger_drawing(cancelled + Duration::from_millis(200)));
+        assert!(!guard.blocks_finger_drawing(cancelled + Duration::from_millis(451)));
     }
 
     #[test]
