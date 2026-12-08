@@ -81,6 +81,7 @@ pub fn show_side_brush_rail(
                         }
                         ui.add_space(4.0);
                         if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
+                        {
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
