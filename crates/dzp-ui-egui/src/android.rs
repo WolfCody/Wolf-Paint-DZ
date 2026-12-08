@@ -28,6 +28,7 @@ use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
 use crate::runtime::{BrushSettings, EditorRuntime};
+use crate::ui::brush_preview::paint_brush_preview;
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -497,7 +498,7 @@ impl DzpApp {
             }
         }
 
-        let mut brush_preview: Option<(f32, f32, egui::Pos2)> = None;
+        let mut brush_preview: Option<(f32, egui::Pos2)> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show(ui, |ui| {
@@ -557,9 +558,9 @@ impl DzpApp {
                             self.last_error = Some(error.to_string());
                         }
                     }
-                    brush_preview = rail_result.preview.map(|(size, opacity)| {
-                        (size, opacity, response.rect.center())
-                    });
+                    brush_preview = rail_result
+                        .preview_size
+                        .map(|size| (size, response.rect.center()));
                     match rail_result.action {
                         Some(crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing) => {
                             self.finger_drawing = !self.finger_drawing;
@@ -582,6 +583,28 @@ impl DzpApp {
                     );
                 }
             });
+        if let Some((size, center)) = brush_preview {
+            let settings = self.runtime.brush_settings();
+            let color = Color32::from_rgba_unmultiplied(
+                settings.color[0],
+                settings.color[1],
+                settings.color[2],
+                settings.color[3],
+            );
+            let preview_painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("dzp-brush-preview"),
+            ));
+            paint_brush_preview(
+                &preview_painter,
+                center,
+                size,
+                self.runtime.viewport_zoom(),
+                settings.opacity,
+                color,
+            );
+            ui.ctx().request_repaint();
+        }
         self.process_autosave(ui.ctx());
     }
 }
