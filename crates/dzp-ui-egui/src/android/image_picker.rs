@@ -6,7 +6,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use android_activity::AndroidApp;
+use winit::platform::android::activity::AndroidApp;
 use egui::Context;
 use jni::{
     errors::ThrowRuntimeExAndDefault,
