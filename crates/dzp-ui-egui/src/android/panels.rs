@@ -28,11 +28,16 @@ impl DzpApp {
             .data(|data| data.get_temp::<String>(search_id))
             .unwrap_or_default();
         ui.horizontal(|ui| {
+            let search_width = (ui.available_width() - 58.0).max(80.0);
             ui.add_sized(
-                [ui.available_width().max(80.0), 38.0],
-                egui::TextEdit::singleline(&mut search).hint_text("Search brushes"),
+                [search_width, 44.0],
+                egui::TextEdit::singleline(&mut search).hint_text("Search in category"),
             );
-            if !search.is_empty() && ui.add_sized([38.0, 38.0], egui::Button::new("×")).clicked() {
+            if !search.is_empty()
+                && ui
+                    .add_sized([54.0, 44.0], egui::Button::new("Clear"))
+                    .clicked()
+            {
                 search.clear();
             }
         });
