@@ -58,7 +58,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
 
     private String pendingProjectStagingDirectory;
     private String pendingSourcePath;
-    private boolean pendingPngExport;
 
     private static native void nativeOnImagePicked(
             int width, int height, ByteBuffer rgba, String displayName);
@@ -127,7 +126,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             String suggestedName, boolean pngExport) {
         runOnUiThread(() -> {
             pendingSourcePath = sourcePath;
-            pendingPngExport = pngExport;
             try {
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -188,7 +186,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private void clearPendingFileOperation() {
         pendingProjectStagingDirectory = null;
         pendingSourcePath = null;
-        pendingPngExport = false;
     }
 
     private void copyProjectToStaging(Uri sourceUri, String stagingDirectory) {
@@ -203,13 +200,14 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             }
             temporary = File.createTempFile("open-project-", ".part", directory);
             String displayName = queryDisplayName(sourceUri);
-            try (InputStream input = getContentResolver().openInputStream(sourceUri);
+            InputStream selectedInput = getContentResolver().openInputStream(sourceUri);
+            if (selectedInput == null) {
+                throw new IOException("The selected project could not be opened");
+            }
+            try (InputStream input = selectedInput;
                  FileOutputStream fileOutput = new FileOutputStream(temporary);
                  BufferedInputStream bufferedInput = new BufferedInputStream(input);
                  BufferedOutputStream output = new BufferedOutputStream(fileOutput)) {
-                if (input == null) {
-                    throw new IOException("The selected project could not be opened");
-                }
                 copyBounded(bufferedInput, output, MAX_RPX_FILE_BYTES, "RPX project");
                 output.flush();
                 fileOutput.getFD().sync();
