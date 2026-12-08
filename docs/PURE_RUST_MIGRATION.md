@@ -1,20 +1,33 @@
 # DZP — Pure Rust Android migration
 
+## Current migration branch status — 2026-12-08
+
+The `pure-rust-only-release` branch makes the Pure Rust ARM64 APK the only Android build path:
+
+- The legacy `app/` Kotlin/Compose project, Gradle wrapper/configuration, duplicate Gradle workflow and duplicate standalone Rust workflow have been removed.
+- The legacy `core-ffi` RustBridge JNI crate and Python `scripts/` directory have been removed. The active workspace now builds the shared Rust engine and `dzp-ui-egui`.
+- `.github/workflows/pure-rust-android.yml` is the only workflow and builds one `aarch64-linux-android` release APK. The extra x86_64 APK/emulator compilation has been removed to avoid a second APK build.
+- `cargo xtask` now owns the offline source scan, APK size/ABI/ELF 16 KiB checks and aapt2 manifest checks. `cargo-deny` owns dependency bans, source and license policy.
+- One project-owned Java source remains: `crates/dzp-ui-egui/android/java/.../WolfPaintNativeActivity.java`. It is a platform adapter for SAF result callbacks, MotionEvent metadata and system-window insets, not the old Kotlin UI. It must be replaced before the repository can truthfully claim zero Java files.
+- Physical Android 15 stylus, pressure, tilt, palm-rejection and lifecycle acceptance is still pending. Tilt-sensitive brush geometry and custom texture-tip import are not implemented. The supplied `.ipcfg` brush backup has not yet been parsed; wait for the clean-settings comparison sample before defining its binary schema.
+
+This branch is a migration proposal; `main` is unchanged until the branch is merged. The sections below that describe earlier migration snapshots are retained as historical records and do not override this status.
+
 **Target:** Rust UI with egui/eframe, winit, Android NativeActivity and the glow OpenGL ES renderer.  
-**Base snapshot:** main at `68827d52432aa98f93fe601cede3218d071237de` (2026-12-08).  
-**Status:** The active Pure Rust frontend is egui/eframe + winit + Android NativeActivity, connected directly to the shared Rust session/raster engine. Gallery/document lifecycle, runtime-backed layers, bounded image import with transactional Apply, RPX persistence/recovery, incremental tile WAL, SAF RPX/PNG/JPEG/WebP exchange and NativeActivity stylus-input bridging are implemented. PR #323 adds a separate x86_64 Android 15 API 35 emulator launch/tap smoke after the arm64 APK build; exact-main run `48006360441` is still queued/being validated. PR #324 fixes current and historical MotionEvent palm normalization, and PR #325 adds source-level regression tests. Physical Android 15 stylus/palm/lifecycle acceptance and final legacy retirement remain outstanding. This document distinguishes merged implementation, CI evidence and hardware acceptance.
+**Historical base snapshot:** main at `68827d52432aa98f93fe601cede3218d071237de` (2026-12-08).  
+**Historical status:** The earlier main snapshot described an active Pure Rust frontend connected to the shared Rust session/raster engine, with gallery/document lifecycle, runtime-backed layers, bounded image import, RPX persistence/recovery, WAL and SAF exchange. Its x86_64 emulator build and legacy-retirement notes are superseded by the current branch status above.
 
 ## Architecture boundary
 
 - `core-model`, `core-raster`, `core-brush`, `core-history` and `core-render` remain platform-independent.
-- `DrawingSession` now lives in the platform-independent `core-session` crate. `core-ffi` temporarily re-exports it for the legacy Kotlin bridge until the final cleanup iteration.
-- `dzp-ui-egui` is the active egui application entry point. It owns the editor UI and direct `EditorRuntime` connection to `core-session`. The active Android application crate is `dzp-ui-egui`; the duplicate scaffold `dzp-app` has been removed. The legacy `app/` Android project remains as a temporary fallback until the acceptance gates pass.
+- `DrawingSession` lives in the platform-independent `core-session` crate. The legacy `core-ffi` JNI re-export has been removed from this migration branch.
+- `dzp-ui-egui` is the only Android application crate and owns the editor UI plus direct `EditorRuntime` connection to `core-session`. The old `app/` project and Gradle build tree have been removed from this branch.
 - Platform Android services (raw MotionEvent metadata, system SAF intents and bounded file/image transfer) are isolated in the NativeActivity adapter and Rust UI bridge; the raster core remains platform-independent.
 - The CPU compositor remains the pixel-correct reference implementation. A GPU presentation path must be parity-tested against it.
 
 ## Previous GameActivity design note (superseded)
 
-The Rust `game-activity` backend uses the AndroidX `GameActivity` class supplied by the pinned 4.4.2 AAR. The Pure Rust manifest selects that activity directly and loads the Rust `android_main` entry point; no project-owned Java/Kotlin launcher or application JNI bridge is part of the Pure Rust app.
+This is a historical design note. The current app uses Android NativeActivity through winit and retains one small project-owned Java subclass for SAF, MotionEvent and window-inset callbacks. The legacy Kotlin RustBridge/core-ffi application bridge has been removed.
 
 ## Iterations
 
@@ -34,10 +47,10 @@ The existing raster engine's sparse 256 × 256 premultiplied RGBA8 tiles and lim
 - Cargo dependencies are exactly pinned and resolved into `Cargo.lock`; all CI builds use `--locked`.
 - Rust version remains pinned through `rust-toolchain.toml`.
 - Android ELF LOAD segments are explicitly aligned to 16 KiB.
-- The Pure Rust app uses the Android framework NativeActivity; the Java SAF adapter uses platform APIs only and requires no AndroidX Maven AAR.
-- No third-party Maven coordinate is required by `dzp-ui-egui`; cargo-rapk compiles the Java NativeActivity shim against the pinned Android SDK.
-- NativeActivity Java-shim compilation, APK packaging, manifest/offline checks, ELF 16 KiB alignment and device lifecycle must pass before the bootstrap is accepted.
-- The current UI is a canvas/runtime foundation, not yet the complete gallery/editor. Brush presets/settings, layer dock, image picker and full document lifecycle remain in iterations 4–5.
+- The Pure Rust app uses the Android framework NativeActivity; the remaining Java SAF/input/insets adapter uses platform APIs only and requires no AndroidX Maven AAR.
+- No third-party Maven coordinate is required by `dzp-ui-egui`; cargo-rapk compiles the remaining Java NativeActivity adapter against the pinned Android SDK.
+- NativeActivity adapter compilation, APK packaging, manifest/offline checks, ELF 16 KiB alignment and device lifecycle must pass before release acceptance.
+- The current UI includes the gallery/editor, runtime-backed layers, five parameter profiles, image picker/transform/Apply and RPX persistence/export. Physical stylus/palm acceptance, tilt-sensitive brush geometry and custom texture-tip import remain incomplete.
 
 
 
