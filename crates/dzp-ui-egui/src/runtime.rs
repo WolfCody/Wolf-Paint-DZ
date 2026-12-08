@@ -1470,10 +1470,11 @@ mod tests {
             .find(|item| item.name == "Untitled" && item.width == 128)
             .expect("the previous document should survive the transition");
         assert!(summary.recovered);
-        let actual = recovered
-            .thumbnail_rgba(summary.handle, 64, 48)
-            .unwrap();
-        assert_ne!(actual, blank, "the committed stroke must be in the recovery image");
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(
+            actual, blank,
+            "the committed stroke must be in the recovery image"
+        );
 
         drop(recovered);
         std::fs::remove_dir_all(work_dir).unwrap();
@@ -1505,10 +1506,11 @@ mod tests {
             .find(|item| item.name == "Untitled" && item.width == 128)
             .expect("the closed document should remain recoverable");
         assert!(summary.recovered);
-        let actual = recovered
-            .thumbnail_rgba(summary.handle, 64, 48)
-            .unwrap();
-        assert_ne!(actual, blank, "the final stroke must be in the recovery image");
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(
+            actual, blank,
+            "the final stroke must be in the recovery image"
+        );
 
         drop(recovered);
         std::fs::remove_dir_all(work_dir).unwrap();
