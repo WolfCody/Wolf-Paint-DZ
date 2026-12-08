@@ -6,6 +6,7 @@ use super::icon::{VectorIcon, icon_button_sized, paint_icon};
 pub enum BottomDockAction {
     ToolTap,
     OpenColorPicker,
+    ToggleEyedropper,
     ToggleLayers,
     OpenBrushSettings,
     ResetZoom,
@@ -16,6 +17,7 @@ pub enum BottomDockAction {
 
 pub struct BottomDockState<'a> {
     pub eraser_active: bool,
+    pub eyedropper_active: bool,
     pub current_color: Color32,
     pub previous_color: Color32,
     pub active_layer_label: &'a str,
@@ -86,6 +88,10 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
         }
 
         ui.menu_button("More", |ui| {
+            if ui.selectable_label(state.eyedropper_active, "Eyedropper · tap canvas").clicked() {
+                actions.push(BottomDockAction::ToggleEyedropper);
+                ui.close();
+            }
             if ui.button("Brush settings").clicked() {
                 actions.push(BottomDockAction::OpenBrushSettings);
                 ui.close();
