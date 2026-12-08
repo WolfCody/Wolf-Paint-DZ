@@ -228,7 +228,7 @@ pub fn paint_dab(
                     }
                     let tile = tile
                         .as_deref_mut()
-                        .expect("tile is acquired after non-zero coverage");
+                        .ok_or(core_raster::TileStoreMutationError::InvariantViolation)?;
 
                     let local_x = (px - tile_origin_x) as usize;
                     let local_y = (py - tile_origin_y) as usize;
@@ -255,7 +255,7 @@ pub fn paint_dab(
                             new_alpha,
                         ]
                     } else {
-                        let source = source.expect("non-eraser dabs have a premultiplied source");
+                        let source = source.ok_or(core_raster::TileStoreMutationError::InvariantViolation)?;
                         let coverage_f = coverage as f32 / 255.0;
                         let source_alpha = source[3] * coverage_f;
                         let destination_alpha = destination[3] as f32 / 255.0;
