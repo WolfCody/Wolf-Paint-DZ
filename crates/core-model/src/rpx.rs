@@ -589,11 +589,14 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
     file.seek(SeekFrom::Start(file_len - tail_len as u64)).map_err(io_error)?;
     file.read_exact(&mut tail).map_err(io_error)?;
 
-    let eocd_index = tail.windows(4).rposition(|window| {
-        u32::from_le_bytes(window.try_into().expect("four bytes")) == ZIP_EOCD_SIGNATURE
-    }).ok_or_else(|| RpxError::InvalidArgument("RPX ZIP end record is missing".into()))?;
-    if tail.len().saturating_sub(eocd_index) < ZIP_EOCD_LEN {
+    // RPX v1 never writes a ZIP comment, so the EOCD must occupy the final
+    // 22 bytes. Do not scan arbitrary central-directory bytes for a signature.
+    if tail.len() < ZIP_EOCD_LEN {
         return Err(RpxError::InvalidArgument("RPX ZIP end record is truncated".into()));
+    }
+    let eocd_index = tail.len() - ZIP_EOCD_LEN;
+    if read_u32_at(&tail, eocd_index)? != ZIP_EOCD_SIGNATURE {
+        return Err(RpxError::InvalidArgument("RPX ZIP end record is missing".into()));
     }
     let eocd = &tail[eocd_index..];
     let comment_len = usize::from(read_u16_at(eocd, 20)?);
@@ -642,7 +645,7 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
         let comment_len = usize::from(read_u16_at(&header, 32)?);
         let disk = read_u16_at(&header, 34)?;
         let local_offset = read_u32_at(&header, 42)?;
-        if flags & !ZIP_UTF8_FLAG != 0 || method != 0 || compressed != uncompressed || disk != 0 {
+        if flags != ZIP_UTF8_FLAG || method != 0 || compressed != uncompressed || disk != 0 {
             return Err(RpxError::Unsupported("RPX must use single-disk, unencrypted ZIP stored entries"));
         }
         if compressed == u32::MAX || local_offset == u32::MAX || name_len == 0 || name_len > 255 {
@@ -691,7 +694,7 @@ fn parse_archive(file: &mut File, file_len: u64) -> Result<Vec<CentralEntry>> {
         let mut header = [0u8; ZIP_LOCAL_LEN];
         file.read_exact(&mut header).map_err(io_error)?;
         if read_u32_at(&header, 0)? != ZIP_LOCAL_SIGNATURE
-            || read_u16_at(&header, 6)? & !ZIP_UTF8_FLAG != 0
+            || read_u16_at(&header, 6)? != ZIP_UTF8_FLAG
             || read_u16_at(&header, 8)? != 0
             || read_u32_at(&header, 14)? != entry.crc32
             || read_u32_at(&header, 18)? != entry.size
