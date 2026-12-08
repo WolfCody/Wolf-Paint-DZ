@@ -1,8 +1,8 @@
 # DZP — Pure Rust Android migration
 
 **Target:** Rust UI with egui/eframe, winit, Android NativeActivity and the glow OpenGL ES renderer.  
-**Base snapshot:** main at `3898ec7a36aef3bec68aea8a0038f5f5490b8adc` (2026-12-08).  
-**Status:** The active Pure Rust frontend is egui/eframe + winit + Android NativeActivity, connected directly to the shared Rust session/raster engine. Gallery/document lifecycle, runtime-backed layers, bounded image import with transactional Apply, RPX persistence/recovery, incremental tile WAL, SAF RPX/PNG/JPEG/WebP exchange and the NativeActivity stylus-input bridge are implemented. PR #321's exact-source APK run passed packaging, offline manifest, ELF 16 KiB and ZIP-alignment checks; the post-merge main run must also be checked. Physical Android 15 stylus/palm/lifecycle acceptance and final legacy retirement remain outstanding. This document distinguishes merged implementation, CI evidence and hardware acceptance.
+**Base snapshot:** main at `68827d52432aa98f93fe601cede3218d071237de` (2026-12-08).  
+**Status:** The active Pure Rust frontend is egui/eframe + winit + Android NativeActivity, connected directly to the shared Rust session/raster engine. Gallery/document lifecycle, runtime-backed layers, bounded image import with transactional Apply, RPX persistence/recovery, incremental tile WAL, SAF RPX/PNG/JPEG/WebP exchange and NativeActivity stylus-input bridging are implemented. PR #323 adds a separate x86_64 Android 15 API 35 emulator launch/tap smoke after the arm64 APK build; exact-main run `48006360441` is still queued/being validated. PR #324 fixes current and historical MotionEvent palm normalization, and PR #325 adds source-level regression tests. Physical Android 15 stylus/palm/lifecycle acceptance and final legacy retirement remain outstanding. This document distinguishes merged implementation, CI evidence and hardware acceptance.
 
 ## Architecture boundary
 
@@ -325,3 +325,16 @@ Still required before deleting legacy Android components: verify ToolType and ho
 - **APK evidence:** Pure Rust Android APK workflow run [48003531618](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48003531618) passed build, manifest/offline permission, ELF 16 KiB PT_LOAD and APK ZIP alignment checks and uploaded the `dzp-pure-rust-debug-apk` artifact. The exact post-merge main workflow was still running at the time of this addendum.
 - **Remaining acceptance:** launch and exercise the Pure Rust APK on an emulator and the owner's physical Android 15 device; verify gallery/editor lifecycle, stylus ToolType/pressure/hover, real palm rejection, cancellation, rotation/resume, sustained drawing and memory. Tilt/orientation are captured but not yet used for brush geometry.
 - **Retirement:** `app/`, Gradle and `core-ffi` remain only as the compatibility fallback. Do not remove them until all 12 acceptance gates in this document have passed and replacement CI covers all legacy-only checks.
+
+
+
+## Verified main follow-up — PRs #323–#325 (2026-12-08)
+
+**Main:** `68827d52432aa98f93fe601cede3218d071237de`.
+
+- **PR #323:** Pure Rust Android workflow now builds a second x86_64 NativeActivity APK and launches it in an Android 15 API 35 Google APIs emulator. The smoke checks `am start`, process survival after a tap, and absence of fatal Java/native crash signatures. It is a bounded launch/input smoke, not a full gallery/editor or drawing assertion.
+- **CI state:** exact-main Pure Rust run [48006360441](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48006360441) was queued at this audit; earlier PR-branch run [48005195716](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48005195716) had passed Rust/Android target/dependency checks and was building the arm64 APK. Record emulator acceptance only after the API 35 step completes green.
+- **PR #324:** fixed the last-sample Palm bypass so both historical and current Android MotionEvent samples use `normalizedToolType(event, pointer)`.
+- **PR #325:** added Python regression coverage for current/history normalization and app-private Palm sentinel mapping. The PR head host suite passed 176 Python tests with zero failures.
+- **Physical Android 15 acceptance remains mandatory:** verify a real stylus's ToolType, pressure curve, hover, hardware eraser, actual palm rejection, stroke cancellation, rotation/resume and sustained drawing/memory. The emulator tap test cannot prove these hardware behaviours.
+- **Legacy retirement remains blocked until all acceptance gates pass:** keep `app/`, Gradle/wrapper, `core-ffi` and legacy validation intact. The only Gradle module is the legacy `:app`; `core-ffi` supports that fallback, while the remaining Rust crates are part of the active shared engine/frontend.
