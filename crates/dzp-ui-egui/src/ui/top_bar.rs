@@ -51,7 +51,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     actions.push(TopBarAction::Gallery);
                 }
 
-                ui.menu_button(egui::Button::new("File").min_size(vec2(44.0, 44.0)), |ui| {
+                ui.menu_button("File", |ui| {
                     let enabled = state.can_edit;
                     if ui
                         .add_enabled(enabled, egui::Button::new("Save .rpx"))
