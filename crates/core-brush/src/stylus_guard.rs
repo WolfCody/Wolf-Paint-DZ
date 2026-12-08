@@ -50,6 +50,34 @@ impl PointerAction {
     }
 }
 
+
+/// Classification for a native pointer release relative to the pointer that owns
+/// the current canvas stroke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerReleaseDisposition {
+    /// A canvas contact was latched, but stroke creation did not produce an owner.
+    NoActivePointer,
+    /// The released pointer owns the current stroke and may finalize it.
+    CapturedPointer,
+    /// Another pointer owns the stroke; this release must not change its capture.
+    UnrelatedPointer,
+}
+
+/// Classifies an Up event without allowing a secondary pen to release another
+/// pointer's canvas capture.
+pub const fn pointer_release_disposition(
+    active_pointer_id: Option<i32>,
+    released_pointer_id: i32,
+) -> PointerReleaseDisposition {
+    match active_pointer_id {
+        None => PointerReleaseDisposition::NoActivePointer,
+        Some(active) if active == released_pointer_id => {
+            PointerReleaseDisposition::CapturedPointer
+        }
+        Some(_) => PointerReleaseDisposition::UnrelatedPointer,
+    }
+}
+
 /// Pen-first palm rejection state.
 ///
 /// A stylus hover is enough to block finger drawing. After release or hover exit,
@@ -187,6 +215,22 @@ mod tests {
         assert!(!guard.has_active_stylus());
         assert!(guard.blocks_finger_drawing(cancelled + Duration::from_millis(200)));
         assert!(!guard.blocks_finger_drawing(cancelled + Duration::from_millis(451)));
+    }
+
+    #[test]
+    fn pointer_release_is_classified_against_the_captured_pointer() {
+        assert_eq!(
+            pointer_release_disposition(None, 7),
+            PointerReleaseDisposition::NoActivePointer
+        );
+        assert_eq!(
+            pointer_release_disposition(Some(7), 7),
+            PointerReleaseDisposition::CapturedPointer
+        );
+        assert_eq!(
+            pointer_release_disposition(Some(7), 8),
+            PointerReleaseDisposition::UnrelatedPointer
+        );
     }
 
     #[test]
