@@ -1392,7 +1392,9 @@ mod tests {
         assert!(session.history.can_redo(), "a failed Apply must not clear Redo");
         assert_eq!(session.active_layer_id(), Some(base_layer));
         assert!(session.memory_usage(&document).image_import_source_bytes > 0);
-        assert!(session.redo(&mut document), "the pre-existing Redo action must remain usable");
+        assert!(!session.redo(&mut document), "history is intentionally blocked while the import preview is active");
+        session.cancel_image_import();
+        assert!(session.redo(&mut document), "the pre-existing Redo action must remain usable after cancelling the preview");
         assert_eq!(document.layer_store(base_layer).unwrap().pixel(4, 4), [255, 0, 0, 255]);
     }
 
