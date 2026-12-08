@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::input::{self, NativePointerSample};
 use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle};
@@ -14,20 +13,19 @@ use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
-
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
-use crate::png_export::write_rgba_png_atomic;
-use crate::project_paths::safe_project_stem;
-use crate::runtime::{BrushSettings, EditorRuntime};
+use crate::input::{self, NativePointerSample};
 use crate::platform::image_picker;
 use crate::platform::image_picker::ImagePickerEvent;
 use crate::platform::project_file_picker;
 use crate::platform::project_file_picker::ProjectFileEvent;
+use crate::png_export::write_rgba_png_atomic;
+use crate::project_paths::safe_project_stem;
+use crate::runtime::{BrushSettings, EditorRuntime};
 #[path = "render/mod.rs"]
 mod render;
 #[path = "ui/mod.rs"]
 mod ui;
-use ui::UiState;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const MAX_SAVED_PROJECTS: usize = 64;
@@ -124,7 +122,7 @@ struct ImportDragState {
 }
 
 struct DzpApp {
-    ui: UiState,
+    ui: ui::UiState,
     runtime: EditorRuntime,
     project_dir: PathBuf,
     legacy_project_dir: PathBuf,
@@ -177,7 +175,7 @@ impl DzpApp {
         project_file_picker::register_ui_context(context.egui_ctx.clone());
         input::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
-            ui: UiState {
+            ui: ui::UiState {
                 show_saved_projects: false,
                 show_save_dialog: false,
                 save_file_name: "Untitled".to_owned(),
