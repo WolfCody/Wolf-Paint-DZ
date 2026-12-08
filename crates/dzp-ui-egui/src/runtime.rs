@@ -672,6 +672,67 @@ impl EditorRuntime {
         self.document_handle
     }
 
+    /// Saves the active document as an atomic, validated RPX project.
+    ///
+    /// A live brush stroke is finalized first. A temporary image-import preview
+    /// must be explicitly applied or cancelled so it cannot disappear from a save.
+    pub fn save_active_document_rpx(&mut self, destination: impl AsRef<Path>) -> Result<()> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before saving".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+        self.engine.save_rpx(self.document_handle, destination)
+    }
+
+    /// Opens an RPX file into the shared Engine and makes it the active document.
+    ///
+    /// The candidate is fully parsed and budget-checked before registration.
+    /// If creating its editor session fails, the candidate is closed and the
+    /// previously active document/session remain selected.
+    pub fn open_document_rpx(&mut self, source: impl AsRef<Path>) -> Result<Handle> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before opening a project".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
+        let handle = self.engine.open_rpx(source)?;
+        let document = match self.engine.document(handle) {
+            Ok(document) => document,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let session = {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match make_session(&document_guard) {
+                Ok(session) => session,
+                Err(error) => {
+                    drop(document_guard);
+                    let _ = self.engine.close_document(handle);
+                    return Err(error);
+                }
+            }
+        };
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions.insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(handle)
+    }
+
     /// Lists all open in-memory documents. Thumbnail pixels are generated separately
     /// so the gallery can request them only for visible cards.
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
@@ -998,6 +1059,59 @@ mod tests {
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_rpx_save_and_open_restores_the_document_and_pixels() {
+        let work_dir = temp_work_dir("rpx-round-trip");
+        let path = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(48.0, 40.0, 0.8).unwrap();
+        // Save finalizes the current stroke before taking the archive snapshot.
+        runtime.save_active_document_rpx(&path).unwrap();
+
+        let saved_preview = runtime.thumbnail_rgba(
+            runtime.active_document_handle(),
+            64,
+            48,
+        ).unwrap();
+
+        runtime.create_document("Temporary", 64, 64).unwrap();
+        let opened = runtime.open_document_rpx(&path).unwrap();
+        assert_eq!(runtime.active_document_handle(), opened);
+        assert_eq!(runtime.document_name(), "Untitled");
+        let summary = runtime.documents().unwrap().into_iter()
+            .find(|item| item.handle == opened)
+            .expect("opened document should be registered");
+        assert_eq!((summary.width, summary.height), (128, 96));
+        assert_eq!(summary.layer_count, 1);
+        let opened_preview = runtime.thumbnail_rgba(opened, 64, 48).unwrap();
+        assert_eq!(opened_preview, saved_preview);
+
+        runtime.close_document(opened).unwrap();
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(work_dir);
+    }
+
+    #[test]
+    fn runtime_refuses_to_persist_an_unapplied_image_import_preview() {
+        let work_dir = temp_work_dir("rpx-preview-guard");
+        let path = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
+        runtime.begin_image_import_owned(1, 1, vec![255, 0, 0, 255]).unwrap();
+
+        let error = runtime.save_active_document_rpx(&path).unwrap_err();
+        assert!(matches!(error, RpxError::InvalidArgument(_)));
+        assert!(runtime.image_import_quad_screen().is_ok());
+        assert!(!path.exists());
+
+        runtime.cancel_image_import();
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(work_dir);
     }
 
     #[test]

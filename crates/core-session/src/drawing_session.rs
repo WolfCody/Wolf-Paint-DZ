@@ -418,6 +418,11 @@ impl DrawingSession {
         Ok(layer)
     }
 
+    /// Returns true while an image-import preview is awaiting Apply or Cancel.
+    pub fn has_image_import_preview(&self) -> bool {
+        self.image_import_preview.is_some()
+    }
+
     /// Drops only the temporary source; document tiles and history remain unchanged.
     pub fn cancel_image_import(&mut self) {
         self.image_import_preview = None;
