@@ -32,7 +32,7 @@ allow = [
 confidence-threshold = 0.93
 
 [licenses.private]
-# Unpublished workspace crates (core-model, core-ffi have publish = false) carry no license field.
+# Unpublished workspace crate core-model has no license field.
 ignore = true
 
 [bans]
