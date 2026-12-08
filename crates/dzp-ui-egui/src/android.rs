@@ -8,7 +8,7 @@ use std::time::Instant;
 use crate::input::{self, NativePointerSample};
 use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
-use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, RichText, Sense, TextureHandle};
 use eframe::glow;
 use winit::event_loop::ControlFlow;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
@@ -27,6 +27,7 @@ use crate::platform::project_file_picker::ProjectFileEvent;
 mod render;
 #[path = "ui/mod.rs"]
 mod ui;
+use ui::UiState;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const MAX_SAVED_PROJECTS: usize = 64;
@@ -123,45 +124,22 @@ struct ImportDragState {
 }
 
 struct DzpApp {
+    ui: UiState,
     runtime: EditorRuntime,
     project_dir: PathBuf,
     legacy_project_dir: PathBuf,
     project_paths: HashMap<u64, PathBuf>,
-    show_saved_projects: bool,
-    show_save_dialog: bool,
-    save_file_name: String,
-    screen: AppScreen,
-    thumbnail_cache: HashMap<u64, TextureHandle>,
-    texture: Option<TextureHandle>,
     gl_texture: Option<glow::Texture>,
     gl_texture_id: Option<egui::TextureId>,
     gl_context: Option<Arc<glow::Context>>,
     gl_texture_size: [u32; 2],
-    panel_opacity: f32,
-    finger_drawing: bool,
     stroke_filter: OneEuroFilter2D,
     stylus_guard: StylusGuard,
     active_pointer_tool: Option<PointerToolType>,
     active_native_pointer_id: Option<i32>,
     last_native_pointer_time_ns: Option<i64>,
     hardware_eraser_restore: Option<BrushSettings>,
-    fps: f32,
-    last_error: Option<String>,
-    show_layers: bool,
-    rename_layer: Option<(u64, String)>,
-    show_brush: bool,
-    brush_profile: usize,
-    show_new_document_dialog: bool,
-    new_document_name: String,
-    new_canvas_width: String,
-    new_canvas_height: String,
     android_app: AndroidApp,
-    file_transfer_in_progress: bool,
-    last_status: Option<String>,
-    import_preview_active: bool,
-    import_display_name: String,
-    import_layer_name: String,
-    import_drag: Option<ImportDragState>,
 }
 
 impl DzpApp {
@@ -197,56 +175,58 @@ impl DzpApp {
 
         image_picker::register_ui_context(context.egui_ctx.clone());
         project_file_picker::register_ui_context(context.egui_ctx.clone());
-        android_input::register_ui_context(context.egui_ctx.clone());
+        input::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
+            ui: UiState {
+                show_saved_projects: false,
+                show_save_dialog: false,
+                save_file_name: "Untitled".to_owned(),
+                screen: AppScreen::Welcome,
+                thumbnail_cache: HashMap::new(),
+                texture: None,
+                panel_opacity: DEFAULT_PANEL_OPACITY,
+                finger_drawing: true,
+                fps: 0.0,
+                last_error: startup_warning,
+                show_layers: false,
+                rename_layer: None,
+                show_brush: false,
+                brush_profile: 1,
+                show_new_document_dialog: false,
+                new_document_name: "Untitled".to_owned(),
+                new_canvas_width: "2048".to_owned(),
+                new_canvas_height: "2048".to_owned(),
+                file_transfer_in_progress: false,
+                last_status: None,
+                import_preview_active: false,
+                import_display_name: String::new(),
+                import_layer_name: String::new(),
+                import_drag: None,
+            },
             runtime,
             project_dir,
             legacy_project_dir,
             project_paths: HashMap::new(),
-            show_saved_projects: false,
-            show_save_dialog: false,
-            save_file_name: "Untitled".to_owned(),
-            screen: AppScreen::Welcome,
-            thumbnail_cache: HashMap::new(),
-            texture: None,
             gl_texture: None,
             gl_texture_id: None,
             gl_context: None,
             gl_texture_size: [0, 0],
-            panel_opacity: DEFAULT_PANEL_OPACITY,
-            finger_drawing: true,
             stroke_filter: OneEuroFilter2D::default(),
             stylus_guard: StylusGuard::default(),
             active_pointer_tool: None,
             active_native_pointer_id: None,
             last_native_pointer_time_ns: None,
             hardware_eraser_restore: None,
-            fps: 0.0,
-            last_error: startup_warning,
-            show_layers: false,
-            rename_layer: None,
-            show_brush: false,
-            brush_profile: 1,
-            show_new_document_dialog: false,
-            new_document_name: "Untitled".to_owned(),
-            new_canvas_width: "2048".to_owned(),
-            new_canvas_height: "2048".to_owned(),
             android_app,
-            file_transfer_in_progress: false,
-            last_status: None,
-            import_preview_active: false,
-            import_display_name: String::new(),
-            import_layer_name: String::new(),
-            import_drag: None,
         })
     }
 
     fn process_autosave(&mut self, context: &egui::Context) {
         if let Err(error) = self.runtime.autosave_if_due() {
-            self.last_error = Some(format!("Autosave failed: {error}"));
+            self.ui.last_error = Some(format!("Autosave failed: {error}"));
         }
         if let Some(warning) = self.runtime.take_persistence_warning() {
-            self.last_error = Some(warning);
+            self.ui.last_error = Some(warning);
         }
         if let Some(delay) = self.runtime.autosave_delay() {
             context.request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
@@ -263,15 +243,15 @@ impl DzpApp {
                     display_name,
                 } => match self.runtime.begin_image_import_owned(width, height, rgba) {
                     Ok(()) => {
-                        self.import_display_name = display_name.clone();
-                        self.import_layer_name = display_name;
-                        self.import_preview_active = true;
-                        self.import_drag = None;
-                        self.last_error = None;
+                        self.ui.import_display_name = display_name.clone();
+                        self.ui.import_layer_name = display_name;
+                        self.ui.import_preview_active = true;
+                        self.ui.import_drag = None;
+                        self.ui.last_error = None;
                     }
-                    Err(error) => self.last_error = Some(error.to_string()),
+                    Err(error) => self.ui.last_error = Some(error.to_string()),
                 },
-                ImagePickerEvent::Failed(message) => self.last_error = Some(message),
+                ImagePickerEvent::Failed(message) => self.ui.last_error = Some(message),
                 ImagePickerEvent::Cancelled => {}
             }
         }
@@ -294,102 +274,102 @@ impl DzpApp {
     }
 
     fn begin_open_project_from_device(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose an RPX project…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose an RPX project…".to_owned());
         project_file_picker::launch_open_project(&self.android_app);
     }
 
     fn export_active_project_to_device(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let destination = self.saf_rpx_staging_path();
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
-                self.file_transfer_in_progress = true;
-                self.last_error = None;
-                self.last_status = Some("Choose where to save the RPX project…".to_owned());
+                self.ui.file_transfer_in_progress = true;
+                self.ui.last_error = None;
+                self.ui.last_status = Some("Choose where to save the RPX project…".to_owned());
                 project_file_picker::launch_save_project(&self.android_app);
             }
             Err(error) => {
                 let _ = std::fs::remove_file(destination);
-                self.last_error = Some(format!("Unable to prepare RPX export: {error}"));
+                self.ui.last_error = Some(format!("Unable to prepare RPX export: {error}"));
             }
         }
     }
 
     fn export_active_canvas_as_png(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let (width, height, pixels) = match self.runtime.render_flattened_rgba() {
             Ok(image) => image,
             Err(error) => {
-                self.last_error = Some(format!("Unable to render PNG export: {error}"));
+                self.ui.last_error = Some(format!("Unable to render PNG export: {error}"));
                 return;
             }
         };
         let destination = self.saf_png_staging_path();
         if let Err(error) = write_rgba_png_atomic(&destination, width, height, &pixels) {
-            self.last_error = Some(format!("Unable to prepare PNG export: {error}"));
+            self.ui.last_error = Some(format!("Unable to prepare PNG export: {error}"));
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the PNG image…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose where to save the PNG image…".to_owned());
         project_file_picker::launch_png_export(&self.android_app);
     }
 
     fn export_active_canvas_as_jpeg(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
             Ok(image) => image,
             Err(error) => {
-                self.last_error = Some(format!("Unable to render JPEG export: {error}"));
+                self.ui.last_error = Some(format!("Unable to render JPEG export: {error}"));
                 return;
             }
         };
         let destination = self.saf_jpeg_staging_path();
         if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
-            self.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
+            self.ui.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the JPEG image…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose where to save the JPEG image…".to_owned());
         project_file_picker::launch_jpeg_export(&self.android_app);
     }
 
     fn export_active_canvas_as_webp(&mut self) {
-        if self.file_transfer_in_progress || self.import_preview_active {
+        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
             return;
         }
         let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
             Ok(image) => image,
             Err(error) => {
-                self.last_error = Some(format!("Unable to render WebP export: {error}"));
+                self.ui.last_error = Some(format!("Unable to render WebP export: {error}"));
                 return;
             }
         };
         let destination = self.saf_webp_staging_path();
         if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
-            self.last_error = Some(format!("Unable to prepare WebP export: {error}"));
+            self.ui.last_error = Some(format!("Unable to prepare WebP export: {error}"));
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
+        self.ui.file_transfer_in_progress = true;
+        self.ui.last_error = None;
+        self.ui.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
         project_file_picker::launch_webp_export(&self.android_app);
     }
 
@@ -405,78 +385,78 @@ impl DzpApp {
             } => {
                 let opened = self.runtime.open_document_rpx(&local_path);
                 let _ = std::fs::remove_file(&local_path);
-                self.file_transfer_in_progress = false;
+                self.ui.file_transfer_in_progress = false;
                 match opened {
                     Ok(handle) => {
                         self.project_paths.remove(&handle.raw());
-                        self.thumbnail_cache.clear();
-                        self.last_error = None;
-                        self.last_status = Some(format!("Opened {display_name}"));
-                        self.screen = AppScreen::Editor;
+                        self.ui.thumbnail_cache.clear();
+                        self.ui.last_error = None;
+                        self.ui.last_status = Some(format!("Opened {display_name}"));
+                        self.ui.screen = AppScreen::Editor;
                     }
                     Err(error) => {
-                        self.last_error = Some(format!("Unable to open RPX project: {error}"));
-                        self.last_status = None;
+                        self.ui.last_error = Some(format!("Unable to open RPX project: {error}"));
+                        self.ui.last_status = None;
                     }
                 }
             }
             ProjectFileEvent::RpxSaved { display_name } => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-                self.thumbnail_cache.clear();
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
+                self.ui.thumbnail_cache.clear();
             }
             ProjectFileEvent::PngExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
             }
             ProjectFileEvent::JpegExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
             }
             ProjectFileEvent::WebpExported { display_name } => {
                 let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = None;
+                self.ui.last_status = Some(format!("Exported {display_name}"));
             }
             ProjectFileEvent::Failed(message) => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
                 let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
                 let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = Some(message);
-                self.last_status = None;
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_error = Some(message);
+                self.ui.last_status = None;
             }
             ProjectFileEvent::Cancelled => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
                 let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
                 let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_status = None;
+                self.ui.file_transfer_in_progress = false;
+                self.ui.last_status = None;
             }
         }
     }
 
     fn update_import_quad(&mut self, points: [f32; 8]) {
         match self.runtime.update_image_import_quad_from_screen(points) {
-            Ok(()) => self.last_error = None,
-            Err(error) => self.last_error = Some(error.to_string()),
+            Ok(()) => self.ui.last_error = None,
+            Err(error) => self.ui.last_error = Some(error.to_string()),
         }
     }
 
     fn record_result(&mut self, result: core_model::Result<()>) {
         if let Err(error) = result {
-            self.last_error = Some(error.to_string());
+            self.ui.last_error = Some(error.to_string());
         } else {
-            self.last_error = None;
+            self.ui.last_error = None;
         }
     }
 
@@ -518,7 +498,7 @@ impl DzpApp {
             return;
         }
 
-        self.last_status = Some(format!(
+        self.ui.last_status = Some(format!(
             "Pen · {:.0}% · tilt {:.0}° · orientation {:.0}° · buttons 0x{:x}",
             sample.pressure * 100.0,
             sample.tilt.to_degrees(),
@@ -534,7 +514,7 @@ impl DzpApp {
 
         match sample.action {
             PointerAction::Down => {
-                if self.import_preview_active || !inside_canvas {
+                if self.ui.import_preview_active || !inside_canvas {
                     return;
                 }
                 if self.runtime.has_active_stroke() {
@@ -556,7 +536,7 @@ impl DzpApp {
                         ui.ctx().request_repaint();
                     }
                     Err(error) => {
-                        self.last_error = Some(error.to_string());
+                        self.ui.last_error = Some(error.to_string());
                         self.restore_hardware_eraser();
                         self.stroke_filter.reset();
                     }
@@ -577,7 +557,7 @@ impl DzpApp {
                     .filter([canvas_x, canvas_y], dt)
                     .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
                 if let Err(error) = result {
-                    self.last_error = Some(error.to_string());
+                    self.ui.last_error = Some(error.to_string());
                     self.cancel_canvas_pointer_stroke();
                 } else {
                     ui.ctx().request_repaint();
@@ -604,7 +584,7 @@ impl DzpApp {
                 self.stroke_filter.reset();
                 self.restore_hardware_eraser();
                 if let Err(error) = result {
-                    self.last_error = Some(error.to_string());
+                    self.ui.last_error = Some(error.to_string());
                 }
                 ui.ctx().request_repaint();
             }
@@ -625,7 +605,7 @@ impl DzpApp {
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
-        let (overflowed, native_samples) = android_input::take_samples();
+        let (overflowed, native_samples) = input::take_samples();
         let now = Instant::now();
         let mut palm_seen = false;
 
@@ -638,7 +618,7 @@ impl DzpApp {
                     self.cancel_canvas_pointer_stroke();
                 }
             }
-            if sample.tool.is_stylus() && !self.import_preview_active {
+            if sample.tool.is_stylus() && !self.ui.import_preview_active {
                 self.route_native_stylus_sample(ui, response, sample, pixels_per_point);
             } else if sample.action == PointerAction::Cancel
                 && self.active_native_pointer_id.is_some()
@@ -650,7 +630,7 @@ impl DzpApp {
         if overflowed {
             self.cancel_canvas_pointer_stroke();
             self.stylus_guard.cancel_all();
-            self.last_error = Some(
+            self.ui.last_error = Some(
                 "Native pointer queue overflowed; the active stroke was safely cancelled"
                     .to_owned(),
             );
@@ -663,7 +643,7 @@ impl DzpApp {
             self.cancel_canvas_pointer_stroke();
         }
 
-        let import_active = self.import_preview_active;
+        let import_active = self.ui.import_preview_active;
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
             // A second contact takes ownership from the brush before navigation
             // or image-preview transforms are applied.
@@ -699,7 +679,7 @@ impl DzpApp {
                             }
                             self.update_import_quad(points);
                         }
-                        Err(error) => self.last_error = Some(error.to_string()),
+                        Err(error) => self.ui.last_error = Some(error.to_string()),
                     }
                 } else {
                     self.runtime
@@ -741,7 +721,7 @@ impl DzpApp {
         let Some(position) = position else {
             if released && active_stroke {
                 if let Err(error) = self.runtime.stroke_end() {
-                    self.last_error = Some(error.to_string());
+                    self.ui.last_error = Some(error.to_string());
                 }
                 self.active_pointer_tool = None;
                 self.stroke_filter.reset();
@@ -750,7 +730,7 @@ impl DzpApp {
                 self.cancel_canvas_pointer_stroke();
             }
             if released {
-                self.import_drag = None;
+                self.ui.import_drag = None;
                 self.stroke_filter.reset();
             }
             return;
@@ -766,8 +746,8 @@ impl DzpApp {
         }
 
         if !response.hovered() {
-            if import_active && self.import_drag.is_some() {
-                self.import_drag = None;
+            if import_active && self.ui.import_drag.is_some() {
+                self.ui.import_drag = None;
                 ui.ctx().request_repaint();
             }
             return;
@@ -805,22 +785,22 @@ impl DzpApp {
                         let inside_preview_bounds =
                             x >= min_x && x <= max_x && y >= min_y && y <= max_y;
                         if selected_corner.is_some() || inside_preview_bounds {
-                            self.import_drag = Some(ImportDragState {
+                            self.ui.import_drag = Some(ImportDragState {
                                 pointer_start: [x, y],
                                 base_quad,
                                 corner: selected_corner,
                             });
                         } else {
-                            self.import_drag = None;
+                            self.ui.import_drag = None;
                         }
                     }
                     Err(error) => {
-                        self.import_drag = None;
-                        self.last_error = Some(error.to_string());
+                        self.ui.import_drag = None;
+                        self.ui.last_error = Some(error.to_string());
                     }
                 }
             } else if down {
-                if let Some(drag) = self.import_drag {
+                if let Some(drag) = self.ui.import_drag {
                     let delta_x = x - drag.pointer_start[0];
                     let delta_y = y - drag.pointer_start[1];
                     let mut updated = drag.base_quad;
@@ -839,12 +819,12 @@ impl DzpApp {
                     ui.ctx().request_repaint();
                 }
             } else if released {
-                self.import_drag = None;
+                self.ui.import_drag = None;
             }
             return;
         }
 
-        if !self.finger_drawing && !active_stroke {
+        if !self.ui.finger_drawing && !active_stroke {
             return;
         }
 
@@ -884,7 +864,7 @@ impl DzpApp {
         };
         if let Err(error) = result {
             self.cancel_canvas_pointer_stroke();
-            self.last_error = Some(error.to_string());
+            self.ui.last_error = Some(error.to_string());
         } else {
             ui.ctx().request_repaint();
         }
@@ -931,10 +911,10 @@ impl DzpApp {
         self.process_autosave(ui.ctx());
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
-            self.fps = 1.0 / dt;
+            self.ui.fps = 1.0 / dt;
         }
 
-        match self.screen {
+        match self.ui.screen {
             AppScreen::Welcome => {
                 self.show_welcome(ui);
                 self.process_autosave(ui.ctx());
@@ -971,22 +951,22 @@ impl DzpApp {
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
                     if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Save .rpx"))
+                        .add_enabled(!self.ui.import_preview_active, egui::Button::new("Save .rpx"))
                         .clicked()
                     {
                         let handle = self.runtime.active_document_handle().raw();
-                        self.save_file_name = self
+                        self.ui.save_file_name = self
                             .project_paths
                             .get(&handle)
                             .and_then(|path| path.file_stem())
                             .and_then(|stem| stem.to_str())
                             .map(str::to_owned)
                             .unwrap_or_else(|| self.runtime.suggested_project_file_name());
-                        self.show_save_dialog = true;
+                        self.ui.show_save_dialog = true;
                     }
                     ui.menu_button("File", |ui| {
                         let enabled =
-                            !self.import_preview_active && !self.file_transfer_in_progress;
+                            !self.ui.import_preview_active && !self.ui.file_transfer_in_progress;
                         if ui
                             .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
                             .clicked()
@@ -1026,12 +1006,12 @@ impl DzpApp {
                             ui.close();
                         }
                     });
-                    if let Some(status) = &self.last_status {
+                    if let Some(status) = &self.ui.last_status {
                         ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
                     }
                     if ui
                         .add_enabled(
-                            !self.import_preview_active,
+                            !self.ui.import_preview_active,
                             egui::Button::new("Export .rpx"),
                         )
                         .clicked()
@@ -1039,44 +1019,44 @@ impl DzpApp {
                         export_rpx = true;
                     }
                     if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Export PNG"))
+                        .add_enabled(!self.ui.import_preview_active, egui::Button::new("Export PNG"))
                         .clicked()
                     {
                         export_png = true;
                     }
                     if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
+                        .add_enabled(!self.ui.import_preview_active, egui::Button::new("Undo"))
                         .clicked()
                     {
                         self.runtime.undo();
                         ui.ctx().request_repaint();
                     }
                     if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Redo"))
+                        .add_enabled(!self.ui.import_preview_active, egui::Button::new("Redo"))
                         .clicked()
                     {
                         self.runtime.redo();
                         ui.ctx().request_repaint();
                     }
-                    if !self.import_preview_active && ui.button("Import image").clicked() {
+                    if !self.ui.import_preview_active && ui.button("Import image").clicked() {
                         image_picker::launch(&self.android_app);
                     }
-                    ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    ui.checkbox(&mut self.ui.finger_drawing, "Draw with finger");
                     if ui.button("Brush").clicked() {
                         self.runtime.set_eraser_enabled(false);
-                        self.show_brush = true;
+                        self.ui.show_brush = true;
                     }
                     if ui.button("Eraser").clicked() {
                         self.runtime.set_eraser_enabled(true);
-                        self.show_brush = true;
+                        self.ui.show_brush = true;
                     }
                     if ui.button("Brush settings").clicked() {
-                        self.show_brush = !self.show_brush;
+                        self.ui.show_brush = !self.ui.show_brush;
                     }
                     if ui.button("Layers").clicked() {
-                        self.show_layers = !self.show_layers;
+                        self.ui.show_layers = !self.ui.show_layers;
                     }
-                    ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
+                    ui.add(egui::Slider::new(&mut self.ui.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
 
                 // Keep the zoom control separate from drawing tools so it stays easy to reach
@@ -1144,13 +1124,13 @@ impl DzpApp {
         }
 
         if return_to_gallery {
-            if self.import_preview_active {
+            if self.ui.import_preview_active {
                 self.runtime.cancel_image_import();
-                self.import_preview_active = false;
-                self.import_drag = None;
+                self.ui.import_preview_active = false;
+                self.ui.import_drag = None;
             }
-            self.screen = AppScreen::Gallery;
-            self.thumbnail_cache.clear();
+            self.ui.screen = AppScreen::Gallery;
+            self.ui.thumbnail_cache.clear();
             self.process_autosave(ui.ctx());
             return;
         }
@@ -1158,7 +1138,7 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        if self.show_brush && ui.available_width() >= 560.0 {
+        if self.ui.show_brush && ui.available_width() >= 560.0 {
             egui::Panel::left("dzp-brush-settings")
                 .default_size(230.0)
                 .min_size(190.0)
@@ -1167,20 +1147,20 @@ impl DzpApp {
                     25,
                     30,
                     37,
-                    (self.panel_opacity * 255.0).round() as u8,
+                    (self.ui.panel_opacity * 255.0).round() as u8,
                 )))
                 .show(ui, |ui| self.show_brush_panel(ui));
-        } else if self.show_brush {
-            let mut open = self.show_brush;
+        } else if self.ui.show_brush {
+            let mut open = self.ui.show_brush;
             egui::Window::new("Brush")
                 .open(&mut open)
                 .default_width(250.0)
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_brush_panel(ui));
-            self.show_brush = open;
+            self.ui.show_brush = open;
         }
 
-        if self.show_layers && ui.available_width() >= 560.0 {
+        if self.ui.show_layers && ui.available_width() >= 560.0 {
             egui::Panel::right("dzp-layers")
                 .default_size(240.0)
                 .min_size(190.0)
@@ -1189,17 +1169,17 @@ impl DzpApp {
                     25,
                     30,
                     37,
-                    (self.panel_opacity * 255.0).round() as u8,
+                    (self.ui.panel_opacity * 255.0).round() as u8,
                 )))
                 .show(ui, |ui| self.show_layer_panel(ui));
-        } else if self.show_layers {
-            let mut open = self.show_layers;
+        } else if self.ui.show_layers {
+            let mut open = self.ui.show_layers;
             egui::Window::new("Layers")
                 .open(&mut open)
                 .default_width(250.0)
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_layer_panel(ui));
-            self.show_layers = open;
+            self.ui.show_layers = open;
         }
 
         egui::CentralPanel::default()
@@ -1217,7 +1197,7 @@ impl DzpApp {
 
                 self.route_canvas_pointer(ui, &response);
                 self.update_canvas_texture(ui.ctx(), frame, width, height);
-                let canvas_texture_id = self.gl_texture_id.or_else(|| self.texture.as_ref().map(TextureHandle::id));
+                let canvas_texture_id = self.gl_texture_id.or_else(|| self.ui.texture.as_ref().map(TextureHandle::id));
                 if let Some(texture_id) = canvas_texture_id {
                     ui.painter().image(
                         texture_id,
@@ -1233,7 +1213,7 @@ impl DzpApp {
                 let memory = self.runtime.memory_usage();
                 let hud = format!(
                     "FPS {:.0}  |  Tiles {} / 512 MiB  |  Stroke {} / 128 MiB  |  History {} / 256 MiB",
-                    self.fps,
+                    self.ui.fps,
                     memory.engine_tile_payload_bytes / (1024 * 1024),
                     memory.engine_active_stroke_bytes / (1024 * 1024),
                     memory.history_snapshot_bytes / (1024 * 1024),
@@ -1249,7 +1229,7 @@ impl DzpApp {
                         20,
                         25,
                         32,
-                        (self.panel_opacity * 255.0).round() as u8,
+                        (self.ui.panel_opacity * 255.0).round() as u8,
                     ),
                 );
                 ui.painter().text(
@@ -1260,7 +1240,7 @@ impl DzpApp {
                     Color32::from_rgb(175, 190, 204),
                 );
 
-                if let Some(error) = &self.last_error {
+                if let Some(error) = &self.ui.last_error {
                     ui.painter().text(
                         response.rect.center(),
                         egui::Align2::CENTER_CENTER,

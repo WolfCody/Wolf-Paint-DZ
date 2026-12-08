@@ -16,7 +16,7 @@ impl DzpApp {
         height: u32,
     ) {
         if let Err(error) = self.runtime.render_frame(width, height) {
-            self.last_error = Some(error.to_string());
+            self.ui.last_error = Some(error.to_string());
             return;
         }
 
@@ -82,7 +82,7 @@ impl DzpApp {
                             self.gl_texture_size = [width, height];
                         }
                         Err(error) => {
-                            self.last_error =
+                            self.ui.last_error =
                                 Some(format!("OpenGL texture creation failed: {error}"));
                             return;
                         }
@@ -142,15 +142,15 @@ impl DzpApp {
                 }
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
-            self.last_error = None;
+            self.ui.last_error = None;
         } else if context_changed || has_dirty {
             // Host/headless fallback: egui owns the texture if no native GL context exists.
             let image =
                 egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], pixels);
-            if let Some(texture) = self.texture.as_mut() {
+            if let Some(texture) = self.ui.texture.as_mut() {
                 texture.set(image, TextureOptions::LINEAR);
             } else {
-                self.texture =
+                self.ui.texture =
                     Some(ctx.load_texture("dzp-canvas-fallback", image, TextureOptions::LINEAR));
             }
         }
