@@ -2339,7 +2339,10 @@ mod tests {
         for (profile, (hardness, flow, opacity)) in expected.into_iter().enumerate() {
             runtime.apply_brush_profile(profile).unwrap();
             let settings = runtime.brush_settings();
-            assert_eq!(settings.size, 73.0, "preset {profile} must preserve brush size");
+            assert_eq!(
+                settings.size, 73.0,
+                "preset {profile} must preserve brush size"
+            );
             assert_eq!(settings.hardness, hardness);
             assert_eq!(settings.flow, flow);
             assert_eq!(settings.opacity, opacity);
