@@ -316,6 +316,20 @@ impl TileStore {
         self.clone()
     }
 
+    /// Fallible COW snapshot that reports tile-index allocation failure.
+    /// Pixel payload allocations remain shared and do not consume another tile budget.
+    pub fn try_snapshot(&self) -> Result<TileStore, std::collections::TryReserveError> {
+        let mut tiles = HashMap::new();
+        tiles.try_reserve(self.tiles.len())?;
+        for (coord, allocation) in &self.tiles {
+            tiles.insert(*coord, Arc::clone(allocation));
+        }
+        Ok(TileStore {
+            tiles,
+            memory_budget: self.memory_budget.clone(),
+        })
+    }
+
     /// Number of tile payload allocations shared with another owner.
     pub fn shared_tiles(&self) -> usize {
         self.tiles
@@ -635,6 +649,25 @@ mod tests {
         current.set_pixel(600, 10, RED); // a new tile does not belong to the snapshot
 
         assert_eq!(before.detached_snapshot_bytes_against(&current), 2 * TILE_BYTES);
+    }
+
+    #[test]
+    fn fallible_snapshot_shares_tile_payload_without_double_charging_budget() {
+        let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES));
+        let mut store = TileStore::with_budget(Arc::clone(&budget));
+        store.try_set_pixel(10, 10, RED).unwrap();
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+
+        let snapshot = store.try_snapshot().unwrap();
+        assert_eq!(snapshot.pixel(10, 10), RED);
+        assert_eq!(snapshot.shared_tiles(), 1);
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+
+        assert!(store.try_set_pixel(10, 10, BLUE).is_err());
+        assert_eq!(store.pixel(10, 10), RED);
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
+        drop(snapshot);
+        assert_eq!(budget.used_bytes(), TILE_BYTES);
     }
 
 }

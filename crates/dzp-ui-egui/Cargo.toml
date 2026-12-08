@@ -24,11 +24,13 @@ eframe = { version = "=0.38.0", default-features = false, features = [
     "android-game-activity",
 ] }
 log.workspace = true
+jni = { version = "=0.22.4", default-features = false }
 winit = { version = "=0.30.13", default-features = false, features = [
     "android-game-activity",
 ] }
 
 [package.metadata.android]
+java_sources = "android/java"
 package = "com.dzekiwolf.wolfpaintdz"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "android/res"
@@ -43,7 +45,7 @@ label = "DZP — Dzek Wolf Paint"
 icon = "@drawable/ic_launcher_wolf"
 
 [[package.metadata.android.application.activity]]
-name = "com.google.androidgamesdk.GameActivity"
+name = "com.dzekiwolf.wolfpaintdz.WolfPaintGameActivity"
 exported = true
 config_changes = "orientation|keyboardHidden|screenSize|screenLayout|uiMode"
 launch_mode = "singleTop"
