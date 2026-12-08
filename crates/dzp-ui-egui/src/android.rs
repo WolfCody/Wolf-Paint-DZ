@@ -89,7 +89,6 @@ struct DzpApp {
     canvas_input_gate: touch::CanvasInputGate,
     focus_restore: Option<(bool, bool)>,
     left_handed: bool,
-    brush_preview_active: bool,
     touch_style_phone: Option<bool>,
     debug_hud: bool,
 }
@@ -171,7 +170,6 @@ impl DzpApp {
             canvas_input_gate: touch::CanvasInputGate::default(),
             focus_restore: None,
             left_handed: false,
-            brush_preview_active: false,
             touch_style_phone: None,
             debug_hud: true,
         })
@@ -510,7 +508,6 @@ impl DzpApp {
                         }
                     }
                     if let Some(size) = rail_result.preview_size {
-                        self.brush_preview_active = true;
                         let radius = (size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
                         ui.painter().circle_stroke(
                             response.rect.center(),
@@ -519,7 +516,6 @@ impl DzpApp {
                         );
                         ui.ctx().request_repaint();
                     } else {
-                        self.brush_preview_active = false;
                     }
                     match rail_result.action {
                         Some(crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing) => {
@@ -532,7 +528,6 @@ impl DzpApp {
                         None => {}
                     }
                 } else {
-                    self.brush_preview_active = false;
                 }
 
                 if let Some(error) = &self.last_error {
