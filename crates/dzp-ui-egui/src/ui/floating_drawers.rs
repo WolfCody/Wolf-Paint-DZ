@@ -24,10 +24,7 @@ pub fn show_floating_drawer(
     let mut close_button = false;
     let mut drawer_rect = Rect::NOTHING;
 
-    let backdrop = ctx.layer_painter(LayerId::new(
-        Order::Middle,
-        Id::new((id, "backdrop")),
-    ));
+    let backdrop = ctx.layer_painter(LayerId::new(Order::Middle, Id::new((id, "backdrop"))));
     backdrop.rect_filled(safe_rect, 0.0, Color32::from_black_alpha(92));
 
     egui::Area::new(Id::new(id))
