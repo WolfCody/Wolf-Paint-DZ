@@ -1,6 +1,8 @@
 //! Touch-friendly HSV picker with a hue strip and a square saturation/value field.
 
-use eframe::egui::{self, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
+use eframe::egui::{
+    self, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2,
+};
 
 const HUE_SEGMENTS: usize = 180;
 const SV_STEPS: usize = 64;
