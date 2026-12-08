@@ -37,6 +37,8 @@ package = "com.dzekiwolf.wolfpaintdz"
 build_targets = ["aarch64-linux-android"]
 resources = "android/res"
 # NativeActivity is provided by the Android framework; no AndroidX AAR is required.
+# Store native libraries uncompressed for direct mmap from a 16 KiB-aligned APK.
+extract_native_libs = false
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
@@ -45,8 +47,6 @@ target_sdk_version = 37
 [package.metadata.android.application]
 label = "DZP — Dzek Wolf Paint"
 icon = "@drawable/ic_launcher_wolf"
-# Store native libraries uncompressed so Android can mmap them directly from the 16 KiB-aligned APK.
-extract_native_libs = false
 
 [[package.metadata.android.application.activity]]
 name = "com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
