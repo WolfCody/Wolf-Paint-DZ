@@ -81,7 +81,7 @@ impl Default for Adler32 {
 impl Adler32 {
     fn update(&mut self, bytes: &[u8]) {
         const MODULUS: u32 = 65_521;
-        // The zlib Adler-32 bound of 5,552 bytes keeps both accumulators in u32.
+        // 5,552 input bytes keep both accumulators safely below u32::MAX.
         for block in bytes.chunks(5_552) {
             for byte in block {
                 self.a += u32::from(*byte);
@@ -139,7 +139,10 @@ pub(crate) fn write_rgba_png_atomic(
         ));
     }
 
-    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let temporary = temporary_path(destination)?;
     match fs::remove_file(&temporary) {
