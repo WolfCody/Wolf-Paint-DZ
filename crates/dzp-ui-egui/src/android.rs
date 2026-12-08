@@ -66,6 +66,7 @@ struct DzpApp {
     panel_opacity: f32,
     finger_drawing: bool,
     show_color_picker: bool,
+    eyedropper_mode: bool,
     previous_color: [u8; 4],
     floating_windows: Option<crate::floating_windows::FloatingWindowManager>,
     frame_render_ms: f32,
@@ -159,6 +160,7 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             show_color_picker: false,
+            eyedropper_mode: false,
             previous_color,
             floating_windows: None,
             frame_render_ms: 0.0,
@@ -440,6 +442,7 @@ impl DzpApp {
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
                         eraser_active: dock_brush.eraser,
+                        eyedropper_active: self.eyedropper_mode,
                         current_color: Color32::from_rgba_unmultiplied(
                             dock_brush.color[0],
                             dock_brush.color[1],
@@ -473,6 +476,14 @@ impl DzpApp {
                         self.last_tool_tap = Some(now);
                         let eraser = !self.runtime.brush_settings().eraser;
                         self.runtime.set_eraser_enabled(eraser);
+                    }
+                }
+                DockAction::ToggleEyedropper => {
+                    self.eyedropper_mode = !self.eyedropper_mode;
+                    if self.eyedropper_mode {
+                        self.show_brush = false;
+                        self.show_layers = false;
+                        self.show_color_picker = false;
                     }
                 }
                 DockAction::OpenColorPicker => {
