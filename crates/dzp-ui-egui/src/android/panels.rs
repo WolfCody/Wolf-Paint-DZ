@@ -80,7 +80,8 @@ impl DzpApp {
             preset.flow = flow;
             preset.opacity = opacity;
             preset.eraser = false;
-            self.record_result(self.runtime.set_brush_settings(preset));
+            let result = self.runtime.set_brush_settings(preset);
+            self.record_result(result);
         } else if self.brush_profile == 12 {
             ui.label("Custom settings");
         }
@@ -327,7 +328,7 @@ impl DzpApp {
             });
 
         if changed {
-            self.brush_profile = 5;
+            self.brush_profile = 12;
             if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
                 self.last_error = Some(error.to_string());
             }
