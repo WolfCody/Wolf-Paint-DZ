@@ -30,7 +30,11 @@ fn rgb_to_hsv(rgb: [u8; 3]) -> Hsv {
     };
     Hsv {
         h: h.rem_euclid(360.0),
-        s: if max <= f32::EPSILON { 0.0 } else { delta / max },
+        s: if max <= f32::EPSILON {
+            0.0
+        } else {
+            delta / max
+        },
         v: max,
     }
 }
@@ -65,8 +69,8 @@ fn hue_color(h: f32) -> Color32 {
 fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
     let mut mesh = egui::Mesh::default();
     for i in 0..RING_SEGMENTS {
-        let a0 = std::f32::consts::TAU * i as f32 / RING_SEGMENTS as f32
-            - std::f32::consts::FRAC_PI_2;
+        let a0 =
+            std::f32::consts::TAU * i as f32 / RING_SEGMENTS as f32 - std::f32::consts::FRAC_PI_2;
         let a1 = std::f32::consts::TAU * (i + 1) as f32 / RING_SEGMENTS as f32
             - std::f32::consts::FRAC_PI_2;
         let p0 = center + Vec2::angled(a0) * outer;
@@ -77,16 +81,41 @@ fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
         let c1 = hue_color((i + 1) as f32 * 360.0 / RING_SEGMENTS as f32);
         let base = mesh.vertices.len() as u32;
         mesh.vertices.extend([
-            egui::epaint::Vertex { pos: p0, uv: egui::epaint::WHITE_UV, color: c0 },
-            egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c1 },
-            egui::epaint::Vertex { pos: q1, uv: egui::epaint::WHITE_UV, color: c1 },
-            egui::epaint::Vertex { pos: q0, uv: egui::epaint::WHITE_UV, color: c0 },
+            egui::epaint::Vertex {
+                pos: p0,
+                uv: egui::epaint::WHITE_UV,
+                color: c0,
+            },
+            egui::epaint::Vertex {
+                pos: p1,
+                uv: egui::epaint::WHITE_UV,
+                color: c1,
+            },
+            egui::epaint::Vertex {
+                pos: q1,
+                uv: egui::epaint::WHITE_UV,
+                color: c1,
+            },
+            egui::epaint::Vertex {
+                pos: q0,
+                uv: egui::epaint::WHITE_UV,
+                color: c0,
+            },
         ]);
-        mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        mesh.indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.painter().circle_stroke(center, outer, Stroke::new(1.0, Color32::from_black_alpha(110)));
-    ui.painter().circle_stroke(center, inner, Stroke::new(1.0, Color32::from_black_alpha(110)));
+    ui.painter().circle_stroke(
+        center,
+        outer,
+        Stroke::new(1.0, Color32::from_black_alpha(110)),
+    );
+    ui.painter().circle_stroke(
+        center,
+        inner,
+        Stroke::new(1.0, Color32::from_black_alpha(110)),
+    );
 }
 
 /// Circular HSV disk: angle selects saturation and radius selects value.
