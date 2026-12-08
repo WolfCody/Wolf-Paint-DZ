@@ -356,8 +356,11 @@ impl History {
 
     pub fn undo(&mut self, document: &mut Document) -> bool {
         if let Some(layer_id) = self.undo_created_layer_id() {
-            // Move the current layer state (including any metadata edits) into the
-            // history entry. If taking it fails, keep the Undo stack untouched.
+            // Reserve the destination stack before mutating the document.
+            if self.future.try_reserve(1).is_err() {
+                return false;
+            }
+
             let Ok(snapshot) = document.take_layer_snapshot(layer_id) else {
                 return false;
             };
@@ -366,7 +369,9 @@ impl History {
                 return false;
             };
             *stored = snapshot;
-            let Some(entry) = self.past.pop_back() else { return false; };
+            let Some(entry) = self.past.pop_back() else {
+                return false;
+            };
             let cost = entry.cost_bytes();
             self.past_used = self.past_used.saturating_sub(cost);
             self.future_used = self.future_used.saturating_add(cost);
@@ -374,12 +379,23 @@ impl History {
             return true;
         }
 
+        // Reserve before swapping pixels. If reservation fails, both the
+        // document and the Undo stack remain unchanged.
+        if self.future.try_reserve(1).is_err() {
+            return false;
+        }
         let Some(HistoryEntry::Tiles(entry)) = self.past.pop_back() else {
             return false;
         };
+        let Some(inverse) = swap_tiles(&entry, document) else {
+            // pop_back retained the existing capacity, so this restoration
+            // cannot allocate.
+            self.past.push_back(HistoryEntry::Tiles(entry));
+            return false;
+        };
+
         let previous_cost = entry.cost_bytes();
         self.past_used = self.past_used.saturating_sub(previous_cost);
-        let inverse = swap_tiles(entry, document);
         let inverse_cost = inverse.cost_bytes();
         if !inverse.tiles.is_empty() {
             self.future_used = self.future_used.saturating_add(inverse_cost);
@@ -391,13 +407,19 @@ impl History {
 
     pub fn redo(&mut self, document: &mut Document) -> bool {
         if let Some(layer_id) = self.redo_created_layer_id() {
+            // Reserve the destination stack before restoring the layer.
+            if self.past.try_reserve(1).is_err() {
+                return false;
+            }
             let Some(HistoryEntry::CreatedLayer(snapshot)) = self.future.last() else {
                 return false;
             };
             if snapshot.metadata.id != layer_id || document.restore_layer_snapshot(snapshot).is_err() {
                 return false;
             }
-            let Some(entry) = self.future.pop() else { return false; };
+            let Some(entry) = self.future.pop() else {
+                return false;
+            };
             let cost = entry.cost_bytes();
             self.future_used = self.future_used.saturating_sub(cost);
             self.past_used = self.past_used.saturating_add(cost);
@@ -405,12 +427,21 @@ impl History {
             return true;
         }
 
+        // The inverse tile snapshots and destination queue capacity are both
+        // prepared before any document pixels are changed.
+        if self.past.try_reserve(1).is_err() {
+            return false;
+        }
         let Some(HistoryEntry::Tiles(entry)) = self.future.pop() else {
             return false;
         };
+        let Some(inverse) = swap_tiles(&entry, document) else {
+            self.future.push(HistoryEntry::Tiles(entry));
+            return false;
+        };
+
         let previous_cost = entry.cost_bytes();
         self.future_used = self.future_used.saturating_sub(previous_cost);
-        let inverse = swap_tiles(entry, document);
         let inverse_cost = inverse.cost_bytes();
         if !inverse.tiles.is_empty() {
             self.past_used = self.past_used.saturating_add(inverse_cost);
@@ -435,18 +466,54 @@ impl Drop for History {
     }
 }
 
-fn swap_tiles(entry: StrokeEntry, document: &mut Document) -> StrokeEntry {
-    let mut inverse = Vec::with_capacity(entry.tiles.len());
-    for snapshot in entry.tiles {
-        let Some(store) = document.layer_store_mut(snapshot.layer) else { continue; };
+fn swap_tiles(entry: &StrokeEntry, document: &mut Document) -> Option<StrokeEntry> {
+    let mut inverse = Vec::new();
+    inverse.try_reserve_exact(entry.tiles.len()).ok()?;
+
+    // Count missing index entries per layer, then reserve all map capacity
+    // before restoring any tile. A failed reservation leaves pixels untouched.
+    let mut reserve_by_layer = Vec::<(LayerId, usize)>::new();
+    reserve_by_layer.try_reserve_exact(entry.tiles.len()).ok()?;
+    for snapshot in &entry.tiles {
+        let store = document.layer_store_mut(snapshot.layer)?;
+        if snapshot.before.is_some() && !store.contains(snapshot.coord) {
+            if let Some((_, count)) = reserve_by_layer
+                .iter_mut()
+                .find(|(layer, _)| *layer == snapshot.layer)
+            {
+                *count = count.checked_add(1)?;
+            } else {
+                reserve_by_layer.push((snapshot.layer, 1));
+            }
+        }
+    }
+
+    for (layer, additional) in reserve_by_layer {
+        document
+            .layer_store_mut(layer)?
+            .try_reserve_additional_tiles(additional)
+            .ok()?;
+    }
+
+    for snapshot in &entry.tiles {
+        let store = document.layer_store_mut(snapshot.layer)?;
         let current = store.shared_tile(snapshot.coord).cloned();
         match &snapshot.before {
-            Some(tile) => { store.insert(snapshot.coord, Arc::clone(tile)); }
-            None => { store.remove(snapshot.coord); }
+            Some(tile) => {
+                store.insert(snapshot.coord, Arc::clone(tile));
+            }
+            None => {
+                store.remove(snapshot.coord);
+            }
         }
-        inverse.push(TileSnapshot { layer: snapshot.layer, coord: snapshot.coord, before: current });
+        inverse.push(TileSnapshot {
+            layer: snapshot.layer,
+            coord: snapshot.coord,
+            before: current,
+        });
     }
-    StrokeEntry { tiles: inverse }
+
+    Some(StrokeEntry { tiles: inverse })
 }
 
 #[cfg(test)]
