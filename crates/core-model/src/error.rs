@@ -5,10 +5,18 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RpxError {
     InvalidArgument(String),
-    CanvasTooLarge { width: u32, height: u32, max_dimension: u32, max_pixels: u64 },
+    CanvasTooLarge {
+        width: u32,
+        height: u32,
+        max_dimension: u32,
+        max_pixels: u64,
+    },
     InvalidHandle(u64),
     NotInitialized,
-    ResourceLimit { requested_bytes: usize, budget_bytes: usize },
+    ResourceLimit {
+        requested_bytes: usize,
+        budget_bytes: usize,
+    },
     Unsupported(&'static str),
     Io(String),
     Internal(String),
@@ -45,13 +53,21 @@ impl fmt::Display for RpxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RpxError::InvalidArgument(m) => write!(f, "invalid argument: {m}"),
-            RpxError::CanvasTooLarge { width, height, max_dimension, max_pixels } => write!(
+            RpxError::CanvasTooLarge {
+                width,
+                height,
+                max_dimension,
+                max_pixels,
+            } => write!(
                 f,
                 "canvas {width}x{height} exceeds limits (max side {max_dimension}, max pixels {max_pixels})"
             ),
             RpxError::InvalidHandle(raw) => write!(f, "invalid handle: {raw}"),
             RpxError::NotInitialized => write!(f, "engine not initialized"),
-            RpxError::ResourceLimit { requested_bytes, budget_bytes } => write!(
+            RpxError::ResourceLimit {
+                requested_bytes,
+                budget_bytes,
+            } => write!(
                 f,
                 "memory allocation requires {requested_bytes} bytes, exceeding the configured {budget_bytes}-byte budget"
             ),
