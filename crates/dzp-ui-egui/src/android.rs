@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::android_input::{self, NativePointerSample};
-use core_brush::OneEuroFilter2D;
+use core_brush::{OneEuroConfig, OneEuroFilter2D};
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
@@ -68,6 +68,7 @@ struct DzpApp {
     frame_render_ms: f32,
     frame_copy_ms: f32,
     stroke_filter: OneEuroFilter2D,
+    stabilizer_level: u8,
     stylus_guard: StylusGuard,
     active_pointer_tool: Option<PointerToolType>,
     active_native_pointer_id: Option<i32>,
@@ -152,6 +153,7 @@ impl DzpApp {
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
             stroke_filter: OneEuroFilter2D::default(),
+            stabilizer_level: 0,
             stylus_guard: StylusGuard::default(),
             active_pointer_tool: None,
             active_native_pointer_id: None,
