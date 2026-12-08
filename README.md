@@ -8,7 +8,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed 
 
 ## Pure Rust status
 
-Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-08, after One-Euro input stabilisation, canvas pointer ownership, JPEG/WebP SAF export and WAL recovery integration tests). Current CI status must be checked against the exact head.
+Reviewed source: `main` at `6981565f1a720fff4758bff108b4bb4ab7836e5b` (2026-12-09, after fallible raster/stroke allocation, zoom-aware bounded stroke resampling, the 64-recipe brush library and PR #482's Clippy fix). The cached HSV field is proposed in PR #484 and has not yet merged.
 
 | Area | Pure Rust status |
 |---|---|
