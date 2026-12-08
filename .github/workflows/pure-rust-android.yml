@@ -57,7 +57,7 @@ jobs:
 
       - name: Rust formatting, tests and lint
         run: |
-          cargo fmt --package dzp-ui-egui -- --check
+          cargo fmt --all -- --check
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -66,16 +66,10 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          # Disable pipefail only for the license prompt so the expected SIGPIPE
-          # from `yes` does not hide sdkmanager's actual exit status.
+          # Ignore only the expected SIGPIPE from yes; preserve sdkmanager's exit status.
           set +o pipefail
           yes | "$SDKMANAGER" --licenses > /dev/null
-          LICENSE_STATUS=$?
           set -o pipefail
-          if (( LICENSE_STATUS != 0 )); then
-            echo "::error::Android SDK license acceptance failed"
-            exit "$LICENSE_STATUS"
-          fi
 
           PACKAGES=("platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}")
           SDK_READY=false
