@@ -10,10 +10,13 @@ impl DzpApp {
         width: u32,
         height: u32,
     ) {
+        let render_started = Instant::now();
         if let Err(error) = self.runtime.render_frame(width, height) {
             self.last_error = Some(error.to_string());
             return;
         }
+        self.frame_render_ms = render_started.elapsed().as_secs_f32() * 1000.0;
+        let copy_started = Instant::now();
 
         // Android may destroy/recreate the EGL context while the Activity is
         // backgrounded or its surface is replaced. A glow texture name belongs
@@ -149,5 +152,6 @@ impl DzpApp {
                     Some(ctx.load_texture("dzp-canvas-fallback", image, TextureOptions::LINEAR));
             }
         }
+        self.frame_copy_ms = copy_started.elapsed().as_secs_f32() * 1000.0;
     }
 }
