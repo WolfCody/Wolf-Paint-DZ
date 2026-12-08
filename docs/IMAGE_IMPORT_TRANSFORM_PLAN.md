@@ -169,3 +169,15 @@ The bridge used by the image picker is a small Java/JNI platform adapter, not th
 8. Autosave journal, crash recovery, corruption tests and Android acceptance — pending.
 
 Do not carry forward the earlier statements that steps 3–5 are wholly pending. The current next product milestone is persistent editable projects, not a second implementation of image Apply.
+
+## Current implementation addendum — NativeActivity, Apply and RPX (2026-12-08)
+
+The status line and early milestones above are historical snapshots. On the current Pure Rust source, the platform picker uses the Android framework `NativeActivity` subclass (not GameActivity or the legacy Compose ActivityResult API). The native SAF adapter launches `ACTION_OPEN_DOCUMENT`, bounded-decodes a local image and hands straight-alpha RGBA8 bytes to the JNI 0.22 bridge. This path does not modify `app/`.
+
+**Implemented:** transform preview (move, scale/rotate and projective corner edits), Cancel, and transactional Apply into a new sparse raster layer. Apply is one undo-history operation. Import rollback tests cover budget exhaustion and allocation/commit failure; existing layer pixels and Undo/Redo stacks remain unchanged on failure.
+
+**Implemented:** RPX v1 save/open in `core-model`/Engine, with deterministic ZIP32 stored-only members, bounded manifest parsing, CRC validation, strict archive entry/path validation, atomic file replacement, and candidate-only document publication. Tile restoration reserves the shared 512 MiB Engine budget. The Pure Rust app-private gallery supports Save/Open of RPX documents.
+
+**Integrated in PR #264:** persistent document identity, per-document debounced autosave and startup recovery. The app writes a recovery RPX after committed edits, restores the newest valid project/autosave on startup, and preserves the saved project if an autosave is invalid. The autosave journal is removed only after a successful durable project save. Full CI for the exact PR head remains required before this is considered accepted.
+
+The current app-private Save flow is intentionally separate from SAF export. Saving to a user-selected external URI and flattened PNG/JPEG/WebP export remain future work. RPX v1 is raster-only and stored-only ZIP32; it does not yet define vector/animation content.
