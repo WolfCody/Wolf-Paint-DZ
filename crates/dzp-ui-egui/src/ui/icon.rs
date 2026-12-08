@@ -27,10 +27,18 @@ pub fn icon_button_sized(
     enabled: bool,
     size: f32,
 ) -> Response {
-    let size = if size.is_finite() { size.max(32.0) } else { 48.0 };
+    let size = if size.is_finite() {
+        size.max(32.0)
+    } else {
+        48.0
+    };
     let (rect, response) = ui.allocate_exact_size(
         vec2(size, size),
-        if enabled { Sense::click() } else { Sense::hover() },
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
 
     if ui.is_rect_visible(rect) {
