@@ -37,10 +37,32 @@ pub struct Tile {
 
 impl Tile {
     /// A fully transparent tile (all bytes zero).
+    ///
+    /// Compatibility constructor for callers that cannot propagate allocation errors.
+    /// Engine drawing paths should use the fallible constructor below.
     pub fn transparent() -> Tile {
         Tile {
             data: vec![0u8; TILE_BYTES],
         }
+    }
+
+    /// Fallibly allocates a fully transparent tile on the heap.
+    ///
+    /// Capacity is reserved before initialization so callers on the drawing path
+    /// can report allocation failure without panicking.
+    pub fn try_transparent() -> Result<Tile, std::collections::TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(TILE_BYTES)?;
+        data.resize(TILE_BYTES, 0);
+        Ok(Tile { data })
+    }
+
+    /// Fallibly copies this tile's pixel payload.
+    pub fn try_clone(&self) -> Result<Tile, std::collections::TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(self.data.len())?;
+        data.extend_from_slice(&self.data);
+        Ok(Tile { data })
     }
 
     /// Builds a tile from exactly [`TILE_BYTES`] bytes (for example read from disk); `None` for any other length.
@@ -140,6 +162,27 @@ mod tests {
         assert_eq!(TILE_SIZE, 256);
         assert_eq!(TILE_PIXELS, 65_536);
         assert_eq!(TILE_BYTES, 262_144);
+    }
+
+    #[test]
+    fn fallible_transparent_tile_is_fully_initialized() {
+        let tile = Tile::try_transparent().unwrap();
+        assert_eq!(tile.as_bytes().len(), TILE_BYTES);
+        assert!(tile.is_transparent());
+        assert_eq!(tile.get(0, 0), Some(TRANSPARENT));
+        assert_eq!(tile.get(255, 255), Some(TRANSPARENT));
+    }
+
+    #[test]
+    fn fallible_clone_preserves_pixels_and_has_independent_storage() {
+        let mut source = Tile::try_transparent().unwrap();
+        assert!(source.set(19, 23, [10, 20, 30, 255]));
+
+        let mut copy = source.try_clone().unwrap();
+        assert_eq!(copy.as_bytes(), source.as_bytes());
+        assert!(copy.set(19, 23, [40, 50, 60, 255]));
+        assert_eq!(source.get(19, 23), Some([10, 20, 30, 255]));
+        assert_eq!(copy.get(19, 23), Some([40, 50, 60, 255]));
     }
 
     #[test]

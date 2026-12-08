@@ -534,22 +534,33 @@ impl<'a> ManifestCursor<'a> {
         Ok(value)
     }
     fn u8(&mut self) -> Result<u8> {
-        Ok(self.take(1)?[0])
+        let [value] = self.take(1)? else {
+            return Err(RpxError::InvalidArgument(
+                "RPX manifest is truncated".into(),
+            ));
+        };
+        Ok(*value)
     }
     fn u16(&mut self) -> Result<u16> {
-        Ok(u16::from_le_bytes(
-            self.take(2)?.try_into().expect("fixed length"),
-        ))
+        let bytes: [u8; 2] = self
+            .take(2)?
+            .try_into()
+            .map_err(|_| RpxError::InvalidArgument("RPX manifest is truncated".into()))?;
+        Ok(u16::from_le_bytes(bytes))
     }
     fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_le_bytes(
-            self.take(4)?.try_into().expect("fixed length"),
-        ))
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| RpxError::InvalidArgument("RPX manifest is truncated".into()))?;
+        Ok(u32::from_le_bytes(bytes))
     }
     fn u64(&mut self) -> Result<u64> {
-        Ok(u64::from_le_bytes(
-            self.take(8)?.try_into().expect("fixed length"),
-        ))
+        let bytes: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| RpxError::InvalidArgument("RPX manifest is truncated".into()))?;
+        Ok(u64::from_le_bytes(bytes))
     }
     fn string_u16(&mut self) -> Result<String> {
         let len = usize::from(self.u16()?);
@@ -1088,16 +1099,28 @@ fn write_u32(writer: &mut impl Write, value: u32) -> Result<()> {
     writer.write_all(&value.to_le_bytes()).map_err(io_error)
 }
 fn read_u16_at(bytes: &[u8], offset: usize) -> Result<u16> {
+    let end = offset
+        .checked_add(2)
+        .ok_or_else(|| RpxError::InvalidArgument("RPX ZIP record offset overflow".into()))?;
     let slice = bytes
-        .get(offset..offset + 2)
+        .get(offset..end)
         .ok_or_else(|| RpxError::InvalidArgument("RPX ZIP record is truncated".into()))?;
-    Ok(u16::from_le_bytes(slice.try_into().expect("two bytes")))
+    let record: [u8; 2] = slice
+        .try_into()
+        .map_err(|_| RpxError::InvalidArgument("RPX ZIP record is truncated".into()))?;
+    Ok(u16::from_le_bytes(record))
 }
 fn read_u32_at(bytes: &[u8], offset: usize) -> Result<u32> {
+    let end = offset
+        .checked_add(4)
+        .ok_or_else(|| RpxError::InvalidArgument("RPX ZIP record offset overflow".into()))?;
     let slice = bytes
-        .get(offset..offset + 4)
+        .get(offset..end)
         .ok_or_else(|| RpxError::InvalidArgument("RPX ZIP record is truncated".into()))?;
-    Ok(u32::from_le_bytes(slice.try_into().expect("four bytes")))
+    let record: [u8; 4] = slice
+        .try_into()
+        .map_err(|_| RpxError::InvalidArgument("RPX ZIP record is truncated".into()))?;
+    Ok(u32::from_le_bytes(record))
 }
 fn zip_u32(value: u64) -> Result<u32> {
     u32::try_from(value).map_err(|_| RpxError::ResourceLimit {

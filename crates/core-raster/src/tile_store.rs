@@ -144,12 +144,15 @@ pub struct TileAllocation {
 }
 
 impl TileAllocation {
-    fn transparent(budget: Option<&Arc<TileMemoryBudget>>) -> Result<Self, TileBudgetExceeded> {
+    fn transparent(budget: Option<&Arc<TileMemoryBudget>>) -> Result<Self, TileStoreMutationError> {
+        // The reservation is released automatically if the pixel payload
+        // allocation fails before this TileAllocation is constructed.
         let reservation = budget
             .map(|budget| budget.reserve(TILE_BYTES))
             .transpose()?;
+        let tile = Tile::try_transparent().map_err(TileStoreMutationError::Allocation)?;
         Ok(Self {
-            tile: Tile::transparent(),
+            tile,
             _reservation: reservation,
         })
     }
@@ -157,12 +160,18 @@ impl TileAllocation {
     fn copy_for_write(
         &self,
         budget: Option<&Arc<TileMemoryBudget>>,
-    ) -> Result<Self, TileBudgetExceeded> {
+    ) -> Result<Self, TileStoreMutationError> {
+        // Reserve the second live payload before copying. If Vec reservation
+        // fails, the local lease is dropped and the original Arc stays intact.
         let reservation = budget
             .map(|budget| budget.reserve(TILE_BYTES))
             .transpose()?;
+        let tile = self
+            .tile
+            .try_clone()
+            .map_err(TileStoreMutationError::Allocation)?;
         Ok(Self {
-            tile: self.tile.clone(),
+            tile,
             _reservation: reservation,
         })
     }
@@ -319,11 +328,8 @@ impl TileStore {
             }
 
             let replacement = match self.tiles.get(&coord) {
-                Some(shared) => shared
-                    .copy_for_write(self.memory_budget.as_ref())
-                    .map_err(TileStoreMutationError::BudgetExceeded)?,
-                None => TileAllocation::transparent(self.memory_budget.as_ref())
-                    .map_err(TileStoreMutationError::BudgetExceeded)?,
+                Some(shared) => shared.copy_for_write(self.memory_budget.as_ref())?,
+                None => TileAllocation::transparent(self.memory_budget.as_ref())?,
             };
             self.tiles.insert(coord, Arc::new(replacement));
         }
