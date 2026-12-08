@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use core_brush::OneEuroFilter2D;
+use core_brush::{OneEuroFilter2D, PointerAction, PointerToolType, StylusGuard};
+use crate::android_input::{self, NativePointerSample};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::event_loop::ControlFlow;
@@ -17,7 +18,7 @@ mod project_file_picker;
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
-use crate::runtime::EditorRuntime;
+use crate::runtime::{BrushSettings, EditorRuntime};
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -132,6 +133,11 @@ struct DzpApp {
     panel_opacity: f32,
     finger_drawing: bool,
     stroke_filter: OneEuroFilter2D,
+    stylus_guard: StylusGuard,
+    active_pointer_tool: Option<PointerToolType>,
+    active_native_pointer_id: Option<i32>,
+    last_native_pointer_time_ns: Option<i64>,
+    hardware_eraser_restore: Option<BrushSettings>,
     fps: f32,
     last_error: Option<String>,
     status_message: Option<String>,
@@ -186,6 +192,7 @@ impl DzpApp {
 
         image_picker::register_ui_context(context.egui_ctx.clone());
         project_file_picker::register_ui_context(context.egui_ctx.clone());
+        android_input::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
             runtime,
             project_dir,
@@ -203,6 +210,11 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             stroke_filter: OneEuroFilter2D::default(),
+            stylus_guard: StylusGuard::default(),
+            active_pointer_tool: None,
+            active_native_pointer_id: None,
+            last_native_pointer_time_ns: None,
+            hardware_eraser_restore: None,
             fps: 0.0,
             last_error: startup_warning,
             status_message: None,
