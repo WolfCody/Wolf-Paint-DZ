@@ -605,13 +605,8 @@ impl EditorRuntime {
     /// excludes editor zoom, pan, rotation and UI chrome.
     pub fn export_flattened_png(&mut self, destination: impl AsRef<Path>) -> Result<()> {
         let (width, height, pixels) = self.render_flattened_rgba()?;
-        crate::png_export::write_rgba_png_atomic(
-            destination.as_ref(),
-            width,
-            height,
-            &pixels,
-        )
-        .map_err(|error| RpxError::Io(format!("PNG export failed: {error}")))?;
+        crate::png_export::write_rgba_png_atomic(destination.as_ref(), width, height, &pixels)
+            .map_err(|error| RpxError::Io(format!("PNG export failed: {error}")))?;
         Ok(())
     }
 
