@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
 use jni::vm::JavaVM;
-use jni::{
+use jni::{jni_sig, jni_str, 
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{JByteBuffer, JClass, JString},
@@ -83,7 +83,12 @@ pub(crate) fn launch(app: &AndroidApp) {
             let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
             let activity =
                 unsafe { env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)? };
-            env.call_method(activity.as_ref(), "launchImagePicker", "()V", &[])?;
+            env.call_method(
+                activity.as_ref(),
+                jni_str!("launchImagePicker"),
+                jni_sig!(() -> void),
+                &[],
+            )?;
             Ok(())
         });
         if let Err(error) = result {
@@ -148,7 +153,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nati
         // returns, so the Java buffer cannot expire during this copy.
         let source = unsafe { std::slice::from_raw_parts(address, expected) };
         rgba.extend_from_slice(source);
-        let display_name = env.get_string(&display_name)?.to_string_lossy().into_owned();
+        let display_name = display_name.try_to_string(env)?;
 
         set_event(ImagePickerEvent::Picked {
             width: width as u32,
@@ -170,7 +175,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nati
     message: JString<'local>,
 ) {
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let message = env.get_string(&message)?.to_string_lossy().into_owned();
+        let message = message.try_to_string(env)?;
         set_event(ImagePickerEvent::Failed(message));
         Ok(())
     });
