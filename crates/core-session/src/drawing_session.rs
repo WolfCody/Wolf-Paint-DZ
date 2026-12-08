@@ -80,6 +80,9 @@ fn map_stroke_error(error: StrokeError) -> RpxError {
         | StrokeError::EngineMemoryBudgetExceeded { requested_bytes, budget_bytes } => {
             RpxError::ResourceLimit { requested_bytes, budget_bytes }
         }
+        StrokeError::AllocationFailed => {
+            RpxError::Internal("unable to reserve memory for active stroke bookkeeping".into())
+        }
     }
 }
 
