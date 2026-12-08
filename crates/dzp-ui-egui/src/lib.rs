@@ -7,6 +7,11 @@
 pub mod runtime;
 
 #[cfg(target_os = "android")]
+#[path = "android/project_file_picker.rs"]
+pub(crate) mod project_file_picker;
+
+#[cfg(target_os = "android")]
 mod android;
+
 pub(crate) mod png_export;
 pub(crate) mod project_paths;
