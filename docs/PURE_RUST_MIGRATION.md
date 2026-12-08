@@ -217,3 +217,42 @@ Only after those gates pass should a separate cleanup PR remove legacy Kotlin/Co
 - `.github/workflows/android.yml` still validates the legacy Kotlin/Compose/JNI fallback.
 - `.github/workflows/pure-rust-android.yml` is the new Pure Rust APK gate. PR #222 enabled `push: main` and expanded PR path filters to core crates/build policy. It runs formatting/tests/Clippy, Python checks, Android target checks, cargo-deny, GameActivity APK build, no-INTERNET inspection, ELF 16 KiB verification and APK zip alignment.
 - Do not treat a `startup_failure` without job records as a Rust compile/test failure. Do not claim CI green until a post-merge run for the exact main SHA completes successfully. Physical-device acceptance remains a separate gate.
+
+
+## Current-source status refresh — 2026-12-08 (PR #247 validation)
+
+This section supersedes earlier status statements in this document where they conflict with the current `main` source at `efbb0e8a63641fce898a4b03704abf6d8640277b`. PR #247 (`fix/android-saf-jni-0224-2026-12-08`) contains the JNI 0.22.4 compatibility fix for the Pure Rust image-picker callback; its Android checks must pass before that fix is considered accepted.
+
+### Implemented in the Pure Rust UI
+
+- `crates/dzp-ui-egui` is the one active Pure Rust application crate. Do not recreate the removed `dzp-app` scaffold.
+- Android starts at `android_main(AndroidApp)` through winit/GameActivity. eframe uses the Glow GLES renderer; the event loop enters `ControlFlow::Wait` while idle.
+- `EditorRuntime` uses the existing `core-model` and `core-session`; egui does not own a second persistent pixel model. Raster tiles, strokes, undo/redo and layer data remain in the Rust engine.
+- Welcome and Gallery screens are wired to a session-local multi-document runtime: create documents with a validated name/width/height, list/select/close them, keep a separate drawing session/history per open document, and lazily render visible thumbnails. The UI caps its gallery texture cache at 32 entries. These documents are in memory only and are not durable across process termination.
+- The editor provides Brush/Eraser, five parameter profiles (Soft, Balanced, Crisp, Sketch, Wash), size/hardness/opacity/flow and colour controls, Undo/Redo, finger-drawing toggle, and runtime-backed layer add/select/remove/rename/reorder/visibility/opacity/lock.
+- Wide screens use docked brush/layer panels at the 560-point layout threshold; narrow layouts use floating windows. Panel opacity is adjustable from 55% to 100%, default 82%.
+- The canvas uses a retained Glow texture and dirty-rectangle GLES `glTexSubImage2D` uploads. The CPU compositor is still a full-viewport recomposite on a dirty frame; dirty rectangles currently reduce GPU transfer, not CPU composition work.
+- Basic two-contact pan/zoom/rotation and cancellation of a live stroke when a second contact is recognised are implemented. Touch force is forwarded when egui supplies it; otherwise the input path defaults to full pressure.
+- The Android image-import flow is now connected in the Pure Rust UI: the GameActivity SAF adapter starts `ACTION_OPEN_DOCUMENT`, bounds decoded RGBA8 data at 64 MiB, passes a direct buffer through JNI callbacks, then the egui UI provides a non-destructive transform preview, corner/move manipulation, two-touch transform, Cancel and Apply into a new raster layer/history operation. The Java GameActivity subclass is an isolated Android platform shim, not a Kotlin UI or ViewModel/JNI command queue. PR #247 updates its Rust side to the typed JNI 0.22.4 string/signature APIs.
+
+### Still incomplete or not accepted
+
+- Native durable `.rpx` save/open, working-copy journal, autosave and crash recovery. The gallery is session-local; unsaved in-memory documents are lost when the process terminates.
+- Android `ToolType::Stylus` classification and verified hardware pressure/tilt/buttons, eraser-tool metadata and palm rejection. Passing egui touch force is not proof of full stylus support.
+- Complete pointer-priority routing and exhaustive multitouch conflict behavior on Android hardware.
+- R/C/S phase timing HUD; current HUD reports FPS and selected memory categories, not the full requested timing breakdown.
+- Incremental tile-local CPU compositing. Current dirty-rectangle optimization is on the GPU upload path only.
+- Physical Android 15 device acceptance for launch, drawing, stylus, lifecycle, keyboard, rotation/resume and sustained performance.
+- A fully modular UI source tree. `android.rs` remains a large app/screen/controller module and should be split before adding more editor features, with UI state kept separate from `EditorRuntime`.
+
+### Android build and offline policy
+
+- Root workspace already includes `crates/dzp-ui-egui`; the crate already has the Android package, GameActivity, icon, SDK 26/target 37 metadata and `main` cdylib configuration.
+- The project currently uses `cargo-rapk 0.24.0` in CI (not cargo-apk2). The Pure Rust workflow sets `CARGO_RAPK_PAGE_SIZE_KB=16`, builds the aarch64 APK, checks the manifest for INTERNET, checks all native ELF PT_LOAD alignments and runs 16 KiB APK zip alignment. aarch64 and x86_64 Rust target checks are included.
+- `.cargo/config.toml` includes `-Wl,-z,max-page-size=16384` for aarch64, x86_64 and armv7 Android targets. Cargo commands use the committed lockfile and `--locked`.
+- Root `jni = 0.21.1` remains part of the legacy `core-ffi` workspace bridge; `dzp-ui-egui` pins `jni = 0.22.4` for the isolated GameActivity image-picker bridge. This is a temporary coexistence boundary until legacy retirement.
+- The app must remain offline: no INTERNET permission and no runtime networking clients. Build-time dependency retrieval is separate from runtime permissions.
+
+### Legacy retirement gates
+
+Keep `app/`, Gradle/wrapper, `core-ffi`, the legacy JNI bridge and legacy CI. Remove them only in a separate cleanup PR after durable persistence, feature/input parity, Pure Rust APK and all package-policy checks, emulator tests, and physical Android 15 acceptance pass on the exact cleanup candidate. A successful host test or Android cross-target `cargo check` alone is not proof of a launchable/device-accepted APK.
