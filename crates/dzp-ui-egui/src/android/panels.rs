@@ -106,7 +106,7 @@ impl DzpApp {
             CATEGORIES
                 .iter()
                 .position(|name| *name == BUILTIN_BRUSH_PRESETS[self.brush_profile].category)
-                .map_or(0, |index| index + 1)
+                .unwrap_or(0)
         } else {
             0
         };
@@ -131,14 +131,15 @@ impl DzpApp {
                     && preset.name.to_lowercase().contains(&search_query)
             })
             .unwrap_or(usize::MAX);
-        let mut selected = if category != original_category {
+        let mut selected = if category != original_category && category != 0 {
             first_in_category
         } else if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
             self.brush_profile
         } else {
             usize::MAX
         };
-        let mut profile_changed = category != original_category;
+        // Opening the All view is a filter change, not a brush-selection action.
+        let mut profile_changed = category != original_category && category != 0;
         egui::ScrollArea::vertical()
             .id_salt("dzp-brush-presets")
             .max_height(220.0)
