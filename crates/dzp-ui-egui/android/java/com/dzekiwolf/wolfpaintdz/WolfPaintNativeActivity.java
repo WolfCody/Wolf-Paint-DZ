@@ -492,7 +492,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             sendPointerSample(
                     pointerAction,
                     event.getPointerId(pointer),
-                    event.getToolType(pointer),
+                    normalizedToolType(event, pointer),
                     event.getX(pointer),
                     event.getY(pointer),
                     event.getPressure(pointer),
