@@ -144,11 +144,7 @@ pub(crate) fn launch_open_project(app: &AndroidApp) {
     launch(app, Request::OpenProject);
 }
 
-pub(crate) fn launch_save_project(
-    app: &AndroidApp,
-    staged_path: &Path,
-    suggested_name: &str,
-) {
+pub(crate) fn launch_save_project(app: &AndroidApp, staged_path: &Path, suggested_name: &str) {
     launch(
         app,
         Request::SaveProject {
@@ -158,11 +154,7 @@ pub(crate) fn launch_save_project(
     );
 }
 
-pub(crate) fn launch_png_export(
-    app: &AndroidApp,
-    staged_path: &Path,
-    suggested_name: &str,
-) {
+pub(crate) fn launch_png_export(app: &AndroidApp, staged_path: &Path, suggested_name: &str) {
     launch(
         app,
         Request::ExportPng {
