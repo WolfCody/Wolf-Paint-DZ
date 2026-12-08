@@ -1972,7 +1972,7 @@ mod tests {
         );
         drop(runtime);
 
-        let restored = EditorRuntime::new(&work_dir).unwrap();
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
         let documents = restored.documents().unwrap();
         assert_eq!(documents.len(), 1);
         assert!(
@@ -2170,7 +2170,7 @@ mod tests {
         ));
         drop(runtime);
 
-        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let restored = EditorRuntime::new(&work_dir).unwrap();
         let summary = restored
             .documents()
             .unwrap()
