@@ -34,6 +34,7 @@ java_sources = "android/java"
 package = "com.dzekiwolf.wolfpaintdz"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "android/res"
+# NativeActivity is provided by the Android framework; no AndroidX AAR is required.
 
 [package.metadata.android.sdk]
 min_sdk_version = 26

@@ -3,9 +3,11 @@
 //! The UI owns this runtime and calls the session directly. No JNI handles,
 //! command queue, Bitmap, or Kotlin adapter is involved.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
@@ -18,6 +20,9 @@ const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
 /// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
 const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
+const PROJECT_DIRECTORY: &str = "projects";
+const AUTOSAVE_DIRECTORY: &str = "autosaves";
+const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
 
 fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
     if width == 0 || height == 0 {
@@ -96,6 +101,52 @@ pub struct DocumentSummary {
     pub height: u32,
     pub layer_count: usize,
     pub active: bool,
+    pub saved: bool,
+    pub recovered: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DocumentStorage {
+    project_path: PathBuf,
+    autosave_path: PathBuf,
+    recovered: bool,
+}
+
+fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
+    (
+        work_dir.join(PROJECT_DIRECTORY).join(format!("project-{id}.rpx")),
+        work_dir.join(AUTOSAVE_DIRECTORY).join(format!("autosave-{id}.rpx")),
+    )
+}
+
+fn scan_storage_ids(directory: &Path, prefix: &str) -> Result<BTreeMap<u64, PathBuf>> {
+    let mut files = BTreeMap::new();
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(RpxError::Io(error.to_string())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| RpxError::Io(error.to_string()))?;
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("rpx") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let Some(raw_id) = stem.strip_prefix(prefix) else { continue; };
+        let Ok(id) = raw_id.parse::<u64>() else { continue; };
+        if id != 0 {
+            files.insert(id, path);
+        }
+    }
+    Ok(files)
+}
+
+fn next_storage_id(ids: &BTreeSet<u64>) -> Result<u64> {
+    ids.last().copied().unwrap_or(0).checked_add(1)
+        .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))
 }
 
 /// Owns one live raster document and its editor session for the lifetime of the UI.
@@ -111,6 +162,12 @@ pub struct EditorRuntime {
     dirty_rect: Option<DirtyRect>,
     active_stroke_rect: Option<DirtyRect>,
     last_pointer: Option<(f32, f32)>,
+    storage: HashMap<Handle, DocumentStorage>,
+    projects_dir: PathBuf,
+    autosaves_dir: PathBuf,
+    next_document_id: u64,
+    dirty_since: HashMap<Handle, Instant>,
+    startup_warning: Option<String>,
 }
 
 fn make_session(document: &Document) -> Result<DrawingSession> {
@@ -131,31 +188,105 @@ impl EditorRuntime {
         Self::with_canvas_size(work_dir, DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)
     }
 
-    /// Creates a standalone in-memory document with one editable raster layer.
+    /// Creates a durable Rust document store and restores projects/autosaves on launch.
+    /// Only occupied tiles are loaded and every payload remains charged to the Engine's
+    /// shared 512 MiB tile budget.
     pub fn with_canvas_size(
         work_dir: impl AsRef<Path>,
         canvas_width: u32,
         canvas_height: u32,
     ) -> Result<Self> {
         let canvas = CanvasSize::new(canvas_width, canvas_height)?;
-        let engine = Engine::new(EngineConfig::new(work_dir.as_ref()))?;
-        let document_handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
-        let layer_id = engine.add_layer(document_handle, "Layer 1".to_owned())?;
-        let document = engine.document(document_handle)?;
+        let work_dir = work_dir.as_ref();
+        let projects_dir = work_dir.join(PROJECT_DIRECTORY);
+        let autosaves_dir = work_dir.join(AUTOSAVE_DIRECTORY);
+        fs::create_dir_all(&projects_dir).map_err(|error| RpxError::Io(error.to_string()))?;
+        fs::create_dir_all(&autosaves_dir).map_err(|error| RpxError::Io(error.to_string()))?;
+        let engine = Engine::new(EngineConfig::new(work_dir))?;
 
-        let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
-        session.add_layer(LayerId(layer_id));
-        {
-            let document_guard = document
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            session.set_active_layer(&document_guard, LayerId(layer_id))?;
+        let project_files = scan_storage_ids(&projects_dir, "project-")?;
+        let autosave_files = scan_storage_ids(&autosaves_dir, "autosave-")?;
+        let mut ids = BTreeSet::new();
+        ids.extend(project_files.keys().copied());
+        ids.extend(autosave_files.keys().copied());
+        let next_document_id = next_storage_id(&ids)?;
+        let mut storage = HashMap::new();
+        let mut sessions = HashMap::new();
+        let mut first: Option<(Handle, Arc<Mutex<Document>>, DrawingSession)> = None;
+        let mut warnings = Vec::new();
+
+        for id in ids {
+            let (project_path, autosave_path) = storage_paths(work_dir, id);
+            let has_project = project_files.contains_key(&id);
+            let has_autosave = autosave_files.contains_key(&id);
+            let primary = if has_autosave { &autosave_path } else { &project_path };
+            let mut recovered = has_autosave;
+            let loaded = match engine.open_rpx(primary) {
+                Ok(handle) => Some(handle),
+                Err(primary_error) if has_autosave && has_project => {
+                    warnings.push(format!(
+                        "Autosave for project {id} could not be restored ({primary_error}); the last saved project was opened instead"
+                    ));
+                    recovered = false;
+                    match engine.open_rpx(&project_path) {
+                        Ok(handle) => {
+                            let _ = fs::remove_file(&autosave_path);
+                            Some(handle)
+                        }
+                        Err(project_error) => {
+                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                            None
+                        }
+                    }
+                }
+                Err(error) => {
+                    warnings.push(format!("Project {id} could not be opened: {error}"));
+                    None
+                }
+            };
+            let Some(handle) = loaded else { continue; };
+            let document = engine.document(handle)?;
+            let session = {
+                let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                make_session(&guard)?
+            };
+            storage.insert(handle, DocumentStorage {
+                project_path,
+                autosave_path,
+                recovered,
+            });
+            if first.is_some() {
+                sessions.insert(handle, session);
+            } else {
+                first = Some((handle, Arc::clone(&document), session));
+            }
         }
 
-        Ok(Self {
+        let (document_handle, document, session) = if let Some(first) = first {
+            first
+        } else {
+            let handle = engine.create_document("Untitled", DocumentMode::Raster, canvas)?;
+            let layer_id = match engine.add_layer(handle, "Layer 1".to_owned()) {
+                Ok(id) => id,
+                Err(error) => {
+                    let _ = engine.close_document(handle);
+                    return Err(error);
+                }
+            };
+            let document = engine.document(handle)?;
+            let mut session = new_shared_raster_drawing_session(canvas_width, canvas_height);
+            session.add_layer(LayerId(layer_id));
+            {
+                let guard = document.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.set_active_layer(&guard, LayerId(layer_id))?;
+            }
+            (handle, document, session)
+        };
+
+        let mut runtime = Self {
             engine,
             document_handle,
-            sessions: HashMap::new(),
+            sessions,
             document,
             session,
             frame_rgba: Vec::new(),
@@ -163,7 +294,105 @@ impl EditorRuntime {
             dirty_rect: None,
             active_stroke_rect: None,
             last_pointer: None,
-        })
+            storage,
+            projects_dir,
+            autosaves_dir,
+            next_document_id,
+            dirty_since: HashMap::new(),
+            startup_warning: if warnings.is_empty() { None } else { Some(warnings.join("; ")) },
+        };
+
+        // The first-run empty canvas is a valid project recovery point too.
+        if !runtime.storage.contains_key(&runtime.document_handle) {
+            runtime.register_new_storage(runtime.document_handle)?;
+            runtime.autosave_document(runtime.document_handle)?;
+        }
+        Ok(runtime)
+    }
+
+    fn register_new_storage(&mut self, handle: Handle) -> Result<()> {
+        let id = self.next_document_id;
+        self.next_document_id = self.next_document_id.checked_add(1)
+            .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))?;
+        self.storage.insert(handle, DocumentStorage {
+            project_path: self.projects_dir.join(format!("project-{id}.rpx")),
+            autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
+            recovered: false,
+        });
+        Ok(())
+    }
+
+    fn mark_document_dirty(&mut self, handle: Handle) {
+        self.dirty_since.insert(handle, Instant::now());
+    }
+
+    fn autosave_document(&mut self, handle: Handle) -> Result<()> {
+        let storage = self.storage.get(&handle).cloned()
+            .ok_or_else(|| RpxError::Internal("document has no persistent storage identity".into()))?;
+        self.engine.save_rpx(handle, &storage.autosave_path)?;
+        self.dirty_since.remove(&handle);
+        Ok(())
+    }
+
+    /// Saves documents after a short quiet period. A failed write is retried after
+    /// the same debounce interval rather than spinning the Android event loop.
+    pub fn autosave_if_due(&mut self) -> Result<bool> {
+        let now = Instant::now();
+        let due: Vec<Handle> = self.dirty_since.iter()
+            .filter_map(|(handle, changed)| {
+                (now.duration_since(*changed) >= AUTOSAVE_DEBOUNCE).then_some(*handle)
+            })
+            .collect();
+        let mut saved = false;
+        for handle in due {
+            if let Err(error) = self.autosave_document(handle) {
+                self.dirty_since.insert(handle, Instant::now());
+                return Err(error);
+            }
+            saved = true;
+        }
+        Ok(saved)
+    }
+
+    pub fn autosave_delay(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.dirty_since.values()
+            .map(|changed| AUTOSAVE_DEBOUNCE.saturating_sub(now.duration_since(*changed)))
+            .min()
+    }
+
+    pub fn startup_warning(&self) -> Option<&str> {
+        self.startup_warning.as_deref()
+    }
+
+    /// Writes the active or selected document as its canonical in-app RPX project
+    /// and removes the crash-recovery journal only after the durable project succeeds.
+    pub fn save_persistent_document(&mut self, handle: Handle) -> Result<()> {
+        if handle == self.document_handle && self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before saving".into(),
+            ));
+        }
+        if handle == self.document_handle && self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+        let storage = self.storage.get(&handle).cloned()
+            .ok_or_else(|| RpxError::Internal("document has no persistent storage identity".into()))?;
+        self.engine.save_rpx(handle, &storage.project_path)?;
+        match fs::remove_file(&storage.autosave_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(RpxError::Io(error.to_string())),
+        }
+        self.dirty_since.remove(&handle);
+        if let Some(record) = self.storage.get_mut(&handle) {
+            record.recovered = false;
+        }
+        Ok(())
+    }
+
+    pub fn save_active_document(&mut self) -> Result<()> {
+        self.save_persistent_document(self.document_handle)
     }
 
     /// Starts a Rust-owned bounded image-import preview for the active raster document.
@@ -672,6 +901,67 @@ impl EditorRuntime {
         self.document_handle
     }
 
+    /// Saves the active document as an atomic, validated RPX project.
+    ///
+    /// A live brush stroke is finalized first. A temporary image-import preview
+    /// must be explicitly applied or cancelled so it cannot disappear from a save.
+    pub fn save_active_document_rpx(&mut self, destination: impl AsRef<Path>) -> Result<()> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before saving".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+        self.engine.save_rpx(self.document_handle, destination)
+    }
+
+    /// Opens an RPX file into the shared Engine and makes it the active document.
+    ///
+    /// The candidate is fully parsed and budget-checked before registration.
+    /// If creating its editor session fails, the candidate is closed and the
+    /// previously active document/session remain selected.
+    pub fn open_document_rpx(&mut self, source: impl AsRef<Path>) -> Result<Handle> {
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before opening a project".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
+        let handle = self.engine.open_rpx(source)?;
+        let document = match self.engine.document(handle) {
+            Ok(document) => document,
+            Err(error) => {
+                let _ = self.engine.close_document(handle);
+                return Err(error);
+            }
+        };
+        let session = {
+            let document_guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match make_session(&document_guard) {
+                Ok(session) => session,
+                Err(error) => {
+                    drop(document_guard);
+                    let _ = self.engine.close_document(handle);
+                    return Err(error);
+                }
+            }
+        };
+
+        let previous_session = std::mem::replace(&mut self.session, session);
+        self.sessions.insert(self.document_handle, previous_session);
+        self.document_handle = handle;
+        self.document = document;
+        self.reset_presentation();
+        Ok(handle)
+    }
+
     /// Lists all open in-memory documents. Thumbnail pixels are generated separately
     /// so the gallery can request them only for visible cards.
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
@@ -998,6 +1288,59 @@ mod tests {
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_rpx_save_and_open_restores_the_document_and_pixels() {
+        let work_dir = temp_work_dir("rpx-round-trip");
+        let path = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(48.0, 40.0, 0.8).unwrap();
+        // Save finalizes the current stroke before taking the archive snapshot.
+        runtime.save_active_document_rpx(&path).unwrap();
+
+        let saved_preview = runtime.thumbnail_rgba(
+            runtime.active_document_handle(),
+            64,
+            48,
+        ).unwrap();
+
+        runtime.create_document("Temporary", 64, 64).unwrap();
+        let opened = runtime.open_document_rpx(&path).unwrap();
+        assert_eq!(runtime.active_document_handle(), opened);
+        assert_eq!(runtime.document_name(), "Untitled");
+        let summary = runtime.documents().unwrap().into_iter()
+            .find(|item| item.handle == opened)
+            .expect("opened document should be registered");
+        assert_eq!((summary.width, summary.height), (128, 96));
+        assert_eq!(summary.layer_count, 1);
+        let opened_preview = runtime.thumbnail_rgba(opened, 64, 48).unwrap();
+        assert_eq!(opened_preview, saved_preview);
+
+        runtime.close_document(opened).unwrap();
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(work_dir);
+    }
+
+    #[test]
+    fn runtime_refuses_to_persist_an_unapplied_image_import_preview() {
+        let work_dir = temp_work_dir("rpx-preview-guard");
+        let path = work_dir.with_extension("rpx");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
+        runtime.begin_image_import_owned(1, 1, vec![255, 0, 0, 255]).unwrap();
+
+        let error = runtime.save_active_document_rpx(&path).unwrap_err();
+        assert!(matches!(error, RpxError::InvalidArgument(_)));
+        assert!(runtime.image_import_quad_screen().is_ok());
+        assert!(!path.exists());
+
+        runtime.cancel_image_import();
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(work_dir);
     }
 
     #[test]

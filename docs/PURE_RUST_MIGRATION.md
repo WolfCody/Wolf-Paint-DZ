@@ -271,3 +271,10 @@ The pinned `cargo-rapk 0.24.0` release documents that every Maven artifact must 
 - The backend change is **not accepted yet**: the NativeActivity APK must pass Java compilation, packaging, merged-manifest/no-INTERNET verification, every ELF 16 KiB check, APK zip alignment and post-merge CI. Emulator and physical Android 15 acceptance remain separate gates.
 
 The former GameActivity section above is historical design context only; it is no longer the active build target.
+
+
+## NativeActivity dependency cleanup (2026-12-08)
+
+The merged PR #254 changed both eframe and winit to `android-native-activity` and the manifest now launches `WolfPaintNativeActivity`, which subclasses the Android framework `android.app.NativeActivity`. The prior AndroidX GameActivity and AndroidX Core Maven AARs were left in package metadata by the branch's parent PR. They are not part of the NativeActivity class hierarchy and are not required for the SAF shim.
+
+The cleanup removes those two stale `android_libs` entries. The Pure Rust frontend then has no AndroidX GameActivity/Core Maven dependency, while the legacy Kotlin/Compose app continues to keep its own Gradle dependencies. No Cargo dependency or `Cargo.lock` change is expected.

@@ -20,7 +20,7 @@
 | eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-native-activity. |
 | winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and NativeActivity glue; matches egui-winit 0.38.0. |
 | android-activity | 0.6.x (resolved by winit) | Do not add directly: use Winit's re-export so only one Android entry-point glue implementation is linked. |
-| cargo-rapk | 0.24.0 | Pinned build-time APK packager; compiles the Java NativeActivity shim against the Android SDK and supports 16 KiB APK alignment. No third-party Maven AAR is used by the Pure Rust frontend. MSRV 1.88. |
+| cargo-rapk | 0.24.0 | Pinned build-time APK packager with 16 KiB alignment support; not shipped in the APK. MSRV 1.88. |
 | Rust | 1.99.1 (edition 2024, workspace MSRV 1.95) | 1.99.0 had a C-ABI return-value bug on some x86-64 targets, fixed in 1.99.1. |
 | cargo-ndk | 4.1.2 | MSRV 1.86 (fine with 1.99.1). Flags used: `-t`, `-P`, `-o`; passes `--locked` through to cargo. |
 | jni crate | 0.21.1 | 0.22.x is current but is a breaking redesign (`EnvUnowned`/`Env`, new class-loading rules on Android). I verified the 0.21 API (`throw_new` signature) and the 0.22 migration is a planned task, not a hidden assumption. |
@@ -65,9 +65,9 @@ These versions have **not been proven to build together** by a command run in th
 | Rust toolchain | 1.99.1 | Reuses the exact workspace toolchain |
 | eframe / egui | 0.38.0 | Rust UI/runtime; default features disabled, glow selected |
 | winit | 0.30.13 | Android windowing and android-activity 0.6 glue |
-| cargo-rapk | 0.24.0 | Pinned Gradle-free APK packager for the NativeActivity app and its Java framework-only SAF adapter. |
+| cargo-rapk | 0.24.0 | Pinned Gradle-free APK packager; runtime app contains no build tool. |
 | Android SDK platform | android-37.0 | Target SDK 37 |
 | Build Tools | 36.0.0 | AAPT2 and APK packaging |
 | Android NDK | 28.2.13676358 | Native cross-compilation and 16 KB page-size support |
 
-The Pure Rust frontend uses Android's framework `NativeActivity`; its small Java SAF adapter depends only on Android framework APIs. No AndroidX Maven AAR is needed, so the pinned Gradle-free build uses cargo-rapk 0.24.0 with Android platform `android-37.0`. The earlier `cargo-apk2` bootstrap is obsolete. Build tooling may download the pinned Rust and Android SDK artifacts, but the installed app remains offline and declares no INTERNET permission.
+The Pure Rust UI uses the framework `android.app.NativeActivity` backend and does not need AndroidX GameActivity or Core AARs. The pinned `cargo-rapk 0.24.0` builder still supports Maven artifacts for other projects, but none are configured for the NativeActivity frontend. The current workflow uses Android platform `android-37.0`; the earlier `cargo-apk2` bootstrap is obsolete. The installed application remains offline and declares no INTERNET permission.
