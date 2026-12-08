@@ -60,7 +60,9 @@ fn list_saved_projects(directory: &Path) -> std::io::Result<Vec<SavedProject>> {
     }
 
     projects.sort_by(|left, right| {
-        left.name.to_ascii_lowercase().cmp(&right.name.to_ascii_lowercase())
+        left.name
+            .to_ascii_lowercase()
+            .cmp(&right.name.to_ascii_lowercase())
     });
     projects.truncate(MAX_SAVED_PROJECTS);
     Ok(projects)
@@ -238,9 +240,8 @@ impl DzpApp {
             .get(&handle)
             .is_some_and(|current| current == &destination);
         if destination.exists() && !is_current_file {
-            self.last_error = Some(
-                "A saved project already uses that filename. Choose another name.".to_owned(),
-            );
+            self.last_error =
+                Some("A saved project already uses that filename. Choose another name.".to_owned());
             self.show_save_dialog = true;
             return;
         }
@@ -1201,7 +1202,7 @@ impl eframe::App for DzpApp {
             self.last_error = Some(format!("Autosave failed: {error}"));
         }
         if let Some(delay) = self.runtime.autosave_delay() {
-            ui.ctx().request_repaint_after(delay);
+            ui.ctx().request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
         }
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
