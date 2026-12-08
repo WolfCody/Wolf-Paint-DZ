@@ -139,10 +139,8 @@ impl DzpApp {
                     self.canvas_input_gate.finish();
                     return;
                 }
-                match pointer_release_disposition(
-                    self.active_native_pointer_id,
-                    sample.pointer_id,
-                ) {
+                match pointer_release_disposition(self.active_native_pointer_id, sample.pointer_id)
+                {
                     PointerReleaseDisposition::NoActivePointer => {
                         // A Down was latched to the canvas, but stroke creation
                         // failed before assigning a native pointer owner.
