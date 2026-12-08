@@ -816,8 +816,10 @@ impl DzpApp {
             if response.rect.contains(gesture.center_pos) {
                 if import_active {
                     if let Ok(mut points) = self.runtime.image_import_quad_screen() {
-                        let pivot_x = (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
-                        let pivot_y = (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
+                        let pivot_x =
+                            (gesture.center_pos.x - response.rect.min.x) * pixels_per_point;
+                        let pivot_y =
+                            (gesture.center_pos.y - response.rect.min.y) * pixels_per_point;
                         let zoom = gesture.zoom_delta.clamp(0.05, 20.0);
                         let angle = gesture.rotation_delta;
                         let (sin, cos) = angle.sin_cos();
@@ -1002,11 +1004,17 @@ impl eframe::App for DzpApp {
                         RichText::new(self.runtime.document_name())
                             .color(Color32::from_rgb(151, 168, 183)),
                     );
-                    if ui.add_enabled(!self.import_preview_active, egui::Button::new("Undo")).clicked() {
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
+                        .clicked()
+                    {
                         self.runtime.undo();
                         ui.ctx().request_repaint();
                     }
-                    if ui.add_enabled(!self.import_preview_active, egui::Button::new("Redo")).clicked() {
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Redo"))
+                        .clicked()
+                    {
                         self.runtime.redo();
                         ui.ctx().request_repaint();
                     }

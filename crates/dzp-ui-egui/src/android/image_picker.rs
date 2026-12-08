@@ -6,14 +6,14 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use winit::platform::android::activity::AndroidApp;
 use eframe::egui::Context;
+use jni::vm::JavaVM;
 use jni::{
+    EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{JByteBuffer, JClass, JString},
-    EnvUnowned,
 };
-use jni::vm::JavaVM;
+use winit::platform::android::activity::AndroidApp;
 
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -80,10 +80,9 @@ pub(crate) fn launch(app: &AndroidApp) {
             jni::bind_java_type! {
                 WolfPaintActivity => "com.dzekiwolf.wolfpaintdz.WolfPaintGameActivity"
             }
-                let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
-            let activity = unsafe {
-                env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)?
-            };
+            let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
+            let activity =
+                unsafe { env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)? };
             env.call_method(activity.as_ref(), "launchImagePicker", "()V", &[])?;
             Ok(())
         });
@@ -96,7 +95,9 @@ pub(crate) fn launch(app: &AndroidApp) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImagePicked<'local>(
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImagePicked<
+    'local,
+>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     width: i32,
@@ -161,7 +162,9 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nati
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImageFailed<'local>(
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImageFailed<
+    'local,
+>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     message: JString<'local>,
