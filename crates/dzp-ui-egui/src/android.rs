@@ -1541,10 +1541,8 @@ impl DzpApp {
                 }
 
                 if sample.tool == PointerToolType::Eraser {
-                    let mut settings = self.runtime.brush_settings();
-                    self.hardware_eraser_restore = Some(settings);
-                    settings.eraser = true;
-                    self.runtime.set_brush_settings(settings);
+                    self.hardware_eraser_restore = Some(self.runtime.brush_settings());
+                    self.runtime.set_eraser_enabled(true);
                 }
 
                 self.stroke_filter.reset();
