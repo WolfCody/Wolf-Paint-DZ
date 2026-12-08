@@ -26,6 +26,7 @@ pub enum StrokeError {
         requested_bytes: usize,
         budget_bytes: usize,
     },
+    AllocationFailed,
 }
 
 impl std::fmt::Display for StrokeError {
@@ -42,6 +43,10 @@ impl std::fmt::Display for StrokeError {
             Self::EngineMemoryBudgetExceeded { requested_bytes, budget_bytes } => write!(
                 formatter,
                 "active stroke reservations require {requested_bytes} bytes, exceeding the engine-wide {budget_bytes}-byte active-stroke budget"
+            ),
+            Self::AllocationFailed => write!(
+                formatter,
+                "unable to reserve memory for active stroke bookkeeping"
             ),
         }
     }
