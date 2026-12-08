@@ -13,6 +13,7 @@ use winit::platform::android::activity::AndroidApp;
 mod image_picker;
 mod project_file_picker;
 
+use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
 use crate::runtime::EditorRuntime;
@@ -24,6 +25,8 @@ const MAX_SAVED_PROJECTS: usize = 64;
 const MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN: usize = 512;
 const SAF_RPX_STAGING_NAME: &str = ".dzp-saf-export.rpx";
 const SAF_PNG_STAGING_NAME: &str = ".dzp-saf-export.png";
+const SAF_JPEG_STAGING_NAME: &str = ".dzp-saf-export.jpg";
+const SAF_WEBP_STAGING_NAME: &str = ".dzp-saf-export.webp";
 
 #[derive(Debug, Clone)]
 struct SavedProject {
@@ -401,6 +404,14 @@ impl DzpApp {
         self.project_dir.join(SAF_PNG_STAGING_NAME)
     }
 
+    fn saf_jpeg_staging_path(&self) -> PathBuf {
+        self.project_dir.join(SAF_JPEG_STAGING_NAME)
+    }
+
+    fn saf_webp_staging_path(&self) -> PathBuf {
+        self.project_dir.join(SAF_WEBP_STAGING_NAME)
+    }
+
     fn begin_open_project_from_device(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
@@ -453,6 +464,54 @@ impl DzpApp {
         project_file_picker::launch_png_export(&self.android_app);
     }
 
+    fn export_active_canvas_as_jpeg(&mut self) {
+        if self.file_transfer_in_progress || self.import_preview_active {
+            return;
+        }
+        let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
+            Ok(image) => image,
+            Err(error) => {
+                self.last_error = Some(format!("Unable to render JPEG export: {error}"));
+                return;
+            }
+        };
+        let destination = self.saf_jpeg_staging_path();
+        if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
+            let _ = std::fs::remove_file(destination);
+            self.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
+            return;
+        }
+
+        self.file_transfer_in_progress = true;
+        self.last_error = None;
+        self.last_status = Some("Choose where to save the JPEG image…".to_owned());
+        project_file_picker::launch_jpeg_export(&self.android_app);
+    }
+
+    fn export_active_canvas_as_webp(&mut self) {
+        if self.file_transfer_in_progress || self.import_preview_active {
+            return;
+        }
+        let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
+            Ok(image) => image,
+            Err(error) => {
+                self.last_error = Some(format!("Unable to render WebP export: {error}"));
+                return;
+            }
+        };
+        let destination = self.saf_webp_staging_path();
+        if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
+            let _ = std::fs::remove_file(destination);
+            self.last_error = Some(format!("Unable to prepare WebP export: {error}"));
+            return;
+        }
+
+        self.file_transfer_in_progress = true;
+        self.last_error = None;
+        self.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
+        project_file_picker::launch_webp_export(&self.android_app);
+    }
+
     fn poll_project_file_events(&mut self) {
         let Some(event) = project_file_picker::take_event() else {
             return;
@@ -493,9 +552,23 @@ impl DzpApp {
                 self.last_error = None;
                 self.last_status = Some(format!("Exported {display_name}"));
             }
+            ProjectFileEvent::JpegExported { display_name } => {
+                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
+                self.file_transfer_in_progress = false;
+                self.last_error = None;
+                self.last_status = Some(format!("Exported {display_name}"));
+            }
+            ProjectFileEvent::WebpExported { display_name } => {
+                let _ = std::fs::remove_file(self.saf_webp_staging_path());
+                self.file_transfer_in_progress = false;
+                self.last_error = None;
+                self.last_status = Some(format!("Exported {display_name}"));
+            }
             ProjectFileEvent::Failed(message) => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
+                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
+                let _ = std::fs::remove_file(self.saf_webp_staging_path());
                 self.file_transfer_in_progress = false;
                 self.last_error = Some(message);
                 self.last_status = None;
@@ -503,6 +576,8 @@ impl DzpApp {
             ProjectFileEvent::Cancelled => {
                 let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 let _ = std::fs::remove_file(self.saf_png_staging_path());
+                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
+                let _ = std::fs::remove_file(self.saf_webp_staging_path());
                 self.file_transfer_in_progress = false;
                 self.last_status = None;
             }
@@ -1529,6 +1604,20 @@ impl eframe::App for DzpApp {
                             .clicked()
                         {
                             self.export_active_canvas_as_png();
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(enabled, egui::Button::new("Export flattened JPEG…"))
+                            .clicked()
+                        {
+                            self.export_active_canvas_as_jpeg();
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(enabled, egui::Button::new("Export flattened WebP (lossless)…"))
+                            .clicked()
+                        {
+                            self.export_active_canvas_as_webp();
                             ui.close();
                         }
                     });
