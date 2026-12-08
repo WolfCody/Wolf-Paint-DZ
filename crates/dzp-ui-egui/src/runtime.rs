@@ -1928,7 +1928,7 @@ mod tests {
         bytes[last] ^= 0x80;
         std::fs::write(&storage.journal_path, bytes).unwrap();
 
-        let restored = EditorRuntime::new(&work_dir).unwrap();
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
         let documents = restored.documents().unwrap();
         assert_eq!(documents.len(), 1);
         assert!(!documents[0].recovered);
