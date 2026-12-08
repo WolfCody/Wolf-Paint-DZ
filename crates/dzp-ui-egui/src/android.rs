@@ -746,6 +746,7 @@ impl DzpApp {
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
         let mut create_new = false;
+        let mut open_from_device = false;
         let mut open_document = None;
         let mut close_document = None;
 
@@ -764,6 +765,9 @@ impl DzpApp {
                         }
                         if ui.button("Open .rpx").clicked() {
                             self.show_saved_projects = true;
+                        }
+                        if ui.button("Open from device").clicked() {
+                            open_from_device = true;
                         }
                     });
                 });
@@ -912,6 +916,10 @@ impl DzpApp {
             });
 
         self.show_saved_projects_window(ui.ctx());
+
+        if open_from_device {
+            project_file_picker::launch_open_project(&self.android_app);
+        }
 
         if create_new {
             self.new_document_name = format!("Untitled {}", documents.len() + 1);
@@ -1374,6 +1382,7 @@ impl DzpApp {
 impl eframe::App for DzpApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
+        self.poll_project_file_events();
         self.process_autosave(ui.ctx());
         let dt = ui.input(|input| input.stable_dt);
         if dt.is_finite() && dt > 0.0 {
@@ -1395,6 +1404,8 @@ impl eframe::App for DzpApp {
         }
 
         let mut return_to_gallery = false;
+        let mut export_rpx = false;
+        let mut export_png = false;
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
@@ -1424,6 +1435,25 @@ impl eframe::App for DzpApp {
                             .map(str::to_owned)
                             .unwrap_or_else(|| safe_project_stem(&self.runtime.document_name()));
                         self.show_save_dialog = true;
+                    }
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Export .rpx"))
+                        .clicked()
+                    {
+                        export_rpx = true;
+                    }
+                    if ui
+                        .add_enabled(!self.import_preview_active, egui::Button::new("Export PNG"))
+                        .clicked()
+                    {
+                        export_png = true;
+                    }
+                    if let Some(message) = &self.status_message {
+                        ui.label(
+                            RichText::new(message)
+                                .small()
+                                .color(Color32::from_rgb(132, 190, 155)),
+                        );
                     }
                     if ui
                         .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
@@ -1460,6 +1490,13 @@ impl eframe::App for DzpApp {
                     ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
             });
+
+        if export_rpx {
+            self.start_project_export();
+        }
+        if export_png {
+            self.start_png_export();
+        }
 
         if return_to_gallery {
             if self.import_preview_active {
