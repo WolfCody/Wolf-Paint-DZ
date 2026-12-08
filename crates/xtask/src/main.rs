@@ -419,6 +419,9 @@ fn check_offline(root: &Path) -> Result<(), String> {
     collect_files(root, root, &mut files)?;
     let mut errors = Vec::new();
     for path in files.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "rs")) {
+        if path.starts_with(root.join("crates/xtask")) {
+            continue; // The checker necessarily contains the forbidden tokens it searches for.
+        }
         let source = fs::read_to_string(&path)
             .map_err(|error| format!("cannot read Rust source {}: {error}", path.display()))?;
         for (line_no, line) in source.lines().enumerate() {
