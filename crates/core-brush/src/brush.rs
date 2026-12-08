@@ -43,7 +43,7 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 12] = [
     BrushPreset { name: "Dip Pen (Hard)", category: "Pen", tip: BrushTip::Round, hardness: 1.00, flow: 1.00, opacity: 1.00, angle_degrees: 0.0 },
     BrushPreset { name: "Dip Pen (Soft)", category: "Pen", tip: BrushTip::Round, hardness: 0.62, flow: 0.82, opacity: 0.92, angle_degrees: 0.0 },
     BrushPreset { name: "G-Pen", category: "Pen", tip: BrushTip::Chisel, hardness: 0.94, flow: 0.96, opacity: 1.00, angle_degrees: 22.0 },
-    BrushPreset { name: "Felt Tip Pen", category: "Pencil", tip: BrushTip::Round, hardness: 0.78, flow: 0.88, opacity: 0.96, angle_degrees: 0.0 },
+    BrushPreset { name: "Felt Tip Pen", category: "Pen", tip: BrushTip::Round, hardness: 0.78, flow: 0.88, opacity: 0.96, angle_degrees: 0.0 },
     BrushPreset { name: "Graphite Pencil", category: "Pencil", tip: BrushTip::Pencil, hardness: 0.38, flow: 0.62, opacity: 0.78, angle_degrees: 0.0 },
     BrushPreset { name: "Mechanical Pencil", category: "Pencil", tip: BrushTip::Pencil, hardness: 0.88, flow: 0.92, opacity: 0.94, angle_degrees: 0.0 },
     BrushPreset { name: "Charcoal", category: "Pencil", tip: BrushTip::Pencil, hardness: 0.18, flow: 0.74, opacity: 0.66, angle_degrees: 0.0 },
