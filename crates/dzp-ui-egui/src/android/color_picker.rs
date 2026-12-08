@@ -288,7 +288,11 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
             let white = weights[0].max(0.0);
             let pure = weights[1].max(0.0);
             hsv.v = (white + pure).clamp(0.0, 1.0);
-            hsv.s = if hsv.v <= f32::EPSILON { 0.0 } else { (pure / hsv.v).clamp(0.0, 1.0) };
+            hsv.s = if hsv.v <= f32::EPSILON {
+                0.0
+            } else {
+                (pure / hsv.v).clamp(0.0, 1.0)
+            };
         }
     };
     if response.drag_started() || response.clicked() {
@@ -300,9 +304,16 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
                 || barycentric_raw(pointer, vertices[0], vertices[1], vertices[2])
                     .iter()
                     .all(|weight| *weight >= 0.0);
-            let region = if ring_hit { Some(1_u8) } else if triangle_hit { Some(2_u8) } else { None };
+            let region = if ring_hit {
+                Some(1_u8)
+            } else if triangle_hit {
+                Some(2_u8)
+            } else {
+                None
+            };
             if let Some(region) = region {
-                ui.ctx().data_mut(|data| data.insert_temp(drag_region_id, region));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(drag_region_id, region));
                 apply_pointer(pointer, region, &mut hsv);
             }
         }
