@@ -338,3 +338,10 @@ Still required before deleting legacy Android components: verify ToolType and ho
 - **PR #325:** added Python regression coverage for current/history normalization and app-private Palm sentinel mapping. The PR head host suite passed 176 Python tests with zero failures.
 - **Physical Android 15 acceptance remains mandatory:** verify a real stylus's ToolType, pressure curve, hover, hardware eraser, actual palm rejection, stroke cancellation, rotation/resume and sustained drawing/memory. The emulator tap test cannot prove these hardware behaviours.
 - **Legacy retirement remains blocked until all acceptance gates pass:** keep `app/`, Gradle/wrapper, `core-ffi` and legacy validation intact. The only Gradle module is the legacy `:app`; `core-ffi` supports that fallback, while the remaining Rust crates are part of the active shared engine/frontend.
+
+
+## Mobile-first egui editor layout (2026-12-08)
+
+The editor now has a dedicated `src/ui/` component tree for the one-row top bar, side brush rail, floating phone drawers, compact diagnostic HUD, vector icons and brush preview. The layout uses a 600 dp phone/tablet breakpoint, keeps canvas input explicitly routed, and preserves `ControlFlow::Wait`. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) for the component map and diagnostic limitations.
+
+The HUD measures CPU frame rendering and GL texture transfer. Surface swap timing remains unavailable from the current eframe callback and is shown as `—`; do not interpret it as zero milliseconds. CI and physical-device acceptance must be checked on this exact branch head.
