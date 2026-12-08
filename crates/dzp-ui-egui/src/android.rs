@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::android_input::{self, NativePointerSample};
@@ -130,6 +131,7 @@ struct DzpApp {
     texture: Option<TextureHandle>,
     gl_texture: Option<glow::Texture>,
     gl_texture_id: Option<egui::TextureId>,
+    gl_context: Option<Arc<glow::Context>>,
     gl_texture_size: [u32; 2],
     panel_opacity: f32,
     finger_drawing: bool,
@@ -205,6 +207,7 @@ impl DzpApp {
             texture: None,
             gl_texture: None,
             gl_texture_id: None,
+            gl_context: None,
             gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
@@ -664,10 +667,28 @@ impl DzpApp {
             self.last_error = Some(error.to_string());
             return;
         }
+
+        // Android may destroy/recreate the EGL context while the Activity is
+        // backgrounded or its surface is replaced. A glow texture name belongs
+        // to one GL context only; never reuse it with a different context.
+        let current_gl = frame.gl().cloned();
+        let context_changed = match (&self.gl_context, &current_gl) {
+            (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
+            (None, Some(_)) | (Some(_), None) => true,
+            (None, None) => false,
+        };
+        if context_changed {
+            self.gl_texture = None;
+            self.gl_texture_id = None;
+            self.gl_texture_size = [0, 0];
+        }
+        self.gl_context = current_gl.clone();
+
         let dirty = self.runtime.take_dirty_rect();
+        let has_dirty = dirty.is_some();
         let pixels = self.runtime.frame_rgba();
 
-        if let Some(gl) = frame.gl().cloned() {
+        if let Some(gl) = current_gl {
             unsafe {
                 if self.gl_texture.is_none() {
                     match gl.create_texture() {
@@ -730,11 +751,21 @@ impl DzpApp {
                     self.gl_texture_size = [width, height];
                 }
 
-                if let (Some(texture), Some(rect)) = (self.gl_texture, dirty) {
-                    let x = rect.x.min(width);
-                    let y = rect.y.min(height);
-                    let rect_width = rect.width.min(width.saturating_sub(x));
-                    let rect_height = rect.height.min(height.saturating_sub(y));
+                // A newly-created texture has undefined contents. Upload the
+                // whole cached CPU frame after a context switch, even when no
+                // document pixels changed while Android was paused.
+                let upload_rect = if context_changed {
+                    Some((0, 0, width, height))
+                } else {
+                    dirty.map(|rect| (rect.x, rect.y, rect.width, rect.height))
+                };
+                if let (Some(texture), Some((x, y, rect_width, rect_height))) =
+                    (self.gl_texture, upload_rect)
+                {
+                    let x = x.min(width);
+                    let y = y.min(height);
+                    let rect_width = rect_width.min(width.saturating_sub(x));
+                    let rect_height = rect_height.min(height.saturating_sub(y));
                     if rect_width > 0 && rect_height > 0 {
                         let offset = (y as usize * width as usize + x as usize) * 4;
                         gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -760,7 +791,7 @@ impl DzpApp {
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
             self.last_error = None;
-        } else if dirty.is_some() {
+        } else if context_changed || has_dirty {
             // Host/headless fallback: egui owns the texture if no native GL context exists.
             let image =
                 egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], pixels);
