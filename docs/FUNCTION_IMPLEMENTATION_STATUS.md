@@ -8,7 +8,7 @@ This section is the current source-of-truth for pure-rust-only-release. All date
 |---|---|---|
 | Android application/build | Rust editor/engine with a minimal Java NativeActivity platform adapter | Kotlin/Compose, the Gradle app and legacy engine JNI are removed; the Java adapter is limited to Android platform callbacks such as SAF, MotionEvent metadata and window insets. |
 | Legacy engine JNI | Removed | core-ffi and its old RustBridge JNI exports removed from the workspace and lockfile. |
-| CI pipeline | One workflow | Only pure-rust-android.yml; one ARM64 release APK, no x86_64 APK build and no Gradle build. Exact branch CI has not yet been verified green. |
+| CI pipeline | One workflow | Only pure-rust-android.yml; one ARM64 release APK, no x86_64 APK build and no Gradle build. Main SHA ec07779 passed the complete workflow in run #742; this PR head is validated separately. |
 | Python tooling | Removed | scripts/ and all Python checks/tests removed; Rust xtask now performs offline source, APK ABI/size/ELF and manifest checks; cargo-deny checks dependency policy. |
 | Remaining Java | One platform adapter | WolfPaintNativeActivity.java still provides SAF result callbacks, raw MotionEvent metadata and window insets. Zero-Java completion is not yet achieved. |
 | Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. If a committed stroke cannot fit the bounded history budget, stale Undo/Redo is cleared safely and the UI warns without rolling back the stroke. |
@@ -17,7 +17,7 @@ This section is the current source-of-truth for pure-rust-only-release. All date
 | Brush profiles | 64 built-in recipes in eight categories; nine procedural tip families | Recipes tune tip, hardness, flow, opacity and angle. Imported textures, wet-pigment mixing, user-saved presets, editable pressure curves and tilt-shaped stamps remain unimplemented. |
 | Custom texture brushes / .ipcfg import | Not implemented | Wait for the clean-settings .ipcfg sample before defining the format; do not guess the binary schema. |
 | Stylus and palm rejection | Native pointer ownership and foreign-Up protection implemented; device acceptance pending | MotionEvent data is routed to Rust; unrelated stylus Up events cannot release the active pointer's canvas capture. Physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
-| Release packaging | Checks implemented; CI pending | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. Actual APK size and final build status require a green run on this branch head. |
+| Release packaging | Checks implemented | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. CI status is scoped to the exact source SHA; physical-device installation and sustained-use acceptance remain separate. |
 
 Retirement is not yet 100% complete: the Java platform adapter is the remaining non-Rust source. The branch is intentionally not described as zero-Java or release-accepted until that adapter is replaced and the exact branch workflow passes.
 
@@ -545,7 +545,7 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 ### Verification evidence
 
 - The latest fully successful feature PR validations are [run #736](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48169594031) for native stylus pointer capture and [run #738](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48170019790) for history-budget warnings.
-- The post-merge `main` workflow for `ec07779` is run #742 and must complete before describing that exact main SHA as release-green.
+- The post-merge `main` workflow [run #742](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48171422232) passed the complete Pure Rust Android pipeline on `ec07779`. Run #743 is the acceptance gate for the exact PR #487 head.
 - This is CI evidence only. Physical Android device behaviour, stylus calibration, sustained performance and memory pressure still require device acceptance.
 
 ### Feature matrix
