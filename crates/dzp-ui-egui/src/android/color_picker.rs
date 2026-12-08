@@ -245,9 +245,9 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let active_region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id));
 
     let region_for_pointer = |pointer: Pos2| {
-        if hue_rect.expand(12.0).contains(pointer) {
+        if hue_rect.expand(4.0).contains(pointer) {
             Some(1_u8)
-        } else if square_rect.expand(12.0).contains(pointer) {
+        } else if square_rect.expand(4.0).contains(pointer) {
             Some(2_u8)
         } else {
             None
