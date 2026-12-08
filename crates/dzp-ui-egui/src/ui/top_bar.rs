@@ -34,17 +34,16 @@ pub struct TopBarState {
     pub color: Color32,
 }
 
-/// One fixed-height toolbar row. Secondary controls use 40 dp targets to keep
-/// the complete tool set visible on narrow phones; Undo/Redo retain 48 dp.
+/// One fixed-height toolbar row. Every interactive icon has at least a 44 dp target.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
     let spacing = ui.spacing_mut();
-    spacing.item_spacing.x = 2.0;
+    spacing.item_spacing.x = 6.0;
     spacing.button_padding = vec2(2.0, 2.0);
-    spacing.interact_size = vec2(40.0, 40.0);
+    spacing.interact_size = vec2(44.0, 44.0);
 
     ui.horizontal(|ui| {
-        if icon_button_sized(ui, VectorIcon::Gallery, false, true, 40.0).clicked() {
+        if icon_button_sized(ui, VectorIcon::Gallery, false, true, 44.0).clicked() {
             actions.push(TopBarAction::Gallery);
         }
 
@@ -138,14 +137,14 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
             });
         }
 
-        if icon_button_sized(ui, VectorIcon::Settings, false, true, 40.0).clicked() {
+        if icon_button_sized(ui, VectorIcon::Settings, false, true, 44.0).clicked() {
             actions.push(TopBarAction::ToggleBrushSettings);
         }
-        if icon_button_sized(ui, VectorIcon::Layers, false, true, 40.0).clicked() {
+        if icon_button_sized(ui, VectorIcon::Layers, false, true, 44.0).clicked() {
             actions.push(TopBarAction::ToggleLayers);
         }
 
-        let (rect, response) = ui.allocate_exact_size(vec2(40.0, 40.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
         if ui.is_rect_visible(rect) {
             ui.painter().circle_filled(rect.center(), 15.0, state.color);
             ui.painter()
