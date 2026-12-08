@@ -48,11 +48,23 @@ impl CanvasInputGate {
     }
 }
 
-pub(super) fn started_over_widget(ctx: &Context, pos: Pos2, canvas_layer: LayerId) -> bool {
+pub(super) fn started_over_widget(
+    ctx: &Context,
+    pos: Pos2,
+    canvas_layer: LayerId,
+    canvas_rect: egui::Rect,
+) -> bool {
     let top_layer_is_widget = ctx.layer_id_at(pos).is_some_and(|layer| layer != canvas_layer);
+    // Buttons in egui panels can share the background layer with the canvas.
+    // Exclude the canvas's own drag response and test the remaining interactive
+    // widget rectangles from the previous completed pass.
+    let widget_hit = ctx
+        .interactive_rects_last_pass()
+        .into_iter()
+        .any(|rect| rect != canvas_rect && rect.contains(pos));
     top_layer_is_widget
-        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui())
-            && top_layer_is_widget)
+        || widget_hit
+        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()) && widget_hit)
 }
 
 #[cfg(test)]
