@@ -1,15 +1,15 @@
 # DZP — Pure Rust Android migration
 
 **Target:** Rust UI with egui/eframe, winit, Android NativeActivity and the glow OpenGL ES renderer.  
-**Base snapshot:** main at `d13ec43fd3fc257db2289060d6a41a86d4571a85`.  
-**Status:** Iteration 3 is in progress. The egui canvas uses the Rust session directly, retains a GL texture with dirty-rectangle uploads, skips clean CPU composites, and has basic two-touch gesture/cancel routing. The adaptive layer panel is in the UI; full document lifecycle, hardware stylus/palm rejection, image picker/Apply and persistence are still outstanding. This document records actual implementation status, not aspirational feature claims.
+**Base snapshot:** main at `3898ec7a36aef3bec68aea8a0038f5f5490b8adc` (2026-12-08).  
+**Status:** The active Pure Rust frontend is egui/eframe + winit + Android NativeActivity, connected directly to the shared Rust session/raster engine. Gallery/document lifecycle, runtime-backed layers, bounded image import with transactional Apply, RPX persistence/recovery, incremental tile WAL, SAF RPX/PNG/JPEG/WebP exchange and the NativeActivity stylus-input bridge are implemented. PR #321's exact-source APK run passed packaging, offline manifest, ELF 16 KiB and ZIP-alignment checks; the post-merge main run must also be checked. Physical Android 15 stylus/palm/lifecycle acceptance and final legacy retirement remain outstanding. This document distinguishes merged implementation, CI evidence and hardware acceptance.
 
 ## Architecture boundary
 
 - `core-model`, `core-raster`, `core-brush`, `core-history` and `core-render` remain platform-independent.
 - `DrawingSession` now lives in the platform-independent `core-session` crate. `core-ffi` temporarily re-exports it for the legacy Kotlin bridge until the final cleanup iteration.
 - `dzp-ui-egui` is the active egui application entry point. It owns the editor UI and direct `EditorRuntime` connection to `core-session`. The active Android application crate is `dzp-ui-egui`; the duplicate scaffold `dzp-app` has been removed. The legacy `app/` Android project remains as a temporary fallback until the acceptance gates pass.
-- Platform Android services (raw input metadata and the Storage Access Framework picker) will be isolated from the raster core.
+- Platform Android services (raw MotionEvent metadata, system SAF intents and bounded file/image transfer) are isolated in the NativeActivity adapter and Rust UI bridge; the raster core remains platform-independent.
 - The CPU compositor remains the pixel-correct reference implementation. A GPU presentation path must be parity-tested against it.
 
 ## Previous GameActivity design note (superseded)
@@ -314,3 +314,14 @@ The Android NativeActivity adapter mirrors touch and stylus MotionEvent data int
 The pure-Rust StylusGuard blocks finger drawing while a stylus/eraser is hovering or in contact and for 450 ms after exit/release. Palm tool events are never treated as drawing input. Two-finger navigation remains independent and cancels an in-flight stroke on gesture handoff. Hardware eraser events temporarily enable the engine eraser and restore the previous brush settings on release/cancel.
 
 Still required before deleting legacy Android components: verify ToolType and hover routing on a physical Android 15 device, measure pressure curves across supported pens, exercise palm rejection on real hardware, and decide whether tilt/orientation should drive brush-shape dynamics. The current code captures tilt/orientation and exposes them in the pen status line but does not yet alter brush geometry based on tilt.
+
+
+## Verified current-main snapshot — PRs #320 and #321 (2026-12-08)
+
+**Main:** `3898ec7a36aef3bec68aea8a0038f5f5490b8adc`.
+
+- **PR #320:** fixed the Pure Rust Android UI compile break by removing the obsolete duplicate SAF export/event path, routing toolbar exports through the current SAF handlers, using the egui 0.38 multi-touch fields and current `EditorRuntime::apply_viewport_gesture` API, restoring import-quad drag/corner editing and implementing the required eframe app trait. Android ARM64 and x86_64 target checks passed.
+- **PR #321:** fixed NativeActivity Java compilation by removing duplicate JNI declarations and using an application-private negative palm sentinel that Rust maps to `PointerToolType::Palm`. The real Android MotionEvent tool IDs remain unchanged.
+- **APK evidence:** Pure Rust Android APK workflow run [48003531618](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48003531618) passed build, manifest/offline permission, ELF 16 KiB PT_LOAD and APK ZIP alignment checks and uploaded the `dzp-pure-rust-debug-apk` artifact. The exact post-merge main workflow was still running at the time of this addendum.
+- **Remaining acceptance:** launch and exercise the Pure Rust APK on an emulator and the owner's physical Android 15 device; verify gallery/editor lifecycle, stylus ToolType/pressure/hover, real palm rejection, cancellation, rotation/resume, sustained drawing and memory. Tilt/orientation are captured but not yet used for brush geometry.
+- **Retirement:** `app/`, Gradle and `core-ffi` remain only as the compatibility fallback. Do not remove them until all 12 acceptance gates in this document have passed and replacement CI covers all legacy-only checks.
