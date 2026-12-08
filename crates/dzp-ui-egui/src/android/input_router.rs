@@ -363,19 +363,11 @@ impl DzpApp {
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
 
-        if active_stroke && !response.hovered() {
-            self.cancel_canvas_pointer_stroke();
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        if !response.hovered() {
-            if import_active && self.import_drag.is_some() {
-                self.import_drag = None;
-                ui.ctx().request_repaint();
-            }
-            return;
-        }
+        // Canvas ownership is latched at pointer-down. Do not depend on egui's
+        // hover state after a touch starts: Android may stop reporting hover while
+        // a finger is captured, and foreground controls can temporarily cover the
+        // pointer without transferring ownership. This keeps the stroke alive
+        // until the matching Up/Cancel event.
 
         if import_active {
             if pressed {
