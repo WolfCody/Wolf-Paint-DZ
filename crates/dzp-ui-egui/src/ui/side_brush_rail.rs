@@ -49,6 +49,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailR
                 .inner_margin(egui::Margin::same(5))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
+                        ui.label("Size");
                         let (size_response, size_changed) = vertical_brush_slider(
                             ui,
                             &mut state.brush_size,
@@ -62,6 +63,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailR
                             result.preview = Some((state.brush_size, state.opacity));
                         }
                         ui.add_space(8.0);
+                        ui.label("Opacity");
                         let (opacity_response, opacity_changed) = vertical_brush_slider(
                             ui,
                             &mut state.opacity,
