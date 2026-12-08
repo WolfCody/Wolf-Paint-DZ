@@ -241,28 +241,27 @@ impl EditorRuntime {
             let (project_path, autosave_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
-            let primary = if has_autosave {
-                &autosave_path
-            } else {
-                &project_path
-            };
-            let mut recovered = has_autosave;
-            let loaded = match engine.open_rpx(primary) {
-                Ok(handle) => Some(handle),
-                Err(primary_error) if has_autosave && has_project => {
-                    warnings.push(format!(
-                        "Autosave for project {id} could not be restored ({primary_error}); the last saved project was opened instead"
-                    ));
-                    recovered = false;
-                    match engine.open_rpx(&project_path) {
-                        Ok(handle) => {
-                            let _ = fs::remove_file(&autosave_path);
-                            Some(handle)
-                        }
-                        Err(project_error) => {
-                            warnings
-                                .push(format!("Project {id} could not be opened: {project_error}"));
-                            None
+            let prefer_autosave =
+                has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
+            let recovered = prefer_autosave;
+            let loaded = if prefer_autosave {
+                match engine.open_rpx(&autosave_path) {
+                    Ok(handle) => Some(handle),
+                    Err(autosave_error) if has_project => {
+                        warnings.push(format!(
+                            "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                        ));
+                        match engine.open_rpx(&project_path) {
+                            Ok(handle) => {
+                                let _ = fs::remove_file(&autosave_path);
+                                Some(handle)
+                            }
+                            Err(project_error) => {
+                                warnings.push(format!(
+                                    "Project {id} could not be opened: {project_error}"
+                                ));
+                                None
+                            }
                         }
                     }
                     Err(error) => {
