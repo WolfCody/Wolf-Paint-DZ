@@ -42,7 +42,11 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     spacing.button_padding = vec2(2.0, 2.0);
     spacing.interact_size = vec2(44.0, 44.0);
 
-    ui.horizontal(|ui| {
+    egui::ScrollArea::horizontal()
+        .auto_shrink([false, false])
+        .max_height(48.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
         if icon_button_sized(ui, VectorIcon::Gallery, false, true, 44.0).clicked() {
             actions.push(TopBarAction::Gallery);
         }
@@ -129,7 +133,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
         } else {
             VectorIcon::Brush
         };
-        if icon_button_sized(ui, tool_icon, true, state.can_edit, 40.0).clicked() {
+        if icon_button_sized(ui, tool_icon, true, state.can_edit, 44.0).clicked() {
             actions.push(if state.eraser_active {
                 TopBarAction::Brush
             } else {
@@ -153,7 +157,8 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
         if response.clicked() {
             actions.push(TopBarAction::OpenColorPicker);
         }
-    });
+            });
+        });
 
     actions
 }
