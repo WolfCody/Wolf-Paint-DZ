@@ -12,6 +12,8 @@ use winit::platform::android::activity::AndroidApp;
 mod image_picker;
 mod project_file_picker;
 
+use crate::png_export::write_rgba_png_atomic;
+use crate::project_paths::safe_project_stem;
 use crate::runtime::EditorRuntime;
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
