@@ -859,7 +859,8 @@ impl DzpApp {
         egui::Panel::top("dzp-gallery-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // Keep gallery actions reachable on narrow portrait displays.
+                ui.horizontal_wrapped(|ui| {
                     ui.heading(
                         RichText::new("Your documents")
                             .strong()
@@ -1476,7 +1477,7 @@ impl DzpApp {
     }
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+        let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
         let (overflowed, native_samples) = android_input::take_samples();
         let now = Instant::now();
         let mut palm_seen = false;
@@ -1771,7 +1772,10 @@ impl DzpApp {
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // A single horizontal row overflowed the viewport on phones:
+                // the canvas was drawn below it but most editor controls were
+                // clipped off-screen. Wrap controls into as many rows as needed.
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Gallery").clicked() {
                         return_to_gallery = true;
                     }
@@ -1965,7 +1969,7 @@ impl DzpApp {
             .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
                 let response = ui.allocate_response(available, Sense::drag());
-                let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+                let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
                 let width = (response.rect.width() * pixels_per_point)
                     .round()
                     .clamp(1.0, 8192.0) as u32;
@@ -2052,6 +2056,21 @@ pub fn android_main(app: AndroidApp) {
             .with_tag("DZP"),
     );
 
+    // Never allow an unwinding Rust panic to cross the NativeActivity entry
+    // boundary. The panic hook still writes the backtrace/message to logcat.
+    if let Err(payload) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| android_main_inner(app)))
+    {
+        let message = payload
+            .downcast_ref::<&'static str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string Rust panic payload");
+        log::error!("Unhandled Rust panic in DZP NativeActivity: {message}");
+    }
+}
+
+fn android_main_inner(app: AndroidApp) {
     // NativeActivity's internalDataPath is the same app-private files
     // directory exposed by Context.getFilesDir() to the SAF Java shim.
     // Never silently fall back to a different directory: project staging and
@@ -2064,10 +2083,16 @@ pub fn android_main(app: AndroidApp) {
         return;
     };
 
-    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+    let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
         .build()
-        .expect("failed to create Android NativeActivity event loop");
+    {
+        Ok(event_loop) => event_loop,
+        Err(error) => {
+            log::error!("Failed to create Android NativeActivity event loop: {error}");
+            return;
+        }
+    };
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let app_for_ui = app.clone();
@@ -2080,14 +2105,18 @@ pub fn android_main(app: AndroidApp) {
         "DZP — Dzek Wolf Paint",
         options,
         Box::new(move |context| {
-            Ok(Box::new(
-                DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
-                    .expect("failed to initialize DZP raster runtime"),
-            ))
+            DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
+                .map(|app| Box::new(app) as Box<dyn eframe::App>)
+                .map_err(|error| {
+                    Box::new(std::io::Error::other(format!(
+                        "failed to initialize DZP raster runtime: {error}"
+                    ))) as Box<dyn std::error::Error + Send + Sync>
+                })
         }),
         &event_loop,
     );
-    event_loop
-        .run_app(&mut runner)
-        .expect("DZP egui event loop failed");
+
+    if let Err(error) = event_loop.run_app(&mut runner) {
+        log::error!("DZP egui event loop exited with an error: {error}");
+    }
 }
