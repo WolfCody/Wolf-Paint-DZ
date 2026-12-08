@@ -180,3 +180,13 @@ Android release candidate additionally requires ARM64 `aarch64-linux-android`, `
 ## Baseline note
 
 The inspected source at the time of this plan has a main ref `519dbd3ae8ab0509d2d749dcfceea1f19e7be97f`. The current status document names older audit SHAs in its tables; refresh its top-level snapshot and exact CI evidence as a separate documentation update after checking the latest workflow run. Do not silently rewrite historical audit records.
+
+## Progress on PR #336
+
+The first mechanical extraction slice is implemented on `refactor/android-ui-decomposition`:
+- the existing memory HUD painter is in `android/diagnostics.rs`;
+- brush and layer panel methods are in `android/panels.rs`;
+- Welcome and Gallery screen methods are in `android/gallery.rs`;
+- `android.rs` declares these private modules and retains the composition root.
+
+No runtime semantics, raster operations, memory limits, dependencies, Android manifest entries or legacy sources were changed. This is an intentionally behaviour-preserving extraction. R/C/S timings are still not implemented; the HUD currently reports the existing FPS/tile/stroke/history counters only. The PR CI must validate the latest branch head before this extraction is considered accepted.
