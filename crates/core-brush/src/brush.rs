@@ -50,13 +50,15 @@ const fn preset(
 /// 48 ready-to-use brush recipes in eight compact mobile-library categories.
 /// Several recipes intentionally share a tip family but provide distinct
 /// pressure-independent edge, flow and opacity character.
-pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
+pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 64] = [
     // Pen
     preset("Dip Pen Hard", "Pen", BrushTip::Round, 1.00, 1.00, 1.00, 0.0),
     preset("Dip Pen Soft", "Pen", BrushTip::Round, 0.62, 0.82, 0.92, 0.0),
     preset("G-Pen", "Pen", BrushTip::Chisel, 0.94, 0.96, 1.00, 22.0),
     preset("Mapping Pen", "Pen", BrushTip::Round, 0.98, 0.92, 0.98, 0.0),
     preset("Crowquill", "Pen", BrushTip::Round, 0.90, 0.72, 0.88, 0.0),
+    preset("School Pen", "Pen", BrushTip::Round, 0.96, 0.88, 0.98, 0.0),
+    preset("Fineliner", "Pen", BrushTip::Round, 1.00, 0.78, 0.94, 0.0),
     preset("Technical Pen", "Pen", BrushTip::Round, 1.00, 0.84, 0.96, 0.0),
     // Pencil
     preset("Graphite HB", "Pencil", BrushTip::Pencil, 0.38, 0.62, 0.78, 0.0),
@@ -65,6 +67,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Mechanical 0.5", "Pencil", BrushTip::Pencil, 0.88, 0.92, 0.94, 0.0),
     preset("Charcoal Soft", "Pencil", BrushTip::Pencil, 0.18, 0.74, 0.66, 0.0),
     preset("Chalk Pencil", "Pencil", BrushTip::Pencil, 0.24, 0.48, 0.72, 0.0),
+    preset("Soft Graphite 6B", "Pencil", BrushTip::Pencil, 0.12, 0.86, 0.90, 0.0),
+    preset("Blue Sketch Pencil", "Pencil", BrushTip::Pencil, 0.42, 0.58, 0.66, 0.0),
     // Airbrush
     preset("Airbrush Fine", "Airbrush", BrushTip::Airbrush, 0.08, 0.48, 0.52, 0.0),
     preset("Airbrush Soft", "Airbrush", BrushTip::Airbrush, 0.04, 0.76, 0.40, 0.0),
@@ -72,6 +76,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Soft Glow", "Airbrush", BrushTip::Airbrush, 0.02, 0.62, 0.34, 0.0),
     preset("Wide Spray", "Airbrush", BrushTip::Spray, 0.06, 0.36, 0.44, 0.0),
     preset("Shadow Mist", "Airbrush", BrushTip::Spray, 0.10, 0.28, 0.30, 0.0),
+    preset("Bloom Airbrush", "Airbrush", BrushTip::Airbrush, 0.01, 0.82, 0.48, 0.0),
+    preset("Soft Shadow", "Airbrush", BrushTip::Airbrush, 0.06, 0.34, 0.38, 0.0),
     // Paint & Mix
     preset("Watercolor Light", "Paint & Mix", BrushTip::Watercolor, 0.28, 0.44, 0.46, 0.0),
     preset("Watercolor Dense", "Paint & Mix", BrushTip::Watercolor, 0.46, 0.72, 0.72, 0.0),
@@ -79,6 +85,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Flat Brush", "Paint & Mix", BrushTip::Chisel, 0.86, 0.78, 0.92, 0.0),
     preset("Flat Wash", "Paint & Mix", BrushTip::Chisel, 0.42, 0.54, 0.60, 0.0),
     preset("Smudge", "Paint & Mix", BrushTip::Smudge, 0.34, 0.40, 0.54, 0.0),
+    preset("Opaque Gouache", "Paint & Mix", BrushTip::Watercolor, 0.82, 0.92, 0.94, 0.0),
+    preset("Dry Watercolor", "Paint & Mix", BrushTip::Watercolor, 0.18, 0.34, 0.42, 0.0),
     // Marker
     preset("Felt Tip Pen", "Marker", BrushTip::Marker, 0.78, 0.88, 0.96, 0.0),
     preset("Alcohol Marker", "Marker", BrushTip::Marker, 0.34, 0.64, 0.58, 0.0),
@@ -86,6 +94,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Broad Marker", "Marker", BrushTip::Chisel, 0.76, 0.90, 0.92, 35.0),
     preset("Soft Marker", "Marker", BrushTip::Marker, 0.22, 0.58, 0.62, 0.0),
     preset("Dry Marker", "Marker", BrushTip::DryBrush, 0.42, 0.66, 0.74, 0.0),
+    preset("Twin Marker", "Marker", BrushTip::Marker, 0.58, 0.72, 0.68, 0.0),
+    preset("Brush Tip Marker", "Marker", BrushTip::Chisel, 0.44, 0.70, 0.82, 28.0),
     // Ink
     preset("Sumi Ink", "Ink", BrushTip::Round, 0.52, 0.86, 0.92, 0.0),
     preset("Brush Ink", "Ink", BrushTip::Chisel, 0.32, 0.78, 0.88, 42.0),
@@ -93,6 +103,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Wet Ink Look", "Ink", BrushTip::Watercolor, 0.20, 0.58, 0.70, 0.0),
     preset("Calligraphy", "Ink", BrushTip::Chisel, 0.92, 1.00, 1.00, 48.0),
     preset("Soft Brush Ink", "Ink", BrushTip::Round, 0.16, 0.72, 0.80, 0.0),
+    preset("Expressive Ink", "Ink", BrushTip::Chisel, 0.26, 0.84, 0.92, 34.0),
+    preset("Outline Ink", "Ink", BrushTip::Round, 0.98, 0.90, 1.00, 0.0),
     // Texture
     preset("Rough Graphite", "Texture", BrushTip::Pencil, 0.14, 0.82, 0.76, 0.0),
     preset("Grain Pencil", "Texture", BrushTip::Pencil, 0.30, 0.52, 0.68, 0.0),
@@ -100,6 +112,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Pastel Soft", "Texture", BrushTip::Pencil, 0.22, 0.42, 0.64, 0.0),
     preset("Pastel Hard", "Texture", BrushTip::Pencil, 0.68, 0.78, 0.84, 0.0),
     preset("Dry Brush", "Texture", BrushTip::DryBrush, 0.72, 0.36, 0.76, 0.0),
+    preset("Sponge Texture", "Texture", BrushTip::Spray, 0.16, 0.54, 0.62, 0.0),
+    preset("Stipple Brush", "Texture", BrushTip::Spray, 0.04, 0.22, 0.46, 0.0),
     // Special
     preset("Soft Erase Look", "Special", BrushTip::Airbrush, 0.04, 0.72, 0.42, 0.0),
     preset("Edge Blender", "Special", BrushTip::Smudge, 0.68, 0.56, 0.62, 0.0),
@@ -107,6 +121,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Chisel Detail", "Special", BrushTip::Chisel, 0.98, 0.88, 0.96, 12.0),
     preset("Round Detail", "Special", BrushTip::Round, 1.00, 0.94, 1.00, 0.0),
     preset("Wash Texture", "Special", BrushTip::Spray, 0.12, 0.40, 0.50, 0.0),
+    preset("Soft Blender", "Special", BrushTip::Smudge, 0.08, 0.24, 0.34, 0.0),
+    preset("Hard Detail", "Special", BrushTip::Round, 1.00, 1.00, 1.00, 0.0),
 ];
 
 #[derive(Debug, Clone)]
@@ -144,10 +160,10 @@ mod preset_tests {
 
     #[test]
     fn built_in_library_has_48_named_presets_in_eight_categories() {
-        assert_eq!(BUILTIN_BRUSH_PRESETS.len(), 48);
+        assert_eq!(BUILTIN_BRUSH_PRESETS.len(), 64);
         let categories = ["Pen", "Pencil", "Airbrush", "Paint & Mix", "Marker", "Ink", "Texture", "Special"];
         for category in categories {
-            assert_eq!(BUILTIN_BRUSH_PRESETS.iter().filter(|p| p.category == category).count(), 6);
+            assert_eq!(BUILTIN_BRUSH_PRESETS.iter().filter(|p| p.category == category).count(), 8);
         }
         for preset in BUILTIN_BRUSH_PRESETS {
             assert!(!preset.name.is_empty());
