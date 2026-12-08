@@ -44,10 +44,8 @@ impl DzpApp {
             preview_settings.color[2],
             preview_settings.color[3],
         );
-        let (preview_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 66.0),
-            egui::Sense::hover(),
-        );
+        let (preview_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 66.0), egui::Sense::hover());
         paint_brush_stroke_sample(
             ui.painter(),
             preview_rect,
