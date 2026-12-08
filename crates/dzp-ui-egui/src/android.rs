@@ -8,7 +8,7 @@ use std::time::Instant;
 use crate::android_input::{self, NativePointerSample};
 use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
-use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::platform::android::activity::AndroidApp;
 
@@ -29,12 +29,7 @@ use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
 use crate::runtime::{BrushSettings, EditorRuntime};
 use crate::ui::brush_preview::paint_brush_preview;
-use crate::ui::compact_hud::{paint_compact_hud, FrameTimings, MemorySummary};
-use crate::ui::floating_drawers::{is_phone, show_floating_drawer};
-use crate::ui::side_brush_rail::{
-    apply_rail_to_brush, show_side_brush_rail, RailAction, RailState,
-};
-use crate::ui::top_bar::{show_top_bar, TopBarAction, TopBarState};
+use crate::ui::top_bar::{show_top_bar, TopBarState};
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -70,11 +65,7 @@ struct DzpApp {
     gl_texture_size: [u32; 2],
     panel_opacity: f32,
     finger_drawing: bool,
-    show_debug_hud: bool,
-    brush_rail_left: bool,
     show_color_picker: bool,
-    ui_pointer_captured: bool,
-    drawer_restore: Option<(bool, bool, bool)>,
     frame_render_ms: f32,
     frame_copy_ms: f32,
     stroke_filter: OneEuroFilter2D,
@@ -95,16 +86,12 @@ struct DzpApp {
     new_canvas_height: String,
     android_app: AndroidApp,
     file_transfer_in_progress: bool,
-    last_status: Option<String>,
     import_preview_active: bool,
     import_display_name: String,
     import_layer_name: String,
     import_drag: Option<ImportDragState>,
     canvas_input_gate: touch::CanvasInputGate,
     focus_restore: Option<(bool, bool, bool)>,
-    show_color_picker: bool,
-    frame_render_ms: f32,
-    frame_copy_ms: f32,
     left_handed: bool,
     touch_style_phone: Option<bool>,
     debug_hud: bool,
@@ -161,11 +148,7 @@ impl DzpApp {
             gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
-            show_debug_hud: false,
-            brush_rail_left: true,
             show_color_picker: false,
-            ui_pointer_captured: false,
-            drawer_restore: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
             stroke_filter: OneEuroFilter2D::default(),
@@ -186,16 +169,12 @@ impl DzpApp {
             new_canvas_height: "2048".to_owned(),
             android_app,
             file_transfer_in_progress: false,
-            last_status: None,
             import_preview_active: false,
             import_display_name: String::new(),
             import_layer_name: String::new(),
             import_drag: None,
             canvas_input_gate: touch::CanvasInputGate::default(),
             focus_restore: None,
-            show_color_picker: false,
-            frame_render_ms: 0.0,
-            frame_copy_ms: 0.0,
             left_handed: false,
             touch_style_phone: None,
             debug_hud: false,
@@ -512,6 +491,7 @@ impl DzpApp {
             }
         }
 
+        let mut brush_preview: Option<(f32, f32, egui::Pos2)> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show(ui, |ui| {
@@ -571,24 +551,9 @@ impl DzpApp {
                             self.last_error = Some(error.to_string());
                         }
                     }
-                    if let Some(size) = rail_result.preview_size {
-                        let preview_settings = self.runtime.brush_settings();
-                        let color = Color32::from_rgba_unmultiplied(
-                            preview_settings.color[0],
-                            preview_settings.color[1],
-                            preview_settings.color[2],
-                            preview_settings.color[3],
-                        );
-                        crate::ui::brush_preview::paint_brush_preview(
-                            ui.painter(),
-                            response.rect.center(),
-                            size,
-                            self.runtime.viewport_zoom(),
-                            preview_settings.opacity,
-                            color,
-                        );
-                        ui.ctx().request_repaint();
-                    }
+                    brush_preview = rail_result.preview.map(|(size, opacity)| {
+                        (size, opacity, response.rect.center())
+                    });
                     match rail_result.action {
                         Some(crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing) => {
                             self.finger_drawing = !self.finger_drawing;
@@ -611,7 +576,7 @@ impl DzpApp {
                     );
                 }
             });
-        if let Some((size, opacity)) = rail_result.preview {
+        if let Some((size, opacity, center)) = brush_preview {
             let settings = self.runtime.brush_settings();
             let color = Color32::from_rgba_unmultiplied(
                 settings.color[0],
@@ -621,6 +586,7 @@ impl DzpApp {
             );
             paint_brush_preview(
                 ui.ctx(),
+                center,
                 size,
                 self.runtime.viewport_zoom(),
                 opacity,
