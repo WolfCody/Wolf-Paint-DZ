@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::android_input::{self, NativePointerSample};
-use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
+use core_brush::stylus_guard::{
+    PointerAction, PointerReleaseDisposition, PointerToolType, StylusGuard,
+    pointer_release_disposition,
+};
 use core_brush::{OneEuroConfig, OneEuroFilter2D};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};

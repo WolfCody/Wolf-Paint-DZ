@@ -135,11 +135,24 @@ impl DzpApp {
                 }
             }
             PointerAction::Up => {
-                if !self.canvas_input_gate.owns_canvas()
-                    || self.active_native_pointer_id != Some(sample.pointer_id)
-                {
+                if !self.canvas_input_gate.owns_canvas() {
                     self.canvas_input_gate.finish();
                     return;
+                }
+                match pointer_release_disposition(self.active_native_pointer_id, sample.pointer_id)
+                {
+                    PointerReleaseDisposition::NoActivePointer => {
+                        // A Down was latched to the canvas, but stroke creation
+                        // failed before assigning a native pointer owner.
+                        self.canvas_input_gate.finish();
+                        return;
+                    }
+                    PointerReleaseDisposition::UnrelatedPointer => {
+                        // Do not release another stylus's capture when a secondary
+                        // pointer sends Up.
+                        return;
+                    }
+                    PointerReleaseDisposition::CapturedPointer => {}
                 }
                 let result = if inside_canvas {
                     let dt = self.native_pointer_dt(sample.event_time_nanos);
