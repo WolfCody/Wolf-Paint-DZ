@@ -16,6 +16,7 @@ on:
       - "crates/**"
       - "scripts/check_pure_rust_apk.py"
       - "scripts/check_lock_policy.py"
+      - "scripts/android-emulator-smoke-test.sh"
       - "scripts/verify-apk-permissions.sh"
       - "scripts/tests/**"
       - "docs/VERSIONS.md"
@@ -216,6 +217,21 @@ jobs:
           echo "- Manifest: no INTERNET permission" >> "$GITHUB_STEP_SUMMARY"
           echo "- Native libraries: every PT_LOAD segment checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify release APK is not debuggable
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="target/release/apk/main.apk"
+          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
+          MANIFEST_DUMP="$("$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml)"
+          if printf '%s\\n' "$MANIFEST_DUMP" | grep -Eiq 'android:debuggable.*(true|0xffffffff)'; then
+            echo "::error::Release APK manifest explicitly enables android:debuggable"
+            printf '%s\\n' "$MANIFEST_DUMP" | grep -Ei 'android:debuggable'
+            exit 1
+          fi
+          echo "OK: release APK does not set android:debuggable=true"
+          echo "- Android manifest: debuggable flag is not enabled" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v7
         with:
           name: dzp-pure-rust-release-apk
@@ -265,73 +281,4 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: |
-            # android-emulator-runner executes this block with /usr/bin/sh.
-            # Keep the smoke test POSIX instead of relying on Bash-only syntax.
-            set -eu
-            PACKAGE="com.dzekiwolf.wolfpaintdz"
-            ACTIVITY="com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
-            COMPONENT="$PACKAGE/$ACTIVITY"
-
-            test -s "$DZP_PURE_RUST_X86_64_APK"
-            adb install -r "$DZP_PURE_RUST_X86_64_APK"
-            adb logcat -c
-
-            START_OUTPUT="$(adb shell am start -W -n "$COMPONENT" 2>&1)" || {
-              printf '%s\n' "$START_OUTPUT"
-              exit 1
-            }
-            printf '%s\n' "$START_OUTPUT"
-            printf '%s\n' "$START_OUTPUT" | grep -q "Status: ok"
-
-            PID=""
-            for attempt in $(seq 1 30); do
-              PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
-              [ -n "$PID" ] && break
-              sleep 1
-            done
-            if [ -z "$PID" ]; then
-              echo "::error::Pure Rust NativeActivity process did not stay alive after launch"
-              adb logcat -d -v brief
-              exit 1
-            fi
-
-            sleep 8
-            adb shell input tap 540 900
-            sleep 2
-            PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
-            if [ -z "$PID" ]; then
-              echo "::error::Pure Rust NativeActivity exited after the input smoke test"
-              adb logcat -d -v brief
-              exit 1
-            fi
-
-            # Exercise Android pause/resume so the EGL surface/context can be
-            # recreated. The Rust renderer must recreate its canvas texture.
-            adb shell input keyevent KEYCODE_HOME
-            sleep 2
-            RESUME_OUTPUT="$(adb shell am start -W -n "$COMPONENT" 2>&1)" || {
-              printf '%s\n' "$RESUME_OUTPUT"
-              adb logcat -d -v brief
-              exit 1
-            }
-            printf '%s\n' "$RESUME_OUTPUT"
-            printf '%s\n' "$RESUME_OUTPUT" | grep -q "Status: ok"
-            sleep 2
-            PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
-            if [ -z "$PID" ]; then
-              echo "::error::Pure Rust NativeActivity did not survive Android background/resume"
-              adb logcat -d -v brief
-              exit 1
-            fi
-            adb shell input tap 540 900
-            sleep 2
-
-            CRASH_LOG="$(adb logcat -d -v brief | grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+' || true)"
-            if [ -n "$CRASH_LOG" ]; then
-              echo "::error::Android runtime reported a fatal exception or native signal"
-              printf '%s\n' "$CRASH_LOG"
-              exit 1
-            fi
-
-            echo "Pure Rust NativeActivity remained alive after launch, tap and background/resume on API 35." | tee -a "$GITHUB_STEP_SUMMARY"
+          script: sh scripts/android-emulator-smoke-test.sh
