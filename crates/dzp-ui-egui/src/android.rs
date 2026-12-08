@@ -655,7 +655,11 @@ impl DzpApp {
                 }
             }
             if changed || color.to_array() != settings.color {
-                settings.color = color.to_array();
+                let next_color = color.to_array();
+                if next_color != settings.color {
+                    self.previous_color = settings.color;
+                }
+                settings.color = next_color;
                 if let Err(error) = self.runtime.set_brush_settings(settings) {
                     self.last_error = Some(error.to_string());
                 }
@@ -677,6 +681,46 @@ impl DzpApp {
             }
         }
 
+        let mut rail_preview_size = None;
+        if !self.runtime.has_active_stroke()
+            && !self.show_brush
+            && !self.show_layers
+            && !self.show_color_picker
+        {
+            let mut brush_settings = self.runtime.brush_settings();
+            let mut rail_state = crate::ui::side_brush_rail::RailState {
+                brush_size: brush_settings.size,
+                opacity: brush_settings.opacity,
+                zoom: self.runtime.viewport_zoom(),
+                finger_drawing: self.finger_drawing,
+                left_side: self.left_handed,
+            };
+            let rail = crate::ui::side_brush_rail::show_side_brush_rail(
+                ui.ctx(),
+                safe_area_rect.shrink2(egui::vec2(0.0, 68.0)),
+                &mut rail_state,
+            );
+            if rail.size_changed || rail.opacity_changed {
+                crate::ui::side_brush_rail::apply_rail_to_brush(
+                    &mut brush_settings,
+                    &rail_state,
+                );
+                self.record_result(self.runtime.set_brush_settings(brush_settings));
+            }
+            if let Some(action) = rail.action {
+                match action {
+                    crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing => {
+                        self.finger_drawing = !self.finger_drawing;
+                    }
+                    crate::ui::side_brush_rail::RailAction::ResetZoom => {
+                        self.runtime.set_viewport_zoom(1.0);
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            rail_preview_size = rail.preview_size;
+        }
+
         let mut brush_preview: Option<(f32, egui::Pos2)> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
@@ -684,6 +728,9 @@ impl DzpApp {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
                 let response = ui.allocate_response(available, Sense::hover());
                 let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
+                if let Some(size) = rail_preview_size {
+                    brush_preview = Some((size, response.rect.center()));
+                }
                 let width = (response.rect.width() * pixels_per_point)
                     .round()
                     .clamp(1.0, 8192.0) as u32;
@@ -714,83 +761,6 @@ impl DzpApp {
                         self.frame_render_ms,
                         self.frame_copy_ms,
                     );
-                }
-
-                if !self.runtime.has_active_stroke()
-                    && !self.show_brush
-                    && !self.show_layers
-                    && !self.show_color_picker
-                {
-                    let mut settings = self.runtime.brush_settings();
-                    let mut settings_changed = false;
-                    let mut dragging = false;
-                    let anchor = if self.left_handed {
-                        egui::Align2::LEFT_CENTER
-                    } else {
-                        egui::Align2::RIGHT_CENTER
-                    };
-                    let offset = if self.left_handed {
-                        egui::vec2(8.0, 0.0)
-                    } else {
-                        egui::vec2(-8.0, 0.0)
-                    };
-
-                    egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
-                        .order(egui::Order::Foreground)
-                        .anchor(anchor, offset)
-                        .show(ui.ctx(), |ui| {
-                            egui::Frame::default()
-                                .fill(Color32::from_rgba_unmultiplied(25, 30, 37, 225))
-                                .corner_radius(egui::CornerRadius::same(12))
-                                .inner_margin(egui::Margin::same(6))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(48.0);
-                                    ui.label("SIZE");
-                                    let size_response = ui.add_sized(
-                                        egui::vec2(36.0, 142.0),
-                                        egui::Slider::new(&mut settings.size, 1.0..=512.0)
-                                            .vertical()
-                                            .show_value(false),
-                                    );
-                                    ui.label("ALPHA");
-                                    let opacity_response = ui.add_sized(
-                                        egui::vec2(36.0, 112.0),
-                                        egui::Slider::new(&mut settings.opacity, 0.0..=1.0)
-                                            .vertical()
-                                            .show_value(false),
-                                    );
-                                    settings_changed =
-                                        size_response.changed() || opacity_response.changed();
-                                    dragging =
-                                        size_response.dragged() || opacity_response.dragged();
-                                    if ui
-                                        .small_button(if self.finger_drawing {
-                                            "Finger ✓"
-                                        } else {
-                                            "Finger"
-                                        })
-                                        .clicked()
-                                    {
-                                        self.finger_drawing = !self.finger_drawing;
-                                    }
-                                    if ui.small_button("100%").clicked() {
-                                        self.runtime.set_viewport_zoom(1.0);
-                                        ui.ctx().request_repaint();
-                                    }
-                                });
-                        });
-
-                    let preview_size = settings.size;
-                    if settings_changed {
-                        self.brush_profile = 5;
-                        if let Err(error) = self.runtime.set_brush_settings(settings) {
-                            self.last_error = Some(error.to_string());
-                        }
-                    }
-                    if dragging {
-                        brush_preview = Some((preview_size, response.rect.center()));
-                        ui.ctx().request_repaint();
-                    }
                 }
 
                 // Input is routed after overlays have registered their widgets,
