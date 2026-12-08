@@ -193,9 +193,16 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
             let distance = pointer.distance(center);
             let ring_hit = distance >= ring_inner - 14.0 && distance <= outer + 14.0;
             let disk_hit = distance <= disk_radius + 16.0;
-            let region = if ring_hit { Some(1_u8) } else if disk_hit { Some(2_u8) } else { None };
+            let region = if ring_hit {
+                Some(1_u8)
+            } else if disk_hit {
+                Some(2_u8)
+            } else {
+                None
+            };
             if let Some(region) = region {
-                ui.ctx().data_mut(|data| data.insert_temp(drag_region_id, region));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(drag_region_id, region));
                 apply_pointer(pointer, region, &mut hsv);
             }
         }
@@ -215,12 +222,26 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let saturation_handle = center
         + Vec2::angled(-std::f32::consts::FRAC_PI_2 + hsv.s * std::f32::consts::TAU)
             * (hsv.v * disk_radius);
-    draw_handle(ui, hue_handle, 10.0, active_region == Some(1) && response.dragged());
-    draw_handle(ui, saturation_handle, 10.0, active_region == Some(2) && response.dragged());
+    draw_handle(
+        ui,
+        hue_handle,
+        10.0,
+        active_region == Some(1) && response.dragged(),
+    );
+    draw_handle(
+        ui,
+        saturation_handle,
+        10.0,
+        active_region == Some(2) && response.dragged(),
+    );
 
     ui.add_space(4.0);
     let mut alpha = rgba[3] as f32 / 255.0;
-    ui.add(egui::Slider::new(&mut alpha, 0.0..=1.0).text("Alpha").show_value(true));
+    ui.add(
+        egui::Slider::new(&mut alpha, 0.0..=1.0)
+            .text("Alpha")
+            .show_value(true),
+    );
     rgba[3] = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
 
     let [r, g, b] = hsv_to_rgb(hsv);
@@ -237,10 +258,20 @@ mod tests {
 
     #[test]
     fn hsv_round_trip_primary_colors() {
-        for rgb in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 0, 0], [255, 255, 255], [18, 64, 210]] {
+        for rgb in [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [0, 0, 0],
+            [255, 255, 255],
+            [18, 64, 210],
+        ] {
             let actual = hsv_to_rgb(rgb_to_hsv(rgb));
             for channel in 0..3 {
-                assert!(actual[channel].abs_diff(rgb[channel]) <= 1, "{rgb:?} -> {actual:?}");
+                assert!(
+                    actual[channel].abs_diff(rgb[channel]) <= 1,
+                    "{rgb:?} -> {actual:?}"
+                );
             }
         }
     }
@@ -261,7 +292,9 @@ mod tests {
     fn hue_ring_handle_and_picker_use_same_angle() {
         for hue in [0.0, 90.0, 180.0, 270.0, 359.0] {
             let angle = (hue - 90.0).to_radians();
-            let pointer_hue = (angle + std::f32::consts::FRAC_PI_2).to_degrees().rem_euclid(360.0);
+            let pointer_hue = (angle + std::f32::consts::FRAC_PI_2)
+                .to_degrees()
+                .rem_euclid(360.0);
             assert!((pointer_hue - hue).abs() < 1.0e-4);
         }
     }
