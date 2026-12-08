@@ -65,11 +65,22 @@ impl CanvasInputGate {
 /// Detects a higher egui layer at the original contact position. The two
 /// Context flags are included as a conservative fallback for popup/widget
 /// interaction; the canvas's own layer is explicitly exempted.
-pub(crate) fn started_over_widget(ctx: &Context, position: Pos2, canvas_layer: LayerId) -> bool {
+pub(crate) fn started_over_widget(
+    ctx: &Context,
+    position: Pos2,
+    canvas_layer: LayerId,
+    canvas_rect: egui::Rect,
+) -> bool {
     let another_layer = ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer);
+    // Ordinary buttons/sliders may share the same background layer as the
+    // canvas. Exclude the canvas's own drag response and inspect other widgets.
+    let widget_hit = ctx
+        .interactive_rects_last_pass()
+        .into_iter()
+        .any(|rect| rect != canvas_rect && rect.contains(position));
     another_layer
-        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui())
-            && ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer))
+        || widget_hit
+        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui()) && widget_hit)
 }
 
 #[cfg(test)]

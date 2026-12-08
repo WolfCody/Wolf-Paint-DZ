@@ -18,7 +18,7 @@ impl EditorLayout {
     }
 
     pub fn from_context(ctx: &egui::Context) -> Self {
-        Self::from_width(ctx.screen_rect().width())
+        Self::from_width(ctx.content_rect().width())
     }
 
     pub fn is_phone(self) -> bool {

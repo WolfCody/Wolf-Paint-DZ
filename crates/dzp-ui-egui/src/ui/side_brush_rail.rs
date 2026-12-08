@@ -28,9 +28,9 @@ pub struct RailResult {
 }
 
 /// Draws the floating size/opacity rail and returns changes for the editor controller.
-pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailResult {
-    let screen = ctx.screen_rect();
-    let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 46.0 };
+pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut RailState) -> RailResult {
+    let screen = safe_rect;
+    let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 54.0 };
     let y = screen.center().y - 164.0;
     let mut result = RailResult::default();
 
@@ -84,7 +84,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailR
     result
 }
 
-/// A vertical drag slider with a 36 dp hit target.
+/// A vertical drag slider with a 48 dp hit target.
 pub fn vertical_brush_slider(
     ui: &mut Ui,
     value: &mut f32,
@@ -94,7 +94,7 @@ pub fn vertical_brush_slider(
     accent: Color32,
 ) -> (Response, bool) {
     let (rect, mut response) =
-        ui.allocate_exact_size(vec2(36.0, 140.0), Sense::click_and_drag());
+        ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 

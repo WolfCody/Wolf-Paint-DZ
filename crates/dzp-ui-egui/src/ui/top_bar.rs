@@ -7,6 +7,8 @@ pub enum TopBarAction {
     Gallery,
     Save,
     SaveAs,
+    OpenProject,
+    ExportRpx,
     ImportImage,
     ExportPng,
     ExportJpeg,
@@ -19,6 +21,7 @@ pub enum TopBarAction {
     ToggleBrushSettings,
     ToggleLayers,
     OpenColorPicker,
+    ToggleHandedness,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +32,8 @@ pub struct TopBarState {
     pub can_redo: bool,
     pub debug_hud: bool,
     pub color: Color32,
+    pub show_handedness: bool,
+    pub left_handed: bool,
 }
 
 /// Draws one horizontally clipped row. The controller executes returned actions.
@@ -54,6 +59,14 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         actions.push(TopBarAction::SaveAs);
                         ui.close();
                     }
+                    if ui.add_enabled(enabled, egui::Button::new("Open RPX from device…")).clicked() {
+                        actions.push(TopBarAction::OpenProject);
+                        ui.close();
+                    }
+                    if ui.add_enabled(enabled, egui::Button::new("Export project as RPX…")).clicked() {
+                        actions.push(TopBarAction::ExportRpx);
+                        ui.close();
+                    }
                     ui.separator();
                     if ui.add_enabled(enabled, egui::Button::new("Import image")).clicked() {
                         actions.push(TopBarAction::ImportImage);
@@ -72,7 +85,8 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         ui.close();
                     }
                     ui.separator();
-                    if ui.checkbox(&mut state.debug_hud.clone(), "Debug HUD").clicked() {
+                    let mut debug_hud = state.debug_hud;
+                    if ui.checkbox(&mut debug_hud, "Debug HUD").changed() {
                         actions.push(TopBarAction::ToggleDebugHud);
                         ui.close();
                     }
@@ -102,6 +116,9 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 }
                 if response.clicked() {
                     actions.push(TopBarAction::OpenColorPicker);
+                }
+                if state.show_handedness && ui.small_button(if state.left_handed { "L" } else { "R" }).on_hover_text("Move brush rail to the other side").clicked() {
+                    actions.push(TopBarAction::ToggleHandedness);
                 }
             });
         });
