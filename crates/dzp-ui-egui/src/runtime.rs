@@ -182,6 +182,10 @@ fn autosave_is_newer(project: &Path, autosave: &Path) -> bool {
     }
 }
 
+fn matching_base_is_current(journal_path: &Path, source_path: &Path, document_id: u64, journal_exists: bool) -> bool {
+    journal_exists && RecoveryJournal::matches_base(journal_path, source_path, document_id).unwrap_or(false)
+}
+
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -235,8 +239,10 @@ impl EditorRuntime {
         let work_dir = work_dir.as_ref();
         let projects_dir = work_dir.join(PROJECT_DIRECTORY);
         let autosaves_dir = work_dir.join(AUTOSAVE_DIRECTORY);
+        let journals_dir = work_dir.join(JOURNAL_DIRECTORY);
         fs::create_dir_all(&projects_dir).map_err(|error| RpxError::Io(error.to_string()))?;
         fs::create_dir_all(&autosaves_dir).map_err(|error| RpxError::Io(error.to_string()))?;
+        fs::create_dir_all(&journals_dir).map_err(|error| RpxError::Io(error.to_string()))?;
         let engine = Engine::new(EngineConfig::new(work_dir))?;
 
         let project_files = scan_storage_ids(&projects_dir, "project-")?;
@@ -251,65 +257,141 @@ impl EditorRuntime {
         let mut warnings = Vec::new();
 
         for id in ids {
-            let (project_path, autosave_path) = storage_paths(work_dir, id);
+            let (project_path, autosave_path, journal_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
             let prefer_autosave =
                 has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
-            let mut recovered = prefer_autosave;
-            let loaded = if prefer_autosave {
-                match engine.open_rpx(&autosave_path) {
-                    Ok(handle) => Some(handle),
-                    Err(autosave_error) if has_project => {
+            let preferred_path = if prefer_autosave {
+                autosave_path.clone()
+            } else {
+                project_path.clone()
+            };
+            let alternate_path = if prefer_autosave {
+                project_path.clone()
+            } else {
+                autosave_path.clone()
+            };
+
+            // A journal is replayed only against the exact checkpoint it was
+            // created for. Prefer a matching base even when another snapshot
+            // has a newer mtime; the journal may contain edits after it.
+            let mut matching_base = None;
+            if journal_path.is_file() {
+                for candidate in [&preferred_path, &alternate_path] {
+                    if !candidate.is_file() {
+                        continue;
+                    }
+                    match RecoveryJournal::matches_base(&journal_path, candidate, id) {
+                        Ok(true) => {
+                            matching_base = Some(candidate.clone());
+                            break;
+                        }
+                        Ok(false) => {}
+                        Err(error) => warnings.push(format!(
+                            "Recovery journal for project {id} could not be checked: {error}"
+                        )),
+                    }
+                }
+            }
+
+            let mut source_path = matching_base.unwrap_or(preferred_path);
+            let mut recovered = source_path == autosave_path;
+            let mut handle = match engine.open_rpx(&source_path) {
+                Ok(handle) => handle,
+                Err(autosave_error) if source_path == autosave_path && has_project => {
+                    warnings.push(format!(
+                        "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                    ));
+                    source_path = project_path.clone();
+                    recovered = false;
+                    let _ = fs::remove_file(&autosave_path);
+                    match engine.open_rpx(&source_path) {
+                        Ok(handle) => handle,
+                        Err(project_error) => {
+                            warnings.push(format!("Project {id} could not be opened: {project_error}"));
+                            continue;
+                        }
+                    }
+                }
+                Err(error) => {
+                    warnings.push(format!("Project/recovery file {id} could not be opened: {error}"));
+                    continue;
+                }
+            };
+
+            let mut journal_ready = false;
+            let mut journal_was_corrupt = false;
+            if matching_base_is_current(&journal_path, &source_path, id, journal_path.exists()) {
+                let document = engine.document(handle)?;
+                let replay_result = {
+                    let mut guard = document
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    RecoveryJournal::replay(&journal_path, &source_path, id, &mut guard)
+                };
+                match replay_result {
+                    Ok(sequence) => {
+                        recovered |= sequence != 0;
+                        journal_ready = true;
+                    }
+                    Err(error) => {
                         warnings.push(format!(
-                            "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                            "Recovery journal for project {id} was rejected ({error}); the last valid RPX checkpoint was restored"
                         ));
-                        recovered = false;
-                        match engine.open_rpx(&project_path) {
-                            Ok(handle) => {
-                                let _ = fs::remove_file(&autosave_path);
-                                Some(handle)
-                            }
-                            Err(project_error) => {
+                        journal_was_corrupt = true;
+                        let _ = engine.close_document(handle);
+                        match engine.open_rpx(&source_path) {
+                            Ok(reopened) => handle = reopened,
+                            Err(reopen_error) => {
                                 warnings.push(format!(
-                                    "Project {id} could not be opened: {project_error}"
+                                    "Project {id} could not be reopened after journal rejection: {reopen_error}"
                                 ));
-                                None
+                                continue;
                             }
                         }
                     }
-                    Err(error) => {
-                        warnings.push(format!("Recovery file {id} could not be opened: {error}"));
-                        None
+                }
+            }
+
+            if !journal_ready {
+                if journal_path.exists() {
+                    let diagnostic = if journal_was_corrupt {
+                        journal_path.with_extension("wal.corrupt")
+                    } else {
+                        journal_path.with_extension("wal.stale")
+                    };
+                    if let Err(error) = fs::rename(&journal_path, diagnostic) {
+                        warnings.push(format!(
+                            "Old recovery journal for project {id} could not be archived: {error}"
+                        ));
                     }
                 }
-            } else {
-                if has_autosave {
-                    let _ = fs::remove_file(&autosave_path);
+                match RecoveryJournal::reset(&journal_path, &source_path, id) {
+                    Ok(()) => journal_ready = true,
+                    Err(error) => warnings.push(format!(
+                        "Recovery journal for project {id} could not be initialized: {error}"
+                    )),
                 }
-                match engine.open_rpx(&project_path) {
-                    Ok(handle) => Some(handle),
-                    Err(error) => {
-                        warnings.push(format!("Project {id} could not be opened: {error}"));
-                        None
-                    }
-                }
-            };
-            let Some(handle) = loaded else {
-                continue;
-            };
+            }
+
             let document = engine.document(handle)?;
-            let session = {
+            let (session, recovery_snapshot) = {
                 let guard = document
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                make_session(&guard)?
+                (make_session(&guard)?, RecoverySnapshot::capture(&guard)?)
             };
             storage.insert(
                 handle,
                 DocumentStorage {
+                    id,
                     project_path,
                     autosave_path,
+                    journal_path,
+                    journal_base_path: source_path,
+                    journal_ready,
+                    recovery_snapshot,
                     recovered,
                 },
             );
@@ -357,6 +439,7 @@ impl EditorRuntime {
             storage,
             projects_dir,
             autosaves_dir,
+            journals_dir,
             next_document_id,
             dirty_since: HashMap::new(),
             startup_warning: if warnings.is_empty() {
@@ -364,6 +447,7 @@ impl EditorRuntime {
             } else {
                 Some(warnings.join("; "))
             },
+            persistence_warning: None,
         };
 
         // The first-run empty canvas is a valid project recovery point too.
