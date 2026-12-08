@@ -889,7 +889,7 @@ impl DzpApp {
                 settings.opacity,
                 color,
             );
-            ui.ctx().request_repaint();
+            // This preview is static; egui input and state changes schedule repaint.
         }
 
         self.process_autosave(ui.ctx());
