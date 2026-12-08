@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
@@ -10,10 +11,12 @@ use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
 mod image_picker;
+mod project_file_picker;
 
 use crate::project_paths::safe_project_stem;
 use crate::runtime::EditorRuntime;
 use image_picker::ImagePickerEvent;
+use project_file_picker::ProjectFileEvent;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 const MAX_SAVED_PROJECTS: usize = 64;
@@ -119,6 +122,8 @@ struct DzpApp {
     finger_drawing: bool,
     fps: f32,
     last_error: Option<String>,
+    status_message: Option<String>,
+    pending_saf_export: Option<PathBuf>,
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
@@ -166,6 +171,7 @@ impl DzpApp {
         });
 
         image_picker::register_ui_context(context.egui_ctx.clone());
+        project_file_picker::register_ui_context(context.egui_ctx.clone());
         Ok(Self {
             runtime,
             project_dir,
@@ -184,6 +190,8 @@ impl DzpApp {
             finger_drawing: true,
             fps: 0.0,
             last_error: startup_warning,
+            status_message: None,
+            pending_saf_export: None,
             show_layers: false,
             rename_layer: None,
             show_brush: false,
@@ -198,6 +206,145 @@ impl DzpApp {
             import_layer_name: String::new(),
             import_drag: None,
         })
+    }
+
+    fn new_saf_staging_path(&self, extension: &str) -> PathBuf {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        self.project_dir.join(format!(
+            ".saf-export-{}-{timestamp}.{extension}",
+            std::process::id()
+        ))
+    }
+
+    fn start_project_export(&mut self) {
+        if self.import_preview_active {
+            self.last_error = Some(
+                "Apply or cancel the image-import preview before exporting a project".to_owned(),
+            );
+            return;
+        }
+
+        let destination = self.new_saf_staging_path("rpx");
+        let suggested_name = format!(
+            "{}.rpx",
+            safe_project_stem(&self.runtime.document_name())
+        );
+        match self.runtime.save_active_document_rpx(&destination) {
+            Ok(()) => {
+                self.pending_saf_export = Some(destination.clone());
+                self.status_message = None;
+                project_file_picker::launch_save_project(
+                    &self.android_app,
+                    &destination,
+                    &suggested_name,
+                );
+            }
+            Err(error) => {
+                self.last_error = Some(format!("Unable to prepare RPX export: {error}"));
+            }
+        }
+    }
+
+    fn start_png_export(&mut self) {
+        if self.import_preview_active {
+            self.last_error = Some(
+                "Apply or cancel the image-import preview before exporting PNG".to_owned(),
+            );
+            return;
+        }
+
+        let (width, height, pixels) = match self.runtime.render_flattened_rgba() {
+            Ok(image) => image,
+            Err(error) => {
+                self.last_error = Some(format!("Unable to render PNG export: {error}"));
+                return;
+            }
+        };
+        let destination = self.new_saf_staging_path("png");
+        if let Err(error) =
+            crate::png_export::write_rgba_png_atomic(&destination, width, height, &pixels)
+        {
+            self.last_error = Some(format!("Unable to encode PNG: {error}"));
+            let _ = std::fs::remove_file(&destination);
+            return;
+        }
+
+        let suggested_name = format!(
+            "{}.png",
+            safe_project_stem(&self.runtime.document_name())
+        );
+        self.pending_saf_export = Some(destination.clone());
+        self.status_message = None;
+        project_file_picker::launch_png_export(
+            &self.android_app,
+            &destination,
+            &suggested_name,
+        );
+    }
+
+    fn poll_project_file_events(&mut self) {
+        let Some(event) = project_file_picker::take_event() else {
+            return;
+        };
+
+        match event {
+            ProjectFileEvent::Opened {
+                local_path,
+                display_name,
+            } => {
+                let result = self.runtime.open_document_rpx(&local_path);
+                let cleanup = std::fs::remove_file(&local_path);
+                match result {
+                    Ok(handle) => {
+                        self.project_paths.remove(&handle.raw());
+                        self.thumbnail_cache.clear();
+                        self.screen = AppScreen::Editor;
+                        self.last_error = None;
+                        self.status_message = Some(format!("Opened {display_name}"));
+                    }
+                    Err(error) => {
+                        self.last_error =
+                            Some(format!("Unable to open {display_name}: {error}"));
+                        self.status_message = None;
+                    }
+                }
+                if let Err(error) = cleanup {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        log::warn!("Unable to remove staged RPX import: {error}");
+                    }
+                }
+            }
+            ProjectFileEvent::RpxSaved { display_name } => {
+                if let Some(path) = self.pending_saf_export.take() {
+                    let _ = std::fs::remove_file(path);
+                }
+                self.last_error = None;
+                self.status_message = Some(format!("Project exported: {display_name}"));
+            }
+            ProjectFileEvent::PngExported { display_name } => {
+                if let Some(path) = self.pending_saf_export.take() {
+                    let _ = std::fs::remove_file(path);
+                }
+                self.last_error = None;
+                self.status_message = Some(format!("PNG exported: {display_name}"));
+            }
+            ProjectFileEvent::Failed(message) => {
+                if let Some(path) = self.pending_saf_export.take() {
+                    let _ = std::fs::remove_file(path);
+                }
+                self.last_error = Some(message);
+                self.status_message = None;
+            }
+            ProjectFileEvent::Cancelled => {
+                if let Some(path) = self.pending_saf_export.take() {
+                    let _ = std::fs::remove_file(path);
+                }
+                self.status_message = Some("File operation cancelled".to_owned());
+            }
+        }
     }
 
     fn process_autosave(&mut self, context: &egui::Context) {
