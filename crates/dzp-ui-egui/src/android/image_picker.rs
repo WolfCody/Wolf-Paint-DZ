@@ -1,4 +1,4 @@
-//! Android SAF image picker bridge for the Pure Rust GameActivity shell.
+//! Android SAF image picker bridge for the Pure Rust NativeActivity shell.
 //!
 //! Java performs a bounded BitmapFactory decode on a worker thread and passes a
 //! direct RGBA8 buffer to this module. Rust copies that buffer exactly once into
@@ -79,7 +79,7 @@ pub(crate) fn launch(app: &AndroidApp) {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
         let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
             jni::bind_java_type! {
-                WolfPaintActivity => "com.dzekiwolf.wolfpaintdz.WolfPaintGameActivity"
+                WolfPaintActivity => "com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
             }
             let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
             let activity =
@@ -101,7 +101,7 @@ pub(crate) fn launch(app: &AndroidApp) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImagePicked<
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnImagePicked<
     'local,
 >(
     mut unowned_env: EnvUnowned<'local>,
@@ -168,7 +168,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nati
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImageFailed<
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnImageFailed<
     'local,
 >(
     mut unowned_env: EnvUnowned<'local>,
@@ -184,7 +184,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nati
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintGameActivity_nativeOnImageCancelled(
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnImageCancelled(
     _unowned_env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) {
