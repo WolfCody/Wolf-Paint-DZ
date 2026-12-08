@@ -33,6 +33,14 @@ import java.util.concurrent.Executors;
  * streamed through a bounded buffer and no INTERNET permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
+    // NativeActivity loads android.app.lib_name for android_main, but that
+    // dlopen alone does not register the library with this Java class loader
+    // for Java -> JNI method resolution. Load it explicitly before onCreate
+    // can deliver insets or pointer callbacks to the Rust exports.
+    static {
+        System.loadLibrary("main");
+    }
+
     private static final String TAG = "WolfPaintSAF";
     private static final int REQUEST_OPEN_IMAGE = 0xD2F;
     private static final int REQUEST_OPEN_PROJECT = 0xD30;

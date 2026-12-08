@@ -10,6 +10,14 @@ JAVA_ACTIVITY = (
 
 
 class NativeActivityInputTests(unittest.TestCase):
+    def test_native_library_is_registered_before_java_callbacks(self):
+        source = JAVA_ACTIVITY.read_text(encoding="utf-8")
+        class_start = source.index("public final class WolfPaintNativeActivity")
+        callback_start = source.index("    private static native void nativeOnWindowInsetsChanged();")
+        initializer = source[class_start:callback_start]
+
+        self.assertIn('static {\n        System.loadLibrary("main");\n    }', initializer)
+
     def test_current_and_historical_samples_share_tool_type_normalization(self):
         source = JAVA_ACTIVITY.read_text(encoding="utf-8")
         start = source.index("    private void forwardPointerEvent(MotionEvent event) {")
