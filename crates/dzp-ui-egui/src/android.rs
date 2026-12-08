@@ -1645,8 +1645,7 @@ impl DzpApp {
             return;
         }
 
-        let finger_blocked =
-            palm_seen || self.stylus_guard.blocks_finger_drawing(Instant::now());
+        let finger_blocked = palm_seen || self.stylus_guard.blocks_finger_drawing(Instant::now());
         if finger_blocked && self.active_pointer_tool == Some(PointerToolType::Finger) {
             self.cancel_canvas_pointer_stroke();
         }
@@ -1694,8 +1693,7 @@ impl DzpApp {
                 .rev()
                 .find_map(|event| match event {
                     egui::Event::Touch {
-                        force: Some(force),
-                        ..
+                        force: Some(force), ..
                     } => Some(*force),
                     _ => None,
                 })
@@ -1906,7 +1904,10 @@ impl DzpApp {
                         ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
                     }
                     if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Export .rpx"))
+                        .add_enabled(
+                            !self.import_preview_active,
+                            egui::Button::new("Export .rpx"),
+                        )
                         .clicked()
                     {
                         export_rpx = true;
