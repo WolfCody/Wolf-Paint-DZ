@@ -574,7 +574,14 @@ impl DzpApp {
                             preview_settings.color[2],
                             preview_settings.color[3],
                         );
-                        crate::ui::brush_preview::paint_brush_preview(ui.painter(), response.rect.center(), size, self.runtime.viewport_zoom(), preview_settings.opacity, color);
+                        crate::ui::brush_preview::paint_brush_preview(
+                            ui.painter(),
+                            response.rect.center(),
+                            size,
+                            self.runtime.viewport_zoom(),
+                            preview_settings.opacity,
+                            color,
+                        );
                         ui.ctx().request_repaint();
                     }
                     match rail_result.action {
