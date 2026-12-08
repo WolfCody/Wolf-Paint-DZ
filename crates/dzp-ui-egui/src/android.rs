@@ -283,6 +283,7 @@ impl DzpApp {
                         ),
                         show_handedness: safe_area_rect.width() >= 600.0,
                         left_handed: self.left_handed,
+                        finger_drawing: self.finger_drawing,
                     },
                 );
                 for action in actions {
@@ -338,6 +339,7 @@ impl DzpApp {
                             if self.show_layers { self.show_brush = false; }
                         }
                         Action::ToggleHandedness => self.left_handed = !self.left_handed,
+                        Action::ToggleFingerDrawing => self.finger_drawing = !self.finger_drawing,
                     }
                 }
 
@@ -367,6 +369,14 @@ impl DzpApp {
                         zoom_changed = true;
                     }
                     ui.label(RichText::new(format!("{:.0}%", zoom * 100.0)).monospace());
+                    if safe_area_rect.width() >= 600.0 {
+                        ui.add_sized(
+                            egui::vec2(110.0, 32.0),
+                            egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
+                                .show_value(false)
+                                .text("Panel"),
+                        );
+                    }
                     if ui.small_button("100%").clicked() {
                         zoom = 1.0;
                         zoom_changed = true;
@@ -515,7 +525,6 @@ impl DzpApp {
                             egui::Stroke::new(1.5, Color32::WHITE),
                         );
                         ui.ctx().request_repaint();
-                    } else {
                     }
                     match rail_result.action {
                         Some(crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing) => {
@@ -527,7 +536,6 @@ impl DzpApp {
                         }
                         None => {}
                     }
-                } else {
                 }
 
                 if let Some(error) = &self.last_error {
