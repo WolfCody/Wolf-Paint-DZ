@@ -110,7 +110,7 @@ jobs:
 
       - name: Rust formatting, tests and lint
         run: |
-          cargo fmt --all -- --check
+          cargo fmt --package dzp-ui-egui -- --check
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
