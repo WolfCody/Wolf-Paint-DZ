@@ -41,7 +41,8 @@ impl DzpApp {
                 search.clear();
             }
         });
-        ui.ctx().data_mut(|data| data.insert_temp(search_id, search.clone()));
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(search_id, search.clone()));
         let search_query = search.trim().to_lowercase();
 
         let mut stabilizer = self.stabilizer_level;
