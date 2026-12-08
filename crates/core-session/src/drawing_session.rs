@@ -110,6 +110,7 @@ pub struct DrawingSession {
     render_workspace: RenderWorkspace,
     active_stroke_memory_budget: Option<Arc<StrokeMemoryBudget>>,
     image_import_preview: Option<ImageImportSession>,
+    history_warning_pending: bool,
 }
 
 impl DrawingSession {
@@ -142,6 +143,7 @@ impl DrawingSession {
             render_workspace: RenderWorkspace::default(),
             active_stroke_memory_budget,
             image_import_preview: None,
+            history_warning_pending: false,
         }
     }
 
@@ -153,6 +155,13 @@ impl DrawingSession {
 
     pub fn active_layer_id(&self) -> Option<LayerId> {
         self.active_layer
+    }
+
+    /// Returns and clears the warning raised when a committed stroke could not
+    /// be retained in Undo/Redo because the configured history budget was full.
+    /// The stroke remains committed; stale history is cleared to protect its pixels.
+    pub fn take_history_warning(&mut self) -> bool {
+        std::mem::take(&mut self.history_warning_pending)
     }
 
     /// Test-only identity check for the process-wide stroke-budget factory.
@@ -694,8 +703,14 @@ impl DrawingSession {
                 });
             }
         }
-        self.history
-            .push_committed_stroke(StrokeEntry { tiles: changed });
+        if !self
+            .history
+            .push_committed_stroke(StrokeEntry { tiles: changed })
+        {
+            // The pixels are already committed. History clears stale Undo/Redo
+            // entries on this path to prevent older snapshots replacing newer pixels.
+            self.history_warning_pending = true;
+        }
         Ok(())
     }
 
@@ -1045,6 +1060,23 @@ mod tests {
             .unwrap();
         session.stroke_end(&mut document).unwrap();
         assert_eq!(document.layer_store(layer).unwrap().pixel(120, 120)[3], 255);
+    }
+
+    #[test]
+    fn committed_stroke_warns_when_history_budget_rejects_undo_snapshot() {
+        let (mut document, mut session, layer) = setup();
+        session.history = History::new(1);
+
+        session
+            .stroke_begin(&mut document, 100.0, 100.0, 1.0)
+            .unwrap();
+        session.stroke_end(&mut document).unwrap();
+
+        assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+        assert!(!session.history.can_undo());
+        assert!(!session.history.can_redo());
+        assert!(session.take_history_warning());
+        assert!(!session.take_history_warning());
     }
 
     #[test]

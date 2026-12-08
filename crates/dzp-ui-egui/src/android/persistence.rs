@@ -11,6 +11,11 @@ impl DzpApp {
         if let Some(warning) = self.runtime.take_persistence_warning() {
             self.last_error = Some(warning);
         }
+        if self.runtime.take_history_warning() {
+            self.last_status = Some(
+                "Stroke saved, but Undo/Redo history was cleared because the history memory limit was reached.".to_owned(),
+            );
+        }
         if let Some(delay) = self.runtime.autosave_delay() {
             context.request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
         }

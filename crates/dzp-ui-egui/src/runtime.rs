@@ -658,6 +658,12 @@ impl EditorRuntime {
         self.persistence_warning.take()
     }
 
+    /// Returns and clears a non-fatal warning raised when a committed stroke
+    /// could not be retained in the bounded Undo/Redo history.
+    pub fn take_history_warning(&mut self) -> bool {
+        self.session.take_history_warning()
+    }
+
     /// Writes a canonical RPX checkpoint and rebases the journal only after
     /// the replacement project has been atomically committed.
     pub fn save_persistent_document(&mut self, handle: Handle) -> Result<()> {
