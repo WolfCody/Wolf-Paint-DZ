@@ -1328,6 +1328,24 @@ impl DzpApp {
         let x = (position.x - response.rect.min.x) * pixels_per_point;
         let y = (position.y - response.rect.min.y) * pixels_per_point;
 
+        // The central canvas owns a stroke only while it is the hovered
+        // target. If a toolbar, dock or floating egui window becomes the
+        // pointer target, cancel rather than letting a live stroke leak
+        // through that UI surface.
+        if active_stroke && !response.hovered() {
+            self.runtime.stroke_cancel();
+            self.stroke_filter.reset();
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        // Image-import transforms use the same strict canvas ownership.
+        if import_active && self.import_drag.is_some() && !response.hovered() {
+            self.import_drag = None;
+            ui.ctx().request_repaint();
+            return;
+        }
+
         if import_active {
             if pressed {
                 let Ok(points) = self.runtime.image_import_quad_screen() else {
@@ -1380,9 +1398,10 @@ impl DzpApp {
             return;
         }
 
-        if (!self.finger_drawing && !active_stroke)
-            || !(response.hovered() || response.dragged() || active_stroke)
-        {
+        if !response.hovered() && !pressed {
+            return;
+        }
+        if !self.finger_drawing && !active_stroke {
             return;
         }
         // egui/winit currently exposes the latest pointer location here, not
