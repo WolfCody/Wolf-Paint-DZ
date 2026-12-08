@@ -22,7 +22,10 @@ fn effective_dab_spacing(brush: &Brush, zoom: f32, distance: f32, distance_acc: 
         0.5
     };
     let pixel_limited = MIN_DAB_SCREEN_SPACING / zoom;
-    let path_limited = (distance + distance_acc).max(0.0) / MAX_DABS_PER_MOVE as f32;
+    // Divide each finite distance before adding so two individually finite
+    // values cannot overflow while deriving the per-segment work limit.
+    let path_limited = distance.max(0.0) / MAX_DABS_PER_MOVE as f32
+        + distance_acc.max(0.0) / MAX_DABS_PER_MOVE as f32;
     configured.max(pixel_limited).max(path_limited).max(0.5)
 }
 
@@ -281,7 +284,7 @@ impl StrokeState {
             distance_to_next_dab += spacing;
         }
 
-        self.distance_acc = (self.distance_acc + distance) % spacing;
+        self.distance_acc = (self.distance_acc + distance % spacing) % spacing;
         self.last_x = x;
         self.last_y = y;
         self.last_pressure = pressure;
