@@ -8,5 +8,6 @@ pub mod runtime;
 
 #[cfg(target_os = "android")]
 mod android;
+pub(crate) mod image_export;
 pub(crate) mod png_export;
 pub(crate) mod project_paths;
