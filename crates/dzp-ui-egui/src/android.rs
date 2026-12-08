@@ -23,7 +23,7 @@ mod panels;
 mod persistence;
 mod presentation;
 mod project_file_picker;
-mod touch;
+use crate::touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
@@ -170,6 +170,8 @@ struct DzpApp {
     focus_restore: Option<(bool, bool)>,
     left_handed: bool,
     brush_preview_active: bool,
+    touch_style_phone: Option<bool>,
+    debug_hud: bool,
 }
 
 impl DzpApp {
@@ -250,6 +252,8 @@ impl DzpApp {
             focus_restore: None,
             left_handed: false,
             brush_preview_active: false,
+            touch_style_phone: None,
+            debug_hud: true,
         })
     }
 
@@ -485,12 +489,12 @@ impl DzpApp {
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let safe_area_rect = ui.max_rect();
         let phone_layout = ui.available_width() < 600.0;
         if self.touch_style_phone != Some(phone_layout) {
-            touch::apply_style(ui.ctx(), ui.available_width());
+            touch::apply_touch_style(ui.ctx(), ui.available_width());
             self.touch_style_phone = Some(phone_layout);
         }
-        touch::apply_touch_style(ui.ctx(), ui.available_width());
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
