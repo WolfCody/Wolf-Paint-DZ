@@ -184,6 +184,16 @@ impl History {
         self.budget
     }
 
+    /// Clears both stacks and releases their shared process-wide reservations.
+    pub fn clear(&mut self) {
+        let retained = self.resident_bytes();
+        self.past.clear();
+        self.future.clear();
+        self.past_used = 0;
+        self.future_used = 0;
+        self.shared_budget.release(retained);
+    }
+
     pub fn push(&mut self, entry: StrokeEntry) -> bool {
         if entry.tiles.is_empty() {
             return false;
@@ -243,6 +253,20 @@ impl History {
         self.past_used = self.past_used.saturating_add(cost);
         self.past.push_back(HistoryEntry::Tiles(entry));
         true
+    }
+
+    /// Records a stroke that has already changed the live document.
+    /// If it cannot be retained, invalidate both stacks so stale Undo/Redo entries
+    /// cannot be applied on top of an unrecorded edit.
+    pub fn push_committed_stroke(&mut self, entry: StrokeEntry) -> bool {
+        if entry.tiles.is_empty() {
+            return true;
+        }
+        if self.push(entry) {
+            return true;
+        }
+        self.clear();
+        false
     }
 
     /// Retains a just-created raster layer as one atomic Undo/Redo operation.
