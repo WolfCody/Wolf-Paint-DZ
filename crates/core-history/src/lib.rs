@@ -29,27 +29,6 @@ impl HistoryMemoryBudget {
         self.used_bytes.load(Ordering::Acquire)
     }
 
-    fn try_reserve(&self, bytes: usize) -> bool {
-        let mut current = self.used_bytes.load(Ordering::Acquire);
-        loop {
-            let Some(next) = current.checked_add(bytes) else {
-                return false;
-            };
-            if next > self.budget_bytes {
-                return false;
-            }
-            match self.used_bytes.compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return true,
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
     /// Atomically replaces reservations owned by one history with a new entry.
     /// No other history is disturbed if the replacement cannot fit.
     fn try_replace(&self, release_bytes: usize, reserve_bytes: usize) -> bool {
@@ -210,32 +189,57 @@ impl History {
             return false;
         }
 
-        // A new edit invalidates the redo branch and releases its retained snapshots.
-        self.clear_future();
-
         let cost = entry.cost_bytes();
         if cost > self.budget {
-            self.clear_past();
             return false;
         }
 
-        // Enforce the per-history cap first, then reserve against the shared
-        // process-wide cap. If the process budget is full, evict this history's
-        // oldest entries before refusing to retain the new Undo snapshot.
-        while self.past_used.saturating_add(cost) > self.budget {
-            if !self.evict_oldest_past() {
-                break;
-            }
-        }
-
-        let mut reserved = self.shared_budget.try_reserve(cost);
-        while !reserved {
-            if !self.evict_oldest_past() {
+        // Plan all local evictions without changing either stack. A failed
+        // shared-budget reservation must not destroy the current Undo/Redo state.
+        let future_release = self.future_used;
+        let mut past_release = 0usize;
+        let mut evict_count = 0usize;
+        while self.past_used.saturating_sub(past_release).saturating_add(cost) > self.budget {
+            let Some(candidate) = self.past.get(evict_count) else {
                 return false;
-            }
-            reserved = self.shared_budget.try_reserve(cost);
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
         }
 
+        let shared_limit = self.shared_budget.budget_bytes();
+        let release_bytes = loop {
+            let Some(release) = future_release.checked_add(past_release) else {
+                return false;
+            };
+            let used = self.shared_budget.used_bytes();
+            let projected = used.checked_sub(release).and_then(|base| base.checked_add(cost));
+            if projected.is_some_and(|next| next <= shared_limit) {
+                break release;
+            }
+            let Some(candidate) = self.past.get(evict_count) else {
+                return false;
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        };
+
+        // Ensure the final queue insertion cannot allocate after the shared
+        // accounting transaction has committed.
+        if self.past.try_reserve(1).is_err() {
+            return false;
+        }
+        if !self.shared_budget.try_replace(release_bytes, cost) {
+            // Another session changed the shared reservation during preflight.
+            return false;
+        }
+
+        self.future.clear();
+        self.future_used = 0;
+        for _ in 0..evict_count {
+            let _ = self.past.pop_front();
+        }
+        self.past_used = self.past_used.saturating_sub(past_release);
         self.past_used = self.past_used.saturating_add(cost);
         self.past.push_back(HistoryEntry::Tiles(entry));
         true
@@ -271,6 +275,12 @@ impl History {
             past_release = past_release.saturating_add(candidate.cost_bytes());
             evict_count += 1;
         }
+
+        // Reserve queue capacity before changing the shared memory accounting.
+        self.past.try_reserve(1).map_err(|_| HistoryPushError {
+            requested_bytes: cost,
+            budget_bytes: self.budget,
+        })?;
 
         // The shared process cap may require further eviction from this history.
         // Never evict another document's entries and never partially clear this one.
@@ -324,28 +334,6 @@ impl History {
             }
             _ => None,
         }
-    }
-
-    fn clear_future(&mut self) {
-        self.future.clear();
-        self.shared_budget.release(self.future_used);
-        self.future_used = 0;
-    }
-
-    fn clear_past(&mut self) {
-        self.past.clear();
-        self.shared_budget.release(self.past_used);
-        self.past_used = 0;
-    }
-
-    fn evict_oldest_past(&mut self) -> bool {
-        let Some(removed) = self.past.pop_front() else {
-            return false;
-        };
-        let cost = removed.cost_bytes();
-        self.past_used = self.past_used.saturating_sub(cost);
-        self.shared_budget.release(cost);
-        true
     }
 
     pub fn can_undo(&self) -> bool { !self.past.is_empty() }
@@ -501,6 +489,78 @@ mod tests {
         assert_eq!(budget.used_bytes(), TILE_BYTES);
         drop(second);
         assert_eq!(budget.used_bytes(), 0);
+    }
+
+    #[test]
+    fn rejected_shared_budget_push_preserves_existing_undo_entries() {
+        let (_, layer) = document();
+        let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
+        let mut history = History::with_shared_budget(TILE_BYTES * 2, Arc::clone(&shared));
+        let one_tile = || StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(0, 0),
+                before: None,
+            }],
+        };
+        let two_tiles = || StrokeEntry {
+            tiles: vec![
+                TileSnapshot {
+                    layer,
+                    coord: TileCoord::new(0, 0),
+                    before: None,
+                },
+                TileSnapshot {
+                    layer,
+                    coord: TileCoord::new(1, 0),
+                    before: None,
+                },
+            ],
+        };
+
+        assert!(history.push(one_tile()));
+        assert!(!history.push(two_tiles()));
+
+        assert!(history.can_undo());
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+        assert_eq!(shared.used_bytes(), TILE_BYTES);
+    }
+
+    #[test]
+    fn rejected_shared_budget_push_preserves_existing_redo_entries() {
+        let (mut document, layer) = document();
+        let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
+        let mut history = History::with_shared_budget(TILE_BYTES * 2, Arc::clone(&shared));
+        let one_tile = || StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(0, 0),
+                before: None,
+            }],
+        };
+        let two_tiles = || StrokeEntry {
+            tiles: vec![
+                TileSnapshot {
+                    layer,
+                    coord: TileCoord::new(0, 0),
+                    before: None,
+                },
+                TileSnapshot {
+                    layer,
+                    coord: TileCoord::new(1, 0),
+                    before: None,
+                },
+            ],
+        };
+
+        assert!(history.push(one_tile()));
+        assert!(history.undo(&mut document));
+        assert!(history.can_redo());
+        assert!(!history.push(two_tiles()));
+
+        assert!(history.can_redo());
+        assert_eq!(history.resident_bytes(), TILE_BYTES);
+        assert_eq!(shared.used_bytes(), TILE_BYTES);
     }
 
     #[test]
