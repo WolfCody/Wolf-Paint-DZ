@@ -41,7 +41,7 @@ The CPU document and raster model remain authoritative. GLES textures are presen
 | Raster drawing and eraser | Rust brush/session pipeline |
 | Undo/Redo | Rust history/session |
 | Layers | Add, remove, select, rename, reorder, visibility, opacity and lock |
-| Brushes | Five parameter profiles; size, hardness, opacity, flow and colour controls |
+| Brushes | 64 built-in recipes in eight categories and nine procedural tip families; size, hardness, opacity, flow, colour and angle controls |
 | Gallery/documents | Multi-document gallery, local project list and thumbnails |
 | Persistence | Versioned RPX save/open, atomic writes, autosave checkpoints and WAL recovery |
 | Image import | SAF selection, bounded decode, transform preview and transactional Apply |
