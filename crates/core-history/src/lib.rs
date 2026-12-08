@@ -589,8 +589,10 @@ mod tests {
         assert!(history.push(entry(2)));
 
         assert_eq!(history.past.len(), 2);
-        assert_eq!(history.past.front().unwrap().tiles[0].coord, TileCoord::new(1, 0));
-        assert_eq!(history.past.back().unwrap().tiles[0].coord, TileCoord::new(2, 0));
+        let HistoryEntry::Tiles(first) = history.past.front().unwrap() else { panic!("expected tile history"); };
+        let HistoryEntry::Tiles(last) = history.past.back().unwrap() else { panic!("expected tile history"); };
+        assert_eq!(first.tiles[0].coord, TileCoord::new(1, 0));
+        assert_eq!(last.tiles[0].coord, TileCoord::new(2, 0));
         assert_eq!(history.resident_bytes(), TILE_BYTES * 2);
     }
 
