@@ -84,7 +84,7 @@ fn sv_from_pointer(rect: Rect, pointer: Pos2) -> (f32, f32) {
 
 fn hue_handle_position(rect: Rect, hue: f32) -> Pos2 {
     Pos2::new(
-        rect.left() + rect.width() * (hue.rem_euclid(360.0) / 360.0),
+        rect.left() + rect.width() * (hue.clamp(0.0, 360.0) / 360.0),
         rect.center().y,
     )
 }
@@ -227,7 +227,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     ui.add_space(8.0);
     let available = ui.available_width().max(180.0);
     let side = (available - 12.0).clamp(180.0, 340.0);
-    let hue_height = 24.0;
+    let hue_height = 36.0;
     let gap = 10.0;
     let total_height = hue_height + gap + side;
     let (picker_rect, response) =
