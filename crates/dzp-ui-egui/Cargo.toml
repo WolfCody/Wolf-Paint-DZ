@@ -45,8 +45,6 @@ target_sdk_version = 37
 [package.metadata.android.application]
 label = "DZP — Dzek Wolf Paint"
 icon = "@drawable/ic_launcher_wolf"
-# Store native libraries uncompressed so Android can mmap them directly from the 16 KiB-aligned APK.
-extract_native_libs = false
 # Keep native libraries stored and 16 KiB aligned in the APK for direct mmap loading.
 extract_native_libs = false
 
