@@ -296,14 +296,17 @@ mod tests {
     #[test]
     fn circular_disk_maps_angle_to_saturation_and_radius_to_value() {
         let radius = 100.0_f32;
-        let point = Vec2::angled(std::f32::consts::FRAC_PI_2) * 50.0;
+        let point = Vec2::angled(0.0) * 50.0;
         let value = (point.length() / radius).clamp(0.0, 1.0);
         let saturation_angle =
             (point.angle() + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
         let saturation = (1.0 - saturation_angle.cos()) * 0.5;
         assert!((value - 0.5).abs() < 1.0e-5);
         assert!((saturation - 0.5).abs() < 1.0e-5);
-        assert_eq!((Vec2::new(180.0, 0.0).length() / radius).clamp(0.0, 1.0), 1.0);
+        assert_eq!(
+            (Vec2::new(180.0, 0.0).length() / radius).clamp(0.0, 1.0),
+            1.0
+        );
     }
 
     #[test]
