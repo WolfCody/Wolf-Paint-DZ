@@ -82,6 +82,13 @@ fn sv_from_pointer(rect: Rect, pointer: Pos2) -> (f32, f32) {
     (s, v)
 }
 
+fn restore_picker_hsv(stored: Option<PickerState>, rgb: [u8; 3]) -> Hsv {
+    stored
+        .filter(|state| state.rgb == rgb)
+        .map(|state| state.hsv)
+        .unwrap_or_else(|| rgb_to_hsv(rgb))
+}
+
 fn hue_handle_position(rect: Rect, hue: f32) -> Pos2 {
     Pos2::new(
         rect.left() + rect.width() * (hue.clamp(0.0, 360.0) / 360.0),
@@ -202,10 +209,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let rgb = [rgba[0], rgba[1], rgba[2]];
     let state_id = ui.id().with("hsv-square-picker-state");
     let stored = ui.ctx().data(|data| data.get_temp::<PickerState>(state_id));
-    let mut hsv = stored
-        .filter(|state| state.rgb == rgb)
-        .map(|state| state.hsv)
-        .unwrap_or_else(|| rgb_to_hsv(rgb));
+    let mut hsv = restore_picker_hsv(stored, rgb);
 
     ui.horizontal(|ui| {
         ui.label("Current");
@@ -385,27 +389,36 @@ mod tests {
 
     #[test]
     fn hsv_selection_survives_black_and_gray_values() {
-        let hsv = Hsv {
+        let black = Hsv {
             h: 217.0,
             s: 0.85,
             v: 0.0,
         };
-        let rgb = hsv_to_rgb(hsv);
-        let restored = PickerState { hsv, rgb }.hsv;
-        assert_eq!(restored, hsv);
+        let black_rgb = hsv_to_rgb(black);
+        assert_eq!(
+            restore_picker_hsv(Some(PickerState { hsv: black, rgb: black_rgb }), black_rgb),
+            black
+        );
+
         let gray = Hsv {
             h: 217.0,
             s: 0.0,
             v: 0.5,
         };
+        let gray_rgb = hsv_to_rgb(gray);
         assert_eq!(
-            PickerState {
-                hsv: gray,
-                rgb: hsv_to_rgb(gray)
-            }
-            .hsv
-            .h,
-            217.0
+            restore_picker_hsv(Some(PickerState { hsv: gray, rgb: gray_rgb }), gray_rgb),
+            gray
         );
+
+        // An external color change invalidates the cached HSV state.
+        assert_eq!(restore_picker_hsv(None, [0, 255, 0]), rgb_to_hsv([0, 255, 0]));
+    }
+
+    #[test]
+    fn hue_handle_stays_at_both_strip_endpoints() {
+        let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 44.0));
+        assert_eq!(hue_handle_position(rect, 0.0).x, rect.left());
+        assert_eq!(hue_handle_position(rect, 360.0).x, rect.right());
     }
 }
