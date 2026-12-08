@@ -1223,7 +1223,7 @@ impl EditorRuntime {
 
     pub fn set_brush_settings(&mut self, settings: BrushSettings) -> Result<()> {
         if !settings.size.is_finite()
-            || !(1.0..=512.0).contains(&settings.size)
+            || !(1.0..=1000.0).contains(&settings.size)
             || !settings.hardness.is_finite()
             || !(0.0..=1.0).contains(&settings.hardness)
             || !settings.opacity.is_finite()
@@ -2327,7 +2327,7 @@ mod tests {
         for profile in 0..5 {
             runtime.apply_brush_profile(profile).unwrap();
             let settings = runtime.brush_settings();
-            assert!((1.0..=512.0).contains(&settings.size));
+            assert!((1.0..=1000.0).contains(&settings.size));
             assert!((0.0..=1.0).contains(&settings.hardness));
             assert!((0.0..=1.0).contains(&settings.opacity));
             assert!((0.0..=1.0).contains(&settings.flow));
@@ -2345,6 +2345,14 @@ mod tests {
         runtime.set_brush_settings(settings).unwrap();
         assert_eq!(runtime.brush_settings(), settings);
 
+        // Preserve the legacy editor's full 1–1000 px brush-size range.
+        settings.size = 1000.0;
+        runtime.set_brush_settings(settings).unwrap();
+        assert_eq!(runtime.brush_settings().size, 1000.0);
+        settings.size = 1000.1;
+        assert!(runtime.set_brush_settings(settings).is_err());
+
+        settings.size = 42.0;
         settings.hardness = f32::NAN;
         assert!(runtime.set_brush_settings(settings).is_err());
         runtime.set_eraser_enabled(false);
