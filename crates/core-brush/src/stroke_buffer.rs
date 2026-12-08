@@ -5,10 +5,13 @@
 //! the high-precision result is composited onto the pre-stroke document once.
 
 use std::collections::HashMap;
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
-use core_raster::geometry::{clip_to_canvas, PixelRect, TileRange};
-use core_raster::{TileAllocation, TileCoord, TileStore, TILE_BYTES, TILE_SIZE};
+use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
+use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
 use crate::brush::{Brush, BrushKind};
 use crate::{StrokeError, StrokeTileSnapshot};
@@ -28,10 +31,9 @@ pub(crate) const DEFAULT_ACTIVE_STROKE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
 /// Conservative worst-case reservation for one touched coverage tile.
 /// Includes a dense u16 plane, the compact dirty bitset and sparse-map overhead.
-pub(crate) const COVERAGE_TILE_RESERVATION_BYTES: usize =
-    TILE_PIXELS * std::mem::size_of::<u16>()
-        + (TILE_PIXELS.div_ceil(64) * std::mem::size_of::<u64>())
-        + 16 * 1024;
+pub(crate) const COVERAGE_TILE_RESERVATION_BYTES: usize = TILE_PIXELS * std::mem::size_of::<u16>()
+    + (TILE_PIXELS.div_ceil(64) * std::mem::size_of::<u64>())
+    + 16 * 1024;
 
 /// One preview tile may require a new RGBA8 allocation due to copy-on-write.
 pub(crate) const PREVIEW_TILE_RESERVATION_BYTES: usize = TILE_BYTES;
@@ -56,21 +58,35 @@ pub struct StrokeMemoryBudget {
 
 impl StrokeMemoryBudget {
     pub fn new(limit_bytes: usize) -> Self {
-        Self { limit_bytes, used_bytes: AtomicUsize::new(0) }
+        Self {
+            limit_bytes,
+            used_bytes: AtomicUsize::new(0),
+        }
     }
 
-    pub fn limit_bytes(&self) -> usize { self.limit_bytes }
+    pub fn limit_bytes(&self) -> usize {
+        self.limit_bytes
+    }
 
-    pub fn used_bytes(&self) -> usize { self.used_bytes.load(Ordering::Acquire) }
+    pub fn used_bytes(&self) -> usize {
+        self.used_bytes.load(Ordering::Acquire)
+    }
 
-    fn reserve(self: &Arc<Self>, bytes: usize) -> Result<StrokeMemoryReservation, StrokeMemoryBudgetExceeded> {
-        let previous = self.used_bytes.try_update(
-            Ordering::AcqRel,
-            Ordering::Acquire,
-            |used| used.checked_add(bytes).filter(|requested| *requested <= self.limit_bytes),
-        );
+    fn reserve(
+        self: &Arc<Self>,
+        bytes: usize,
+    ) -> Result<StrokeMemoryReservation, StrokeMemoryBudgetExceeded> {
+        let previous = self
+            .used_bytes
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes)
+                    .filter(|requested| *requested <= self.limit_bytes)
+            });
         match previous {
-            Ok(_) => Ok(StrokeMemoryReservation { budget: Arc::clone(self), bytes }),
+            Ok(_) => Ok(StrokeMemoryReservation {
+                budget: Arc::clone(self),
+                bytes,
+            }),
             Err(used) => Err(StrokeMemoryBudgetExceeded {
                 requested_bytes: used.saturating_add(bytes),
                 budget_bytes: self.limit_bytes,
@@ -86,8 +102,14 @@ struct StrokeMemoryReservation {
 
 impl Drop for StrokeMemoryReservation {
     fn drop(&mut self) {
-        let previous = self.budget.used_bytes.fetch_sub(self.bytes, Ordering::AcqRel);
-        debug_assert!(previous >= self.bytes, "stroke memory reservation accounting underflow");
+        let previous = self
+            .budget
+            .used_bytes
+            .fetch_sub(self.bytes, Ordering::AcqRel);
+        debug_assert!(
+            previous >= self.bytes,
+            "stroke memory reservation accounting underflow"
+        );
     }
 }
 
@@ -123,7 +145,9 @@ impl CoverageTile {
                     false
                 }
                 None => {
-                    values.try_reserve(1).map_err(|_| StrokeError::AllocationFailed)?;
+                    values
+                        .try_reserve(1)
+                        .map_err(|_| StrokeError::AllocationFailed)?;
                     values.insert(index, sample);
                     values.len() >= DENSE_COVERAGE_THRESHOLD
                 }
@@ -159,9 +183,10 @@ impl CoverageTile {
     fn dirty_count(&self) -> usize {
         match &self.values {
             CoverageValues::Sparse(values) => values.len(),
-            CoverageValues::Dense { dirty_bits, .. } => {
-                dirty_bits.iter().map(|word| word.count_ones() as usize).sum()
-            }
+            CoverageValues::Dense { dirty_bits, .. } => dirty_bits
+                .iter()
+                .map(|word| word.count_ones() as usize)
+                .sum(),
         }
     }
 
@@ -169,7 +194,8 @@ impl CoverageTile {
     /// Sparse-map bucket/control metadata and allocator headers are excluded.
     fn allocated_bytes(&self) -> usize {
         match &self.values {
-            CoverageValues::Sparse(values) => values.capacity()
+            CoverageValues::Sparse(values) => values
+                .capacity()
                 .saturating_mul(std::mem::size_of::<(u16, u16)>()),
             CoverageValues::Dense { pixels, dirty_bits } => pixels
                 .len()
@@ -183,11 +209,13 @@ impl CoverageTile {
             return Ok(());
         };
         let mut pixels = Vec::new();
-        pixels.try_reserve_exact(TILE_PIXELS)
+        pixels
+            .try_reserve_exact(TILE_PIXELS)
             .map_err(|_| StrokeError::AllocationFailed)?;
         pixels.resize(TILE_PIXELS, 0u16);
         let mut dirty_bits = Vec::new();
-        dirty_bits.try_reserve_exact(DIRTY_WORDS)
+        dirty_bits
+            .try_reserve_exact(DIRTY_WORDS)
             .map_err(|_| StrokeError::AllocationFailed)?;
         dirty_bits.resize(DIRTY_WORDS, 0u64);
         for (&index, &coverage) in sparse {
@@ -279,10 +307,7 @@ impl StrokeBuffer {
         Self::with_budgets(budget_bytes, Some(shared_budget))
     }
 
-    fn with_budgets(
-        budget_bytes: usize,
-        shared_budget: Option<Arc<StrokeMemoryBudget>>,
-    ) -> Self {
+    fn with_budgets(budget_bytes: usize, shared_budget: Option<Arc<StrokeMemoryBudget>>) -> Self {
         Self {
             tiles: HashMap::new(),
             preview_before: HashMap::new(),
@@ -350,14 +375,22 @@ impl StrokeBuffer {
     /// Capacity-based payload estimate for all coverage tiles.
     /// Outer/inner hash-table control bytes and allocator metadata are excluded.
     pub(crate) fn resident_bytes(&self) -> usize {
-        let tile_slots = self.tiles.capacity()
+        let tile_slots = self
+            .tiles
+            .capacity()
             .saturating_mul(std::mem::size_of::<(TileCoord, CoverageTile)>());
-        let coverage_bytes = self.tiles.values()
+        let coverage_bytes = self
+            .tiles
+            .values()
             .map(CoverageTile::allocated_bytes)
             .fold(tile_slots, usize::saturating_add);
-        let snapshot_slots = self.preview_before.capacity()
-            .saturating_mul(std::mem::size_of::<(TileCoord, Option<Arc<TileAllocation>>)>() );
-        let reservation_slots = self.shared_reservations.capacity()
+        let snapshot_slots = self
+            .preview_before
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(TileCoord, Option<Arc<TileAllocation>>)>());
+        let reservation_slots = self
+            .shared_reservations
+            .capacity()
             .saturating_mul(std::mem::size_of::<StrokeMemoryReservation>());
         coverage_bytes
             .saturating_add(snapshot_slots)
@@ -371,10 +404,18 @@ impl StrokeBuffer {
 
     /// Additional tile payload retained by active preview snapshots.
     pub(crate) fn snapshot_bytes_against(&self, current: &TileStore) -> usize {
-        self.preview_before.iter().filter(|(coord, before)| {
-            let Some(before) = before.as_ref() else { return false; };
-            !current.shared_tile(**coord).is_some_and(|now| Arc::ptr_eq(before, now))
-        }).count().saturating_mul(TILE_BYTES)
+        self.preview_before
+            .iter()
+            .filter(|(coord, before)| {
+                let Some(before) = before.as_ref() else {
+                    return false;
+                };
+                !current
+                    .shared_tile(**coord)
+                    .is_some_and(|now| Arc::ptr_eq(before, now))
+            })
+            .count()
+            .saturating_mul(TILE_BYTES)
     }
 
     /// Restores only tiles mutated by the live preview. Untouched document tiles
@@ -382,8 +423,12 @@ impl StrokeBuffer {
     pub(crate) fn cancel(self, store: &mut TileStore) {
         for (coord, before) in self.preview_before {
             match before {
-                Some(tile) => { store.insert(coord, tile); }
-                None => { store.remove(coord); }
+                Some(tile) => {
+                    store.insert(coord, tile);
+                }
+                None => {
+                    store.remove(coord);
+                }
             }
         }
     }
@@ -526,7 +571,8 @@ impl StrokeBuffer {
                         if sample_u16 > 0 {
                             if coverage_tile.is_none() {
                                 if !self.tiles.contains_key(&coord) {
-                                    self.tiles.try_reserve(1)
+                                    self.tiles
+                                        .try_reserve(1)
                                         .map_err(|_| StrokeError::AllocationFailed)?;
                                 }
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
@@ -546,7 +592,8 @@ impl StrokeBuffer {
 
                         if preview_pixels.is_none() {
                             if !self.preview_before.contains_key(&coord) {
-                                self.preview_before.try_reserve(1)
+                                self.preview_before
+                                    .try_reserve(1)
                                     .map_err(|_| StrokeError::AllocationFailed)?;
                             }
                             self.preview_before
@@ -574,7 +621,8 @@ impl StrokeBuffer {
                             let remaining = 1.0 - preview_coverage as f32 / 255.0;
                             let new_alpha = (destination[3] as f32 * remaining)
                                 .round()
-                                .clamp(0.0, 255.0) as u8;
+                                .clamp(0.0, 255.0)
+                                as u8;
                             let scale = if destination[3] > 0 {
                                 new_alpha as f32 / destination[3] as f32
                             } else {
@@ -669,9 +717,7 @@ impl StrokeBuffer {
         // Restore the pre-stroke pixels in the now-unique preview allocations.
         // This reuses the preview tile instead of allocating another tile at commit.
         for (coord, before) in &self.preview_before {
-            let pixels = store
-                .tile_mut(*coord)
-                .as_bytes_mut();
+            let pixels = store.tile_mut(*coord).as_bytes_mut();
             match before {
                 Some(snapshot) => pixels.copy_from_slice(snapshot.as_bytes()),
                 None => pixels.fill(0),
@@ -711,13 +757,17 @@ impl StrokeBuffer {
                 } else {
                     [
                         (brush.color[0] as f32 * factor + destination[0] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
+                            .round()
+                            .clamp(0.0, 255.0) as u8,
                         (brush.color[1] as f32 * factor + destination[1] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
+                            .round()
+                            .clamp(0.0, 255.0) as u8,
                         (brush.color[2] as f32 * factor + destination[2] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
+                            .round()
+                            .clamp(0.0, 255.0) as u8,
                         (factor * 255.0 + destination[3] as f32 * inverse)
-                            .round().clamp(0.0, 255.0) as u8,
+                            .round()
+                            .clamp(0.0, 255.0) as u8,
                     ]
                 };
 
@@ -750,9 +800,9 @@ mod tests {
         let mut buffer = StrokeBuffer::default();
 
         for _ in 0..400 {
-            buffer.accumulate_dab_and_preview(
-                &mut store, 64, 64, &brush, 20.0, 20.0, 1.0,
-            ).unwrap();
+            buffer
+                .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 20.0, 20.0, 1.0)
+                .unwrap();
         }
 
         assert_eq!(store.pixel(20, 20)[3], 0);
@@ -767,7 +817,10 @@ mod tests {
         let _committed_tiles = buffer.commit(&mut store, &brush);
 
         let alpha = store.pixel(20, 20)[3];
-        assert!((80..=90).contains(&alpha), "expected accumulated alpha near 85, got {alpha}");
+        assert!(
+            (80..=90).contains(&alpha),
+            "expected accumulated alpha near 85, got {alpha}"
+        );
     }
 
     #[test]
@@ -786,16 +839,19 @@ mod tests {
         let mut buffer = StrokeBuffer::default();
 
         for _ in 0..400 {
-            buffer.accumulate_dab_and_preview(
-                &mut store, 64, 64, &brush, 20.0, 20.0, 1.0,
-            ).unwrap();
+            buffer
+                .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 20.0, 20.0, 1.0)
+                .unwrap();
         }
         assert_eq!(store.pixel(20, 20), [128, 0, 0, 128]);
 
         store = before.clone();
         let _snapshots = buffer.commit(&mut store, &brush);
         let pixel = store.pixel(20, 20);
-        assert!((84..=87).contains(&pixel[3]), "unexpected high-precision erase result: {pixel:?}");
+        assert!(
+            (84..=87).contains(&pixel[3]),
+            "unexpected high-precision erase result: {pixel:?}"
+        );
         assert!(pixel[0] <= pixel[3]);
         assert_eq!(pixel[1], 0);
         assert_eq!(pixel[2], 0);
@@ -808,16 +864,16 @@ mod tests {
         transparent.color[3] = 0;
         let mut buffer = StrokeBuffer::default();
 
-        buffer.accumulate_dab_and_preview(
-            &mut store, 64, 64, &transparent, 20.0, 20.0, 1.0,
-        ).unwrap();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &transparent, 20.0, 20.0, 1.0)
+            .unwrap();
         let eraser = Brush {
             kind: BrushKind::Eraser,
             ..Brush::default()
         };
-        buffer.accumulate_dab_and_preview(
-            &mut store, 64, 64, &eraser, 20.0, 20.0, 1.0,
-        ).unwrap();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &eraser, 20.0, 20.0, 1.0)
+            .unwrap();
 
         assert!(buffer.tiles.is_empty());
         assert!(store.is_empty());
@@ -860,7 +916,6 @@ mod tests {
         assert!(tile.get(0) > 20_000);
     }
 
-
     #[test]
     fn dense_coverage_uses_compact_dirty_bitset_and_preserves_values() {
         let mut tile = CoverageTile::default();
@@ -892,9 +947,9 @@ mod tests {
             ..Brush::default()
         };
         let mut buffer = StrokeBuffer::default();
-        buffer.accumulate_dab_and_preview(
-            &mut store, 8000, 8000, &brush, 128.0, 128.0, 1.0,
-        ).unwrap();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 8000, 8000, &brush, 128.0, 128.0, 1.0)
+            .unwrap();
 
         assert_eq!(buffer.tiles.len(), 1);
         let coverage = buffer.tiles.values().next().unwrap();
@@ -966,7 +1021,9 @@ mod tests {
             sparse_tile.accumulate(index, 10_000).unwrap();
         }
         assert!(!sparse_tile.is_dense());
-        sparse_buffer.tiles.insert(TileCoord::new(0, 0), sparse_tile);
+        sparse_buffer
+            .tiles
+            .insert(TileCoord::new(0, 0), sparse_tile);
         let sparse_bytes = sparse_buffer.resident_bytes();
 
         let mut dense_buffer = StrokeBuffer::default();
@@ -999,11 +1056,13 @@ mod tests {
             ..Brush::default()
         };
 
-        let result = buffer.accumulate_dab_and_preview(
-            &mut store, 512, 256, &brush, 256.0, 128.0, 1.0,
-        );
+        let result =
+            buffer.accumulate_dab_and_preview(&mut store, 512, 256, &brush, 256.0, 128.0, 1.0);
 
-        assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
+        assert!(matches!(
+            result,
+            Err(StrokeError::MemoryBudgetExceeded { .. })
+        ));
         assert!(buffer.reserved_bytes() <= budget);
         assert_eq!(
             buffer.snapshot_tile_count(),
@@ -1016,5 +1075,4 @@ mod tests {
         assert_eq!(store.pixel(260, 128), before.pixel(260, 128));
         assert_eq!(store.len(), before.len());
     }
-
 }

@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::geometry::TileCoord;
-use crate::tile::{Rgba, Tile, TILE_BYTES, TRANSPARENT};
+use crate::tile::{Rgba, TILE_BYTES, TRANSPARENT, Tile};
 
 /// A shared, process/engine-wide budget for unique RGBA tile payloads.
 ///
@@ -104,8 +104,12 @@ impl fmt::Display for TileStoreMutationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BudgetExceeded(error) => fmt::Display::fmt(error, f),
-            Self::Allocation(error) => write!(f, "unable to reserve sparse tile index memory: {error}"),
-            Self::InvariantViolation => write!(f, "raster tile store mutable-access invariant was violated"),
+            Self::Allocation(error) => {
+                write!(f, "unable to reserve sparse tile index memory: {error}")
+            }
+            Self::InvariantViolation => {
+                write!(f, "raster tile store mutable-access invariant was violated")
+            }
         }
     }
 }
@@ -125,7 +129,9 @@ struct TileReservation {
 
 impl Drop for TileReservation {
     fn drop(&mut self) {
-        self.budget.used_bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+        self.budget
+            .used_bytes
+            .fetch_sub(self.bytes, Ordering::AcqRel);
     }
 }
 
@@ -138,9 +144,7 @@ pub struct TileAllocation {
 }
 
 impl TileAllocation {
-    fn transparent(
-        budget: Option<&Arc<TileMemoryBudget>>,
-    ) -> Result<Self, TileBudgetExceeded> {
+    fn transparent(budget: Option<&Arc<TileMemoryBudget>>) -> Result<Self, TileBudgetExceeded> {
         let reservation = budget
             .map(|budget| budget.reserve(TILE_BYTES))
             .transpose()?;
@@ -274,10 +278,10 @@ impl TileStore {
     /// Iterates allocated tiles without sorting or materializing a coordinate list.
     /// The iteration order is the underlying HashMap order and is intentionally
     /// not suitable for deterministic serialization.
-    pub fn iter_occupied_tiles(
-        &self,
-    ) -> impl Iterator<Item = (TileCoord, &Arc<TileAllocation>)> {
-        self.tiles.iter().map(|(coord, allocation)| (*coord, allocation))
+    pub fn iter_occupied_tiles(&self) -> impl Iterator<Item = (TileCoord, &Arc<TileAllocation>)> {
+        self.tiles
+            .iter()
+            .map(|(coord, allocation)| (*coord, allocation))
     }
 
     /// Mutable access that reports a budget error instead of allocating past the cap.
@@ -297,10 +301,7 @@ impl TileStore {
             .map_err(TileStoreMutationError::Allocation)
     }
 
-    pub fn try_tile_mut(
-        &mut self,
-        coord: TileCoord,
-    ) -> Result<&mut Tile, TileStoreMutationError> {
+    pub fn try_tile_mut(&mut self, coord: TileCoord) -> Result<&mut Tile, TileStoreMutationError> {
         let needs_allocation = match self.tiles.get(&coord) {
             Some(allocation) => Arc::strong_count(allocation) > 1,
             None => true,
@@ -359,8 +360,12 @@ impl TileStore {
         if self.tiles.contains_key(&coord) {
             return Err(TileStoreInsertError::DuplicateCoordinate);
         }
-        self.tiles.try_reserve(1).map_err(TileStoreInsertError::Allocation)?;
-        let reservation = self.memory_budget.as_ref()
+        self.tiles
+            .try_reserve(1)
+            .map_err(TileStoreInsertError::Allocation)?;
+        let reservation = self
+            .memory_budget
+            .as_ref()
             .map(|budget| budget.reserve(TILE_BYTES))
             .transpose()
             .map_err(TileStoreInsertError::BudgetExceeded)?;
@@ -373,7 +378,10 @@ impl TileStore {
         if tile.is_transparent() {
             return Ok(false);
         }
-        let allocation = TileAllocation { tile, _reservation: reservation };
+        let allocation = TileAllocation {
+            tile,
+            _reservation: reservation,
+        };
         self.tiles.insert(coord, Arc::new(allocation));
         Ok(true)
     }
@@ -406,7 +414,8 @@ impl TileStore {
 
     pub fn prune_all_transparent(&mut self) -> usize {
         let before = self.tiles.len();
-        self.tiles.retain(|_, allocation| !allocation.is_transparent());
+        self.tiles
+            .retain(|_, allocation| !allocation.is_transparent());
         before - self.tiles.len()
     }
 
@@ -565,8 +574,14 @@ mod tests {
         store.set_pixel(256, 0, BLUE);
         assert_eq!(store.len(), 2);
         assert_eq!((store.pixel(255, 0), store.pixel(256, 0)), (RED, BLUE));
-        assert_eq!(store.tile(TileCoord::new(0, 0)).unwrap().get(255, 0), Some(RED));
-        assert_eq!(store.tile(TileCoord::new(1, 0)).unwrap().get(0, 0), Some(BLUE));
+        assert_eq!(
+            store.tile(TileCoord::new(0, 0)).unwrap().get(255, 0),
+            Some(RED)
+        );
+        assert_eq!(
+            store.tile(TileCoord::new(1, 0)).unwrap().get(0, 0),
+            Some(BLUE)
+        );
     }
 
     #[test]
@@ -619,15 +634,25 @@ mod tests {
         assert_eq!(store.shared_tiles(), 2);
 
         store.set_pixel(10, 10, [1, 2, 3, 255]);
-        assert_eq!(snapshot.pixel(10, 10), RED, "the snapshot must keep the old pixel");
+        assert_eq!(
+            snapshot.pixel(10, 10),
+            RED,
+            "the snapshot must keep the old pixel"
+        );
         assert_eq!(store.pixel(10, 10), [1, 2, 3, 255]);
 
         let untouched_a = store.shared_tile(TileCoord::new(1, 0)).unwrap();
         let untouched_b = snapshot.shared_tile(TileCoord::new(1, 0)).unwrap();
-        assert!(Arc::ptr_eq(untouched_a, untouched_b), "an untouched tile stays shared");
+        assert!(
+            Arc::ptr_eq(untouched_a, untouched_b),
+            "an untouched tile stays shared"
+        );
         let touched_a = store.shared_tile(TileCoord::new(0, 0)).unwrap();
         let touched_b = snapshot.shared_tile(TileCoord::new(0, 0)).unwrap();
-        assert!(!Arc::ptr_eq(touched_a, touched_b), "the touched tile was copied");
+        assert!(
+            !Arc::ptr_eq(touched_a, touched_b),
+            "the touched tile was copied"
+        );
         assert_eq!(store.shared_tiles(), 1);
     }
 
@@ -716,7 +741,10 @@ mod tests {
     fn debug_output_is_short() {
         let mut store = TileStore::new();
         store.set_pixel(1, 1, RED);
-        assert_eq!(format!("{store:?}"), "TileStore { tiles: 1, resident_bytes: 262144 }");
+        assert_eq!(
+            format!("{store:?}"),
+            "TileStore { tiles: 1, resident_bytes: 262144 }"
+        );
     }
 
     #[test]
@@ -747,7 +775,10 @@ mod tests {
         current.remove(TileCoord::new(1, 0));
         current.set_pixel(600, 10, RED); // a new tile does not belong to the snapshot
 
-        assert_eq!(before.detached_snapshot_bytes_against(&current), 2 * TILE_BYTES);
+        assert_eq!(
+            before.detached_snapshot_bytes_against(&current),
+            2 * TILE_BYTES
+        );
     }
 
     #[test]
@@ -768,5 +799,4 @@ mod tests {
         drop(snapshot);
         assert_eq!(budget.used_bytes(), TILE_BYTES);
     }
-
 }
