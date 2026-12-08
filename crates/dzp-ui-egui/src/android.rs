@@ -1552,15 +1552,14 @@ impl DzpApp {
 
                 self.route_canvas_pointer(ui, &response);
                 self.update_canvas_texture(ui.ctx(), frame, width, height);
-                let canvas_texture_id = self.gl_texture_id.or_else(|| self.texture.as_ref().map(TextureHandle::id));
+                let canvas_texture_id = self
+                    .gl_texture_id
+                    .or_else(|| self.texture.as_ref().map(TextureHandle::id));
                 if let Some(texture_id) = canvas_texture_id {
                     ui.painter().image(
                         texture_id,
                         response.rect,
-                        egui::Rect::from_min_max(
-                            egui::Pos2::ZERO,
-                            egui::pos2(1.0, 1.0),
-                        ),
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
                 }
