@@ -37,10 +37,8 @@ fn list_saved_projects(
     legacy_internal_directory: &Path,
 ) -> std::io::Result<Vec<SavedProject>> {
     let mut projects = Vec::new();
-    for (candidate_directory, is_legacy) in [
-        (directory, false),
-        (legacy_internal_directory, true),
-    ] {
+    for (candidate_directory, is_legacy) in [(directory, false), (legacy_internal_directory, true)]
+    {
         let entries = match std::fs::read_dir(candidate_directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
