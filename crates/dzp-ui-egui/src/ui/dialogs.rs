@@ -3,7 +3,7 @@
 use super::super::{AppScreen, DzpApp};
 
 impl DzpApp {
-    pub(super) fn render_save_dialog(&mut self, context: &egui::Context) {
+    pub(in crate::android) fn render_save_dialog(&mut self, context: &egui::Context) {
         if !self.ui.show_save_dialog {
             return;
         }
@@ -62,7 +62,7 @@ impl DzpApp {
         }
     }
 
-    pub(super) fn show_saved_projects_window(&mut self, context: &egui::Context) {
+    pub(in crate::android) fn show_saved_projects_window(&mut self, context: &egui::Context) {
         if !self.ui.show_saved_projects {
             return;
         }

@@ -8,7 +8,7 @@ use eframe::glow::{self, HasContext, PixelUnpackData};
 use super::super::DzpApp;
 
 impl DzpApp {
-    pub(super) fn update_canvas_texture(
+    pub(in crate::android) fn update_canvas_texture(
         &mut self,
         ctx: &egui::Context,
         frame: &mut eframe::Frame,

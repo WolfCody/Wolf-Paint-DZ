@@ -5,7 +5,7 @@ use eframe::egui;
 use super::super::DzpApp;
 
 impl DzpApp {
-    pub(super) fn show_import_preview_panel(&mut self, ctx: &egui::Context) {
+    pub(in crate::android) fn show_import_preview_panel(&mut self, ctx: &egui::Context) {
         if !self.ui.import_preview_active {
             return;
         }
