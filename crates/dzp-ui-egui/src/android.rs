@@ -180,26 +180,7 @@ impl DzpApp {
         })
     }
 
-    fn dismiss_drawer_after_outside_tap(
-        &mut self,
-        context: &egui::Context,
-        safe_rect: egui::Rect,
-        drawer_rect: egui::Rect,
-    ) {
-        let position = context.input(|input| input.pointer.interact_pos());
-        let outside = position.is_some_and(|position| !drawer_rect.contains(position));
-        let left_inset = if self.left_handed { 8.0 } else { 64.0 };
-        let right_inset = if self.left_handed { 64.0 } else { 8.0 };
-        let canvas_tap = outside
-            && position.is_some_and(|position| {
-                position.y >= safe_rect.top() + 52.0
-                    && position.y <= safe_rect.bottom()
-                    && position.x >= safe_rect.left() + left_inset
-                    && position.x <= safe_rect.right() - right_inset
-            });
-        if canvas_tap && !self.import_preview_active && self.focus_restore.is_none() {
-            self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
-        }
+    fn dismiss_drawer_after_outside_tap(&mut self) {
         self.show_layers = false;
         self.show_brush = false;
         self.show_color_picker = false;
@@ -417,7 +398,7 @@ impl DzpApp {
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_brush = false;
                 } else {
-                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                    self.dismiss_drawer_after_outside_tap();
                 }
             }
         }
