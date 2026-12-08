@@ -58,7 +58,6 @@ pub fn paint_dab(
     let hardness = brush.hardness.clamp(0.0, 1.0);
     let soft_start = radius * hardness;
     let soft_start_squared = soft_start * soft_start;
-    let soft_edge_width = radius - soft_start;
     let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
         brush.angle_degrees.to_radians().sin_cos()
     } else {
