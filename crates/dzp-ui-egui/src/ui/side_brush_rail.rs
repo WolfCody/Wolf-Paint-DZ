@@ -23,14 +23,18 @@ pub struct RailState {
 pub struct RailResult {
     pub size_changed: bool,
     pub opacity_changed: bool,
-    pub preview_size: Option<f32>,
+    pub preview: Option<(f32, f32)>,
     pub action: Option<RailAction>,
 }
 
 /// Draws the floating size/opacity rail and returns changes for the editor controller.
 pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailResult {
-    let screen = ctx.screen_rect();
-    let x = if state.left_side { screen.left() + 6.0 } else { screen.right() - 46.0 };
+    let screen = ctx.content_rect();
+    let x = if state.left_side {
+        screen.left() + 6.0
+    } else {
+        screen.right() - 46.0
+    };
     let y = screen.center().y - 164.0;
     let mut result = RailResult::default();
 
@@ -55,7 +59,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailR
                         );
                         result.size_changed = size_changed;
                         if size_response.dragged() {
-                            result.preview_size = Some(state.brush_size);
+                            result.preview = Some((state.brush_size, state.opacity));
                         }
                         ui.add_space(8.0);
                         let (opacity_response, opacity_changed) = vertical_brush_slider(
@@ -68,7 +72,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, state: &mut RailState) -> RailR
                         );
                         result.opacity_changed = opacity_changed;
                         if opacity_response.dragged() {
-                            result.preview_size = Some(state.brush_size);
+                            result.preview = Some((state.brush_size, state.opacity));
                         }
                         ui.add_space(4.0);
                         if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
@@ -130,20 +134,23 @@ pub fn vertical_brush_slider(
         );
         let thumb_y = egui::lerp(bottom..=top, normalized);
         ui.painter().rect_filled(
-            Rect::from_min_max(pos2(center_x - width * 0.5, thumb_y), pos2(center_x + width * 0.5, bottom)),
+            Rect::from_min_max(
+                pos2(center_x - width * 0.5, thumb_y),
+                pos2(center_x + width * 0.5, bottom),
+            ),
             width * 0.5,
             accent,
         );
         let radius = if response.dragged() { 11.0 } else { 8.5 };
         ui.painter().circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
-        ui.painter().circle_stroke(center_x_pos(center_x, thumb_y), radius, Stroke::new(2.0, Color32::from_black_alpha(160)));
+        ui.painter().circle_stroke(
+            pos2(center_x, thumb_y),
+            radius,
+            Stroke::new(2.0, Color32::from_black_alpha(160)),
+        );
     }
 
     (response, changed)
-}
-
-fn center_x_pos(x: f32, y: f32) -> egui::Pos2 {
-    pos2(x, y)
 }
 
 fn value_to_norm(value: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
