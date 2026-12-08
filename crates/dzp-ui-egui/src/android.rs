@@ -277,11 +277,13 @@ impl DzpApp {
 
         let mut return_to_gallery = false;
         let mut export_rpx = false;
+        let mut zoom = self.runtime.viewport_zoom();
+        let mut zoom_changed = false;
+
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
                 ui.set_min_height(52.0);
-                ui.set_max_height(52.0);
                 let brush = self.runtime.brush_settings();
                 let actions = crate::ui::top_bar::show_top_bar(
                     ui,
@@ -300,8 +302,9 @@ impl DzpApp {
                         ),
                     },
                 );
+
+                use crate::ui::top_bar::TopBarAction as Action;
                 for action in actions {
-                    use crate::ui::top_bar::TopBarAction as Action;
                     match action {
                         Action::Gallery => return_to_gallery = true,
                         Action::Save => {
@@ -356,153 +359,14 @@ impl DzpApp {
                                 self.show_layers = false;
                             }
                         }
-                    });
-                    if let Some(status) = &self.last_status {
-                        ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
                     }
-                    if ui
-                        .add_enabled(
-                            !self.import_preview_active,
-                            egui::Button::new("Export .rpx"),
-                        )
-                        .clicked()
-                    {
-                        export_rpx = true;
-                    }
-                    if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Export PNG"))
-                        .clicked()
-                    {
-                        export_png = true;
-                    }
-                    if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
-                        .clicked()
-                    {
-                        self.runtime.undo();
-                        ui.ctx().request_repaint();
-                    }
-                    if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Redo"))
-                        .clicked()
-                    {
-                        self.runtime.redo();
-                        ui.ctx().request_repaint();
-                    }
-                    if !self.import_preview_active && ui.button("Import image").clicked() {
-                        image_picker::launch(&self.android_app);
-                    }
-                    ui.checkbox(&mut self.finger_drawing, "Draw with finger");
-                    if ui.available_width() >= 600.0
-                        && ui
-                            .button(if self.left_handed {
-                                "Right-handed"
-                            } else {
-                                "Left-handed"
-                            })
-                            .clicked()
-                    {
-                        self.left_handed = !self.left_handed;
-                    }
-                    if ui.button("Brush").clicked() {
-                        self.runtime.set_eraser_enabled(false);
-                        self.show_brush = true;
-                    }
-                    if ui.button("Eraser").clicked() {
-                        self.runtime.set_eraser_enabled(true);
-                        self.show_brush = true;
-                    }
-                    if ui.button("Brush settings").clicked() {
-                        self.show_brush = !self.show_brush;
-                    }
-                    if ui.button("Layers").clicked() {
-                        self.show_layers = !self.show_layers;
-                    }
-                    ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
-                });
+                }
 
-                // Keep the zoom control separate from drawing tools so it stays easy to reach
-                // on narrow phones. It edits the same Rust viewport used by pinch gestures.
-                ui.separator();
-                let mut zoom = self.runtime.viewport_zoom();
-                let mut zoom_changed = false;
+                if let Some(status) = &self.last_status {
+                    ui.label(RichText::new(status).color(Color32::from_rgb(144, 177, 191)));
+                }
+
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new("ZOOM")
-                            .strong()
-                            .color(Color32::from_rgb(232, 82, 91)),
-                    );
-
-                    if ui.small_button("−").clicked() {
-                        zoom = (zoom / 1.2).clamp(1.0 / 1024.0, 64.0);
-                        zoom_changed = true;
-                    }
-
-                    let zoom_slider = ui
-                        .scope(|ui| {
-                            let visuals = ui.visuals_mut();
-                            visuals.selection.bg_fill = Color32::from_rgb(198, 37, 47);
-                            visuals.widgets.inactive.bg_fill = Color32::from_rgb(45, 23, 28);
-                            visuals.widgets.hovered.bg_fill = Color32::from_rgb(88, 29, 38);
-                            visuals.widgets.active.bg_fill = Color32::from_rgb(153, 32, 43);
-                            ui.add_sized(
-                                egui::vec2(132.0, 24.0),
-                                egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
-                                    .logarithmic(true)
-                                    .show_value(false)
-                                    .trailing_fill(true),
-                            )
-                        })
-                        .inner;
-                    zoom_changed |= zoom_slider.changed();
-
-                    if ui.small_button("+").clicked() {
-                        zoom = (zoom * 1.2).clamp(1.0 / 1024.0, 64.0);
-                        zoom_changed = true;
-                    }
-
-                    ui.label(
-                        RichText::new(format!("{:.0}%", zoom * 100.0))
-                            .monospace()
-                            .color(Color32::from_rgb(191, 201, 211)),
-                    );
-
-                    if ui.small_button("100%").clicked() {
-                        zoom = 1.0;
-                        zoom_changed = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.import_preview_active,
-                            egui::Button::new("Export .rpx"),
-                        )
-                        .clicked()
-                    {
-                        export_rpx = true;
-                    }
-                    if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Export PNG"))
-                        .clicked()
-                    {
-                        export_png = true;
-                    }
-                    if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
-                        .clicked()
-                    {
-                        self.runtime.undo();
-                        ui.ctx().request_repaint();
-                    }
-                    if ui
-                        .add_enabled(!self.import_preview_active, egui::Button::new("Redo"))
-                        .clicked()
-                    {
-                        self.runtime.redo();
-                        ui.ctx().request_repaint();
-                    }
-                    if !self.import_preview_active && ui.button("Import image").clicked() {
-                        image_picker::launch(&self.android_app);
-                    }
                     ui.checkbox(&mut self.finger_drawing, "Draw with finger");
                     if ui.available_width() >= 600.0
                         && ui
@@ -515,28 +379,13 @@ impl DzpApp {
                     {
                         self.left_handed = !self.left_handed;
                     }
-                    if ui.button("Brush").clicked() {
-                        self.runtime.set_eraser_enabled(false);
-                        self.show_brush = true;
-                    }
-                    if ui.button("Eraser").clicked() {
-                        self.runtime.set_eraser_enabled(true);
-                        self.show_brush = true;
-                    }
-                    if ui.button("Brush settings").clicked() {
-                        self.show_brush = !self.show_brush;
-                    }
-                    if ui.button("Layers").clicked() {
-                        self.show_layers = !self.show_layers;
-                    }
-                    ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
+                    ui.add(
+                        egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0)
+                            .text("Panel opacity"),
+                    );
                 });
 
-                // Keep the zoom control separate from drawing tools so it stays easy to reach
-                // on narrow phones. It edits the same Rust viewport used by pinch gestures.
                 ui.separator();
-                let mut zoom = self.runtime.viewport_zoom();
-                let mut zoom_changed = false;
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new("ZOOM")
@@ -584,6 +433,11 @@ impl DzpApp {
                     }
                 });
             });
+
+        if zoom_changed {
+            self.runtime.set_viewport_zoom(zoom);
+            ui.ctx().request_repaint();
+        }
 
         if export_rpx {
             self.export_active_project_to_device();
