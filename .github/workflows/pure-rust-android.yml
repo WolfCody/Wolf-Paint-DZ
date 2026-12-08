@@ -81,6 +81,36 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
 
+      - name: Configure target-specific Android C, C++ and Rust linkers
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_LLVM_BIN="${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+          # Keep the native compiler API aligned with app/build.gradle.kts and
+          # crates/dzp-ui-egui/Cargo.toml (minSdk / min_sdk_version = 26).
+          AARCH64_CC="${NDK_LLVM_BIN}/aarch64-linux-android26-clang"
+          AARCH64_CXX="${NDK_LLVM_BIN}/aarch64-linux-android26-clang++"
+          X86_64_CC="${NDK_LLVM_BIN}/x86_64-linux-android26-clang"
+          X86_64_CXX="${NDK_LLVM_BIN}/x86_64-linux-android26-clang++"
+
+          for compiler in "$AARCH64_CC" "$AARCH64_CXX" "$X86_64_CC" "$X86_64_CXX"; do
+            test -x "$compiler" || {
+              echo "::error::Required Android NDK compiler is missing or not executable: $compiler"
+              exit 1
+            }
+          done
+
+          echo "$NDK_LLVM_BIN" >> "$GITHUB_PATH"
+          {
+            echo "CC_aarch64_linux_android=$AARCH64_CC"
+            echo "CXX_aarch64_linux_android=$AARCH64_CXX"
+            echo "CC_x86_64_linux_android=$X86_64_CC"
+            echo "CXX_x86_64_linux_android=$X86_64_CXX"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$AARCH64_CC"
+            echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$X86_64_CC"
+          } >> "$GITHUB_ENV"
+
       - name: Verify the committed lockfile and fetch Android dependencies
         run: |
           set -euo pipefail
