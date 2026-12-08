@@ -3,7 +3,7 @@
 use super::*;
 
 impl DzpApp {
-    fn process_autosave(&mut self, context: &egui::Context) {
+    pub(super) fn process_autosave(&mut self, context: &egui::Context) {
         if let Err(error) = self.runtime.autosave_if_due() {
             self.last_error = Some(format!("Autosave failed: {error}"));
         }
@@ -15,7 +15,7 @@ impl DzpApp {
         }
     }
 
-    fn render_save_dialog(&mut self, context: &egui::Context) {
+    pub(super) fn render_save_dialog(&mut self, context: &egui::Context) {
         if !self.show_save_dialog {
             return;
         }
@@ -74,7 +74,7 @@ impl DzpApp {
         }
     }
 
-    fn show_saved_projects_window(&mut self, context: &egui::Context) {
+    pub(super) fn show_saved_projects_window(&mut self, context: &egui::Context) {
         if !self.show_saved_projects {
             return;
         }
@@ -160,23 +160,23 @@ impl DzpApp {
 }
 
 impl DzpApp {
-    fn saf_rpx_staging_path(&self) -> PathBuf {
+    pub(super) fn saf_rpx_staging_path(&self) -> PathBuf {
         self.project_dir.join(SAF_RPX_STAGING_NAME)
     }
 
-    fn saf_png_staging_path(&self) -> PathBuf {
+    pub(super) fn saf_png_staging_path(&self) -> PathBuf {
         self.project_dir.join(SAF_PNG_STAGING_NAME)
     }
 
-    fn saf_jpeg_staging_path(&self) -> PathBuf {
+    pub(super) fn saf_jpeg_staging_path(&self) -> PathBuf {
         self.project_dir.join(SAF_JPEG_STAGING_NAME)
     }
 
-    fn saf_webp_staging_path(&self) -> PathBuf {
+    pub(super) fn saf_webp_staging_path(&self) -> PathBuf {
         self.project_dir.join(SAF_WEBP_STAGING_NAME)
     }
 
-    fn begin_open_project_from_device(&mut self) {
+    pub(super) fn begin_open_project_from_device(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
@@ -186,7 +186,7 @@ impl DzpApp {
         project_file_picker::launch_open_project(&self.android_app);
     }
 
-    fn export_active_project_to_device(&mut self) {
+    pub(super) fn export_active_project_to_device(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
@@ -205,7 +205,7 @@ impl DzpApp {
         }
     }
 
-    fn export_active_canvas_as_png(&mut self) {
+    pub(super) fn export_active_canvas_as_png(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
@@ -228,7 +228,7 @@ impl DzpApp {
         project_file_picker::launch_png_export(&self.android_app);
     }
 
-    fn export_active_canvas_as_jpeg(&mut self) {
+    pub(super) fn export_active_canvas_as_jpeg(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
@@ -252,7 +252,7 @@ impl DzpApp {
         project_file_picker::launch_jpeg_export(&self.android_app);
     }
 
-    fn export_active_canvas_as_webp(&mut self) {
+    pub(super) fn export_active_canvas_as_webp(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
@@ -276,7 +276,7 @@ impl DzpApp {
         project_file_picker::launch_webp_export(&self.android_app);
     }
 
-    fn poll_project_file_events(&mut self) {
+    pub(super) fn poll_project_file_events(&mut self) {
         let Some(event) = project_file_picker::take_event() else {
             return;
         };
