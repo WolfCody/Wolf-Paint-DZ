@@ -536,3 +536,50 @@ The legacy-only/not-yet-implemented function rows elsewhere in this document rem
 The Pure Rust editor uses the one-row icon top bar, vertical Size/Opacity rail on phones and tablets, compact phone drawers with outside-tap dismissal and canvas-focus restoration, tablet side panels, a dedicated colour drawer and an opt-in two-line HUD. The existing `CanvasInputGate` owns pointer-start arbitration and latches UI ownership through release. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md).
 
 Render and texture-transfer durations are measured; EGL swap timing is unavailable from the eframe callback and is displayed as unavailable. Exact-head CI and physical-device validation remain separate gates.
+
+
+## Current-main feature audit — 2026-12-09
+
+**Audited main:** 57c9047dbcae3e45b7c3fbea8c1966df9898d840 (PR #443 merge). This section supersedes older feature snapshots in this file. The current color-picker replacement is being developed separately in PR #444 and is not part of this main SHA until merged.
+
+### Verification evidence
+
+- Exact-main GitHub Actions run [#633](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48149031475) passed the complete pure-rust-android workflow on the audited main SHA.
+- Run #633 passed Rust formatting, workspace tests, Clippy, Android ARM64 target compilation, dependency policy, release APK packaging, manifest checks and 16 KiB ELF/ZIP alignment.
+- This is CI evidence only. Physical Android device behaviour, stylus calibration, sustained performance and memory pressure still require device acceptance.
+
+### Feature matrix
+
+| Area | Verified state on main | Remaining work / qualification |
+|---|---|---|
+| Pure Rust Android app | egui/eframe + NativeActivity + Glow; Rust owns UI/runtime/document state | One Java NativeActivity adapter remains for Android callbacks; zero-Java retirement is not complete |
+| Raster drawing | Sparse tiled Rust raster engine; brush, eraser, stroke preview/commit and Undo/Redo | Physical stylus and sustained-device acceptance pending |
+| Canvas navigation | Two-touch pan/zoom/rotation; rotation snap helper exists | Physical multitouch acceptance pending |
+| Input stabilization | One-Euro filter with 0–10 control; native pointer queue includes pressure, tilt, orientation, buttons and tool metadata | User pressure curves, tilt-shaped dabs and verified physical palm rejection remain incomplete |
+| Eyedropper | Canvas eyedropper mode is connected to the bottom dock | Long-press activation and comparison loupe are not yet documented as implemented |
+| Brush/Eraser dock | One icon toggles Brush/Eraser; a second tap within 380 ms opens the brush library | Physical touch ergonomics still need device testing |
+| Brush library | 48 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
+| Stabilizer | One-Euro pointer smoothing, level 0–10 | This smooths pointer samples; it is not a complete stroke taper/force-fade engine |
+| Layers | Add, remove, select, rename, reorder by dedicated drag grip or move buttons, visibility, opacity, lock and duplicate | No layer thumbnails, Alpha Lock, clipping masks, Merge Down, invert or advanced blend modes |
+| Color picker | Main at this audited SHA still has the experimental circular SV field | PR #444 replaces it with a hue strip and square SV field, with clamped drag mapping, retained hue for black/gray and unit tests; await PR CI before merging |
+| Floating panels | Layers/Brush/Color drawers; position stored through floating-window manager; 400 ms header hold before panel drag; content buttons remain independently clickable | Persistent position across app restarts and device-specific touch acceptance are not established |
+| Image import | SAF image picker, bounded RGBA decode, transform preview, transactional Apply | Physical-device file-provider coverage pending |
+| Project persistence | RPX v1, atomic save/open, app-private snapshots, WAL recovery | Recovery and filesystem behaviour still need broader device fault testing |
+| Export | SAF RPX plus flattened PNG/JPEG/lossless WebP | Physical-device validation pending |
+| Diagnostics | Render and texture-copy timings; memory category counters | EGL swap-completion timing unavailable; counters are not total process RSS |
+| Advanced raster tools | — | Lasso/selection masks, bucket fill, rulers/symmetry, general transform tool, shapes, gradients, filters and text are not implemented as complete editor tools |
+| Vector and animation | — | Editable vector graph/SVG editing, animation timeline, onion skin and timelapse recording/export are not implemented |
+
+### Closed PRs that were not merged
+
+- **PR #436** is closed without merge. Its two intended changes are superseded by the current implementation: android.rs now restores stored drawer positions from FloatingWindowManager, and ui/floating_drawers.rs uses a dedicated title-bar drag with a 400 ms hold rather than making the entire panel movable. The layer panel uses a dedicated drag grip, so its buttons are not nested in the drag source. No cherry-pick of #436 is required based on the current source.
+- **PR #365** is an older five-profile compatibility adjustment. The current UI selects from the 48-entry BUILTIN_BRUSH_PRESETS table directly; its old five-profile mapping is not the active brush-library path.
+- **PRs #355/#357** contain earlier brush-rail preview adjustments. The current main has the rail, brush preview renderer and preview calls; their older patch is not a missing feature.
+- **PR #361** is an earlier drawer interaction/UI patch. Current main has the mobile drawer component, outside-tap handling, stored positions and canvas input ownership; the closed PR should not be merged wholesale.
+- **PR #352** is an earlier module ownership refactor. Current main already has decomposed Android panel/input/render modules; the old broad patch is not a safe cherry-pick.
+- **PRs #398/#399/#402** are older packaging experiments. The current main workflow passed the final aligned APK verification in Run #633; these stale patches should not be cherry-picked without a new failing reproduction.
+- **PR #394** is a formatting-only patch superseded by current formatted main.
+
+### Merge discipline
+
+Do not merge a closed/unmerged branch merely because it contains a desired feature name. Compare its exact diff against current main and verify the behaviour in the current source. Do not describe a feature as complete because a UI control or enum exists: require an end-to-end Rust operation and targeted tests. Keep physical-device acceptance distinct from GitHub Actions success.

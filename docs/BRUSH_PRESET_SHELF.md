@@ -1,22 +1,46 @@
-# Brush preset shelf — implementation slice 1
+# Brush preset shelf — current Pure Rust implementation
 
-The editor brush panel now exposes twelve categorized parameter profiles:
+The Pure Rust editor contains **48 built-in brush recipes** in eight categories. The library is implemented in crates/core-brush/src/brush.rs and rendered by crates/dzp-ui-egui/src/android/panels.rs.
 
-| Category | Profiles |
+| Category | Presets |
 |---|---|
-| Pen | Dip Pen Hard, Dip Pen Soft, G-Pen |
-| Pencil-like | Mechanical Pencil, Graphite Pencil, Charcoal |
-| Airbrush-like | Airbrush, Soft Glow, Fine Spray |
-| Paint-like | Watercolor, Flat Brush, Wash |
+| Pen | Dip Pen Hard, Dip Pen Soft, G-Pen, Mapping Pen, Crowquill, Technical Pen |
+| Pencil | Graphite HB, Graphite 2H, Graphite 2B, Mechanical 0.5, Charcoal Soft, Chalk Pencil |
+| Airbrush | Airbrush Fine, Airbrush Soft, Airbrush Dense, Soft Glow, Wide Spray, Shadow Mist |
+| Paint & Mix | Watercolor Light, Watercolor Dense, Watercolor Edge, Flat Brush, Flat Wash, Smudge |
+| Marker | Felt Tip Pen, Alcohol Marker, Brush Marker, Broad Marker, Soft Marker, Dry Marker |
+| Ink | Sumi Ink, Brush Ink, Dry Ink, Wet Ink Look, Calligraphy, Soft Brush Ink |
+| Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush |
+| Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture |
 
-These profiles tune the currently supported round raster tip's hardness, flow and opacity. They preserve the selected size and colour. Selecting a profile exits eraser mode.
+The UI provides category tabs, case-insensitive search, a live stroke preview, a 0–10 One-Euro stabilizer and editable Size, Hardness, Opacity, Flow, Color and (for Chisel) Tip angle controls. Selecting a preset preserves the current brush size and color.
 
-## Engine limitations (intentionally explicit)
+## Procedural tip families
 
-This is a preset shelf, not yet a textured multi-tip brush engine. The current raster brush model does not provide grain textures, tilt-shaped stamps, additive blending, wet pigment pickup, watercolour diffusion or smudge sampling. The category names describe intended use and parameter feel only; the UI explicitly labels this limitation rather than implying those effects are already available.
+The CPU dab engine implements nine tip families:
 
-The existing One-Euro stabilizer remains adjustable from 0 to 10 in the same panel. The filter runs on pointer samples and is reset when the selected level changes.
+- **Round** — circular coverage with hardness-controlled edge falloff.
+- **Chisel** — rotated flat/elliptical footprint.
+- **Pencil** — deterministic grain pattern.
+- **Airbrush** — soft radial falloff.
+- **Watercolor** — softer edge with subtle procedural paper-like grain.
+- **Smudge** — samples and redistributes existing canvas colour under the dab.
+- **Spray** — deterministic sparse particle coverage.
+- **DryBrush** — broken, canvas-anchored grain.
+- **Marker** — broad, even felt-tip coverage.
+
+These are real procedural CPU brush behaviours, not imported bitmap textures. The preset recipes configure tip family, hardness, flow, opacity and angle. They do not claim to reproduce proprietary ibisPaint brush algorithms or textures.
+
+## Known limitations
+
+- Pressure affects dab size and opacity in the current raster pipeline, but user-editable pressure response curves are not implemented.
+- Tilt and orientation are captured from native pointer metadata, but tilt-sensitive brush geometry is not yet connected to the dab engine.
+- Watercolor wet-pigment pickup/diffusion and colour mixing are not implemented.
+- Additive/glow blending is not implemented as a brush blend mode.
+- Custom user-created presets are not yet saved as a reusable library.
+- External brush import (ibisPaint .ipcfg, QR payloads and Photoshop ABR) is not implemented. Do not infer a binary format from a filename or header; parser work requires genuine clean/custom samples and fixture tests.
+- A texture-tip import pipeline is not implemented.
 
 ## Validation
 
-The exact branch must pass the Pure Rust Android APK workflow, including rustfmt, workspace tests, Clippy, the ARM64 Android compile check and APK packaging/validation. Physical Android testing is still needed for touch ergonomics, pressure/tilt mapping and measured latency.
+The exact PR/main commit must pass the Pure Rust Android APK workflow: rustfmt, workspace tests, Clippy, Android ARM64 compile, dependency policy and APK packaging/alignment checks. Physical Android input, pressure/tilt and latency acceptance remain separate from CI.
