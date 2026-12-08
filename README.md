@@ -2,7 +2,7 @@
 
 DZP is an offline Android raster-painting application. Its active migration target is a Pure Rust UI built with egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
 
-The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and already contains the Welcome screen, a session-local multi-document gallery, drawing tools, brush settings, layer controls, basic multi-touch viewport gestures and an Android image-import/transform/Apply flow. The Kotlin/Jetpack Compose/Gradle/JNI application remains as a fallback until durable storage, input parity, packaging, CI and physical-device acceptance are complete.
+The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and contains the Welcome/Gallery/Editor flow, runtime-backed documents and layers, brush controls, multi-touch viewport gestures, Android image import/transform/Apply, versioned `.rpx` projects and app-private crash-recovery snapshots. The legacy Kotlin/Jetpack Compose/Gradle/JNI application remains as a fallback until input parity, user-selected SAF project import/export, full packaging/CI acceptance and physical-device validation are complete.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
 
@@ -33,7 +33,7 @@ Reviewed source: `main` at `8d9356484bfe424733acfe07cd38162f319fe9aa`; PR #268 f
 
 ## Legacy Android fallback (preserved, not yet retired)
 
-The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy JNI engine adapter, lifecycle and original SurfaceView/Bitmap presenter. It remains a working fallback while Pure Rust parity and device acceptance are completed. A legacy-only feature is not considered ported until an equivalent Pure Rust path is connected to the shared engine and covered by meaningful tests.
+The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy JNI engine adapter, lifecycle and original SurfaceView/Bitmap presenter. The new NativeActivity app also retains a narrow Java/JNI shim for Android's system image picker; brush, document, layer, history and canvas-rendering operations run directly through Rust. The legacy project remains a fallback while Pure Rust parity and device acceptance are completed. A legacy-only feature is not considered ported until an equivalent Pure Rust path is connected to the shared engine and covered by meaningful tests.
 
 ## Raster engine invariants
 
