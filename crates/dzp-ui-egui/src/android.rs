@@ -138,6 +138,7 @@ impl DzpApp {
         image_picker::register_ui_context(context.egui_ctx.clone());
         project_file_picker::register_ui_context(context.egui_ctx.clone());
         android_input::register_ui_context(context.egui_ctx.clone());
+        let previous_color = runtime.brush_settings().color;
         Ok(Self {
             runtime,
             project_dir,
@@ -156,7 +157,7 @@ impl DzpApp {
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
             show_color_picker: false,
-            previous_color: [255, 255, 255, 255],
+            previous_color,
             floating_windows: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
