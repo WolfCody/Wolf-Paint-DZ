@@ -697,6 +697,24 @@ impl DrawingSession {
         );
     }
 
+    /// Composites the document at native canvas resolution with transparent background.
+    ///
+    /// This does not alter the interactive viewport, pending dirty rectangle or GL frame.
+    pub fn render_canvas_to_buffer(&mut self, document: &Document, out: &mut [u8]) {
+        let canvas = document.canvas();
+        let width = canvas.width();
+        let height = canvas.height();
+        let export_viewport = Viewport::new(width, height);
+        core_render::compositor::composite_iter(
+            document_layers(document),
+            width,
+            height,
+            &export_viewport,
+            &mut self.render_workspace,
+            out,
+        );
+    }
+
     /// Renders a fit-to-canvas editor preview without changing the interactive viewport.
     pub fn render_thumbnail_to_buffer(
         &mut self,
