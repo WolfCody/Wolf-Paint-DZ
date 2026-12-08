@@ -11,6 +11,8 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -71,6 +73,94 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     // Accessed only on the Android UI thread.
     private String pendingProjectExportPath;
     private String pendingPngExportPath;
+    // Decor/content insets are applied to the NativeActivity content container.
+    // MotionEvents are mirrored before View dispatch, so mirror coordinates are
+    // translated by the same left/top offsets to match the resized native surface.
+    private int contentInsetLeftPx;
+    private int contentInsetTopPx;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        installSystemBarInsets();
+    }
+
+    /**
+     * Android 15 enforces edge-to-edge for targetSdk 35+. NativeActivity's
+     * surface must not place editor controls underneath status/navigation bars
+     * or display cutouts. Apply the current safe insets to the content container
+     * so Winit receives the actual usable surface dimensions.
+     */
+    @SuppressWarnings("deprecation")
+    private void installSystemBarInsets() {
+        final View content = findViewById(android.R.id.content);
+        if (content == null) {
+            Log.w(TAG, "NativeActivity content view is unavailable; using window-provided bounds");
+            return;
+        }
+
+        final int baseLeft = content.getPaddingLeft();
+        final int baseTop = content.getPaddingTop();
+        final int baseRight = content.getPaddingRight();
+        final int baseBottom = content.getPaddingBottom();
+
+        content.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left;
+            int top;
+            int right;
+            int bottom;
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safeInsets = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime());
+                left = safeInsets.left;
+                top = safeInsets.top;
+                right = safeInsets.right;
+                bottom = safeInsets.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft();
+                top = insets.getSystemWindowInsetTop();
+                right = insets.getSystemWindowInsetRight();
+                bottom = insets.getSystemWindowInsetBottom();
+
+                if (Build.VERSION.SDK_INT >= 28) {
+                    android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                    if (cutout != null) {
+                        left = Math.max(left, cutout.getSafeInsetLeft());
+                        top = Math.max(top, cutout.getSafeInsetTop());
+                        right = Math.max(right, cutout.getSafeInsetRight());
+                        bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+                    }
+                }
+            }
+
+            contentInsetLeftPx = left;
+            contentInsetTopPx = top;
+
+            int paddingLeft = baseLeft + left;
+            int paddingTop = baseTop + top;
+            int paddingRight = baseRight + right;
+            int paddingBottom = baseBottom + bottom;
+            if (view.getPaddingLeft() != paddingLeft
+                    || view.getPaddingTop() != paddingTop
+                    || view.getPaddingRight() != paddingRight
+                    || view.getPaddingBottom() != paddingBottom) {
+                view.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom);
+            }
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                return WindowInsets.CONSUMED;
+            }
+            WindowInsets consumed = insets.consumeSystemWindowInsets();
+            if (Build.VERSION.SDK_INT >= 28) {
+                consumed = consumed.consumeDisplayCutout();
+            }
+            return consumed;
+        });
+        content.requestApplyInsets();
+    }
 
     private static native void nativeOnImagePicked(
             int width, int height, ByteBuffer rgba, String displayName);
@@ -503,7 +593,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         }
     }
 
-    private static void sendPointerSample(
+    private void sendPointerSample(
             int action,
             int pointerId,
             int toolType,
@@ -514,8 +604,12 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             float orientation,
             int buttonState,
             long eventTimeNanos) {
+        // Activity.dispatchTouchEvent sees coordinates in the window frame,
+        // before the content container applies its safe-area padding. Translate
+        // them to the same local physical-pixel space used by the native surface.
         nativeOnPointerSample(
-                action, pointerId, toolType, x, y, pressure,
+                action, pointerId, toolType,
+                x - contentInsetLeftPx, y - contentInsetTopPx, pressure,
                 tilt, orientation, buttonState, eventTimeNanos);
     }
 
