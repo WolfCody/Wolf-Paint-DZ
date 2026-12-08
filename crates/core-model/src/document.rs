@@ -524,13 +524,24 @@ impl Document {
             (argb & 0xFF) as u8,
             ((argb >> 24) & 0xFF) as u8,
         ];
-        self.stores
-            .get_mut(&id)
-            .expect("every layer has a tile store")
+        let store = self.stores.get_mut(&id).ok_or_else(|| {
+            RpxError::Internal("layer metadata exists without a raster tile store".into())
+        })?;
+        store
             .try_set_pixel(px, py, core_raster::premultiply(straight))
-            .map_err(|error| RpxError::ResourceLimit {
-                requested_bytes: error.requested_bytes,
-                budget_bytes: error.budget_bytes,
+            .map_err(|error| match error {
+                core_raster::TileStoreMutationError::BudgetExceeded(error) => {
+                    RpxError::ResourceLimit {
+                        requested_bytes: error.requested_bytes,
+                        budget_bytes: error.budget_bytes,
+                    }
+                }
+                core_raster::TileStoreMutationError::Allocation(error) => RpxError::Internal(
+                    format!("unable to reserve raster tile index memory: {error}"),
+                ),
+                core_raster::TileStoreMutationError::InvariantViolation => RpxError::Internal(
+                    "raster tile store mutable-access invariant was violated".into(),
+                ),
             })?;
         Ok(true)
     }
