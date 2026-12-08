@@ -109,11 +109,14 @@ impl RecoverySnapshot {
         let mut change_count = 0usize;
         for current_layer in &current.layers {
             let previous_layer = self.layers.iter().find(|layer| layer.id == current_layer.id);
-            for (coord, allocation) in &current_layer.tiles {
+            for (coord, allocation_weak) in &current_layer.tiles {
                 let unchanged = previous_layer
                     .and_then(|previous| previous.tiles.get(coord))
-                    .is_some_and(|previous| Weak::ptr_eq(previous, &Arc::downgrade(allocation)));
+                    .is_some_and(|previous| Weak::ptr_eq(previous, allocation_weak));
                 if !unchanged {
+                    let allocation = allocation_weak.upgrade().ok_or_else(|| {
+                        RpxError::Internal("current recovery snapshot lost a live tile allocation".into())
+                    })?;
                     change_count = change_count.checked_add(1).ok_or_else(|| {
                         RpxError::ResourceLimit {
                             requested_bytes: usize::MAX,
@@ -123,7 +126,7 @@ impl RecoverySnapshot {
                     changes.push(TileDelta {
                         layer: current_layer.id,
                         coord: *coord,
-                        allocation: Some(Arc::clone(allocation)),
+                        allocation: Some(allocation),
                     });
                 }
             }
