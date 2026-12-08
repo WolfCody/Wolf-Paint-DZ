@@ -144,9 +144,7 @@ pub struct TileAllocation {
 }
 
 impl TileAllocation {
-    fn transparent(
-        budget: Option<&Arc<TileMemoryBudget>>,
-    ) -> Result<Self, TileStoreMutationError> {
+    fn transparent(budget: Option<&Arc<TileMemoryBudget>>) -> Result<Self, TileStoreMutationError> {
         // The reservation is released automatically if the pixel payload
         // allocation fails before this TileAllocation is constructed.
         let reservation = budget
