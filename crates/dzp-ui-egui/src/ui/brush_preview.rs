@@ -3,12 +3,12 @@ use eframe::egui::{self, Color32, Stroke};
 /// Shows a centered brush outline while the user adjusts a rail control.
 pub fn paint_brush_preview(
     ctx: &egui::Context,
+    center: egui::Pos2,
     brush_size: f32,
     zoom: f32,
     opacity: f32,
     brush_color: Color32,
 ) {
-    let center = ctx.content_rect().center();
     let radius = (brush_size * zoom * 0.5).clamp(3.0, 220.0);
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
