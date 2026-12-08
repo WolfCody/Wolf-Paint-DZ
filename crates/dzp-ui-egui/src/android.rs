@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use crate::android_input::{self, NativePointerSample};
 use core_brush::OneEuroFilter2D;
@@ -141,8 +141,6 @@ struct DzpApp {
     hardware_eraser_restore: Option<BrushSettings>,
     fps: f32,
     last_error: Option<String>,
-    status_message: Option<String>,
-    pending_saf_export: Option<PathBuf>,
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
@@ -218,8 +216,6 @@ impl DzpApp {
             hardware_eraser_restore: None,
             fps: 0.0,
             last_error: startup_warning,
-            status_message: None,
-            pending_saf_export: None,
             show_layers: false,
             rename_layer: None,
             show_brush: false,
@@ -236,133 +232,6 @@ impl DzpApp {
             import_layer_name: String::new(),
             import_drag: None,
         })
-    }
-
-    fn new_saf_staging_path(&self, extension: &str) -> PathBuf {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        self.project_dir.join(format!(
-            ".saf-export-{}-{timestamp}.{extension}",
-            std::process::id()
-        ))
-    }
-
-    fn start_project_export(&mut self) {
-        if self.import_preview_active {
-            self.last_error = Some(
-                "Apply or cancel the image-import preview before exporting a project".to_owned(),
-            );
-            return;
-        }
-
-        let destination = self.new_saf_staging_path("rpx");
-        let suggested_name = format!("{}.rpx", safe_project_stem(&self.runtime.document_name()));
-        match self.runtime.save_active_document_rpx(&destination) {
-            Ok(()) => {
-                self.pending_saf_export = Some(destination.clone());
-                self.status_message = None;
-                project_file_picker::launch_save_project(
-                    &self.android_app,
-                    &destination,
-                    &suggested_name,
-                );
-            }
-            Err(error) => {
-                self.last_error = Some(format!("Unable to prepare RPX export: {error}"));
-            }
-        }
-    }
-
-    fn start_png_export(&mut self) {
-        if self.import_preview_active {
-            self.last_error =
-                Some("Apply or cancel the image-import preview before exporting PNG".to_owned());
-            return;
-        }
-
-        let (width, height, pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.last_error = Some(format!("Unable to render PNG export: {error}"));
-                return;
-            }
-        };
-        let destination = self.new_saf_staging_path("png");
-        if let Err(error) =
-            crate::png_export::write_rgba_png_atomic(&destination, width, height, &pixels)
-        {
-            self.last_error = Some(format!("Unable to encode PNG: {error}"));
-            let _ = std::fs::remove_file(&destination);
-            return;
-        }
-
-        let suggested_name = format!("{}.png", safe_project_stem(&self.runtime.document_name()));
-        self.pending_saf_export = Some(destination.clone());
-        self.status_message = None;
-        project_file_picker::launch_png_export(&self.android_app, &destination, &suggested_name);
-    }
-
-    fn poll_project_file_events(&mut self) {
-        let Some(event) = project_file_picker::take_event() else {
-            return;
-        };
-
-        match event {
-            ProjectFileEvent::Opened {
-                local_path,
-                display_name,
-            } => {
-                let result = self.runtime.open_document_rpx(&local_path);
-                let cleanup = std::fs::remove_file(&local_path);
-                match result {
-                    Ok(handle) => {
-                        self.project_paths.remove(&handle.raw());
-                        self.thumbnail_cache.clear();
-                        self.screen = AppScreen::Editor;
-                        self.last_error = None;
-                        self.status_message = Some(format!("Opened {display_name}"));
-                    }
-                    Err(error) => {
-                        self.last_error = Some(format!("Unable to open {display_name}: {error}"));
-                        self.status_message = None;
-                    }
-                }
-                if let Err(error) = cleanup {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        log::warn!("Unable to remove staged RPX import: {error}");
-                    }
-                }
-            }
-            ProjectFileEvent::RpxSaved { display_name } => {
-                if let Some(path) = self.pending_saf_export.take() {
-                    let _ = std::fs::remove_file(path);
-                }
-                self.last_error = None;
-                self.status_message = Some(format!("Project exported: {display_name}"));
-            }
-            ProjectFileEvent::PngExported { display_name } => {
-                if let Some(path) = self.pending_saf_export.take() {
-                    let _ = std::fs::remove_file(path);
-                }
-                self.last_error = None;
-                self.status_message = Some(format!("PNG exported: {display_name}"));
-            }
-            ProjectFileEvent::Failed(message) => {
-                if let Some(path) = self.pending_saf_export.take() {
-                    let _ = std::fs::remove_file(path);
-                }
-                self.last_error = Some(message);
-                self.status_message = None;
-            }
-            ProjectFileEvent::Cancelled => {
-                if let Some(path) = self.pending_saf_export.take() {
-                    let _ = std::fs::remove_file(path);
-                }
-                self.status_message = Some("File operation cancelled".to_owned());
-            }
-        }
     }
 
     fn process_autosave(&mut self, context: &egui::Context) {
@@ -983,7 +852,6 @@ impl DzpApp {
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
         let mut create_new = false;
-        let mut open_from_device = false;
         let mut open_document = None;
         let mut close_document = None;
         let mut open_external = false;
@@ -1161,8 +1029,8 @@ impl DzpApp {
 
         self.show_saved_projects_window(ui.ctx());
 
-        if open_from_device {
-            project_file_picker::launch_open_project(&self.android_app);
+        if open_external {
+            self.begin_open_project_from_device();
         }
 
         if create_new {
@@ -1249,9 +1117,6 @@ impl DzpApp {
                 }
                 Err(error) => self.last_error = Some(error.to_string()),
             }
-        }
-        if open_project_from_device {
-            project_file_picker::launch_open_project(&self.android_app);
         }
     }
 
@@ -1625,7 +1490,7 @@ impl DzpApp {
                     self.cancel_canvas_pointer_stroke();
                 }
             }
-            if sample.tool.is_stylus() {
+            if sample.tool.is_stylus() && !self.import_preview_active {
                 self.route_native_stylus_sample(ui, response, sample, pixels_per_point);
             } else if sample.action == PointerAction::Cancel
                 && self.active_native_pointer_id.is_some()
@@ -1652,29 +1517,47 @@ impl DzpApp {
 
         let import_active = self.import_preview_active;
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
-            // A recognised second contact always cancels an in-flight brush
-            // preview before ownership moves to canvas navigation.
+            // A second contact takes ownership from the brush before navigation
+            // or image-preview transforms are applied.
             if self.runtime.has_active_stroke() {
                 self.cancel_canvas_pointer_stroke();
             }
             if response.rect.contains(gesture.center_pos) {
-                let center = response.rect.center();
-                let local = (gesture.center_pos - center) * pixels_per_point;
-                let delta = local - self.gesture_last_center;
-                self.gesture_last_center = local;
-                self.gesture_zoom = (self.gesture_zoom * gesture.zoom).clamp(0.1, 16.0);
-                self.gesture_rotation += gesture.rotation;
-                let pan = delta / self.gesture_zoom.max(0.1);
-                self.runtime.pan_canvas(pan.x, pan.y);
-                if gesture.zoom != 1.0 {
-                    self.runtime.zoom_canvas(gesture.zoom);
-                }
-                if gesture.rotation != 0.0 {
-                    self.runtime.rotate_canvas(gesture.rotation);
+                let pivot = (gesture.center_pos - response.rect.min) * pixels_per_point;
+                let pan = gesture.translation_delta * pixels_per_point;
+                let zoom = if gesture.zoom_delta.is_finite() {
+                    gesture.zoom_delta.clamp(0.1, 16.0)
+                } else {
+                    1.0
+                };
+                let rotation = if gesture.rotation_delta.is_finite() {
+                    gesture.rotation_delta
+                } else {
+                    0.0
+                };
+
+                if import_active {
+                    match self.runtime.image_import_quad_screen() {
+                        Ok(mut points) => {
+                            let (sin, cos) = rotation.sin_cos();
+                            for corner in 0..4 {
+                                let offset = corner * 2;
+                                let relative_x = (points[offset] - pivot.x) * zoom;
+                                let relative_y = (points[offset + 1] - pivot.y) * zoom;
+                                points[offset] =
+                                    pivot.x + relative_x * cos - relative_y * sin + pan.x;
+                                points[offset + 1] =
+                                    pivot.y + relative_x * sin + relative_y * cos + pan.y;
+                            }
+                            self.update_import_quad(points);
+                        }
+                        Err(error) => self.last_error = Some(error.to_string()),
+                    }
+                } else {
+                    self.runtime
+                        .apply_viewport_gesture(pan.x, pan.y, zoom, rotation, pivot.x, pivot.y);
                 }
                 ui.ctx().request_repaint();
-            } else {
-                self.gesture_last_center = egui::Vec2::ZERO;
             }
             return;
         }
@@ -1744,11 +1627,68 @@ impl DzpApp {
 
         if import_active {
             if pressed {
-                self.import_drag = Some(position);
+                match self.runtime.image_import_quad_screen() {
+                    Ok(base_quad) => {
+                        let corner_radius = 32.0 * pixels_per_point;
+                        let mut selected_corner = None;
+                        let mut nearest_distance = corner_radius * corner_radius;
+                        let mut min_x = f32::INFINITY;
+                        let mut max_x = f32::NEG_INFINITY;
+                        let mut min_y = f32::INFINITY;
+                        let mut max_y = f32::NEG_INFINITY;
+
+                        for corner in 0..4 {
+                            let offset = corner * 2;
+                            let corner_x = base_quad[offset];
+                            let corner_y = base_quad[offset + 1];
+                            min_x = min_x.min(corner_x);
+                            max_x = max_x.max(corner_x);
+                            min_y = min_y.min(corner_y);
+                            max_y = max_y.max(corner_y);
+                            let dx = corner_x - x;
+                            let dy = corner_y - y;
+                            let distance = dx * dx + dy * dy;
+                            if distance <= nearest_distance {
+                                nearest_distance = distance;
+                                selected_corner = Some(corner);
+                            }
+                        }
+
+                        let inside_preview_bounds =
+                            x >= min_x && x <= max_x && y >= min_y && y <= max_y;
+                        if selected_corner.is_some() || inside_preview_bounds {
+                            self.import_drag = Some(ImportDragState {
+                                pointer_start: [x, y],
+                                base_quad,
+                                corner: selected_corner,
+                            });
+                        } else {
+                            self.import_drag = None;
+                        }
+                    }
+                    Err(error) => {
+                        self.import_drag = None;
+                        self.last_error = Some(error.to_string());
+                    }
+                }
             } else if down {
-                if let Some(start) = self.import_drag {
-                    self.import_preview_translate += (position - start) * pixels_per_point;
-                    self.import_drag = Some(position);
+                if let Some(drag) = self.import_drag {
+                    let delta_x = x - drag.pointer_start[0];
+                    let delta_y = y - drag.pointer_start[1];
+                    let mut updated = drag.base_quad;
+                    if let Some(corner) = drag.corner {
+                        let offset = corner * 2;
+                        updated[offset] += delta_x;
+                        updated[offset + 1] += delta_y;
+                    } else {
+                        for corner in 0..4 {
+                            let offset = corner * 2;
+                            updated[offset] += delta_x;
+                            updated[offset + 1] += delta_y;
+                        }
+                    }
+                    self.update_import_quad(updated);
+                    ui.ctx().request_repaint();
                 }
             } else if released {
                 self.import_drag = None;
@@ -1918,13 +1858,6 @@ impl DzpApp {
                     {
                         export_png = true;
                     }
-                    if let Some(message) = &self.status_message {
-                        ui.label(
-                            RichText::new(message)
-                                .small()
-                                .color(Color32::from_rgb(132, 190, 155)),
-                        );
-                    }
                     if ui
                         .add_enabled(!self.import_preview_active, egui::Button::new("Undo"))
                         .clicked()
@@ -1962,10 +1895,10 @@ impl DzpApp {
             });
 
         if export_rpx {
-            self.start_project_export();
+            self.export_active_project_to_device();
         }
         if export_png {
-            self.start_png_export();
+            self.export_active_canvas_as_png();
         }
 
         if return_to_gallery {
@@ -2096,6 +2029,12 @@ impl DzpApp {
                 }
             });
         self.process_autosave(ui.ctx());
+    }
+}
+
+impl eframe::App for DzpApp {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        DzpApp::ui(self, ui, frame);
     }
 }
 
