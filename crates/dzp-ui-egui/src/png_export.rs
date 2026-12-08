@@ -6,7 +6,7 @@
 //! a time, as required by the PNG format.
 
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -37,7 +37,7 @@ fn write_chunk(writer: &mut impl Write, kind: &[u8; 4], data: &[u8]) -> io::Resu
     writer.write_all(&checksum.to_be_bytes())
 }
 
-fn make_crc_table() -> [u32; 256] {
+const fn make_crc_table() -> [u32; 256] {
     let mut table = [0; 256];
     let mut index = 0;
     while index < table.len() {
