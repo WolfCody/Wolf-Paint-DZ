@@ -38,7 +38,7 @@ pub fn show_side_brush_rail(
     } else {
         safe_rect.right() - 64.0
     };
-    let y = safe_rect.center().y - 164.0;
+    let y = (safe_rect.center().y - 164.0).max(safe_rect.top() + 8.0);
     let mut result = RailResult::default();
 
     egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
@@ -154,7 +154,7 @@ pub fn vertical_brush_slider(
         ui.painter()
             .circle_filled(pos2(center.x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
-            pos2(center_x, thumb_y),
+            pos2(center.x, thumb_y),
             radius,
             Stroke::new(2.0, Color32::from_black_alpha(160)),
         );
