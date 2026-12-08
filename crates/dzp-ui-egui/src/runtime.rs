@@ -816,6 +816,12 @@ impl EditorRuntime {
             &mut self.frame_rgba,
             (dirty.x, dirty.y, dirty.width, dirty.height),
         );
+        if self.session.render_workspace_allocation_failed() {
+            return Err(RpxError::Internal(
+                "renderer scratch allocation failed; reduce the visible layer count or frame size"
+                    .into(),
+            ));
+        }
         self.frame_size = [width, height];
         Ok(())
     }
