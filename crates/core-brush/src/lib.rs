@@ -5,7 +5,7 @@ pub mod stroke;
 pub mod stylus_guard;
 pub(crate) mod stroke_buffer;
 
-pub use brush::{Brush, BrushKind};
+pub use brush::{Brush, BrushKind, BrushPreset, BrushTip, BUILTIN_BRUSH_PRESETS};
 pub use input_filter::{OneEuroConfig, OneEuroFilter2D};
 pub use stroke::StrokeState;
 pub use stylus_guard::{PointerAction, PointerToolType, StylusGuard};
