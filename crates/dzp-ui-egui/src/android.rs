@@ -397,9 +397,8 @@ impl DzpApp {
                 let position = ui.ctx().input(|input| input.pointer.interact_pos());
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_brush = false;
-                } else if position.is_some_and(|position| {
-                    position.y < safe_area_rect.top() + 52.0
-                }) && !ui.ctx().is_pointer_over_egui()
+                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
+                    && !ui.ctx().is_pointer_over_egui()
                 {
                     self.dismiss_drawer_after_outside_tap();
                 }
@@ -433,9 +432,8 @@ impl DzpApp {
                 let position = ui.ctx().input(|input| input.pointer.interact_pos());
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_layers = false;
-                } else if position.is_some_and(|position| {
-                    position.y < safe_area_rect.top() + 52.0
-                }) && !ui.ctx().is_pointer_over_egui()
+                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
+                    && !ui.ctx().is_pointer_over_egui()
                 {
                     self.dismiss_drawer_after_outside_tap();
                 }
@@ -479,9 +477,8 @@ impl DzpApp {
                 let position = ui.ctx().input(|input| input.pointer.interact_pos());
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_color_picker = false;
-                } else if position.is_some_and(|position| {
-                    position.y < safe_area_rect.top() + 52.0
-                }) && !ui.ctx().is_pointer_over_egui()
+                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
+                    && !ui.ctx().is_pointer_over_egui()
                 {
                     self.dismiss_drawer_after_outside_tap();
                 }
