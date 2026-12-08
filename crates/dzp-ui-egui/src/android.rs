@@ -571,14 +571,16 @@ impl DzpApp {
                     "dzp-brush-window",
                     "Brush settings",
                     state.map_or_else(
-                        || egui::pos2(
-                            if self.left_handed {
-                                safe_area_rect.right() - drawer_width - 8.0
-                            } else {
-                                safe_area_rect.left() + 8.0
-                            },
-                            safe_area_rect.top() + 60.0,
-                        ),
+                        || {
+                            egui::pos2(
+                                if self.left_handed {
+                                    safe_area_rect.right() - drawer_width - 8.0
+                                } else {
+                                    safe_area_rect.left() + 8.0
+                                },
+                                safe_area_rect.top() + 60.0,
+                            )
+                        },
                         |window| egui::pos2(window.rect.x, window.rect.y),
                     ),
                     drawer_width,
@@ -628,14 +630,16 @@ impl DzpApp {
                     "dzp-layers-window",
                     "Layers",
                     state.map_or_else(
-                        || egui::pos2(
-                            if self.left_handed {
-                                safe_area_rect.right() - drawer_width - 8.0
-                            } else {
-                                safe_area_rect.left() + 8.0
-                            },
-                            (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top() + 60.0),
-                        ),
+                        || {
+                            egui::pos2(
+                                if self.left_handed {
+                                    safe_area_rect.right() - drawer_width - 8.0
+                                } else {
+                                    safe_area_rect.left() + 8.0
+                                },
+                                (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top() + 60.0),
+                            )
+                        },
                         |window| egui::pos2(window.rect.x, window.rect.y),
                     ),
                     drawer_width,
