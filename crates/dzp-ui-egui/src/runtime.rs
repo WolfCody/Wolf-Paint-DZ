@@ -243,7 +243,7 @@ impl EditorRuntime {
             let has_autosave = autosave_files.contains_key(&id);
             let prefer_autosave =
                 has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
-            let recovered = prefer_autosave;
+            let mut recovered = prefer_autosave;
             let loaded = if prefer_autosave {
                 match engine.open_rpx(&autosave_path) {
                     Ok(handle) => Some(handle),
@@ -251,6 +251,7 @@ impl EditorRuntime {
                         warnings.push(format!(
                             "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
                         ));
+                        recovered = false;
                         match engine.open_rpx(&project_path) {
                             Ok(handle) => {
                                 let _ = fs::remove_file(&autosave_path);
@@ -1469,10 +1470,11 @@ mod tests {
             .find(|item| item.name == "Untitled" && item.width == 128)
             .expect("the previous document should survive the transition");
         assert!(summary.recovered);
-        let actual = recovered
-            .thumbnail_rgba(summary.handle, 64, 48)
-            .unwrap();
-        assert_ne!(actual, blank, "the committed stroke must be in the recovery image");
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(
+            actual, blank,
+            "the committed stroke must be in the recovery image"
+        );
 
         drop(recovered);
         std::fs::remove_dir_all(work_dir).unwrap();
@@ -1504,12 +1506,68 @@ mod tests {
             .find(|item| item.name == "Untitled" && item.width == 128)
             .expect("the closed document should remain recoverable");
         assert!(summary.recovered);
-        let actual = recovered
-            .thumbnail_rgba(summary.handle, 64, 48)
-            .unwrap();
-        assert_ne!(actual, blank, "the final stroke must be in the recovery image");
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(
+            actual, blank,
+            "the final stroke must be in the recovery image"
+        );
 
         drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_newer_autosave_falls_back_to_saved_project_without_recovery_badge() {
+        let work_dir = temp_work_dir("corrupt-autosave-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let handle = runtime.active_document_handle();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        let expected = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+        runtime.save_persistent_document(handle).unwrap();
+
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+        let mut newer_autosave = false;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            std::fs::write(&storage.autosave_path, b"not a valid RPX archive").unwrap();
+            let project_time = std::fs::metadata(&storage.project_path)
+                .unwrap()
+                .modified()
+                .unwrap();
+            let autosave_time = std::fs::metadata(&storage.autosave_path)
+                .unwrap()
+                .modified()
+                .unwrap();
+            if autosave_time > project_time {
+                newer_autosave = true;
+                break;
+            }
+        }
+        assert!(
+            newer_autosave,
+            "test filesystem must expose a newer autosave modification time"
+        );
+        drop(runtime);
+
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(
+            !documents[0].recovered,
+            "falling back to the canonical project is not a recovery"
+        );
+        assert!(restored.startup_warning().is_some());
+        assert!(!storage.autosave_path.exists());
+
+        let actual = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(actual, expected);
+
+        drop(restored);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 
