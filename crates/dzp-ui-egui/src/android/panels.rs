@@ -7,8 +7,14 @@ use core_brush::BUILTIN_BRUSH_PRESETS;
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         const CATEGORIES: [&str; 8] = [
-            "Pen", "Pencil", "Airbrush", "Paint & Mix",
-            "Marker", "Ink", "Texture", "Special",
+            "Pen",
+            "Pencil",
+            "Airbrush",
+            "Paint & Mix",
+            "Marker",
+            "Ink",
+            "Texture",
+            "Special",
         ];
 
         ui.heading("Brush library");
