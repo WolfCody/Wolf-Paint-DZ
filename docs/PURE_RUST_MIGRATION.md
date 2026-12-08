@@ -278,3 +278,24 @@ The former GameActivity section above is historical design context only; it is n
 The merged PR #254 changed both eframe and winit to `android-native-activity` and the manifest now launches `WolfPaintNativeActivity`, which subclasses the Android framework `android.app.NativeActivity`. The prior AndroidX GameActivity and AndroidX Core Maven AARs were left in package metadata by the branch's parent PR. They are not part of the NativeActivity class hierarchy and are not required for the SAF shim.
 
 The cleanup removes those two stale `android_libs` entries. The Pure Rust frontend then has no AndroidX GameActivity/Core Maven dependency, while the legacy Kotlin/Compose app continues to keep its own Gradle dependencies. No Cargo dependency or `Cargo.lock` change is expected.
+
+## Current persistence and render implementation — 2026-12-08 (PRs #251, #258–#264)
+
+This addendum supersedes earlier statements above that describe the Pure Rust gallery as memory-only, say that Apply or `.rpx` are not implemented, or say that CPU dirty-region composition is pending. These are source-level implementation facts; linked PR checks and physical Android acceptance remain independent gates.
+
+### Implemented in the current Pure Rust source
+
+- **Import pipeline:** the Android framework `NativeActivity` adapter launches the system `ACTION_OPEN_DOCUMENT` picker. Bounds-first decoding limits straight-alpha RGBA8 image payload to 64 MiB before the Rust-owned preview is created. The egui editor supports move, scale/rotate and perspective-corner changes; Cancel remains non-destructive.
+- **Transactional Apply:** Apply rasterizes into a separate sparse raster layer. `DrawingSession` reserves active-operation/tile memory before publication, rolls back partial destination tiles/layer on failure, and pushes one layer+tile history operation. Undo/Redo tests cover layer restoration and pixel identity.
+- **`.rpx` persistence:** `core-model::rpx` writes/reads deterministic versioned ZIP32 archives with stored entries, a bounded manifest, canonical tile paths, CRC-32 checks and exact premultiplied RGBA8 tile payloads. Save writes and syncs a same-directory temporary file, verifies it, then atomically renames it. Open builds a candidate document and charges every restored tile to the Engine-wide 512 MiB budget; failed candidates never enter the Engine registry.
+- **Autosave/recovery integration:** `EditorRuntime` assigns persistent document IDs, writes `.rpx` recovery snapshots after committed strokes, Apply, Undo/Redo and layer metadata changes, and schedules a debounced save through the egui event loop. Startup chooses the newer of the app-private project snapshot and autosave journal, restores valid documents to the gallery, and reports recovery/parse warnings. Explicit Save promotes the current snapshot to the durable project file.
+- **Custom canvas setup:** new documents accept a validated name and custom width/height; 2048×2048 remains only the default.
+- **Incremental CPU composition:** `EditorRuntime::render_frame` forwards the accumulated dirty rectangle to `DrawingSession`; `core-render` recomposites only that region into the retained frame buffer. The GLES presenter uploads the same region with `glTexSubImage2D`. A regression test compares partial composition with a full-frame reference and verifies pixels outside the dirty rectangle remain untouched.
+
+### Persistence and packaging boundaries
+
+- RPX v1 is deliberately stored-only ZIP32; no runtime compression/decompression dependency or online service is required. Unsupported ZIP features and raster-incompatible documents are rejected rather than silently coerced.
+- App-private projects and autosave journals are durable across process restarts. The current Save UI stores `.rpx` in the application's private project directory; user-selected SAF export and flattened image export are separate future work.
+- Autosave is debounced after a committed edit and retried after write failures. It does not claim to checkpoint an in-progress, uncommitted pointer stroke.
+- The archive reader bounds file/manifest/tile entry sizes and uses the same shared Engine tile budget. The overall process RSS is not a hard 512 MiB cap; allocator metadata, preview buffers, GL resources and other temporary allocations remain separate.
+- CI on the exact head must pass formatting, workspace tests, Clippy, Android-target checking, cargo-deny and lock policy. Emulator and physical Android 15 validation remain explicit acceptance gates.
