@@ -422,6 +422,7 @@ impl DzpApp {
         let mut dialog_open = self.show_new_document_dialog;
         let mut create_request = None;
         let mut create_error = None;
+        let mut cancel_dialog = false;
         if dialog_open {
             egui::Window::new("Create canvas")
                 .id(egui::Id::new("dzp-create-canvas-dialog"))
@@ -453,10 +454,13 @@ impl DzpApp {
                             }
                         }
                         if ui.button("Cancel").clicked() {
-                            dialog_open = false;
+                            cancel_dialog = true;
                         }
                     });
                 });
+        }
+        if cancel_dialog {
+            dialog_open = false;
         }
         self.show_new_document_dialog = dialog_open;
         if let Some(error) = create_error {
