@@ -49,7 +49,9 @@ impl LayerMeta {
     fn validated_name(name: &str) -> Result<String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            return Err(RpxError::InvalidArgument("layer name must not be empty".into()));
+            return Err(RpxError::InvalidArgument(
+                "layer name must not be empty".into(),
+            ));
         }
         if trimmed.chars().count() > MAX_LAYER_NAME_CHARS {
             return Err(RpxError::InvalidArgument(format!(

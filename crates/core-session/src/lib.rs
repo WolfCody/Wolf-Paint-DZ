@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use core_brush::{StrokeMemoryBudget, DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES};
+use core_brush::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 
 pub mod drawing_session;
 
@@ -16,7 +16,9 @@ static ACTIVE_STROKE_MEMORY_BUDGET: OnceLock<Arc<StrokeMemoryBudget>> = OnceLock
 
 pub fn active_stroke_memory_budget() -> Arc<StrokeMemoryBudget> {
     Arc::clone(ACTIVE_STROKE_MEMORY_BUDGET.get_or_init(|| {
-        Arc::new(StrokeMemoryBudget::new(DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES))
+        Arc::new(StrokeMemoryBudget::new(
+            DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES,
+        ))
     }))
 }
 
@@ -31,15 +33,8 @@ pub fn history_memory_budget_bytes() -> usize {
     core_history::shared_history_memory_budget().budget_bytes()
 }
 
-pub fn new_shared_raster_drawing_session(
-    canvas_w: u32,
-    canvas_h: u32,
-) -> DrawingSession {
-    DrawingSession::new_with_shared_stroke_budget(
-        canvas_w,
-        canvas_h,
-        active_stroke_memory_budget(),
-    )
+pub fn new_shared_raster_drawing_session(canvas_w: u32, canvas_h: u32) -> DrawingSession {
+    DrawingSession::new_with_shared_stroke_budget(canvas_w, canvas_h, active_stroke_memory_budget())
 }
 
 #[cfg(test)]
@@ -52,7 +47,10 @@ mod tests {
         let second_budget = active_stroke_memory_budget();
 
         assert!(Arc::ptr_eq(&first_budget, &second_budget));
-        assert_eq!(first_budget.limit_bytes(), DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES);
+        assert_eq!(
+            first_budget.limit_bytes(),
+            DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES
+        );
     }
 
     #[test]

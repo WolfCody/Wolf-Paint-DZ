@@ -396,7 +396,13 @@ mod tests {
         };
         let black_rgb = hsv_to_rgb(black);
         assert_eq!(
-            restore_picker_hsv(Some(PickerState { hsv: black, rgb: black_rgb }), black_rgb),
+            restore_picker_hsv(
+                Some(PickerState {
+                    hsv: black,
+                    rgb: black_rgb
+                }),
+                black_rgb
+            ),
             black
         );
 
@@ -407,12 +413,21 @@ mod tests {
         };
         let gray_rgb = hsv_to_rgb(gray);
         assert_eq!(
-            restore_picker_hsv(Some(PickerState { hsv: gray, rgb: gray_rgb }), gray_rgb),
+            restore_picker_hsv(
+                Some(PickerState {
+                    hsv: gray,
+                    rgb: gray_rgb
+                }),
+                gray_rgb
+            ),
             gray
         );
 
         // An external color change invalidates the cached HSV state.
-        assert_eq!(restore_picker_hsv(None, [0, 255, 0]), rgb_to_hsv([0, 255, 0]));
+        assert_eq!(
+            restore_picker_hsv(None, [0, 255, 0]),
+            rgb_to_hsv([0, 255, 0])
+        );
     }
 
     #[test]

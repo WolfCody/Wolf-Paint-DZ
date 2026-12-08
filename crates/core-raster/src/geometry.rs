@@ -18,7 +18,10 @@ impl TileCoord {
     /// The tile that holds canvas pixel (`px`, `py`) and the pixel's position inside that tile.
     pub const fn locate(px: u32, py: u32) -> (TileCoord, u32, u32) {
         (
-            TileCoord { x: px / TILE_SIZE, y: py / TILE_SIZE },
+            TileCoord {
+                x: px / TILE_SIZE,
+                y: py / TILE_SIZE,
+            },
             px % TILE_SIZE,
             py % TILE_SIZE,
         )
@@ -26,7 +29,10 @@ impl TileCoord {
 
     /// Canvas pixel of the tile's top-left corner; `None` if it does not fit into `u32`.
     pub fn origin(self) -> Option<(u32, u32)> {
-        Some((self.x.checked_mul(TILE_SIZE)?, self.y.checked_mul(TILE_SIZE)?))
+        Some((
+            self.x.checked_mul(TILE_SIZE)?,
+            self.y.checked_mul(TILE_SIZE)?,
+        ))
     }
 }
 
@@ -49,7 +55,11 @@ pub struct ClippedRect {
 }
 
 /// The part of `rect` that is inside a `canvas_width` x `canvas_height` canvas; `None` if nothing is inside.
-pub fn clip_to_canvas(rect: PixelRect, canvas_width: u32, canvas_height: u32) -> Option<ClippedRect> {
+pub fn clip_to_canvas(
+    rect: PixelRect,
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Option<ClippedRect> {
     let x0 = i64::from(rect.x).max(0);
     let y0 = i64::from(rect.y).max(0);
     let x1 = (i64::from(rect.x) + i64::from(rect.width)).min(i64::from(canvas_width));
@@ -90,7 +100,12 @@ impl TileRange {
 
     /// All tiles of a `width` x `height` canvas; `None` for an empty canvas.
     pub fn whole_canvas(width: u32, height: u32) -> Option<TileRange> {
-        TileRange::covering(ClippedRect { x: 0, y: 0, width, height })
+        TileRange::covering(ClippedRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        })
     }
 
     pub fn width_in_tiles(&self) -> u32 {
@@ -125,7 +140,10 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn next_u32(&mut self) -> u32 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (self.0 >> 33) as u32
         }
         fn range(&mut self, lo: i32, hi: i32) -> i32 {
@@ -136,11 +154,17 @@ mod tests {
     #[test]
     fn locate_handles_tile_edges() {
         assert_eq!(TileCoord::locate(0, 0), (TileCoord::new(0, 0), 0, 0));
-        assert_eq!(TileCoord::locate(255, 255), (TileCoord::new(0, 0), 255, 255));
+        assert_eq!(
+            TileCoord::locate(255, 255),
+            (TileCoord::new(0, 0), 255, 255)
+        );
         assert_eq!(TileCoord::locate(256, 0), (TileCoord::new(1, 0), 0, 0));
         assert_eq!(TileCoord::locate(0, 512), (TileCoord::new(0, 2), 0, 0));
         // the last pixel of an 8000 pixel canvas: 7999 = 31 * 256 + 63
-        assert_eq!(TileCoord::locate(7999, 7999), (TileCoord::new(31, 31), 63, 63));
+        assert_eq!(
+            TileCoord::locate(7999, 7999),
+            (TileCoord::new(31, 31), 63, 63)
+        );
     }
 
     #[test]
@@ -163,16 +187,70 @@ mod tests {
     #[test]
     fn clipping_keeps_the_inside_part() {
         let canvas = (300, 200);
-        let clip = |x, y, w, h| clip_to_canvas(PixelRect { x, y, width: w, height: h }, canvas.0, canvas.1);
-        assert_eq!(clip(10, 10, 20, 20), Some(ClippedRect { x: 10, y: 10, width: 20, height: 20 }));
-        assert_eq!(clip(-5, -5, 20, 20), Some(ClippedRect { x: 0, y: 0, width: 15, height: 15 }));
-        assert_eq!(clip(290, 190, 50, 50), Some(ClippedRect { x: 290, y: 190, width: 10, height: 10 }));
-        assert_eq!(clip(-100, -100, 1000, 1000), Some(ClippedRect { x: 0, y: 0, width: 300, height: 200 }));
+        let clip = |x, y, w, h| {
+            clip_to_canvas(
+                PixelRect {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                },
+                canvas.0,
+                canvas.1,
+            )
+        };
+        assert_eq!(
+            clip(10, 10, 20, 20),
+            Some(ClippedRect {
+                x: 10,
+                y: 10,
+                width: 20,
+                height: 20
+            })
+        );
+        assert_eq!(
+            clip(-5, -5, 20, 20),
+            Some(ClippedRect {
+                x: 0,
+                y: 0,
+                width: 15,
+                height: 15
+            })
+        );
+        assert_eq!(
+            clip(290, 190, 50, 50),
+            Some(ClippedRect {
+                x: 290,
+                y: 190,
+                width: 10,
+                height: 10
+            })
+        );
+        assert_eq!(
+            clip(-100, -100, 1000, 1000),
+            Some(ClippedRect {
+                x: 0,
+                y: 0,
+                width: 300,
+                height: 200
+            })
+        );
     }
 
     #[test]
     fn clipping_rejects_empty_and_outside_rectangles() {
-        let clip = |x, y, w, h| clip_to_canvas(PixelRect { x, y, width: w, height: h }, 300, 200);
+        let clip = |x, y, w, h| {
+            clip_to_canvas(
+                PixelRect {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                },
+                300,
+                200,
+            )
+        };
         assert_eq!(clip(10, 10, 0, 5), None);
         assert_eq!(clip(10, 10, 5, 0), None);
         assert_eq!(clip(300, 0, 10, 10), None); // starts exactly at the right edge
@@ -185,13 +263,56 @@ mod tests {
     #[test]
     fn clipping_survives_extreme_values() {
         // from i32::MIN to i32::MAX: covers the whole canvas, and the sum does not overflow
-        let r = PixelRect { x: i32::MIN, y: i32::MIN, width: u32::MAX, height: u32::MAX };
-        assert_eq!(clip_to_canvas(r, 8000, 8000), Some(ClippedRect { x: 0, y: 0, width: 8000, height: 8000 }));
-        let r = PixelRect { x: i32::MAX, y: i32::MAX, width: u32::MAX, height: u32::MAX };
+        let r = PixelRect {
+            x: i32::MIN,
+            y: i32::MIN,
+            width: u32::MAX,
+            height: u32::MAX,
+        };
+        assert_eq!(
+            clip_to_canvas(r, 8000, 8000),
+            Some(ClippedRect {
+                x: 0,
+                y: 0,
+                width: 8000,
+                height: 8000
+            })
+        );
+        let r = PixelRect {
+            x: i32::MAX,
+            y: i32::MAX,
+            width: u32::MAX,
+            height: u32::MAX,
+        };
         assert_eq!(clip_to_canvas(r, 8000, 8000), None);
-        let r = PixelRect { x: -1, y: -1, width: u32::MAX, height: u32::MAX };
-        assert_eq!(clip_to_canvas(r, 8000, 8000), Some(ClippedRect { x: 0, y: 0, width: 8000, height: 8000 }));
-        assert_eq!(clip_to_canvas(PixelRect { x: 0, y: 0, width: 5, height: 5 }, 0, 0), None);
+        let r = PixelRect {
+            x: -1,
+            y: -1,
+            width: u32::MAX,
+            height: u32::MAX,
+        };
+        assert_eq!(
+            clip_to_canvas(r, 8000, 8000),
+            Some(ClippedRect {
+                x: 0,
+                y: 0,
+                width: 8000,
+                height: 8000
+            })
+        );
+        assert_eq!(
+            clip_to_canvas(
+                PixelRect {
+                    x: 0,
+                    y: 0,
+                    width: 5,
+                    height: 5
+                },
+                0,
+                0
+            ),
+            None
+        );
     }
 
     #[test]
@@ -209,13 +330,33 @@ mod tests {
                                 }
                             }
                         }
-                        let clipped = clip_to_canvas(PixelRect { x, y, width: rw, height: rh }, w, h);
+                        let clipped = clip_to_canvas(
+                            PixelRect {
+                                x,
+                                y,
+                                width: rw,
+                                height: rh,
+                            },
+                            w,
+                            h,
+                        );
                         match clipped {
-                            None => assert!(inside.is_empty(), "rect {x},{y} {rw}x{rh} lost {inside:?}"),
+                            None => {
+                                assert!(inside.is_empty(), "rect {x},{y} {rw}x{rh} lost {inside:?}")
+                            }
                             Some(c) => {
-                                assert_eq!(c.width as usize * c.height as usize, inside.len(), "rect {x},{y} {rw}x{rh}");
+                                assert_eq!(
+                                    c.width as usize * c.height as usize,
+                                    inside.len(),
+                                    "rect {x},{y} {rw}x{rh}"
+                                );
                                 for (px, py) in inside {
-                                    assert!(px >= c.x && px < c.x + c.width && py >= c.y && py < c.y + c.height);
+                                    assert!(
+                                        px >= c.x
+                                            && px < c.x + c.width
+                                            && py >= c.y
+                                            && py < c.y + c.height
+                                    );
                                 }
                             }
                         }
@@ -227,22 +368,50 @@ mod tests {
 
     #[test]
     fn covering_counts_tiles_at_the_boundaries() {
-        let cover = |x, y, w, h| TileRange::covering(ClippedRect { x, y, width: w, height: h }).unwrap();
+        let cover = |x, y, w, h| {
+            TileRange::covering(ClippedRect {
+                x,
+                y,
+                width: w,
+                height: h,
+            })
+            .unwrap()
+        };
         let one = cover(0, 0, 256, 256);
-        assert_eq!((one.width_in_tiles(), one.height_in_tiles(), one.count()), (1, 1, 1));
+        assert_eq!(
+            (one.width_in_tiles(), one.height_in_tiles(), one.count()),
+            (1, 1, 1)
+        );
         let two_wide = cover(0, 0, 257, 1);
-        assert_eq!((two_wide.width_in_tiles(), two_wide.height_in_tiles()), (2, 1));
+        assert_eq!(
+            (two_wide.width_in_tiles(), two_wide.height_in_tiles()),
+            (2, 1)
+        );
         let across = cover(255, 255, 2, 2);
         assert_eq!((across.x0, across.y0, across.x1, across.y1), (0, 0, 2, 2));
         let second_only = cover(256, 0, 256, 1);
         assert_eq!((second_only.x0, second_only.x1), (1, 2));
-        assert!(TileRange::covering(ClippedRect { x: 0, y: 0, width: 0, height: 5 }).is_none());
+        assert!(
+            TileRange::covering(ClippedRect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 5
+            })
+            .is_none()
+        );
     }
 
     #[test]
     fn whole_canvas_matches_the_document_numbers() {
         let eight_thousand = TileRange::whole_canvas(8000, 8000).unwrap();
-        assert_eq!((eight_thousand.width_in_tiles(), eight_thousand.height_in_tiles()), (32, 32));
+        assert_eq!(
+            (
+                eight_thousand.width_in_tiles(),
+                eight_thousand.height_in_tiles()
+            ),
+            (32, 32)
+        );
         assert_eq!(eight_thousand.count(), 1024);
         let odd = TileRange::whole_canvas(300, 300).unwrap();
         assert_eq!(odd.count(), 4);
@@ -253,11 +422,21 @@ mod tests {
 
     #[test]
     fn coords_are_row_major_and_complete() {
-        let range = TileRange { x0: 1, y0: 2, x1: 3, y1: 4 };
+        let range = TileRange {
+            x0: 1,
+            y0: 2,
+            x1: 3,
+            y1: 4,
+        };
         let all: Vec<_> = range.coords().collect();
         assert_eq!(
             all,
-            vec![TileCoord::new(1, 2), TileCoord::new(2, 2), TileCoord::new(1, 3), TileCoord::new(2, 3)]
+            vec![
+                TileCoord::new(1, 2),
+                TileCoord::new(2, 2),
+                TileCoord::new(1, 3),
+                TileCoord::new(2, 3)
+            ]
         );
         assert_eq!(all.len() as u64, range.count());
         assert!(all.iter().all(|t| range.contains(*t)));
@@ -272,7 +451,12 @@ mod tests {
             let x = rng.range(230, 300) as u32;
             let y = rng.range(230, 300) as u32;
             let (w, h) = (rng.range(1, 40) as u32, rng.range(1, 40) as u32);
-            let rect = ClippedRect { x, y, width: w, height: h };
+            let rect = ClippedRect {
+                x,
+                y,
+                width: w,
+                height: h,
+            };
             let range = TileRange::covering(rect).unwrap();
             let mut brute = HashSet::new();
             for px in x..x + w {

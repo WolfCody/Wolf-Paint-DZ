@@ -122,14 +122,14 @@ pub enum TransformError {
 impl std::fmt::Display for TransformError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
-            Self::NonFiniteOrOutOfRangePoint =>
-                "perspective corners must be finite and within the supported coordinate range",
-            Self::DegenerateQuad =>
-                "perspective quad has a zero-length edge or negligible area",
-            Self::NonConvexQuad =>
-                "perspective corners must form a convex, non-self-intersecting quad",
-            Self::SingularTransform =>
-                "perspective transform is singular and cannot be inverted",
+            Self::NonFiniteOrOutOfRangePoint => {
+                "perspective corners must be finite and within the supported coordinate range"
+            }
+            Self::DegenerateQuad => "perspective quad has a zero-length edge or negligible area",
+            Self::NonConvexQuad => {
+                "perspective corners must form a convex, non-self-intersecting quad"
+            }
+            Self::SingularTransform => "perspective transform is singular and cannot be inverted",
         };
         formatter.write_str(message)
     }
@@ -225,12 +225,8 @@ fn solve_homography(source: [Point; 4], target: [Point; 4]) -> Result<[f64; 9], 
         let y = target[index].y;
         let row = index * 2;
 
-        matrix[row] = [
-            u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, x,
-        ];
-        matrix[row + 1] = [
-            0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, y,
-        ];
+        matrix[row] = [u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, x];
+        matrix[row + 1] = [0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, y];
     }
 
     // Partial-pivot Gaussian elimination is stable for this small, validated system.
@@ -265,10 +261,7 @@ fn solve_homography(source: [Point; 4], target: [Point; 4]) -> Result<[f64; 9], 
                 continue;
             }
             let pivot_values = matrix[column];
-            for (value, pivot_value) in matrix[row]
-                .iter_mut()
-                .zip(pivot_values.iter())
-                .skip(column)
+            for (value, pivot_value) in matrix[row].iter_mut().zip(pivot_values.iter()).skip(column)
             {
                 *value -= factor * *pivot_value;
             }
@@ -310,7 +303,10 @@ fn invert_3x3(matrix: [f64; 9]) -> Option<[f64; 9]> {
     for value in &mut inverse {
         *value /= determinant;
     }
-    inverse.iter().all(|value| value.is_finite()).then_some(inverse)
+    inverse
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(inverse)
 }
 
 #[cfg(test)]
@@ -334,7 +330,9 @@ mod tests {
         ))
         .unwrap();
 
-        let destination = transform.source_to_destination(Point::new(0.25, 0.75)).unwrap();
+        let destination = transform
+            .source_to_destination(Point::new(0.25, 0.75))
+            .unwrap();
         approx(destination.x, 20.0);
         approx(destination.y, 65.0);
 
@@ -379,7 +377,11 @@ mod tests {
         ))
         .unwrap();
 
-        assert!(transform.sample_coordinates(Point::new(50.0, 50.0)).is_some());
+        assert!(
+            transform
+                .sample_coordinates(Point::new(50.0, 50.0))
+                .is_some()
+        );
         assert_eq!(transform.sample_coordinates(Point::new(0.0, 0.0)), None);
     }
 

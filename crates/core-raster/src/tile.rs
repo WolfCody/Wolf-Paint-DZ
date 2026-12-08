@@ -20,7 +20,12 @@ pub fn premultiply(straight: Rgba) -> Rgba {
     let alpha = u16::from(straight[3]);
     // 255 * 255 + 127 = 65,152 fits into u16
     let scale = |channel: u8| ((u16::from(channel) * alpha + 127) / 255) as u8;
-    [scale(straight[0]), scale(straight[1]), scale(straight[2]), straight[3]]
+    [
+        scale(straight[0]),
+        scale(straight[1]),
+        scale(straight[2]),
+        straight[3],
+    ]
 }
 
 /// A tile owns exactly [`TILE_BYTES`] bytes on the heap. It is never built on the stack: a 256 KiB temporary
@@ -66,7 +71,12 @@ impl Tile {
     /// Pixel at tile-local coordinates; `None` outside 0..256.
     pub fn get(&self, x: u32, y: u32) -> Option<Rgba> {
         let i = Self::index(x, y)?;
-        Some([self.data[i], self.data[i + 1], self.data[i + 2], self.data[i + 3]])
+        Some([
+            self.data[i],
+            self.data[i + 1],
+            self.data[i + 2],
+            self.data[i + 3],
+        ])
     }
 
     /// Writes a pixel; `false` (and no change) outside 0..256.
@@ -107,7 +117,11 @@ impl Tile {
 
     /// True when every pixel has alpha 0 (in premultiplied data that means the pixel is empty).
     pub fn is_transparent(&self) -> bool {
-        self.data.as_chunks::<BYTES_PER_PIXEL>().0.iter().all(|pixel| pixel[3] == 0)
+        self.data
+            .as_chunks::<BYTES_PER_PIXEL>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 0)
     }
 }
 
@@ -140,7 +154,12 @@ mod tests {
     #[test]
     fn set_and_get_round_trip_at_the_corners_without_touching_neighbours() {
         let mut tile = Tile::transparent();
-        let corners = [(0, 0, [1, 2, 3, 255]), (255, 0, [4, 5, 6, 255]), (0, 255, [7, 8, 9, 255]), (255, 255, [10, 11, 12, 255])];
+        let corners = [
+            (0, 0, [1, 2, 3, 255]),
+            (255, 0, [4, 5, 6, 255]),
+            (0, 255, [7, 8, 9, 255]),
+            (255, 255, [10, 11, 12, 255]),
+        ];
         for (x, y, color) in corners {
             assert!(tile.set(x, y, color));
         }
