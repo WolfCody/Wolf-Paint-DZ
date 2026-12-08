@@ -12,8 +12,6 @@ use winit::platform::android::activity::AndroidApp;
 mod image_picker;
 mod project_file_picker;
 
-use crate::png_export::write_rgba_png_atomic;
-use crate::project_paths::safe_project_stem;
 use crate::runtime::EditorRuntime;
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
@@ -1444,7 +1442,7 @@ impl eframe::App for DzpApp {
                             .and_then(|path| path.file_stem())
                             .and_then(|stem| stem.to_str())
                             .map(str::to_owned)
-                            .unwrap_or_else(|| safe_project_stem(&self.runtime.document_name()));
+                            .unwrap_or_else(|| self.runtime.suggested_project_file_name());
                         self.show_save_dialog = true;
                     }
                     ui.menu_button("File", |ui| {
