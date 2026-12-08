@@ -485,6 +485,11 @@ impl DzpApp {
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let phone_layout = ui.available_width() < 600.0;
+        if self.touch_style_phone != Some(phone_layout) {
+            touch::apply_style(ui.ctx(), ui.available_width());
+            self.touch_style_phone = Some(phone_layout);
+        }
         touch::apply_touch_style(ui.ctx(), ui.available_width());
         self.poll_image_picker_events();
         self.poll_project_file_events();
@@ -723,7 +728,7 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        if self.show_brush && ui.available_width() >= 560.0 {
+        if self.show_brush && ui.available_width() >= 600.0 {
             egui::Panel::left("dzp-brush-settings")
                 .default_size(230.0)
                 .min_size(190.0)
@@ -739,7 +744,8 @@ impl DzpApp {
             let mut open = self.show_brush;
             let window_response = egui::Window::new("Brush")
                 .open(&mut open)
-                .default_width(250.0)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+                .default_width((ui.available_width() - 24.0).min(460.0))
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_brush_panel(ui));
             if let Some(window_response) = window_response {
@@ -770,7 +776,8 @@ impl DzpApp {
             let mut open = self.show_layers;
             let window_response = egui::Window::new("Layers")
                 .open(&mut open)
-                .default_width(250.0)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+                .default_width((ui.available_width() - 24.0).min(460.0))
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_layer_panel(ui));
             if let Some(window_response) = window_response {
@@ -820,6 +827,11 @@ impl DzpApp {
                     &memory,
                     self.panel_opacity,
                 );
+                if response.rect.width() >= 600.0 {
+                    self.show_edge_brush_controls(ui, response.rect);
+                } else {
+                    self.brush_preview_active = false;
+                }
 
                 if response.rect.width() >= 600.0 {
                     let mut settings = self.runtime.brush_settings();
