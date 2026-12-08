@@ -304,12 +304,20 @@ impl DzpApp {
 
                         if icon_button_sized(
                             ui,
-                            if layer.visible { VectorIcon::Visible } else { VectorIcon::Hidden },
+                            if layer.visible {
+                                VectorIcon::Visible
+                            } else {
+                                VectorIcon::Hidden
+                            },
                             layer.visible,
                             true,
                             44.0,
                         )
-                        .on_hover_text(if layer.visible { "Hide layer" } else { "Show layer" })
+                        .on_hover_text(if layer.visible {
+                            "Hide layer"
+                        } else {
+                            "Show layer"
+                        })
                         .clicked()
                         {
                             visibility_change = Some((layer.id, !layer.visible));
@@ -321,12 +329,20 @@ impl DzpApp {
 
                         if icon_button_sized(
                             ui,
-                            if layer.locked { VectorIcon::Locked } else { VectorIcon::Unlocked },
+                            if layer.locked {
+                                VectorIcon::Locked
+                            } else {
+                                VectorIcon::Unlocked
+                            },
                             layer.locked,
                             true,
                             44.0,
                         )
-                        .on_hover_text(if layer.locked { "Unlock layer" } else { "Lock layer" })
+                        .on_hover_text(if layer.locked {
+                            "Unlock layer"
+                        } else {
+                            "Lock layer"
+                        })
                         .clicked()
                         {
                             lock_change = Some((layer.id, !layer.locked));
@@ -336,8 +352,9 @@ impl DzpApp {
                             .on_hover_text("Move layer up")
                             .clicked()
                         {
-                            reorder = adjacent_layer_document_index(layers.len(), display_index, -1)
-                                .map(|index| (layer.id, index));
+                            reorder =
+                                adjacent_layer_document_index(layers.len(), display_index, -1)
+                                    .map(|index| (layer.id, index));
                         }
 
                         if icon_button_sized(
@@ -368,15 +385,9 @@ impl DzpApp {
                             rename_start = Some((layer.id, layer.name.clone()));
                         }
 
-                        if icon_button_sized(
-                            ui,
-                            VectorIcon::Delete,
-                            false,
-                            layers.len() > 1,
-                            44.0,
-                        )
-                        .on_hover_text("Remove layer")
-                        .clicked()
+                        if icon_button_sized(ui, VectorIcon::Delete, false, layers.len() > 1, 44.0)
+                            .on_hover_text("Remove layer")
+                            .clicked()
                         {
                             remove_layer = Some(layer.id);
                         }
