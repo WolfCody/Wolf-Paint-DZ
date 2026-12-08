@@ -109,7 +109,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if icon_button(ui, VectorIcon::Layers, false, true).clicked() {
                     actions.push(TopBarAction::ToggleLayers);
                 }
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(40.0, 48.0), egui::Sense::click());
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
                 if ui.is_rect_visible(rect) {
                     ui.painter().circle_filled(rect.center(), 15.0, state.color);
                     ui.painter().circle_stroke(rect.center(), 15.0, egui::Stroke::new(1.5, Color32::WHITE));
@@ -117,7 +117,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if response.clicked() {
                     actions.push(TopBarAction::OpenColorPicker);
                 }
-                if state.show_handedness && ui.small_button(if state.left_handed { "L" } else { "R" }).on_hover_text("Move brush rail to the other side").clicked() {
+                if state.show_handedness && ui.add_sized(egui::vec2(48.0, 48.0), egui::Button::new(if state.left_handed { "L" } else { "R" })).on_hover_text("Move brush rail to the other side").clicked() {
                     actions.push(TopBarAction::ToggleHandedness);
                 }
             });
