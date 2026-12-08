@@ -1,6 +1,9 @@
 name: One-time workspace formatting
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - chore/format-main-current-2026-12-09
