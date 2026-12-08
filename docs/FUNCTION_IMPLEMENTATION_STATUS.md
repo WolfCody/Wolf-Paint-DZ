@@ -1,10 +1,9 @@
 # Wolf Paint DZ — function implementation status
 
-> **Current source snapshot:** main `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-08). The newest Pure Rust implementation matrix is at the end of this file; older sections are historical audits.
+> **Current source snapshot:** main `025b236356667dc7ea8bcff781b15a5577bfa8cb` (2026-12-08). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
 
-**Audit date:** 2026-12-07  
-**Audited base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129 merge). The current source includes functional layer locking, a Rust projective-geometry foundation and the adaptive wide-screen layer/colour dock.  
-**Latest main CI at this refresh:** Actions run [#289](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842720912) is still in progress. PR #129 validation run [#288](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/47842694563) is also in progress. Bootstrap, Rust host tests/Android target checks and supply-chain checks have passed in both runs; the Android debug-APK/unit-test jobs have not completed. Do not label this source snapshot CI-green yet.  
+**Audit date:** 2026-12-08  
+**Validation policy:** Do not copy a transient Actions state into this document. Check the exact current `main` commit in GitHub Actions before describing the repository as CI-green or device-accepted.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
 This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
@@ -428,3 +427,23 @@ This is the newest source-state matrix. It supersedes older audit tables below t
 | Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved; the Pure Rust PRs do not modify `app/` |
 
 RPX v1 is a local raster project format, not an interchange/export format. The 512 MiB limit applies to Engine tile payloads, not total process RSS. App-private projects persist between launches; SAF export and flattened PNG/JPEG/WebP export remain future work.
+
+## Current follow-up audit — after PR #276–#280 (2026-12-08)
+
+This section supersedes all older feature tables above.
+
+| Feature | Current Pure Rust state |
+|---|---|
+| NativeActivity/egui frontend | Implemented; GameActivity and AndroidX Maven AARs are not required by the Pure Rust application |
+| Android image import | SAF image picker, bounded RGBA8 decode, Rust-owned transform preview, Cancel and transactional Apply are implemented |
+| App-private RPX library | Named Save/Open, persistent project list, canonical project snapshots and debounced recovery snapshots are implemented |
+| Crash recovery | Startup chooses the newest valid project/autosave candidate; malformed recovery falls back to the saved project |
+| Stroke/document transitions | Active strokes are committed before select/create/close transitions; restart-recovery regression tests cover create and close |
+| Project filenames | Unicode-safe basenames preserve Cyrillic and other letters, filter path punctuation and cap UTF-8 byte length |
+| CPU/GLES partial rendering | CPU compositor recomputes only the dirty frame region; GLES updates the same dirty rectangle; equivalence tests compare against full-frame output |
+| Android stylus/palm handling | Raw stylus ToolType, verified hardware pressure/tilt/buttons and palm rejection remain incomplete or not device-validated |
+| External project interchange/export | SAF project import/export and flattened PNG/JPEG/WebP export remain pending |
+| Diagnostics/device acceptance | R/C/S phase HUD and physical Android 15 acceptance remain pending |
+| Legacy fallback | Kotlin/Compose/Gradle/JNI app/ remains preserved until all migration acceptance gates pass |
+
+Autosave currently writes full atomic RPX snapshots after a debounce. It is crash-recovery snapshotting, not an append-only write-ahead log (WAL). The Pure Rust frontend is not ready for legacy retirement until its Android APK and device acceptance gates pass.
