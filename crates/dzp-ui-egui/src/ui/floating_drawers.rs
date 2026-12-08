@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Align2, Button, Color32, Id, LayerId, Order, Rect, ScrollArea, Ui, Vec2, vec2,
+    self, Button, Color32, Id, LayerId, Order, Rect, ScrollArea, Ui, Vec2, vec2,
 };
 
 /// Phone/tablet breakpoint shared by editor panels.
