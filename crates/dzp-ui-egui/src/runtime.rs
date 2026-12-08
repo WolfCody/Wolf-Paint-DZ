@@ -1482,7 +1482,8 @@ mod tests {
             assert!(summaries[0].recovered);
 
             runtime.save_active_document().unwrap();
-            assert!(!summaries[0].recovered);
+            let saved_summaries = runtime.documents().unwrap();
+            assert!(!saved_summaries[0].recovered);
             let storage = runtime.storage.get(&runtime.active_document_handle()).unwrap();
             assert!(!storage.autosave_path.exists());
             assert!(storage.project_path.is_file());
