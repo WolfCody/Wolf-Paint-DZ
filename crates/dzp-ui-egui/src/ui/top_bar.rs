@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, Ui};
 
-use super::icon::{icon_button, VectorIcon};
+use super::icon::{VectorIcon, icon_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
