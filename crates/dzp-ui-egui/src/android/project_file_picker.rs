@@ -3,7 +3,7 @@
 //! The Java NativeActivity shim only launches platform document intents and streams
 //! files to/from app-private staging paths. RPX parsing and PNG generation remain Rust-owned.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
@@ -13,6 +13,7 @@ use jni::{
     errors::ThrowRuntimeExAndDefault,
     jni_sig, jni_str,
     objects::{JClass, JString},
+    JValue,
 };
 use winit::platform::android::activity::AndroidApp;
 
@@ -32,11 +33,18 @@ pub(crate) enum ProjectFileEvent {
     Cancelled,
 }
 
-#[derive(Clone, Copy)]
 enum Request {
-    OpenProject,
-    SaveProject,
-    ExportPng,
+    OpenProject {
+        staging_directory: PathBuf,
+    },
+    SaveProject {
+        source_path: PathBuf,
+        suggested_name: String,
+    },
+    ExportPng {
+        source_path: PathBuf,
+        suggested_name: String,
+    },
 }
 
 static EVENT: OnceLock<Mutex<Option<ProjectFileEvent>>> = OnceLock::new();
@@ -89,29 +97,48 @@ fn launch(app: &AndroidApp, request: Request) {
             let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
             let activity =
                 unsafe { env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)? };
+
             match request {
-                Request::OpenProject => {
+                Request::OpenProject { staging_directory } => {
+                    let staging_directory =
+                        env.new_string(staging_directory.to_string_lossy().as_ref())?;
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchProjectPicker"),
-                        jni_sig!(() -> void),
-                        &[],
+                        jni_sig!((java.lang.String) -> void),
+                        &[JValue::Object(&staging_directory)],
                     )?;
                 }
-                Request::SaveProject => {
+                Request::SaveProject {
+                    source_path,
+                    suggested_name,
+                } => {
+                    let source_path = env.new_string(source_path.to_string_lossy().as_ref())?;
+                    let suggested_name = env.new_string(suggested_name)?;
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchProjectSavePicker"),
-                        jni_sig!(() -> void),
-                        &[],
+                        jni_sig!((java.lang.String, java.lang.String) -> void),
+                        &[
+                            JValue::Object(&source_path),
+                            JValue::Object(&suggested_name),
+                        ],
                     )?;
                 }
-                Request::ExportPng => {
+                Request::ExportPng {
+                    source_path,
+                    suggested_name,
+                } => {
+                    let source_path = env.new_string(source_path.to_string_lossy().as_ref())?;
+                    let suggested_name = env.new_string(suggested_name)?;
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchPngExportPicker"),
-                        jni_sig!(() -> void),
-                        &[],
+                        jni_sig!((java.lang.String, java.lang.String) -> void),
+                        &[
+                            JValue::Object(&source_path),
+                            JValue::Object(&suggested_name),
+                        ],
                     )?;
                 }
             }
@@ -125,16 +152,41 @@ fn launch(app: &AndroidApp, request: Request) {
     }));
 }
 
-pub(crate) fn launch_open_project(app: &AndroidApp) {
-    launch(app, Request::OpenProject);
+pub(crate) fn launch_open_project(app: &AndroidApp, staging_directory: &Path) {
+    launch(
+        app,
+        Request::OpenProject {
+            staging_directory: staging_directory.to_path_buf(),
+        },
+    );
 }
 
-pub(crate) fn launch_save_project(app: &AndroidApp) {
-    launch(app, Request::SaveProject);
+pub(crate) fn launch_save_project(
+    app: &AndroidApp,
+    source_path: &Path,
+    suggested_name: &str,
+) {
+    launch(
+        app,
+        Request::SaveProject {
+            source_path: source_path.to_path_buf(),
+            suggested_name: suggested_name.to_owned(),
+        },
+    );
 }
 
-pub(crate) fn launch_png_export(app: &AndroidApp) {
-    launch(app, Request::ExportPng);
+pub(crate) fn launch_png_export(
+    app: &AndroidApp,
+    source_path: &Path,
+    suggested_name: &str,
+) {
+    launch(
+        app,
+        Request::ExportPng {
+            source_path: source_path.to_path_buf(),
+            suggested_name: suggested_name.to_owned(),
+        },
+    );
 }
 
 #[unsafe(no_mangle)]
