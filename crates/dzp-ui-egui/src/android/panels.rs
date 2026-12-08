@@ -71,7 +71,11 @@ impl DzpApp {
         ui.horizontal(|ui| {
             ui.label("Color");
             if ui.color_edit_button_srgba(&mut color).changed() {
-                settings.color = color.to_array();
+                let next_color = color.to_array();
+                if next_color != settings.color {
+                    self.previous_color = settings.color;
+                }
+                settings.color = next_color;
                 changed = true;
             }
         });
