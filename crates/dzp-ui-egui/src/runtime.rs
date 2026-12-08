@@ -2546,6 +2546,8 @@ mod tests {
         assert!((runtime.session.viewport.rotation_deg - 90.0).abs() < 0.001);
 
         runtime.apply_viewport_gesture(0.0, 0.0, 1.0, (-89.0_f32).to_radians(), 32.0, 32.0);
+        assert!((runtime.session.viewport.rotation_deg - 1.0).abs() < 0.001);
+        assert!(runtime.snap_viewport_rotation(32.0, 32.0));
         assert!(runtime.session.viewport.rotation_deg.abs() < 0.001);
 
         std::fs::remove_dir_all(work_dir).unwrap();
