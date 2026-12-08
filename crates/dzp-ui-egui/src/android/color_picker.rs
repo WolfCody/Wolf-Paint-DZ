@@ -168,9 +168,25 @@ fn draw_hue_strip(ui: &Ui, rect: Rect) {
     );
 }
 
-fn draw_sv_square_mesh(ui: &Ui, rect: Rect, hue: f32) {
-    let mut mesh = egui::Mesh::default();
+fn draw_sv_square_mesh(ui: &Ui, rect: Rect, hue: f32) -> bool {
     let stride = SV_STEPS + 1;
+    let Some(vertex_count) = stride.checked_mul(stride) else {
+        return false;
+    };
+    let Some(index_count) = SV_STEPS
+        .checked_mul(SV_STEPS)
+        .and_then(|count| count.checked_mul(6))
+    else {
+        return false;
+    };
+
+    let mut mesh = egui::Mesh::default();
+    if mesh.vertices.try_reserve_exact(vertex_count).is_err()
+        || mesh.indices.try_reserve_exact(index_count).is_err()
+    {
+        return false;
+    }
+
     for y in 0..=SV_STEPS {
         let value = 1.0 - y as f32 / SV_STEPS as f32;
         let py = rect.top() + rect.height() * (y as f32 / SV_STEPS as f32);
@@ -199,6 +215,7 @@ fn draw_sv_square_mesh(ui: &Ui, rect: Rect, hue: f32) {
         }
     }
     ui.painter().add(Shape::mesh(mesh));
+    true
 }
 
 fn draw_sv_square(ui: &Ui, rect: Rect, hue: f32, cache_id: Id) {
@@ -412,6 +429,23 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sv_texture_image_matches_hsv_square_corners() {
+        let image = build_sv_image(120.0).unwrap();
+        assert_eq!(image.size, [SV_STEPS + 1, SV_STEPS + 1]);
+        assert_eq!(image.pixels[0], Color32::WHITE);
+        assert_eq!(
+            image.pixels[SV_STEPS],
+            Color32::from_rgb(0, 255, 0),
+            "saturation/value square top-right must be the selected hue"
+        );
+        assert_eq!(
+            image.pixels[SV_STEPS * (SV_STEPS + 1)],
+            Color32::BLACK
+        );
+        assert_eq!(image.pixels[image.pixels.len() - 1], Color32::BLACK);
+    }
 
     #[test]
     fn hsv_round_trip_primary_colors() {
