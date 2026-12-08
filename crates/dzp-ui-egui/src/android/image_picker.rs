@@ -8,9 +8,10 @@ use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
 use jni::vm::JavaVM;
-use jni::{jni_sig, jni_str, 
+use jni::{
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
+    jni_sig, jni_str,
     objects::{JByteBuffer, JClass, JString},
 };
 use winit::platform::android::activity::AndroidApp;
