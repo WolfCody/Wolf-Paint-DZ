@@ -104,7 +104,7 @@ pub(crate) fn started_over_widget(
         // Controls can share the CentralPanel layer with the canvas, so their
         // hit rectangles must be checked even when layer_id_at returns canvas_layer.
         Some(_) => widget_hit,
-        None => widget_hit || ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui(),
+        None => widget_hit || egui_claims_pointer,
     }
 }
 
