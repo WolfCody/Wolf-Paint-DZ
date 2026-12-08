@@ -8,7 +8,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed 
 
 ## Pure Rust status
 
-Reviewed source: `main` at `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-08, after RPX persistence, recovery-selection and live-stroke transition fixes). Current CI status must be checked against the exact head.
+Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-08, after One-Euro input stabilisation, canvas pointer ownership, JPEG/WebP SAF export and WAL recovery integration tests). Current CI status must be checked against the exact head.
 
 | Area | Pure Rust status |
 |---|---|
@@ -20,7 +20,7 @@ Reviewed source: `main` at `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-0
 | Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
 | Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
 | Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation before brush resampling, release-coordinate delivery, basic two-touch pan/zoom/rotation and cancel on recognised second contact; hardware ToolType/stylus metadata and palm rejection remain pending |
-| Persistence | Versioned `.rpx` v1 project archive, validated ZIP32 stored entries, manifest/tile CRC checks, atomic save/open, debounced autosave and startup recovery from the newest valid local snapshot |
+| Persistence | Versioned `.rpx` v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, debounced full-RPX checkpoints, append-only `DZPWAL01` transaction journal with checkpoint fingerprint/sequence/CRC, torn-tail truncation and corrupt-record fallback; startup recovers the latest valid state |
 | Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
 
 ### Still incomplete or not accepted
@@ -29,7 +29,7 @@ Reviewed source: `main` at `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-0
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
-- Append-only tile/operation WAL journaling, Android hardware stylus/palm-rejection parity and physical-device acceptance. RPX SAF Open/Save As and PNG/JPEG/lossless-WebP export are connected through NativeActivity.
+- Android-native `MotionEvent` ToolType/history/tilt/button integration, verified hardware pressure curves, tested palm rejection and physical Android 15 acceptance remain outstanding. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
 
 ## Legacy Android fallback (preserved, not yet retired)
 
