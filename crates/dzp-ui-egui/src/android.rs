@@ -582,6 +582,27 @@ impl DzpApp {
                     );
                 }
             });
+
+        // Draw feedback above the canvas while a brush rail slider is dragged.
+        if let Some((size, opacity, center)) = brush_preview {
+            let brush = self.runtime.brush_settings();
+            let color = Color32::from_rgba_unmultiplied(
+                brush.color[0], brush.color[1], brush.color[2], brush.color[3],
+            );
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("dzp-brush-preview"),
+            ));
+            crate::ui::brush_preview::paint_brush_preview(
+                &painter,
+                center,
+                size,
+                self.runtime.viewport_zoom(),
+                opacity,
+                color,
+            );
+        }
+
         self.process_autosave(ui.ctx());
     }
 }
