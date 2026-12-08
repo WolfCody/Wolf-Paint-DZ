@@ -12,8 +12,6 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.MotionEvent;
 
-import android.app.NativeActivity;
-
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -41,6 +39,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_EXPORT_JPEG = 0xD33;
     private static final int REQUEST_EXPORT_WEBP = 0xD34;
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+    // Application-only sentinel; Android MotionEvent has no TOOL_TYPE_PALM value.
+    // Rust maps this negative value to PointerToolType::Palm.
+    private static final int NATIVE_TOOL_TYPE_PALM = -1;
     private static final int MAX_DIMENSION = 32768;
     private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
     private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
@@ -92,12 +93,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static native void nativeOnPngExported(String displayName);
     private static native void nativeOnJpegExported(String displayName);
     private static native void nativeOnWebpExported(String displayName);
-    private static native void nativeOnFileOperationFailed(String message);
-    private static native void nativeOnFileOperationCancelled();
-
-    private static native void nativeOnProjectOpened(String localPath, String displayName);
-    private static native void nativeOnProjectSaved(String displayName);
-    private static native void nativeOnPngExported(String displayName);
     private static native void nativeOnFileOperationFailed(String message);
     private static native void nativeOnFileOperationCancelled();
 
@@ -440,7 +435,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         if (toolType == MotionEvent.TOOL_TYPE_FINGER
                 && Build.VERSION.SDK_INT >= 29
                 && event.getClassification() == MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE) {
-            return MotionEvent.TOOL_TYPE_PALM;
+            return NATIVE_TOOL_TYPE_PALM;
         }
         return toolType;
     }
