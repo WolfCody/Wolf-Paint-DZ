@@ -808,7 +808,7 @@ fn read_entry(file: &mut File, entry: &CentralEntry, max_size: usize) -> Result<
     Ok(bytes)
 }
 
-fn crc32_file(file: &mut File, offset: u64, size: u64) -> Result<u32> {
+pub(crate) fn crc32_file(file: &mut File, offset: u64, size: u64) -> Result<u32> {
     file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
     let mut remaining = size;
     let mut checksum = !0u32;
@@ -840,7 +840,7 @@ const fn make_crc_table() -> [u32; 256] {
 
 const CRC32_TABLE: [u32; 256] = make_crc_table();
 
-fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
+pub(crate) fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     for byte in bytes {
         let index = ((checksum ^ u32::from(*byte)) & 0xff) as usize;
         checksum = CRC32_TABLE[index] ^ (checksum >> 8);
@@ -848,7 +848,7 @@ fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     checksum
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     !crc32_update(!0u32, bytes)
 }
 
