@@ -4,7 +4,7 @@ DZP is an offline Android raster-painting application. The only supported Androi
 
 The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, Android image import/transform/transactional Apply, SAF RPX Open/Save As and flattened PNG/JPEG/lossless-WebP export. The Kotlin/Compose app, Gradle project, legacy `core-ffi` bridge and Python `scripts/` tooling have been removed from this migration branch. One Java NativeActivity adapter remains for Android SAF callbacks, MotionEvent metadata and window insets; replacing that final platform adapter is still required before claiming zero Java source.
 
-See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix.
+See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix. The remaining source/CI dependencies are inventoried in [docs/PURE_RUST_RETIREMENT_AUDIT.md](docs/PURE_RUST_RETIREMENT_AUDIT.md).
 
 ## Pure Rust status
 
