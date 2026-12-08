@@ -96,24 +96,6 @@ fn barycentric_raw(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     [1.0 - wb - wc, wb, wc]
 }
 
-fn barycentric_raw(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
-    let v0 = b - a;
-    let v1 = c - a;
-    let v2 = p - a;
-    let d00 = v0.dot(v0);
-    let d01 = v0.dot(v1);
-    let d11 = v1.dot(v1);
-    let d20 = v2.dot(v0);
-    let d21 = v2.dot(v1);
-    let denom = d00 * d11 - d01 * d01;
-    if denom.abs() <= f32::EPSILON {
-        return [1.0, 0.0, 0.0];
-    }
-    let wb = (d11 * d20 - d01 * d21) / denom;
-    let wc = (d00 * d21 - d01 * d20) / denom;
-    [1.0 - wb - wc, wb, wc]
-}
-
 fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> [f32; 3] {
     let mut weights = barycentric_raw(p, a, b, c);
     for weight in &mut weights {
@@ -291,7 +273,6 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     draw_hue_ring(ui, center, outer, ring_inner);
 
     let hue_angle = (hsv.h - 90.0).to_radians();
-    let hue_handle = center + Vec2::angled(hue_angle) * ring_mid;
     let vertices = triangle_vertices(center, triangle_radius, hsv.h);
     draw_sv_triangle(ui, vertices, hsv.h);
 
