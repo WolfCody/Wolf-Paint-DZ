@@ -4,11 +4,34 @@ use crate::{StrokeError, StrokeTileSnapshot};
 use core_raster::tile_store::TileStore;
 use std::sync::Arc;
 
+const MIN_DAB_SCREEN_SPACING: f32 = 0.5;
+const MAX_DABS_PER_MOVE: usize = 4096;
+const MIN_ZOOM: f32 = 1.0 / 1024.0;
+const MAX_ZOOM: f32 = 64.0;
+
+fn effective_dab_spacing(brush: &Brush, zoom: f32, distance: f32, distance_acc: f32) -> f32 {
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    } else {
+        1.0
+    };
+    let configured = brush.size * brush.spacing;
+    let configured = if configured.is_finite() {
+        configured.clamp(0.5, 128.0)
+    } else {
+        0.5
+    };
+    let pixel_limited = MIN_DAB_SCREEN_SPACING / zoom;
+    let path_limited = (distance + distance_acc).max(0.0) / MAX_DABS_PER_MOVE as f32;
+    configured.max(pixel_limited).max(path_limited).max(0.5)
+}
+
 pub struct StrokeState {
     last_x: f32,
     last_y: f32,
     last_pressure: f32,
     distance_acc: f32,
+    last_spacing: f32,
     brush: Brush,
     buffer: StrokeBuffer,
 }
@@ -143,6 +166,7 @@ impl StrokeState {
             last_y: y,
             last_pressure: pressure,
             distance_acc: 0.0,
+            last_spacing: effective_dab_spacing(&brush, 1.0, 0.0, 0.0),
             brush,
             buffer,
         })
@@ -152,9 +176,10 @@ impl StrokeState {
         std::mem::take(&mut self.buffer).cancel(store);
     }
 
-    /// Resamples the pointer path at the brush-spacing interval captured when
-    /// the stroke began. Brush settings are frozen for this stroke so coverage
-    /// accumulation uses one consistent source colour and blend mode.
+    /// Resamples a path using the legacy 1:1 viewport scale.
+    ///
+    /// Callers that know the active viewport should prefer [`Self::move_to_with_zoom`]
+    /// so sub-pixel strokes are not oversampled when the canvas is zoomed far out.
     pub fn move_to(
         &mut self,
         x: f32,
@@ -164,6 +189,25 @@ impl StrokeState {
         canvas_w: u32,
         canvas_h: u32,
     ) -> Result<(), StrokeError> {
+        self.move_to_with_zoom(x, y, pressure, store, canvas_w, canvas_h, 1.0)
+    }
+
+    /// Resamples a pointer path using the current canvas zoom.
+    ///
+    /// The spacing is never smaller than half a screen pixel, and one input
+    /// segment is capped at [`MAX_DABS_PER_MOVE`] samples. If a segment is
+    /// unusually long, its spacing is increased for that segment instead of
+    /// allowing the UI thread to execute an unbounded dab loop.
+    pub fn move_to_with_zoom(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        zoom: f32,
+    ) -> Result<(), StrokeError> {
         if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
@@ -171,7 +215,19 @@ impl StrokeState {
         let pressure = pressure.clamp(0.01, 1.0);
         let dx = x - self.last_x;
         let dy = y - self.last_y;
-        let distance = (dx * dx + dy * dy).sqrt();
+        let distance = dx.hypot(dy);
+
+        // Finite endpoints can still produce an infinite delta (for example,
+        // opposite-sign values near f32::MAX). Re-anchor instead of entering a
+        // non-terminating resampling loop or feeding NaNs into raster geometry.
+        if !distance.is_finite() {
+            self.last_x = x;
+            self.last_y = y;
+            self.last_pressure = pressure;
+            self.distance_acc = 0.0;
+            self.last_spacing = effective_dab_spacing(&self.brush, zoom, 0.0, 0.0);
+            return Ok(());
+        }
 
         if distance <= f32::EPSILON {
             if (pressure - self.last_pressure).abs() >= 0.02
@@ -192,7 +248,14 @@ impl StrokeState {
             return Ok(());
         }
 
-        let spacing = (self.brush.size * self.brush.spacing).clamp(0.5, 128.0);
+        let phase = if self.last_spacing.is_finite() && self.last_spacing > 0.0 {
+            (self.distance_acc / self.last_spacing).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let spacing = effective_dab_spacing(&self.brush, zoom, distance, self.distance_acc);
+        self.distance_acc = phase * spacing;
+        self.last_spacing = spacing;
         let mut distance_to_next_dab = spacing - self.distance_acc;
         while distance_to_next_dab <= distance {
             let t = (distance_to_next_dab / distance).clamp(0.0, 1.0);
@@ -253,6 +316,55 @@ mod tests {
     use super::*;
     use crate::brush::Brush;
     use core_raster::TileCoord;
+
+    #[test]
+    fn zoom_out_keeps_dab_spacing_at_least_half_a_screen_pixel() {
+        let brush = Brush {
+            size: 1.0,
+            spacing: 0.25,
+            ..Brush::default()
+        };
+
+        let at_one_to_one = effective_dab_spacing(&brush, 1.0, 0.0, 0.0);
+        let at_minimum_zoom = effective_dab_spacing(&brush, MIN_ZOOM, 0.0, 0.0);
+        let zoomed_in = effective_dab_spacing(&brush, 8.0, 0.0, 0.0);
+
+        assert!((at_one_to_one - 0.5).abs() <= f32::EPSILON);
+        assert!((at_minimum_zoom * MIN_ZOOM - MIN_DAB_SCREEN_SPACING).abs() < 0.0001);
+        assert!((zoomed_in - 0.5).abs() <= f32::EPSILON);
+    }
+
+    #[test]
+    fn a_single_pointer_segment_cannot_exceed_the_dab_work_limit() {
+        let brush = Brush {
+            size: 1.0,
+            spacing: 0.25,
+            ..Brush::default()
+        };
+        let distance = 1_000_000.0;
+        let spacing = effective_dab_spacing(&brush, 1.0, distance, 0.0);
+
+        assert!(
+            (distance / spacing).ceil() <= MAX_DABS_PER_MOVE as f32,
+            "a pathological segment must be capped at {MAX_DABS_PER_MOVE} dabs",
+        );
+    }
+
+    #[test]
+    fn overflowing_finite_pointer_delta_reanchors_without_drawing() {
+        let mut store = TileStore::new();
+        let brush = Brush::default();
+        let mut stroke = StrokeState::begin(0.0, 0.0, 1.0, &mut store, 64, 64, &brush).unwrap();
+
+        stroke
+            .move_to_with_zoom(f32::MAX, f32::MAX, 1.0, &mut store, 64, 64, MIN_ZOOM)
+            .unwrap();
+
+        assert_eq!(stroke.last_x, f32::MAX);
+        assert_eq!(stroke.last_y, f32::MAX);
+        assert_eq!(stroke.distance_acc, 0.0);
+        assert_eq!(store.pixel(0, 0)[3], 255);
+    }
 
     #[test]
     fn interpolates_pressure_between_resampled_dabs() {
