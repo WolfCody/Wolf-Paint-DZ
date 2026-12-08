@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use core_brush::{OneEuroFilter2D, PointerAction, PointerToolType, StylusGuard};
+use core_brush::OneEuroFilter2D;
+use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
 use crate::android_input::{self, NativePointerSample};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
@@ -1480,7 +1481,7 @@ impl DzpApp {
 
     fn restore_hardware_eraser(&mut self) {
         if let Some(settings) = self.hardware_eraser_restore.take() {
-            self.runtime.set_brush_settings(settings);
+            let _ = self.runtime.set_brush_settings(settings);
         }
     }
 
@@ -1541,8 +1542,8 @@ impl DzpApp {
                 }
 
                 if sample.tool == PointerToolType::Eraser {
-                    self.hardware_eraser_restore = Some(self.runtime.brush_settings());
-                    self.runtime.set_eraser_enabled(true);
+                    self.hardware_eraser_restore = Some(self.runtime.brush_settings().clone());
+                    let _ = self.runtime.set_eraser_enabled(true);
                 }
 
                 self.stroke_filter.reset();
