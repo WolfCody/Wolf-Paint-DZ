@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align2, Color32, Id, Order, Rect, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, Id, Order, Rect, Sense, Ui, Vec2};
 
 /// Phone/tablet breakpoint shared by editor panels.
 pub const PHONE_MAX_WIDTH: f32 = 600.0;
@@ -21,6 +21,20 @@ pub fn show_floating_drawer(
 ) -> (Rect, bool) {
     let mut close_button = false;
     let mut drawer_rect = Rect::NOTHING;
+
+    // The backdrop owns every outside contact so dismissing a modal drawer
+    // cannot accidentally begin a raster stroke on the canvas.
+    let backdrop_clicked = egui::Area::new(Id::new((id, "backdrop")))
+        .order(Order::Foreground)
+        .fixed_pos(safe_rect.min)
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_black_alpha(112));
+            response
+        })
+        .inner
+        .clicked();
 
     egui::Area::new(Id::new(id))
         .order(Order::Foreground)
@@ -45,12 +59,13 @@ pub fn show_floating_drawer(
             drawer_rect = frame_response.response.rect;
         });
 
-    let outside_pressed = ctx.input(|input| {
-        input.pointer.any_pressed()
-            && input.pointer.interact_pos().is_some_and(|position| {
-                safe_rect.contains(position) && !drawer_rect.contains(position)
-            })
-    });
+    let outside_pressed = backdrop_clicked
+        || ctx.input(|input| {
+            input.pointer.any_pressed()
+                && input.pointer.interact_pos().is_some_and(|position| {
+                    safe_rect.contains(position) && !drawer_rect.contains(position)
+                })
+        });
 
     (drawer_rect, close_button || outside_pressed)
 }
