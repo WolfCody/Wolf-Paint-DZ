@@ -112,9 +112,7 @@ struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
     legacy_project_dir: PathBuf,
-    transfer_dir: PathBuf,
     project_paths: HashMap<u64, PathBuf>,
-    file_status: Option<String>,
     show_saved_projects: bool,
     show_save_dialog: bool,
     save_file_name: String,
@@ -158,12 +156,6 @@ impl DzpApp {
                 "unable to create app-private saved-project directory: {error}"
             ))
         })?;
-        let transfer_dir = work_dir.join("saf-transfer");
-        std::fs::create_dir_all(&transfer_dir).map_err(|error| {
-            core_model::RpxError::Io(format!(
-                "unable to create app-private SAF transfer directory: {error}"
-            ))
-        })?;
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
@@ -188,9 +180,7 @@ impl DzpApp {
             runtime,
             project_dir,
             legacy_project_dir,
-            transfer_dir,
             project_paths: HashMap::new(),
-            file_status: None,
             show_saved_projects: false,
             show_save_dialog: false,
             save_file_name: "Untitled".to_owned(),
@@ -370,105 +360,6 @@ impl DzpApp {
                 Err(error) => {
                     self.last_error = Some(format!("Unable to open RPX project: {error}"));
                 }
-            }
-        }
-    }
-
-    fn save_project_to_device(&mut self) {
-        if self.import_preview_active {
-            self.last_error =
-                Some("Apply or cancel the image-import preview before saving".to_owned());
-            return;
-        }
-        let destination = self.transfer_dir.join("outgoing-project.rpx");
-        match self.runtime.save_active_document_rpx(&destination) {
-            Ok(()) => {
-                self.last_error = None;
-                project_file_picker::launch_save_project(&self.android_app);
-            }
-            Err(error) => self.last_error = Some(error.to_string()),
-        }
-    }
-
-    fn export_png_to_device(&mut self) {
-        if self.import_preview_active {
-            self.last_error =
-                Some("Apply or cancel the image-import preview before exporting".to_owned());
-            return;
-        }
-        let destination = self.transfer_dir.join("outgoing-image.png");
-        match self.runtime.render_flattened_rgba() {
-            Ok((width, height, pixels)) => {
-                match crate::png_export::write_rgba_png_atomic(
-                    &destination,
-                    width,
-                    height,
-                    &pixels,
-                ) {
-                    Ok(()) => {
-                        self.last_error = None;
-                        project_file_picker::launch_png_export(&self.android_app);
-                    }
-                    Err(error) => {
-                        self.last_error = Some(format!("PNG export failed: {error}"));
-                    }
-                }
-            }
-            Err(error) => self.last_error = Some(error.to_string()),
-        }
-    }
-
-    fn remove_saf_staging_files(&self) {
-        for name in [
-            "incoming-project.rpx",
-            "outgoing-project.rpx",
-            "outgoing-image.png",
-            "incoming-project.rpx.tmp",
-        ] {
-            let _ = std::fs::remove_file(self.transfer_dir.join(name));
-        }
-    }
-
-    fn poll_project_file_events(&mut self) {
-        let Some(event) = project_file_picker::take_event() else {
-            return;
-        };
-        match event {
-            ProjectFileEvent::Opened {
-                local_path,
-                display_name,
-            } => {
-                match self.runtime.open_document_rpx(&local_path) {
-                    Ok(_) => {
-                        self.thumbnail_cache.clear();
-                        self.project_paths.clear();
-                        self.last_error = None;
-                        self.file_status = Some(format!("Opened {display_name}"));
-                        self.show_saved_projects = false;
-                        self.screen = AppScreen::Editor;
-                    }
-                    Err(error) => {
-                        self.last_error = Some(format!("Unable to open {display_name}: {error}"));
-                    }
-                }
-                let _ = std::fs::remove_file(local_path);
-            }
-            ProjectFileEvent::RpxSaved { display_name } => {
-                let _ = std::fs::remove_file(self.transfer_dir.join("outgoing-project.rpx"));
-                self.file_status = Some(format!("Saved RPX to {display_name}"));
-                self.last_error = None;
-            }
-            ProjectFileEvent::PngExported { display_name } => {
-                let _ = std::fs::remove_file(self.transfer_dir.join("outgoing-image.png"));
-                self.file_status = Some(format!("Exported PNG to {display_name}"));
-                self.last_error = None;
-            }
-            ProjectFileEvent::Failed(message) => {
-                self.remove_saf_staging_files();
-                self.last_error = Some(message);
-            }
-            ProjectFileEvent::Cancelled => {
-                self.remove_saf_staging_files();
             }
         }
     }

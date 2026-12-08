@@ -3,7 +3,7 @@
 //! The Java NativeActivity shim only launches platform document intents and streams
 //! files to/from app-private staging paths. RPX parsing and PNG generation remain Rust-owned.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
@@ -12,7 +12,7 @@ use jni::{
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     jni_sig, jni_str,
-    objects::{JClass, JString, JValue},
+    objects::{JClass, JString},
 };
 use winit::platform::android::activity::AndroidApp;
 
@@ -34,14 +34,8 @@ pub(crate) enum ProjectFileEvent {
 
 enum Request {
     OpenProject,
-    SaveProject {
-        staged_path: String,
-        suggested_name: String,
-    },
-    ExportPng {
-        staged_path: String,
-        suggested_name: String,
-    },
+    SaveProject,
+    ExportPng,
 }
 
 static EVENT: OnceLock<Mutex<Option<ProjectFileEvent>>> = OnceLock::new();
@@ -103,30 +97,20 @@ fn launch(app: &AndroidApp, request: Request) {
                         &[],
                     )?;
                 }
-                Request::SaveProject {
-                    staged_path,
-                    suggested_name,
-                } => {
-                    let path = env.new_string(staged_path)?;
-                    let name = env.new_string(suggested_name)?;
+                Request::SaveProject => {
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchProjectSavePicker"),
-                        jni_sig!((staged_path: JString, suggested_name: JString) -> void),
-                        &[JValue::Object(&path), JValue::Object(&name)],
+                        jni_sig!(() -> void),
+                        &[],
                     )?;
                 }
-                Request::ExportPng {
-                    staged_path,
-                    suggested_name,
-                } => {
-                    let path = env.new_string(staged_path)?;
-                    let name = env.new_string(suggested_name)?;
+                Request::ExportPng => {
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchPngExportPicker"),
-                        jni_sig!((staged_path: JString, suggested_name: JString) -> void),
-                        &[JValue::Object(&path), JValue::Object(&name)],
+                        jni_sig!(() -> void),
+                        &[],
                     )?;
                 }
             }
@@ -144,24 +128,12 @@ pub(crate) fn launch_open_project(app: &AndroidApp) {
     launch(app, Request::OpenProject);
 }
 
-pub(crate) fn launch_save_project(app: &AndroidApp, staged_path: &Path, suggested_name: &str) {
-    launch(
-        app,
-        Request::SaveProject {
-            staged_path: staged_path.to_string_lossy().into_owned(),
-            suggested_name: suggested_name.to_owned(),
-        },
-    );
+pub(crate) fn launch_save_project(app: &AndroidApp) {
+    launch(app, Request::SaveProject);
 }
 
-pub(crate) fn launch_png_export(app: &AndroidApp, staged_path: &Path, suggested_name: &str) {
-    launch(
-        app,
-        Request::ExportPng {
-            staged_path: staged_path.to_string_lossy().into_owned(),
-            suggested_name: suggested_name.to_owned(),
-        },
-    );
+pub(crate) fn launch_png_export(app: &AndroidApp) {
+    launch(app, Request::ExportPng);
 }
 
 #[unsafe(no_mangle)]
