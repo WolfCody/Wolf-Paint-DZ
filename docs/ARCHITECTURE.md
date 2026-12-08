@@ -63,10 +63,10 @@ Real error-path code: `run`, `report`, `throw` in `crates/core-ffi/src/jni_bridg
 The earlier stage-1 entries above document the original Kotlin/JNI baseline and are retained as historical context. They do **not** describe the active Pure Rust frontend.
 
 - **Application crate:** `crates/dzp-ui-egui` is the only current egui application crate. The earlier duplicate `dzp-app` scaffold was removed.
-- **Entry and window:** Android GameActivity loads the Rust `android_main(AndroidApp)` entry through winit. eframe/egui uses the Glow GLES renderer and `ControlFlow::Wait` while idle.
+- **Entry and window:** Android NativeActivity loads the Rust `android_main(AndroidApp)` entry through winit. eframe/egui uses the Glow GLES renderer and `ControlFlow::Wait` while idle.
 - **UI/runtime boundary:** `src/android.rs` currently contains the Android app, screens and editor UI; `src/runtime.rs` is the platform-independent `EditorRuntime` adapter over `core-model` and `core-session`. The UI calls Rust directly; there is no Kotlin ViewModel command queue or Bitmap/SurfaceView canvas bridge on this path.
 - **CPU/GPU ownership:** `Document`, sparse raster tiles, active strokes and history remain CPU/Rust-owned. A retained Glow texture presents the CPU-composited frame. Dirty rectangles currently constrain GLES texture uploads; a dirty frame still incurs a full-viewport CPU recomposite. GPU textures are presentation cache, never the source of truth.
-- **Android platform shim:** `android/java/.../WolfPaintGameActivity.java` subclasses the pinned AndroidX GameActivity and currently hosts the SAF system-picker and bounded image decode bridge. It is not the legacy Compose UI. Rust UI picker callbacks use the UI crate's pinned JNI 0.22.4 API; the legacy `core-ffi` still uses the workspace JNI 0.21.1 dependency until cleanup.
+- **Android platform shim:** `android/java/.../WolfPaintNativeActivity.java` subclasses the pinned Android framework NativeActivity and currently hosts the SAF system-picker and bounded image decode bridge. It is not the legacy Compose UI. Rust UI picker callbacks use the UI crate's pinned JNI 0.22.4 API; the legacy `core-ffi` still uses the workspace JNI 0.21.1 dependency until cleanup.
 - **Offline/reproducible packaging:** installed app has no INTERNET permission/runtime networking; Cargo dependencies are locked and built with `--locked`; Android linker flags request 16 KiB maximum page size. CI verifies APK manifest, ELF PT_LOAD alignment and APK zip alignment.
 - **Current functional boundaries:** the egui frontend has an in-memory gallery, brush/layer controls and image-import preview/apply, but does not yet persist documents to `.rpx` or recover them after process death. Android ToolType stylus classification, hardware-verified tilt/buttons and palm rejection are not yet accepted. Details and exact gates are tracked in `docs/PURE_RUST_MIGRATION.md`.
 
@@ -78,7 +78,7 @@ Before growing the UI further, split the current large `src/android.rs` into coh
 crates/dzp-ui-egui/
 ├── Cargo.toml
 ├── android/
-│   ├── java/com/dzekiwolf/wolfpaintdz/WolfPaintGameActivity.java
+│   ├── java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java
 │   └── res/drawable-nodpi/ic_launcher_wolf.webp
 └── src/
     ├── lib.rs
@@ -110,7 +110,7 @@ This is a refactoring target, not a claim that these files already exist. Keep p
 
 ### Android manifest/build metadata
 
-The Android package metadata is already in `crates/dzp-ui-egui/Cargo.toml`: package id `com.dzekiwolf.wolfpaintdz`, GameActivity, launcher icon, min SDK 26, target SDK 37, aarch64/x86_64 build targets and `main` cdylib. The workspace already lists the crate. No new workspace member or duplicate application crate is needed.
+The Android package metadata is already in `crates/dzp-ui-egui/Cargo.toml`: package id `com.dzekiwolf.wolfpaintdz`, NativeActivity, launcher icon, min SDK 26, target SDK 37, aarch64/x86_64 build targets and `main` cdylib. The workspace already lists the crate. No new workspace member or duplicate application crate is needed.
 
 The current build uses cargo-rapk 0.24.0 in CI rather than cargo-apk2. Preserve this working packaging path unless a concrete build blocker justifies migration. The root `.cargo/config.toml` already requests `-Wl,-z,max-page-size=16384` for Android targets; the CI adds APK-level ELF and zip-alignment checks.
 
