@@ -462,19 +462,132 @@ impl EditorRuntime {
             .next_document_id
             .checked_add(1)
             .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))?;
+        let project_path = self.projects_dir.join(format!("project-{id}.rpx"));
+        let autosave_path = self.autosaves_dir.join(format!("autosave-{id}.rpx"));
+        let journal_path = self.journals_dir.join(format!("journal-{id}.wal"));
+        let document = self.engine.document(handle)?;
+        let recovery_snapshot = {
+            let guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            RecoverySnapshot::capture(&guard)?
+        };
         self.storage.insert(
             handle,
             DocumentStorage {
-                project_path: self.projects_dir.join(format!("project-{id}.rpx")),
-                autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
+                id,
+                project_path: project_path.clone(),
+                autosave_path,
+                journal_path,
+                journal_base_path: project_path,
+                journal_ready: false,
+                recovery_snapshot,
                 recovered: false,
             },
         );
         Ok(())
     }
 
+    /// Appends a tile/metadata delta before allowing the event loop to return.
+    /// A failed append is surfaced to the UI and the full RPX autosave remains
+    /// scheduled as a bounded fallback.
     fn mark_document_dirty(&mut self, handle: Handle) {
         self.dirty_since.insert(handle, Instant::now());
+        let current = match self.engine.document(handle) {
+            Ok(document) => {
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match RecoverySnapshot::capture(&guard) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        self.persistence_warning = Some(format!(
+                            "Incremental recovery snapshot failed; a full autosave is scheduled: {error}"
+                        ));
+                        return;
+                    }
+                }
+            }
+            Err(error) => {
+                self.persistence_warning = Some(format!(
+                    "Incremental recovery could not access the document; a full autosave is scheduled: {error}"
+                ));
+                return;
+            }
+        };
+
+        let Some(storage) = self.storage.get(&handle) else {
+            self.persistence_warning = Some(
+                "Incremental recovery has no persistent document identity; a full autosave is scheduled".into(),
+            );
+            return;
+        };
+        let journal_path = storage.journal_path.clone();
+        let base_path = storage.journal_base_path.clone();
+        let document_id = storage.id;
+        let journal_ready = storage.journal_ready;
+        let previous = storage.recovery_snapshot.clone();
+
+        if !journal_ready {
+            match RecoveryJournal::reset(&journal_path, &base_path, document_id) {
+                Ok(()) => {
+                    if let Some(record) = self.storage.get_mut(&handle) {
+                        record.journal_ready = true;
+                    }
+                }
+                Err(error) => {
+                    self.persistence_warning = Some(format!(
+                        "Incremental recovery journal could not be initialized; a full autosave is scheduled: {error}"
+                    ));
+                    return;
+                }
+            }
+        }
+
+        let delta = match previous.encode_delta(&current) {
+            Ok(delta) => delta,
+            Err(RpxError::ResourceLimit { requested_bytes, budget_bytes }) => {
+                if let Err(error) = self.autosave_document(handle) {
+                    self.persistence_warning = Some(format!(
+                        "Large edit needs a checkpoint ({requested_bytes} bytes, limit {budget_bytes}) and autosave failed: {error}"
+                    ));
+                }
+                return;
+            }
+            Err(error) => {
+                self.persistence_warning = Some(format!(
+                    "Incremental recovery delta could not be encoded; a full autosave is scheduled: {error}"
+                ));
+                return;
+            }
+        };
+
+        let Some(delta) = delta else {
+            if let Some(record) = self.storage.get_mut(&handle) {
+                record.recovery_snapshot = current;
+            }
+            return;
+        };
+        if delta.len() > MAX_JOURNAL_RECORD_BYTES {
+            if let Err(error) = self.autosave_document(handle) {
+                self.persistence_warning = Some(format!(
+                    "Large edit checkpoint failed; recovery remains at the previous committed state: {error}"
+                ));
+            }
+            return;
+        }
+        match RecoveryJournal::append(&journal_path, document_id, &delta) {
+            Ok(_) => {
+                if let Some(record) = self.storage.get_mut(&handle) {
+                    record.recovery_snapshot = current;
+                }
+            }
+            Err(error) => {
+                self.persistence_warning = Some(format!(
+                    "Incremental recovery write failed; a full autosave is scheduled: {error}"
+                ));
+            }
+        }
     }
 
     fn autosave_document(&mut self, handle: Handle) -> Result<()> {
@@ -482,6 +595,30 @@ impl EditorRuntime {
             RpxError::Internal("document has no persistent storage identity".into())
         })?;
         self.engine.save_rpx(handle, &storage.autosave_path)?;
+        let document = self.engine.document(handle)?;
+        let recovery_snapshot = {
+            let guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            RecoverySnapshot::capture(&guard)?
+        };
+        let reset_result = RecoveryJournal::reset(
+            &storage.journal_path,
+            &storage.autosave_path,
+            storage.id,
+        );
+        if let Some(record) = self.storage.get_mut(&handle) {
+            record.journal_base_path = storage.autosave_path;
+            record.recovery_snapshot = recovery_snapshot;
+            record.journal_ready = reset_result.is_ok();
+        }
+        if let Err(error) = reset_result {
+            // The checkpoint is already durable. Keep it as the recovery source;
+            // the next edit retries journal initialization before appending.
+            self.persistence_warning = Some(format!(
+                "Autosave checkpoint succeeded, but the journal could not be rebased: {error}"
+            ));
+        }
         self.dirty_since.remove(&handle);
         Ok(())
     }
