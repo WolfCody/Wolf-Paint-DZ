@@ -117,7 +117,13 @@ impl DzpApp {
                 ui.horizontal(|ui| {
                     for (index, name) in CATEGORIES.iter().enumerate() {
                         let width = (name.len() as f32 * 8.0 + 28.0).max(58.0);
-                        if ui.add_sized([width, 44.0], egui::Button::selectable(category == index, *name)).clicked() {
+                        if ui
+                            .add_sized(
+                                [width, 44.0],
+                                egui::Button::selectable(category == index, *name),
+                            )
+                            .clicked()
+                        {
                             category = index;
                         }
                     }
