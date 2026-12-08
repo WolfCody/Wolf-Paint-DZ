@@ -69,8 +69,8 @@ fn hue_color(h: f32) -> Color32 {
 fn triangle_vertices(center: Pos2, radius: f32, hue: f32) -> [Pos2; 3] {
     let angle = hue.to_radians();
     let hue_angle = angle - std::f32::consts::FRAC_PI_2;
-    let white_angle = angle - std::f32::consts::TAU / 3.0;
-    let black_angle = angle + std::f32::consts::TAU / 3.0;
+    let white_angle = hue_angle - std::f32::consts::TAU / 3.0;
+    let black_angle = hue_angle + std::f32::consts::TAU / 3.0;
     [
         center + Vec2::angled(white_angle) * radius,
         center + Vec2::angled(hue_angle) * radius,
@@ -399,6 +399,24 @@ mod tests {
         assert!(weights.iter().all(|weight| *weight >= -1.0e-5));
         assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1.0e-4);
         assert!(projected.distance(outside) > 0.0);
+    }
+
+    #[test]
+    fn triangle_vertices_remain_equilateral_as_hue_rotates() {
+        let center = Pos2::ZERO;
+        for hue in [0.0, 45.0, 90.0, 180.0, 270.0, 359.0] {
+            let [white, pure, black] = triangle_vertices(center, 100.0, hue);
+            let angles = [
+                (white - center).angle(),
+                (pure - center).angle(),
+                (black - center).angle(),
+            ];
+            for index in 0..3 {
+                let gap = (angles[(index + 1) % 3] - angles[index])
+                    .rem_euclid(std::f32::consts::TAU);
+                assert!((gap - std::f32::consts::TAU / 3.0).abs() < 1.0e-5);
+            }
+        }
     }
 
     #[test]
