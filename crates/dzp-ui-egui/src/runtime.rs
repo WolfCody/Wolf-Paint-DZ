@@ -657,8 +657,13 @@ impl EditorRuntime {
         self.startup_warning.as_deref()
     }
 
-    /// Writes the active or selected document as its canonical in-app RPX project
-    /// and removes the crash-recovery journal only after the durable project succeeds.
+    /// Returns and clears the most recent persistence warning for the UI.
+    pub fn take_persistence_warning(&mut self) -> Option<String> {
+        self.persistence_warning.take()
+    }
+
+    /// Writes a canonical RPX checkpoint and rebases the journal only after
+    /// the replacement project has been atomically committed.
     pub fn save_persistent_document(&mut self, handle: Handle) -> Result<()> {
         if handle == self.document_handle && self.session.has_image_import_preview() {
             return Err(RpxError::InvalidArgument(
@@ -677,10 +682,29 @@ impl EditorRuntime {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(RpxError::Io(error.to_string())),
         }
-        self.dirty_since.remove(&handle);
+        let document = self.engine.document(handle)?;
+        let recovery_snapshot = {
+            let guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            RecoverySnapshot::capture(&guard)?
+        };
+        let reset_result =
+            RecoveryJournal::reset(&storage.journal_path, &storage.project_path, storage.id);
         if let Some(record) = self.storage.get_mut(&handle) {
+            record.journal_base_path = storage.project_path;
+            record.recovery_snapshot = recovery_snapshot;
+            record.journal_ready = reset_result.is_ok();
             record.recovered = false;
         }
+        if let Err(error) = reset_result {
+            // The canonical project is already durable; the next edit retries
+            // journal initialization against this new base before any append.
+            self.persistence_warning = Some(format!(
+                "Project save succeeded, but the recovery journal could not be rebased: {error}"
+            ));
+        }
+        self.dirty_since.remove(&handle);
         Ok(())
     }
 
