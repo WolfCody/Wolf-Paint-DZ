@@ -68,7 +68,7 @@ impl CanvasInputGate {
 pub(crate) fn started_over_widget(ctx: &Context, position: Pos2, canvas_layer: LayerId) -> bool {
     let another_layer = ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer);
     another_layer
-        || ((ctx.wants_pointer_input() || ctx.is_pointer_over_area())
+        || ((ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui())
             && ctx.layer_id_at(position).is_some_and(|layer| layer != canvas_layer))
 }
 
