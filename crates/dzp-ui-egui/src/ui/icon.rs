@@ -1,4 +1,4 @@
-use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Response, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorIcon {
@@ -14,15 +14,14 @@ pub enum VectorIcon {
 }
 
 /// A high-contrast icon control with a 48×48 dp touch target.
-pub fn icon_button(
-    ui: &mut Ui,
-    icon: VectorIcon,
-    active: bool,
-    enabled: bool,
-) -> Response {
+pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         vec2(48.0, 48.0),
-        if enabled { Sense::click() } else { Sense::hover() },
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
 
     if ui.is_rect_visible(rect) {
@@ -87,17 +86,29 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
         }
         VectorIcon::Undo | VectorIcon::Redo => {
             let direction = if icon == VectorIcon::Undo { -1.0 } else { 1.0 };
-            let start = pos2(center.x - direction * width * 0.28, center.y - height * 0.18);
-            let end = pos2(center.x + direction * width * 0.25, center.y + height * 0.18);
+            let start = pos2(
+                center.x - direction * width * 0.28,
+                center.y - height * 0.18,
+            );
+            let end = pos2(
+                center.x + direction * width * 0.25,
+                center.y + height * 0.18,
+            );
             painter.line_segment([start, pos2(end.x, start.y)], stroke);
             painter.line_segment([pos2(end.x, start.y), end], stroke);
             let tip = pos2(start.x, start.y);
             painter.line_segment(
-                [tip, pos2(tip.x + direction * width * 0.22, tip.y - height * 0.20)],
+                [
+                    tip,
+                    pos2(tip.x + direction * width * 0.22, tip.y - height * 0.20),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [tip, pos2(tip.x + direction * width * 0.22, tip.y + height * 0.20)],
+                [
+                    tip,
+                    pos2(tip.x + direction * width * 0.22, tip.y + height * 0.20),
+                ],
                 stroke,
             );
         }
@@ -153,7 +164,10 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             for row in 0..3 {
                 let y = rect.top() + height * (0.22 + row as f32 * 0.28);
                 painter.line_segment(
-                    [pos2(rect.left() + width * 0.08, y), pos2(rect.right() - width * 0.08, y)],
+                    [
+                        pos2(rect.left() + width * 0.08, y),
+                        pos2(rect.right() - width * 0.08, y),
+                    ],
                     stroke,
                 );
                 let knob_x = match row {
@@ -165,7 +179,11 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             }
         }
         VectorIcon::Finger => {
-            painter.circle_stroke(pos2(center.x, rect.top() + height * 0.24), width * 0.18, stroke);
+            painter.circle_stroke(
+                pos2(center.x, rect.top() + height * 0.24),
+                width * 0.18,
+                stroke,
+            );
             painter.line_segment(
                 [
                     pos2(center.x, rect.top() + height * 0.24),
