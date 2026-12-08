@@ -98,7 +98,10 @@ impl Adler32 {
 }
 
 fn unpremultiply_rgba_row(source: &[u8], destination: &mut [u8]) {
-    for (source, destination) in source.chunks_exact(4).zip(destination.chunks_exact_mut(4)) {
+    let (source_pixels, _) = source.as_chunks::<4>();
+    let (destination_pixels, _) = destination.as_chunks_mut::<4>();
+
+    for (source, destination) in source_pixels.iter().zip(destination_pixels.iter_mut()) {
         let alpha = u32::from(source[3]);
         destination[3] = source[3];
         if alpha == 0 {
