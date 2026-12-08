@@ -22,6 +22,7 @@ pub enum TopBarAction {
     ToggleLayers,
     OpenColorPicker,
     ToggleHandedness,
+    ToggleFingerDrawing,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +35,7 @@ pub struct TopBarState {
     pub color: Color32,
     pub show_handedness: bool,
     pub left_handed: bool,
+    pub finger_drawing: bool,
 }
 
 /// Draws one horizontally clipped row. The controller executes returned actions.
@@ -102,6 +104,9 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 }
                 if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit).clicked() {
                     actions.push(TopBarAction::Eraser);
+                }
+                if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
+                    actions.push(TopBarAction::ToggleFingerDrawing);
                 }
                 if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
                     actions.push(TopBarAction::ToggleBrushSettings);
