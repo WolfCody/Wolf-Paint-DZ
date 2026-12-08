@@ -587,7 +587,10 @@ impl DzpApp {
         if let Some((size, opacity, center)) = brush_preview {
             let brush = self.runtime.brush_settings();
             let color = Color32::from_rgba_unmultiplied(
-                brush.color[0], brush.color[1], brush.color[2], brush.color[3],
+                brush.color[0],
+                brush.color[1],
+                brush.color[2],
+                brush.color[3],
             );
             let painter = ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
