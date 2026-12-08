@@ -9,6 +9,7 @@ pub mod engine;
 pub mod error;
 pub mod handle;
 pub mod raster_layer;
+pub mod rpx;
 
 pub use document::{
     CanvasSize, Document, DocumentInfo, DocumentLayerSnapshot, DocumentMode, TileGrid, BYTES_PER_PIXEL,
@@ -21,3 +22,5 @@ pub use core_raster::{Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileM
 
 /// Crate version, reported to the UI through `nativeVersion`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub use rpx::RPX_FORMAT_VERSION;
