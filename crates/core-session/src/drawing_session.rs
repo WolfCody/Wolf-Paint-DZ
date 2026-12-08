@@ -235,6 +235,56 @@ impl DrawingSession {
         Ok(())
     }
 
+    /// Starts an image-import preview by taking ownership of a bounded decoder buffer.
+    /// The source allocation is not copied a second time.
+    pub fn begin_image_import_owned(
+        &mut self,
+        document: &mut Document,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<()> {
+        if self.image_import_preview.is_some() {
+            return Err(RpxError::InvalidArgument(
+                "an image-import preview is already active".into(),
+            ));
+        }
+        if document.mode() != DocumentMode::Raster {
+            return Err(RpxError::InvalidArgument(
+                "image import is available only for raster documents".into(),
+            ));
+        }
+        if width == 0 || height == 0 {
+            return Err(RpxError::InvalidArgument(
+                "image dimensions must be greater than zero".into(),
+            ));
+        }
+
+        let canvas = document.canvas();
+        let scale = (f64::from(canvas.width()) / f64::from(width))
+            .min(f64::from(canvas.height()) / f64::from(height));
+        let destination_width = f64::from(width) * scale;
+        let destination_height = f64::from(height) * scale;
+        let left = (f64::from(canvas.width()) - destination_width) * 0.5;
+        let top = (f64::from(canvas.height()) - destination_height) * 0.5;
+        let right = left + destination_width;
+        let bottom = top + destination_height;
+        let destination = TransformQuad::new(
+            TransformPoint::new(left, top),
+            TransformPoint::new(right, top),
+            TransformPoint::new(right, bottom),
+            TransformPoint::new(left, bottom),
+        );
+
+        let preview = ImageImportSession::new_owned(width, height, rgba, destination)
+            .map_err(map_image_import_error)?;
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        self.image_import_preview = Some(preview);
+        Ok(())
+    }
+
     /// Returns the current image-import corners in SurfaceView-local screen pixels.
     /// Corner order is top-left, top-right, bottom-right, bottom-left.
     pub fn image_import_quad_screen(&self) -> Result<[f32; 8]> {

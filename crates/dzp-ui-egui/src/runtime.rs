@@ -179,6 +179,24 @@ impl EditorRuntime {
         Ok(())
     }
 
+    /// Starts a preview using an already-owned decoder buffer (no intermediate full copy).
+    pub fn begin_image_import_owned(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<()> {
+        let document = self.document.clone();
+        let mut document = document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.session
+            .begin_image_import_owned(&mut document, width, height, rgba)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        Ok(())
+    }
+
     /// Commits the transformed import as one new layer and one history operation.
     pub fn apply_image_import(&mut self, layer_name: &str) -> Result<u64> {
         let document = self.document.clone();
