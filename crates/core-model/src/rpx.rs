@@ -181,9 +181,11 @@ pub(crate) fn load_document(
         )?;
     }
 
-    let by_name: HashMap<&str, &CentralEntry> = entries.iter()
-        .map(|entry| (entry.name.as_str(), entry))
-        .collect();
+    let mut by_name: HashMap<&str, &CentralEntry> = HashMap::new();
+    by_name.try_reserve(entries.len()).map_err(allocation_error)?;
+    for entry in &entries {
+        by_name.insert(entry.name.as_str(), entry);
+    }
     for layer in &manifest.layers {
         for tile in &layer.tiles {
             let name = tile_entry_name(layer.id, tile.coord);
@@ -535,8 +537,11 @@ fn write_zip_entry(
     write_u16(file, 0)?;
     file.write_all(name.as_bytes()).map_err(io_error)?;
     file.write_all(bytes).map_err(io_error)?;
+    let mut owned_name = String::new();
+    owned_name.try_reserve_exact(name.len()).map_err(allocation_error)?;
+    owned_name.push_str(name);
     entries.push(CentralEntry {
-        name: name.to_owned(),
+        name: owned_name,
         crc32: checksum,
         size,
         local_offset: offset,
@@ -767,9 +772,11 @@ fn validate_archive_entries(entries: &[CentralEntry], manifest: &ProjectManifest
         return Err(RpxError::InvalidArgument("RPX manifest references missing tile entries".into()));
     }
 
-    let by_name: HashMap<&str, &CentralEntry> = entries.iter()
-        .map(|entry| (entry.name.as_str(), entry))
-        .collect();
+    let mut by_name: HashMap<&str, &CentralEntry> = HashMap::new();
+    by_name.try_reserve(entries.len()).map_err(allocation_error)?;
+    for entry in &entries {
+        by_name.insert(entry.name.as_str(), entry);
+    }
     for layer in &manifest.layers {
         for tile in &layer.tiles {
             let name = tile_entry_name(layer.id, tile.coord);
