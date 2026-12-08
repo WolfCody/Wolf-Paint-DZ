@@ -200,24 +200,28 @@ impl FloatingWindowManager {
             }
             window.rect = rect.clamp_to(
                 viewport,
-                [window.min_size[0], if window.collapsed { 1.0 } else { window.min_size[1] }],
+                [
+                    window.min_size[0],
+                    if window.collapsed {
+                        1.0
+                    } else {
+                        window.min_size[1]
+                    },
+                ],
                 window.max_size,
             );
         }
     }
 
+    /// Records the rectangle reported by egui, including its compact title-only state.
     pub fn set_rect(&mut self, kind: FloatingWindowKind, rect: WindowRect) {
         if let Some(window) = self.windows.get_mut(&kind) {
-            let mut candidate = rect;
-            if window.collapsed {
-                window.expanded_height = rect.height.max(window.min_size[1]);
-                candidate.height = COLLAPSED_HEIGHT;
-            } else {
+            if rect.height >= window.min_size[1] {
                 window.expanded_height = rect.height;
             }
-            window.rect = candidate.clamp_to(
+            window.rect = rect.clamp_to(
                 self.viewport,
-                [window.min_size[0], if window.collapsed { 1.0 } else { window.min_size[1] }],
+                [window.min_size[0], 1.0],
                 window.max_size,
             );
         }
@@ -232,7 +236,14 @@ impl FloatingWindowManager {
         rect.y = y;
         window.rect = rect.clamp_to(
             self.viewport,
-            [window.min_size[0], if window.collapsed { 1.0 } else { window.min_size[1] }],
+            [
+                window.min_size[0],
+                if window.collapsed {
+                    1.0
+                } else {
+                    window.min_size[1]
+                },
+            ],
             window.max_size,
         );
     }
@@ -252,7 +263,14 @@ impl FloatingWindowManager {
         }
         window.rect = rect.clamp_to(
             self.viewport,
-            [window.min_size[0], if window.collapsed { 1.0 } else { window.min_size[1] }],
+            [
+                window.min_size[0],
+                if window.collapsed {
+                    1.0
+                } else {
+                    window.min_size[1]
+                },
+            ],
             window.max_size,
         );
         if !window.collapsed {
@@ -268,11 +286,10 @@ impl FloatingWindowManager {
             window.expanded_height = window.rect.height;
             window.collapsed = true;
             window.rect.height = COLLAPSED_HEIGHT;
-            window.rect = window.rect.clamp_to(
-                self.viewport,
-                [window.min_size[0], 1.0],
-                window.max_size,
-            );
+            window.rect =
+                window
+                    .rect
+                    .clamp_to(self.viewport, [window.min_size[0], 1.0], window.max_size);
         }
     }
 
@@ -283,7 +300,9 @@ impl FloatingWindowManager {
         if window.collapsed {
             window.collapsed = false;
             window.rect.height = window.expanded_height;
-            window.rect = window.rect.clamp_to(self.viewport, window.min_size, window.max_size);
+            window.rect = window
+                .rect
+                .clamp_to(self.viewport, window.min_size, window.max_size);
             window.expanded_height = window.rect.height;
         }
     }
@@ -335,7 +354,10 @@ mod tests {
     fn dragging_is_clamped_to_all_viewport_edges() {
         let mut manager = manager();
         manager.drag_to(FloatingWindowKind::BrushSettings, -500.0, -500.0);
-        let rect = manager.window(FloatingWindowKind::BrushSettings).unwrap().rect;
+        let rect = manager
+            .window(FloatingWindowKind::BrushSettings)
+            .unwrap()
+            .rect;
         assert_eq!(rect.x, 0.0);
         assert_eq!(rect.y, 0.0);
 
@@ -384,6 +406,14 @@ mod tests {
     #[test]
     fn visible_windows_raise_on_open_and_hit_testing_respects_z_order() {
         let mut manager = manager();
+        manager.set_rect(
+            FloatingWindowKind::BrushSettings,
+            WindowRect { x: 80.0, y: 80.0, width: 220.0, height: 240.0 },
+        );
+        manager.set_rect(
+            FloatingWindowKind::Layers,
+            WindowRect { x: 120.0, y: 100.0, width: 220.0, height: 240.0 },
+        );
         manager.set_visible(FloatingWindowKind::BrushSettings, true);
         manager.set_visible(FloatingWindowKind::Layers, true);
         let brush = manager.window(FloatingWindowKind::BrushSettings).unwrap();
@@ -393,9 +423,15 @@ mod tests {
         let overlap_x = brush.rect.x.max(layers.rect.x) + 1.0;
         let overlap_y = brush.rect.y.max(layers.rect.y) + 1.0;
         if brush.rect.contains(overlap_x, overlap_y) && layers.rect.contains(overlap_x, overlap_y) {
-            assert_eq!(manager.topmost_at(overlap_x, overlap_y), Some(FloatingWindowKind::Layers));
+            assert_eq!(
+                manager.topmost_at(overlap_x, overlap_y),
+                Some(FloatingWindowKind::Layers)
+            );
             manager.bring_to_front(FloatingWindowKind::BrushSettings);
-            assert_eq!(manager.topmost_at(overlap_x, overlap_y), Some(FloatingWindowKind::BrushSettings));
+            assert_eq!(
+                manager.topmost_at(overlap_x, overlap_y),
+                Some(FloatingWindowKind::BrushSettings)
+            );
             assert!(!manager.canvas_input_allowed(overlap_x, overlap_y));
         }
         assert!(manager.canvas_input_allowed(200.0, 700.0));
