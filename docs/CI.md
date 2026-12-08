@@ -81,9 +81,10 @@ The workflow:
 2. Requires the committed lockfile with `cargo metadata --locked` and fetches dependencies for Android targets.
 3. Runs the egui crate rustfmt check, workspace Rust tests, Clippy with warnings denied and Python policy tests.
 4. Checks arm64 and x86_64 Android targets and the Android-target cargo-deny policy.
-5. Installs cargo-rapk 0.25.1 and builds the NativeActivity APK with 16 KiB page-size configuration.
-6. Checks that the APK does not request INTERNET, every packaged native ELF PT_LOAD segment meets the 16 KiB alignment requirement, and the APK passes zipalign `-P 16`.
-7. Uploads the APK as `dzp-pure-rust-debug-apk`.
+5. Installs cargo-rapk 0.25.1 and builds the distributable ARM64 NativeActivity APK with `--release` and 16 KiB page-size configuration. The workspace release profile uses size optimization, LTO, one codegen unit and symbol stripping.
+6. Rejects an ARM64 APK over 48 MiB or one containing native libraries for unexpected ABIs; verifies the offline manifest, every packaged native ELF PT_LOAD segment and APK zip alignment.
+7. Uploads the ARM64 APK as `dzp-pure-rust-release-apk`.
+8. Builds a separate x86_64 **release** APK solely for the API 35 emulator smoke test; it is not included in the ARM64 distributable. The emulator step installs and launches the Pure Rust NativeActivity, taps the UI, backgrounds and foregrounds the Activity to exercise pause/resume, taps again, and checks that the process remains alive without a fatal Java exception or native signal.
 
 PR #323 adds a distinct Pure Rust launch smoke after the arm64 artifact upload: CI builds a second x86_64 APK, boots an API 35 Google APIs emulator, installs `dzp-ui-egui`, starts `WolfPaintNativeActivity`, checks that the process survives a tap, and rejects fatal Java/native crash signatures. This is a bounded launch/tap smoke test; it does not replace gallery/editor functional instrumentation or real stylus/palm testing. The legacy instrumentation suite above still belongs only to the Kotlin/Compose `:app`. The exact-main workflow run must pass before recording emulator launch as verified; physical Android 15 acceptance remains outstanding.
 

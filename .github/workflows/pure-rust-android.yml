@@ -143,7 +143,7 @@ jobs:
       - name: Build Pure Rust NativeActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
-        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
+        run: cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release --locked
 
       - name: Verify APK manifest, native ELF segments and zip alignment
         shell: bash
@@ -153,7 +153,7 @@ jobs:
           # and main.apk (the final zipaligned artifact). Never let find(1)
           # select the intermediate file: doing so would report a false 16 KiB
           # alignment failure even though cargo-rapk created the aligned APK.
-          APK="target/debug/apk/main.apk"
+          APK="target/release/apk/main.apk"
           if [[ ! -s "$APK" ]]; then
             echo "::error::cargo-rapk did not produce the final aligned APK at $APK"
             find target -maxdepth 6 -type f -name '*.apk' -print | sort
@@ -161,17 +161,19 @@ jobs:
           fi
           AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
             scripts/verify-apk-permissions.sh "$APK"
-          python3 scripts/check_pure_rust_apk.py "$APK"
+          python3 scripts/check_pure_rust_apk.py "$APK" --max-size-mib 48 --expected-abi arm64-v8a
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" -c -P 16 -v 4 "$APK"
           echo "DZP_PURE_RUST_APK=$APK" >> "$GITHUB_ENV"
           echo "### Pure Rust APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Artifact: dzp-pure-rust-debug-apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Artifact: dzp-pure-rust-release-apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Profile: release (symbols stripped)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Size limit: 48 MiB; ABI: arm64-v8a only" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manifest: no INTERNET permission" >> "$GITHUB_STEP_SUMMARY"
           echo "- Native libraries: every PT_LOAD segment checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dzp-pure-rust-debug-apk
+          name: dzp-pure-rust-release-apk
           path: ${{ env.DZP_PURE_RUST_APK }}
           if-no-files-found: error
 
@@ -182,8 +184,8 @@ jobs:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
         run: |
           set -euo pipefail
-          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android
-          APK="target/debug/apk/main.apk"
+          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android --release --locked
+          APK="target/release/apk/main.apk"
           test -s "$APK"
           cp "$APK" "$RUNNER_TEMP/dzp-pure-rust-x86_64.apk"
           echo "DZP_PURE_RUST_X86_64_APK=$RUNNER_TEMP/dzp-pure-rust-x86_64.apk" >> "$GITHUB_ENV"
@@ -240,6 +242,27 @@ jobs:
               exit 1
             fi
 
+            # Exercise Android pause/resume so the EGL surface/context can be
+            # recreated. The Rust renderer must recreate its canvas texture.
+            adb shell input keyevent KEYCODE_HOME
+            sleep 2
+            RESUME_OUTPUT="$(adb shell am start -W -n "$COMPONENT" 2>&1)" || {
+              printf '%s\n' "$RESUME_OUTPUT"
+              adb logcat -d -v brief
+              exit 1
+            }
+            printf '%s\n' "$RESUME_OUTPUT"
+            printf '%s\n' "$RESUME_OUTPUT" | grep -q "Status: ok"
+            sleep 2
+            PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
+            if [[ -z "$PID" ]]; then
+              echo "::error::Pure Rust NativeActivity did not survive Android background/resume"
+              adb logcat -d -v brief
+              exit 1
+            fi
+            adb shell input tap 540 900
+            sleep 2
+
             CRASH_LOG="$(adb logcat -d -v brief | grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+' || true)"
             if [[ -n "$CRASH_LOG" ]]; then
               echo "::error::Android runtime reported a fatal exception or native signal"
@@ -247,4 +270,4 @@ jobs:
               exit 1
             fi
 
-            echo "Pure Rust NativeActivity remained alive after launch and a tap on API 35." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Pure Rust NativeActivity remained alive after launch, tap and background/resume on API 35." | tee -a "$GITHUB_STEP_SUMMARY"

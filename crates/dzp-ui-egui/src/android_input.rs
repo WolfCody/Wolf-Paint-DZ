@@ -158,6 +158,19 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     });
 }
 
+/// Requests a repaint when NativeActivity's content rect changes after
+/// applying system-bar, cutout or IME insets. Winit currently exposes the new
+/// content rect but does not turn ContentRectChanged into a window event.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWindowInsetsChanged<
+    'local,
+>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    request_repaint();
+}
+
 /// Receives one pointer sample from the NativeActivity Java event mirror.
 /// Floats are validated at the trust boundary; malformed metadata is dropped.
 #[unsafe(no_mangle)]

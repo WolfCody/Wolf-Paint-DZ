@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::android_input::{self, NativePointerSample};
@@ -130,6 +131,7 @@ struct DzpApp {
     texture: Option<TextureHandle>,
     gl_texture: Option<glow::Texture>,
     gl_texture_id: Option<egui::TextureId>,
+    gl_context: Option<Arc<glow::Context>>,
     gl_texture_size: [u32; 2],
     panel_opacity: f32,
     finger_drawing: bool,
@@ -205,6 +207,7 @@ impl DzpApp {
             texture: None,
             gl_texture: None,
             gl_texture_id: None,
+            gl_context: None,
             gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
@@ -664,10 +667,28 @@ impl DzpApp {
             self.last_error = Some(error.to_string());
             return;
         }
+
+        // Android may destroy/recreate the EGL context while the Activity is
+        // backgrounded or its surface is replaced. A glow texture name belongs
+        // to one GL context only; never reuse it with a different context.
+        let current_gl = frame.gl().cloned();
+        let context_changed = match (&self.gl_context, &current_gl) {
+            (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
+            (None, Some(_)) | (Some(_), None) => true,
+            (None, None) => false,
+        };
+        if context_changed {
+            self.gl_texture = None;
+            self.gl_texture_id = None;
+            self.gl_texture_size = [0, 0];
+        }
+        self.gl_context = current_gl.clone();
+
         let dirty = self.runtime.take_dirty_rect();
+        let has_dirty = dirty.is_some();
         let pixels = self.runtime.frame_rgba();
 
-        if let Some(gl) = frame.gl().cloned() {
+        if let Some(gl) = current_gl {
             unsafe {
                 if self.gl_texture.is_none() {
                     match gl.create_texture() {
@@ -730,11 +751,21 @@ impl DzpApp {
                     self.gl_texture_size = [width, height];
                 }
 
-                if let (Some(texture), Some(rect)) = (self.gl_texture, dirty) {
-                    let x = rect.x.min(width);
-                    let y = rect.y.min(height);
-                    let rect_width = rect.width.min(width.saturating_sub(x));
-                    let rect_height = rect.height.min(height.saturating_sub(y));
+                // A newly-created texture has undefined contents. Upload the
+                // whole cached CPU frame after a context switch, even when no
+                // document pixels changed while Android was paused.
+                let upload_rect = if context_changed {
+                    Some((0, 0, width, height))
+                } else {
+                    dirty.map(|rect| (rect.x, rect.y, rect.width, rect.height))
+                };
+                if let (Some(texture), Some((x, y, rect_width, rect_height))) =
+                    (self.gl_texture, upload_rect)
+                {
+                    let x = x.min(width);
+                    let y = y.min(height);
+                    let rect_width = rect_width.min(width.saturating_sub(x));
+                    let rect_height = rect_height.min(height.saturating_sub(y));
                     if rect_width > 0 && rect_height > 0 {
                         let offset = (y as usize * width as usize + x as usize) * 4;
                         gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -760,7 +791,7 @@ impl DzpApp {
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
             self.last_error = None;
-        } else if dirty.is_some() {
+        } else if context_changed || has_dirty {
             // Host/headless fallback: egui owns the texture if no native GL context exists.
             let image =
                 egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], pixels);
@@ -859,7 +890,8 @@ impl DzpApp {
         egui::Panel::top("dzp-gallery-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // Keep gallery actions reachable on narrow portrait displays.
+                ui.horizontal_wrapped(|ui| {
                     ui.heading(
                         RichText::new("Your documents")
                             .strong()
@@ -1476,7 +1508,7 @@ impl DzpApp {
     }
 
     fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+        let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
         let (overflowed, native_samples) = android_input::take_samples();
         let now = Instant::now();
         let mut palm_seen = false;
@@ -1743,6 +1775,41 @@ impl DzpApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Winit's Android window size covers the full ANativeWindow. NativeActivity
+        // reports a separate content rect for system bars, display cutouts and IME;
+        // use it as the egui viewport instead of drawing interactive controls
+        // beneath Android's edge-to-edge system UI.
+        let content_rect = self.safe_content_rect(ui);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+            self.ui_in_safe_area(ui, frame);
+        });
+    }
+
+    fn safe_content_rect(&self, ui: &egui::Ui) -> egui::Rect {
+        let screen_rect = ui.max_rect();
+        let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
+        let content = self.android_app.content_rect();
+        let window_width_px = (screen_rect.width() * pixels_per_point).max(0.0);
+        let window_height_px = (screen_rect.height() * pixels_per_point).max(0.0);
+
+        let left_px = (content.left as f32).clamp(0.0, window_width_px);
+        let top_px = (content.top as f32).clamp(0.0, window_height_px);
+        let right_px = (content.right as f32).clamp(0.0, window_width_px);
+        let bottom_px = (content.bottom as f32).clamp(0.0, window_height_px);
+
+        // An empty content rect can be reported during initial Activity startup.
+        // Fall back to the full window until NativeActivity publishes its layout.
+        if right_px <= left_px || bottom_px <= top_px {
+            return screen_rect;
+        }
+
+        egui::Rect::from_min_max(
+            screen_rect.min + egui::vec2(left_px / pixels_per_point, top_px / pixels_per_point),
+            screen_rect.min + egui::vec2(right_px / pixels_per_point, bottom_px / pixels_per_point),
+        )
+    }
+
+    fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
@@ -1771,7 +1838,10 @@ impl DzpApp {
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // A single horizontal row overflowed the viewport on phones:
+                // the canvas was drawn below it but most editor controls were
+                // clipped off-screen. Wrap controls into as many rows as needed.
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Gallery").clicked() {
                         return_to_gallery = true;
                     }
@@ -1965,7 +2035,7 @@ impl DzpApp {
             .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
                 let response = ui.allocate_response(available, Sense::drag());
-                let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
+                let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
                 let width = (response.rect.width() * pixels_per_point)
                     .round()
                     .clamp(1.0, 8192.0) as u32;
@@ -2052,6 +2122,21 @@ pub fn android_main(app: AndroidApp) {
             .with_tag("DZP"),
     );
 
+    // Never allow an unwinding Rust panic to cross the NativeActivity entry
+    // boundary. The panic hook still writes the backtrace/message to logcat.
+    if let Err(payload) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| android_main_inner(app)))
+    {
+        let message = payload
+            .downcast_ref::<&'static str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string Rust panic payload");
+        log::error!("Unhandled Rust panic in DZP NativeActivity: {message}");
+    }
+}
+
+fn android_main_inner(app: AndroidApp) {
     // NativeActivity's internalDataPath is the same app-private files
     // directory exposed by Context.getFilesDir() to the SAF Java shim.
     // Never silently fall back to a different directory: project staging and
@@ -2064,10 +2149,16 @@ pub fn android_main(app: AndroidApp) {
         return;
     };
 
-    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+    let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
         .build()
-        .expect("failed to create Android NativeActivity event loop");
+    {
+        Ok(event_loop) => event_loop,
+        Err(error) => {
+            log::error!("Failed to create Android NativeActivity event loop: {error}");
+            return;
+        }
+    };
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let app_for_ui = app.clone();
@@ -2080,14 +2171,18 @@ pub fn android_main(app: AndroidApp) {
         "DZP — Dzek Wolf Paint",
         options,
         Box::new(move |context| {
-            Ok(Box::new(
-                DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
-                    .expect("failed to initialize DZP raster runtime"),
-            ))
+            DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
+                .map(|app| Box::new(app) as Box<dyn eframe::App>)
+                .map_err(|error| {
+                    Box::new(std::io::Error::other(format!(
+                        "failed to initialize DZP raster runtime: {error}"
+                    ))) as Box<dyn std::error::Error + Send + Sync>
+                })
         }),
         &event_loop,
     );
-    event_loop
-        .run_app(&mut runner)
-        .expect("DZP egui event loop failed");
+
+    if let Err(error) = event_loop.run_app(&mut runner) {
+        log::error!("DZP egui event loop exited with an error: {error}");
+    }
 }

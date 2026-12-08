@@ -19,13 +19,13 @@ Reviewed source: `main` at `6ea21d3f8a5d9f0c78c6ab66979d365519c560bd` (2026-12-0
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
 | Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
 | Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
-| Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation before brush resampling, release-coordinate delivery, basic two-touch pan/zoom/rotation and cancel on recognised second contact; hardware ToolType/stylus metadata and palm rejection remain pending |
+| Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation, NativeActivity system-bar/cutout/IME insets with a safe-area-aware egui layout and window-space pointer coordinates, historical/current MotionEvent tool metadata, stylus pressure/tilt/buttons, ambiguous-gesture palm classification, two-touch pan/zoom/rotation and focus-loss cancellation; physical Android 15 hardware verification remains pending |
 | Persistence | Versioned `.rpx` v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, debounced full-RPX checkpoints, append-only `DZPWAL01` transaction journal with checkpoint fingerprint/sequence/CRC, torn-tail truncation and corrupt-record fallback; startup recovers the latest valid state |
 | Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
 
 ### Still incomplete or not accepted
 
-- Android `ToolType::Stylus` classification, verified hardware pressure/tilt/buttons and palm rejection; broader pointer-priority and multitouch edge-case handling.
+- Physical Android 15 verification of the actual digitizer's `ToolType`, pressure/tilt/buttons, palm-filter accuracy, and broader pointer-priority/multitouch edge cases.
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
@@ -48,7 +48,7 @@ The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy 
 
 The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. The Pure Rust NativeActivity frontend does not require AndroidX Maven AARs; Cargo dependencies are pinned in `Cargo.lock` and built with `--locked`. Build-time dependency retrieval is separate from runtime permissions.
 
-The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a NativeActivity APK with 16 KiB page-size configuration, checks the merged manifest/ELF segments and verifies APK zip alignment. A successful host test alone is not an installable APK or physical-device acceptance.
+The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a size-optimized and symbol-stripped ARM64 release APK with 16 KiB page-size configuration, enforces a 48 MiB size ceiling and ARM64-only packaging, and verifies the manifest, ELF segments and APK zip alignment. A separate x86_64 release APK is used for the API 35 emulator launch/tap/background-resume smoke test. The NativeActivity adapter applies Android 15 system-bar, cutout and IME insets to the content container; egui lays out controls inside AndroidApp's content rectangle while mirrored pointer samples remain in full-window physical-pixel coordinates. Insets changes request a repaint. A successful CI smoke test is not a substitute for physical-device stylus and lifecycle acceptance.
 
 The legacy Android fallback is checked separately by `.github/workflows/android.yml`. Its Gradle, JNI export, R8 and instrumentation checks remain relevant until legacy retirement is approved by all acceptance gates.
 
@@ -69,7 +69,7 @@ python3 scripts/check_lock_policy.py --target aarch64-linux-android
 python3 scripts/check_lock_policy.py --target x86_64-linux-android
 cargo deny check bans licenses sources
 cargo install cargo-rapk --version 0.25.1 --locked
-CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android
+CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release
 ```
 
 The legacy build can still be checked independently:
