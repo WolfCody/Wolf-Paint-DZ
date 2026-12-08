@@ -282,7 +282,6 @@ impl DzpApp {
                     });
             });
 
-        self.brush_preview_active = dragging;
         if changed {
             self.brush_profile = 5;
             if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
