@@ -177,6 +177,42 @@ jobs:
             exit 1
           }
 
+      - name: Store native library and re-sign 16 KiB aligned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR="target/release/apk"
+          UNALIGNED="$APK_DIR/main-unaligned.apk"
+          APK="$APK_DIR/main.apk"
+          NATIVE_LIB="$APK_DIR/lib/arm64-v8a/libmain.so"
+          AAPT="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt"
+          ZIPALIGN="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign"
+          APKSIGNER="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner"
+
+          test -s "$UNALIGNED"
+          test -s "$NATIVE_LIB"
+          test -x "$AAPT"
+          test -x "$ZIPALIGN"
+          test -x "$APKSIGNER"
+
+          # cargo-rapk 0.25.1 leaves the native .so Deflated even when the
+          # manifest requests extractNativeLibs=false. Replace only that entry
+          # as STORED, then re-align and sign the resulting archive.
+          (
+            cd "$APK_DIR"
+            zip -q -d main-unaligned.apk lib/arm64-v8a/libmain.so
+            "$AAPT" add -0 so main-unaligned.apk lib/arm64-v8a/libmain.so
+            "$ZIPALIGN" -f -v -P 16 4 main-unaligned.apk main.apk
+          )
+
+          "$APKSIGNER" sign \
+            --ks "$CARGO_RAPK_RELEASE_KEYSTORE" \
+            --ks-key-alias "$CARGO_RAPK_RELEASE_KEYSTORE_ALIAS" \
+            --ks-pass "env:CARGO_RAPK_RELEASE_KEYSTORE_PASSWORD" \
+            --key-pass "env:CARGO_RAPK_RELEASE_KEY_PASSWORD" \
+            "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+
       - name: Verify APK manifest, native ELF segments and zip alignment
         shell: bash
         run: |
