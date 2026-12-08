@@ -178,6 +178,6 @@ Earlier milestones in this document are historical snapshots. The active Pure Ru
 
 **Implemented:** RPX v1 save/open in `core-model`/Engine. It uses deterministic ZIP32 stored-only entries, bounded manifest parsing, CRC checks, strict archive paths, atomic file replacement, and candidate-only document publication. Tile restoration reserves the Engine-wide 512 MiB budget. The Pure Rust app-private gallery supports saving and opening RPX files.
 
-**Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. PR #268 repairs the restore-match syntax detected by the main CI run; the exact PR checks must pass before it is accepted.
+**Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. PR #273 repairs the restore-match syntax detected by the main CI run; the exact PR checks must pass before it is accepted.
 
 Current app-private Save is separate from SAF export; flattened PNG/JPEG/WebP export, raster-to-vector conversion, and vector/animation RPX content are not included. RPX v1 is raster-only.
