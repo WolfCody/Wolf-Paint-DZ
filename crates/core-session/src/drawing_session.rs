@@ -13,9 +13,9 @@ use core_render::compositor::RenderWorkspace;
 /// These are logical payload/capacity categories, not process RSS. COW tiles
 /// shared between the document and history can be counted in more than one
 /// category, intentionally avoiding under-reporting during budget planning.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub const MAX_IMAGE_IMPORT_OPERATION_PIXELS: u64 = 16 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MemoryUsage {
     /// Pixel bytes in the document's currently allocated raster tiles.
     pub document_tile_bytes: usize,
