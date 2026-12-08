@@ -446,9 +446,9 @@ This section supersedes all older feature tables above.
 | Diagnostics/device acceptance | R/C/S phase HUD and physical Android 15 acceptance remain pending |
 | Legacy fallback | Kotlin/Compose/Gradle/JNI app/ remains preserved until all migration acceptance gates pass |
 
-Autosave currently writes full atomic RPX snapshots after a debounce. It is crash-recovery snapshotting, not an append-only write-ahead log (WAL). The Pure Rust frontend is not ready for legacy retirement until its Android APK and device acceptance gates pass.
+Autosave writes full atomic RPX recovery snapshots after a debounce. Separately, incremental recovery uses the append-only tile WAL with checkpoint/replay documented in the verified feature table below. The Pure Rust frontend is not ready for legacy retirement until its Android APK and device acceptance gates pass.
 
-## Verified Pure Rust status — main 3898ec7a (2026-12-08)
+## Verified Pure Rust status — main 68827d5 (2026-12-08)
 
 This is the current source snapshot and supersedes the older PR #289 export table and earlier feature-status tables. Those earlier entries remain historical records, not current status.
 
@@ -473,7 +473,10 @@ This is the current source snapshot and supersedes the older PR #289 export tabl
 - PR #320 removed stale NativeActivity Rust APIs/duplicate SAF handlers. Its Android ARM64 and x86_64 target compiles passed.
 - PR #321 fixed duplicate Java JNI declarations and replaced the nonexistent framework palm tool constant with a private `-1` sentinel, decoded by Rust as `PointerToolType::Palm`.
 - Pure Rust APK run [48003531618](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48003531618) completed successfully on the PR #321 source SHA. It built and uploaded `dzp-pure-rust-debug-apk`; APK manifest/offline checks, native ELF 16 KiB PT_LOAD alignment and APK ZIP alignment all passed.
-- Post-merge verification on main SHA `3898ec7a36aef3bec68aea8a0038f5f5490b8adc` was running when this audit was written. Check the exact-main Actions run before calling main CI fully green.
+- **PR #323:** the Pure Rust workflow now also builds an x86_64 APK and includes an API 35 Google APIs emulator launch/tap smoke. The exact-main run [48006360441](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48006360441) on `68827d52432aa98f93fe601cede3218d071237de` was queued at this audit; the PR branch run [48005195716](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48005195716) had passed compilation/dependency checks and was building the APK. Do not claim the emulator smoke has passed until that run completes successfully.
+- **PR #324:** fixed the current MotionEvent sample so both historical and current pointer samples use the same ambiguous-gesture Palm normalizer.
+- **PR #325:** added Python regression tests for current/history normalization and Palm sentinel mapping. The host suite passed **176 tests, 0 failures** on the PR head. This is source-level regression coverage, not real stylus-device acceptance.
+- Exact-main post-merge Actions must complete on `68827d5` before calling every build stage green. Physical Android 15 pressure, hover, palm, rotation/resume and sustained-drawing acceptance remains separate.
 
 ### Rust share measurement
 
