@@ -436,9 +436,9 @@ impl DzpApp {
                 safe_area_rect,
                 "dzp-layers-drawer",
                 "Layers",
-                egui::Align2::CENTER_BOTTOM,
-                egui::vec2(0.0, -8.0),
-                (safe_area_rect.width() - 24.0).min(480.0),
+                egui::Align2::RIGHT_TOP,
+                egui::vec2(-12.0, 62.0),
+                (safe_area_rect.width() - 24.0).min(260.0),
                 |ui| self.show_layer_panel(ui),
             );
             if close {
