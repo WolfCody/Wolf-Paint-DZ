@@ -13,7 +13,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
-use core_raster::{TileAllocation, TileCoord, TILE_BYTES};
+use core_raster::{TILE_BYTES, TileAllocation, TileCoord};
 
 use crate::document::Document;
 use crate::error::{Result, RpxError};
@@ -74,16 +74,25 @@ impl RecoverySnapshot {
     /// Captures layer metadata and weak tile identities without retaining pixel payloads.
     pub fn capture(document: &Document) -> Result<Self> {
         let mut layers = Vec::new();
-        layers.try_reserve_exact(document.layer_ids().len()).map_err(allocation_error)?;
+        layers
+            .try_reserve_exact(document.layer_ids().len())
+            .map_err(allocation_error)?;
         for id in document.layer_ids() {
             let metadata = document.layer(*id).ok_or_else(|| {
-                RpxError::Internal(format!("layer {} has no metadata during recovery snapshot", id.0))
+                RpxError::Internal(format!(
+                    "layer {} has no metadata during recovery snapshot",
+                    id.0
+                ))
             })?;
             let store = document.layer_store(*id).ok_or_else(|| {
-                RpxError::Internal(format!("layer {} has no tile store during recovery snapshot", id.0))
+                RpxError::Internal(format!(
+                    "layer {} has no tile store during recovery snapshot",
+                    id.0
+                ))
             })?;
             let mut name = String::new();
-            name.try_reserve_exact(metadata.name.len()).map_err(allocation_error)?;
+            name.try_reserve_exact(metadata.name.len())
+                .map_err(allocation_error)?;
             name.push_str(&metadata.name);
             let mut tiles = HashMap::new();
             tiles.try_reserve(store.len()).map_err(allocation_error)?;
@@ -107,14 +116,19 @@ impl RecoverySnapshot {
     pub fn encode_delta(&self, current: &Self) -> Result<Option<Vec<u8>>> {
         let mut changes = Vec::new();
         for current_layer in &current.layers {
-            let previous_layer = self.layers.iter().find(|layer| layer.id == current_layer.id);
+            let previous_layer = self
+                .layers
+                .iter()
+                .find(|layer| layer.id == current_layer.id);
             for (coord, allocation_weak) in &current_layer.tiles {
                 let unchanged = previous_layer
                     .and_then(|previous| previous.tiles.get(coord))
                     .is_some_and(|previous| Weak::ptr_eq(previous, allocation_weak));
                 if !unchanged {
                     let allocation = allocation_weak.upgrade().ok_or_else(|| {
-                        RpxError::Internal("current recovery snapshot lost a live tile allocation".into())
+                        RpxError::Internal(
+                            "current recovery snapshot lost a live tile allocation".into(),
+                        )
                     })?;
                     changes.push(TileDelta {
                         layer: current_layer.id,
@@ -125,7 +139,11 @@ impl RecoverySnapshot {
             }
         }
         for previous_layer in &self.layers {
-            let Some(current_layer) = current.layers.iter().find(|layer| layer.id == previous_layer.id) else {
+            let Some(current_layer) = current
+                .layers
+                .iter()
+                .find(|layer| layer.id == previous_layer.id)
+            else {
                 continue; // Removing a whole layer is represented by layer metadata.
             };
             for coord in previous_layer.tiles.keys() {
@@ -140,13 +158,17 @@ impl RecoverySnapshot {
         }
 
         let metadata_changed = self.layers.len() != current.layers.len()
-            || self.layers.iter().zip(&current.layers).any(|(left, right)| {
-                left.id != right.id
-                    || left.name != right.name
-                    || left.visible != right.visible
-                    || left.locked != right.locked
-                    || left.opacity_bits != right.opacity_bits
-            });
+            || self
+                .layers
+                .iter()
+                .zip(&current.layers)
+                .any(|(left, right)| {
+                    left.id != right.id
+                        || left.name != right.name
+                        || left.visible != right.visible
+                        || left.locked != right.locked
+                        || left.opacity_bits != right.opacity_bits
+                });
         if !metadata_changed && changes.is_empty() {
             return Ok(None);
         }
@@ -159,16 +181,24 @@ impl RecoverySnapshot {
                 .and_then(|value| value.checked_add(layer.name.len()))
                 .ok_or_else(|| record_limit_error(usize::MAX))?;
             if layer.name.len() > u16::MAX as usize {
-                return Err(RpxError::InvalidArgument("recovery layer name is too long".into()));
+                return Err(RpxError::InvalidArgument(
+                    "recovery layer name is too long".into(),
+                ));
             }
         }
         for change in &changes {
-            total = total.checked_add(17).ok_or_else(|| record_limit_error(usize::MAX))?;
+            total = total
+                .checked_add(17)
+                .ok_or_else(|| record_limit_error(usize::MAX))?;
             if let Some(allocation) = &change.allocation {
                 if allocation.as_bytes().len() != TILE_BYTES {
-                    return Err(RpxError::Internal("recovery snapshot contains a malformed tile".into()));
+                    return Err(RpxError::Internal(
+                        "recovery snapshot contains a malformed tile".into(),
+                    ));
                 }
-                total = total.checked_add(TILE_BYTES).ok_or_else(|| record_limit_error(usize::MAX))?;
+                total = total
+                    .checked_add(TILE_BYTES)
+                    .ok_or_else(|| record_limit_error(usize::MAX))?;
             }
         }
         if total > MAX_JOURNAL_RECORD_BYTES {
@@ -261,10 +291,16 @@ impl RecoveryJournal {
         if payload.is_empty() || payload.len() > MAX_JOURNAL_RECORD_BYTES {
             return Err(record_limit_error(payload.len()));
         }
-        let mut file = OpenOptions::new().read(true).write(true).open(path).map_err(io_error)?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(io_error)?;
         let header = read_header(&mut file)?;
         if header.document_id != document_id {
-            return Err(RpxError::InvalidArgument("journal document ID does not match".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal document ID does not match".into(),
+            ));
         }
         let next_sequence = scan_records(&mut file, |_, _| Ok(()))?;
         let start = file.metadata().map_err(io_error)?.len();
@@ -297,14 +333,22 @@ impl RecoveryJournal {
         document_id: u64,
         document: &mut Document,
     ) -> Result<u64> {
-        let mut file = OpenOptions::new().read(true).write(true).open(path).map_err(io_error)?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(io_error)?;
         let header = read_header(&mut file)?;
         if header.document_id != document_id {
-            return Err(RpxError::InvalidArgument("journal document ID does not match".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal document ID does not match".into(),
+            ));
         }
         let (base_len, base_crc) = fingerprint(base_rpx)?;
         if header.base_len != base_len || header.base_crc != base_crc {
-            return Err(RpxError::InvalidArgument("journal checkpoint fingerprint does not match".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal checkpoint fingerprint does not match".into(),
+            ));
         }
         let mut applied = 0u64;
         scan_records(&mut file, |sequence, payload| {
@@ -345,9 +389,12 @@ fn read_header(file: &mut File) -> Result<JournalHeader> {
     if &bytes[..8] != JOURNAL_MAGIC
         || read_u16(&bytes, 8)? != JOURNAL_VERSION
         || read_u16(&bytes, 10)? as usize != JOURNAL_HEADER_LEN
-        || crate::rpx::crc32(&bytes[..JOURNAL_HEADER_LEN - 4]) != read_u32(&bytes, JOURNAL_HEADER_LEN - 4)?
+        || crate::rpx::crc32(&bytes[..JOURNAL_HEADER_LEN - 4])
+            != read_u32(&bytes, JOURNAL_HEADER_LEN - 4)?
     {
-        return Err(RpxError::InvalidArgument("journal header is invalid".into()));
+        return Err(RpxError::InvalidArgument(
+            "journal header is invalid".into(),
+        ));
     }
     Ok(JournalHeader {
         document_id: read_u64(&bytes, 12)?,
@@ -372,10 +419,7 @@ fn transaction_crc(header: &[u8; RECORD_HEADER_LEN], payload: &[u8]) -> u32 {
     !crate::rpx::crc32_update(checksum, payload)
 }
 
-fn scan_records(
-    file: &mut File,
-    mut apply: impl FnMut(u64, &[u8]) -> Result<()>,
-) -> Result<u64> {
+fn scan_records(file: &mut File, mut apply: impl FnMut(u64, &[u8]) -> Result<()>) -> Result<u64> {
     let file_len = file.metadata().map_err(io_error)?.len();
     let mut position = JOURNAL_HEADER_LEN as u64;
     let mut expected_sequence = 1u64;
@@ -398,19 +442,25 @@ fn scan_records(
         }
         let payload_len = read_u32(&header, 12)? as usize;
         if payload_len == 0 || payload_len > MAX_JOURNAL_RECORD_BYTES {
-            return Err(RpxError::InvalidArgument("journal transaction length is invalid".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal transaction length is invalid".into(),
+            ));
         }
         let transaction_len = (RECORD_HEADER_LEN as u64)
             .checked_add(payload_len as u64)
             .and_then(|value| value.checked_add(COMMIT_FOOTER_LEN as u64))
-            .ok_or_else(|| RpxError::InvalidArgument("journal transaction length overflow".into()))?;
+            .ok_or_else(|| {
+                RpxError::InvalidArgument("journal transaction length overflow".into())
+            })?;
         if transaction_len > remaining {
             truncate_tail(file, position)?;
             break;
         }
 
         let mut payload = Vec::new();
-        payload.try_reserve_exact(payload_len).map_err(allocation_error)?;
+        payload
+            .try_reserve_exact(payload_len)
+            .map_err(allocation_error)?;
         payload.resize(payload_len, 0);
         file.read_exact(&mut payload).map_err(io_error)?;
         let mut footer = [0u8; COMMIT_FOOTER_LEN];
@@ -427,9 +477,11 @@ fn scan_records(
             )));
         }
         apply(expected_sequence, &payload)?;
-        position = position.checked_add(transaction_len)
+        position = position
+            .checked_add(transaction_len)
             .ok_or_else(|| RpxError::InvalidArgument("journal offset overflow".into()))?;
-        expected_sequence = expected_sequence.checked_add(1)
+        expected_sequence = expected_sequence
+            .checked_add(1)
             .ok_or_else(|| RpxError::InvalidArgument("journal sequence space exhausted".into()))?;
     }
     Ok(expected_sequence)
@@ -443,15 +495,21 @@ fn truncate_tail(file: &mut File, valid_len: u64) -> Result<()> {
 fn apply_delta(document: &mut Document, payload: &[u8]) -> Result<()> {
     let mut cursor = Cursor::new(payload);
     if cursor.take(8)? != DELTA_MAGIC || cursor.u16()? != DELTA_VERSION {
-        return Err(RpxError::InvalidArgument("journal delta header is invalid".into()));
+        return Err(RpxError::InvalidArgument(
+            "journal delta header is invalid".into(),
+        ));
     }
     let layer_count = cursor.u32()? as usize;
     let tile_count = cursor.u32()? as usize;
     if layer_count == 0 || layer_count > 65_535 || tile_count > MAX_JOURNAL_RECORD_BYTES / 17 {
-        return Err(RpxError::InvalidArgument("journal delta counts are invalid".into()));
+        return Err(RpxError::InvalidArgument(
+            "journal delta counts are invalid".into(),
+        ));
     }
     let mut layers = Vec::new();
-    layers.try_reserve_exact(layer_count).map_err(allocation_error)?;
+    layers
+        .try_reserve_exact(layer_count)
+        .map_err(allocation_error)?;
     let mut ids = HashSet::new();
     ids.try_reserve(layer_count).map_err(allocation_error)?;
     for expected_order in 0..layer_count {
@@ -461,8 +519,9 @@ fn apply_delta(document: &mut Document, payload: &[u8]) -> Result<()> {
         let opacity = f32::from_bits(cursor.u32()?);
         let name_len = cursor.u16()? as usize;
         let name_bytes = cursor.take(name_len)?;
-        let name = std::str::from_utf8(name_bytes)
-            .map_err(|error| RpxError::InvalidArgument(format!("journal layer name is not UTF-8: {error}")))?;
+        let name = std::str::from_utf8(name_bytes).map_err(|error| {
+            RpxError::InvalidArgument(format!("journal layer name is not UTF-8: {error}"))
+        })?;
         if id.0 == 0
             || order != expected_order
             || flags & !0b11 != 0
@@ -470,10 +529,14 @@ fn apply_delta(document: &mut Document, payload: &[u8]) -> Result<()> {
             || !(0.0..=1.0).contains(&opacity)
             || !ids.insert(id)
         {
-            return Err(RpxError::InvalidArgument("journal layer metadata is invalid".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal layer metadata is invalid".into(),
+            ));
         }
         let mut owned_name = String::new();
-        owned_name.try_reserve_exact(name.len()).map_err(allocation_error)?;
+        owned_name
+            .try_reserve_exact(name.len())
+            .map_err(allocation_error)?;
         owned_name.push_str(name);
         layers.push(DecodedLayer {
             id,
@@ -486,31 +549,49 @@ fn apply_delta(document: &mut Document, payload: &[u8]) -> Result<()> {
     }
 
     let mut tiles = Vec::new();
-    tiles.try_reserve_exact(tile_count).map_err(allocation_error)?;
+    tiles
+        .try_reserve_exact(tile_count)
+        .map_err(allocation_error)?;
     let mut seen_tiles = HashSet::new();
-    seen_tiles.try_reserve(tile_count).map_err(allocation_error)?;
+    seen_tiles
+        .try_reserve(tile_count)
+        .map_err(allocation_error)?;
     for _ in 0..tile_count {
         let layer = LayerId(cursor.u64()?);
         let coord = TileCoord::new(cursor.u32()?, cursor.u32()?);
         let operation = cursor.u8()?;
         if !ids.contains(&layer) || !seen_tiles.insert((layer, coord)) {
-            return Err(RpxError::InvalidArgument("journal tile change references an invalid or duplicate entry".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal tile change references an invalid or duplicate entry".into(),
+            ));
         }
         let bytes = match operation {
             0 => None,
             1 => {
                 let tile = cursor.take(TILE_BYTES)?;
                 let mut owned = Vec::new();
-                owned.try_reserve_exact(TILE_BYTES).map_err(allocation_error)?;
+                owned
+                    .try_reserve_exact(TILE_BYTES)
+                    .map_err(allocation_error)?;
                 owned.extend_from_slice(tile);
                 Some(owned)
             }
-            _ => return Err(RpxError::InvalidArgument("journal tile operation is invalid".into())),
+            _ => {
+                return Err(RpxError::InvalidArgument(
+                    "journal tile operation is invalid".into(),
+                ));
+            }
         };
-        tiles.push(DecodedTile { layer, coord, bytes });
+        tiles.push(DecodedTile {
+            layer,
+            coord,
+            bytes,
+        });
     }
     if !cursor.is_empty() {
-        return Err(RpxError::InvalidArgument("journal delta contains trailing bytes".into()));
+        return Err(RpxError::InvalidArgument(
+            "journal delta contains trailing bytes".into(),
+        ));
     }
 
     // Build and validate the complete resulting document before publication.
@@ -543,16 +624,22 @@ fn apply_delta(document: &mut Document, payload: &[u8]) -> Result<()> {
     let grid = candidate.canvas().tile_grid();
     for tile in tiles {
         if tile.coord.x >= grid.tiles_x || tile.coord.y >= grid.tiles_y {
-            return Err(RpxError::InvalidArgument("journal tile coordinate is outside the canvas".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal tile coordinate is outside the canvas".into(),
+            ));
         }
-        let store = candidate.layer_store_mut(tile.layer).ok_or_else(|| {
-            RpxError::InvalidArgument("journal tile layer is missing".into())
-        })?;
+        let store = candidate
+            .layer_store_mut(tile.layer)
+            .ok_or_else(|| RpxError::InvalidArgument("journal tile layer is missing".into()))?;
         let removed = store.remove(tile.coord);
         match tile.bytes {
             Some(bytes) => candidate.insert_project_tile(tile.layer, tile.coord, &bytes)?,
             None if removed.is_some() => {}
-            None => return Err(RpxError::InvalidArgument("journal deletes a tile that is not present".into())),
+            None => {
+                return Err(RpxError::InvalidArgument(
+                    "journal deletes a tile that is not present".into(),
+                ));
+            }
         }
     }
     *document = candidate;
@@ -565,22 +652,38 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self { Self { bytes, position: 0 } }
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, position: 0 }
+    }
     fn take(&mut self, length: usize) -> Result<&'a [u8]> {
-        let end = self.position.checked_add(length)
+        let end = self
+            .position
+            .checked_add(length)
             .ok_or_else(|| RpxError::InvalidArgument("journal delta offset overflow".into()))?;
         if end > self.bytes.len() {
-            return Err(RpxError::InvalidArgument("journal delta is truncated".into()));
+            return Err(RpxError::InvalidArgument(
+                "journal delta is truncated".into(),
+            ));
         }
         let slice = &self.bytes[self.position..end];
         self.position = end;
         Ok(slice)
     }
-    fn u8(&mut self) -> Result<u8> { Ok(self.take(1)?[0]) }
-    fn u16(&mut self) -> Result<u16> { read_u16(self.take(2)?, 0) }
-    fn u32(&mut self) -> Result<u32> { read_u32(self.take(4)?, 0) }
-    fn u64(&mut self) -> Result<u64> { read_u64(self.take(8)?, 0) }
-    fn is_empty(&self) -> bool { self.position == self.bytes.len() }
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16> {
+        read_u16(self.take(2)?, 0)
+    }
+    fn u32(&mut self) -> Result<u32> {
+        read_u32(self.take(4)?, 0)
+    }
+    fn u64(&mut self) -> Result<u64> {
+        read_u64(self.take(8)?, 0)
+    }
+    fn is_empty(&self) -> bool {
+        self.position == self.bytes.len()
+    }
 }
 
 fn fingerprint(path: &Path) -> Result<(u64, u32)> {
@@ -597,7 +700,9 @@ fn temporary_path(path: &Path) -> PathBuf {
 }
 
 fn sync_directory(path: &Path) -> Result<()> {
-    File::open(path).and_then(|file| file.sync_all()).map_err(io_error)
+    File::open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(io_error)
 }
 
 fn allocation_error(error: std::collections::TryReserveError) -> RpxError {
@@ -615,24 +720,35 @@ fn record_limit_error(requested_bytes: usize) -> RpxError {
     }
 }
 
-fn put_u16(output: &mut Vec<u8>, value: u16) { output.extend_from_slice(&value.to_le_bytes()); }
-fn put_u32(output: &mut Vec<u8>, value: u32) { output.extend_from_slice(&value.to_le_bytes()); }
-fn put_u64(output: &mut Vec<u8>, value: u64) { output.extend_from_slice(&value.to_le_bytes()); }
+fn put_u16(output: &mut Vec<u8>, value: u16) {
+    output.extend_from_slice(&value.to_le_bytes());
+}
+fn put_u32(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_slice(&value.to_le_bytes());
+}
+fn put_u64(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_slice(&value.to_le_bytes());
+}
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16> {
-    let value = bytes.get(offset..offset + 2)
+    let value = bytes
+        .get(offset..offset + 2)
         .ok_or_else(|| RpxError::InvalidArgument("journal field is truncated".into()))?;
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32> {
-    let value = bytes.get(offset..offset + 4)
+    let value = bytes
+        .get(offset..offset + 4)
         .ok_or_else(|| RpxError::InvalidArgument("journal field is truncated".into()))?;
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 fn read_u64(bytes: &[u8], offset: usize) -> Result<u64> {
-    let value = bytes.get(offset..offset + 8)
+    let value = bytes
+        .get(offset..offset + 8)
         .ok_or_else(|| RpxError::InvalidArgument("journal field is truncated".into()))?;
-    Ok(u64::from_le_bytes([value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7]]))
+    Ok(u64::from_le_bytes([
+        value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7],
+    ]))
 }
 
 #[cfg(test)]
@@ -643,10 +759,18 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn paths(label: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let directory = std::env::temp_dir().join(format!("dzp-wal-{label}-{}-{stamp}", std::process::id()));
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("dzp-wal-{label}-{}-{stamp}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
-        (directory.clone(), directory.join("base.rpx"), directory.join("document.wal"))
+        (
+            directory.clone(),
+            directory.join("base.rpx"),
+            directory.join("document.wal"),
+        )
     }
 
     fn base_document() -> Document {
@@ -654,7 +778,8 @@ mod tests {
             "wal-test",
             DocumentMode::Raster,
             CanvasSize::new(768, 512).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         document.add_layer("Background").unwrap();
         document.add_layer("Ink").unwrap();
         document
@@ -676,16 +801,21 @@ mod tests {
 
         RecoveryJournal::reset(&wal, &base, 41).unwrap();
         assert_eq!(RecoveryJournal::append(&wal, 41, &delta).unwrap(), 1);
-        let mut restored = crate::rpx::load_document(
-            &base,
-            Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)),
-        ).unwrap();
-        assert_eq!(RecoveryJournal::replay(&wal, &base, 41, &mut restored).unwrap(), 1);
+        let mut restored =
+            crate::rpx::load_document(&base, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)))
+                .unwrap();
+        assert_eq!(
+            RecoveryJournal::replay(&wal, &base, 41, &mut restored).unwrap(),
+            1
+        );
         let restored_ink = restored.layer_ids()[0];
         assert_eq!(restored_ink, ink);
         assert_eq!(restored.layer(ink).unwrap().name, "Lines");
         assert_eq!(restored.layer(ink).unwrap().opacity, 0.65);
-        assert_eq!(restored.layer_store(ink).unwrap().pixel(270, 40), document.layer_store(ink).unwrap().pixel(270, 40));
+        assert_eq!(
+            restored.layer_store(ink).unwrap().pixel(270, 40),
+            document.layer_store(ink).unwrap().pixel(270, 40)
+        );
 
         fs::remove_dir_all(directory).unwrap();
     }
@@ -706,13 +836,18 @@ mod tests {
         let mut file = OpenOptions::new().append(true).open(&wal).unwrap();
         file.write_all(b"TXN").unwrap();
         file.sync_all().unwrap();
-        let mut restored = crate::rpx::load_document(
-            &base,
-            Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)),
-        ).unwrap();
-        assert_eq!(RecoveryJournal::replay(&wal, &base, 42, &mut restored).unwrap(), 1);
+        let mut restored =
+            crate::rpx::load_document(&base, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)))
+                .unwrap();
+        assert_eq!(
+            RecoveryJournal::replay(&wal, &base, 42, &mut restored).unwrap(),
+            1
+        );
         assert_eq!(fs::metadata(&wal).unwrap().len(), valid_length);
-        assert_eq!(restored.layer_store(id).unwrap().pixel(10, 12), document.layer_store(id).unwrap().pixel(10, 12));
+        assert_eq!(
+            restored.layer_store(id).unwrap().pixel(10, 12),
+            document.layer_store(id).unwrap().pixel(10, 12)
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -727,10 +862,9 @@ mod tests {
         let last = bytes.len() - COMMIT_FOOTER_LEN - 1;
         bytes[last] ^= 0x80;
         fs::write(&wal, bytes).unwrap();
-        let mut restored = crate::rpx::load_document(
-            &base,
-            Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)),
-        ).unwrap();
+        let mut restored =
+            crate::rpx::load_document(&base, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)))
+                .unwrap();
         assert!(RecoveryJournal::replay(&wal, &base, 43, &mut restored).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
