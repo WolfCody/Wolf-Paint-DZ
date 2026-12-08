@@ -110,7 +110,12 @@ pub fn paint_dab(
                             }
                             ellipse.sqrt()
                         }
-                        BrushTip::Airbrush | BrushTip::Pencil | BrushTip::Watercolor => {
+                        BrushTip::Airbrush
+                        | BrushTip::Pencil
+                        | BrushTip::Watercolor
+                        | BrushTip::Spray
+                        | BrushTip::DryBrush
+                        | BrushTip::Marker => {
                             if distance_squared > radius_squared {
                                 continue;
                             }
@@ -128,10 +133,22 @@ pub fn paint_dab(
                         }
                     };
 
-                    // Grain is calculated only for the two textured tip families.
-                    let grain = if matches!(brush.tip, BrushTip::Pencil | BrushTip::Watercolor) {
-                        let grain_hash = (px.wrapping_mul(0x9E37_79B9)
-                            ^ py.wrapping_mul(0x85EB_CA6B))
+                    // Texture is anchored to canvas coordinates, not dab timing,
+                    // so repeated frames and stroke replay remain deterministic.
+                    let grain = if matches!(
+                        brush.tip,
+                        BrushTip::Pencil
+                            | BrushTip::Watercolor
+                            | BrushTip::Spray
+                            | BrushTip::DryBrush
+                    ) {
+                        let (grain_x, grain_y) = if brush.tip == BrushTip::DryBrush {
+                            (px / 3, py / 3)
+                        } else {
+                            (px, py)
+                        };
+                        let grain_hash = (grain_x.wrapping_mul(0x9E37_79B9)
+                            ^ grain_y.wrapping_mul(0x85EB_CA6B))
                             .rotate_left(13);
                         (grain_hash >> 24) as f32 / 255.0
                     } else {
@@ -157,6 +174,39 @@ pub fn paint_dab(
                                 (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
                             };
                             base * (0.82 + grain * 0.18)
+                        }
+                        BrushTip::Spray => {
+                            // Sparse particles with a soft radial envelope; fixed
+                            // canvas-space noise avoids temporal flicker.
+                            if grain < 0.68 {
+                                0.0
+                            } else {
+                                let falloff = 1.0 - normalized_distance;
+                                falloff * falloff * (0.55 + grain * 0.45)
+                            }
+                        }
+                        BrushTip::DryBrush => {
+                            let base = if normalized_distance <= hardness {
+                                1.0
+                            } else {
+                                (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                            };
+                            let broken_coverage = if grain < 0.30 {
+                                0.06
+                            } else {
+                                0.52 + grain * 0.48
+                            };
+                            base * broken_coverage
+                        }
+                        BrushTip::Marker => {
+                            // Felt markers retain a broad, even interior and
+                            // only feather the outer edge.
+                            if normalized_distance <= hardness.max(0.72) {
+                                1.0
+                            } else {
+                                (1.0 - normalized_distance)
+                                    / (1.0 - hardness.max(0.72) + 1e-6)
+                            }
                         }
                         BrushTip::Round | BrushTip::Chisel | BrushTip::Smudge => {
                             if normalized_distance <= hardness {
@@ -569,6 +619,9 @@ mod tests {
             BrushTip::Pencil,
             BrushTip::Airbrush,
             BrushTip::Watercolor,
+            BrushTip::Spray,
+            BrushTip::DryBrush,
+            BrushTip::Marker,
         ] {
             let mut store = TileStore::new();
             let brush = Brush {
@@ -581,6 +634,76 @@ mod tests {
             paint_dab(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0).unwrap();
             assert!(!store.is_empty(), "{tip:?} should produce a visible dab");
         }
+    }
+
+    #[test]
+    fn spray_and_dry_brush_are_deterministic_and_visibly_textured() {
+        for tip in [BrushTip::Spray, BrushTip::DryBrush] {
+            let brush = Brush {
+                tip,
+                size: 36.0,
+                hardness: 0.45,
+                opacity: 1.0,
+                flow: 1.0,
+                color: [210, 90, 35, 255],
+                ..Brush::default()
+            };
+            let mut first = TileStore::new();
+            let mut second = TileStore::new();
+            paint_dab(&mut first, 64, 64, &brush, 32.0, 32.0, 1.0).unwrap();
+            paint_dab(&mut second, 64, 64, &brush, 32.0, 32.0, 1.0).unwrap();
+
+            let mut covered = 0usize;
+            let mut partial = 0usize;
+            for y in 0..64 {
+                for x in 0..64 {
+                    let a = first.pixel(x, y);
+                    let b = second.pixel(x, y);
+                    assert_eq!(a, b, "{tip:?} must be deterministic at ({x}, {y})");
+                    if a[3] > 0 {
+                        covered += 1;
+                    }
+                    if a[3] > 0 && a[3] < 255 {
+                        partial += 1;
+                    }
+                    assert!(a[0] <= a[3] && a[1] <= a[3] && a[2] <= a[3]);
+                }
+            }
+            assert!(covered > 8, "{tip:?} should paint visible texture");
+            assert!(partial > 0, "{tip:?} should retain partial coverage");
+        }
+    }
+
+    #[test]
+    fn spray_is_sparser_than_a_solid_round_dab() {
+        let common = Brush {
+            size: 36.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            color: [255, 255, 255, 255],
+            ..Brush::default()
+        };
+        let mut round = TileStore::new();
+        let mut spray = TileStore::new();
+        paint_dab(&mut round, 64, 64, &common, 32.0, 32.0, 1.0).unwrap();
+        paint_dab(
+            &mut spray,
+            64,
+            64,
+            &Brush { tip: BrushTip::Spray, ..common },
+            32.0,
+            32.0,
+            1.0,
+        )
+        .unwrap();
+        let count = |store: &TileStore| {
+            (0..64)
+                .flat_map(|y| (0..64).map(move |x| (x, y)))
+                .filter(|(x, y)| store.pixel(*x, *y)[3] > 0)
+                .count()
+        };
+        assert!(count(&spray) < count(&round));
     }
 
     #[test]

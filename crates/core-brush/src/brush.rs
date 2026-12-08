@@ -14,6 +14,12 @@ pub enum BrushTip {
     Airbrush,
     Watercolor,
     Smudge,
+    /// Sparse, deterministic particle coverage for spray and splatter effects.
+    Spray,
+    /// Broken, grainy coverage that leaves intentional gaps in a stroke.
+    DryBrush,
+    /// Opaque felt-tip coverage with a flatter interior and soft perimeter.
+    Marker,
 }
 
 /// A built-in recipe for the currently implemented procedural tip families.
@@ -64,8 +70,8 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Airbrush Soft", "Airbrush", BrushTip::Airbrush, 0.04, 0.76, 0.40, 0.0),
     preset("Airbrush Dense", "Airbrush", BrushTip::Airbrush, 0.12, 0.92, 0.72, 0.0),
     preset("Soft Glow", "Airbrush", BrushTip::Airbrush, 0.02, 0.62, 0.34, 0.0),
-    preset("Wide Spray", "Airbrush", BrushTip::Airbrush, 0.06, 0.36, 0.44, 0.0),
-    preset("Shadow Mist", "Airbrush", BrushTip::Airbrush, 0.10, 0.28, 0.30, 0.0),
+    preset("Wide Spray", "Airbrush", BrushTip::Spray, 0.06, 0.36, 0.44, 0.0),
+    preset("Shadow Mist", "Airbrush", BrushTip::Spray, 0.10, 0.28, 0.30, 0.0),
     // Paint & Mix
     preset("Watercolor Light", "Paint & Mix", BrushTip::Watercolor, 0.28, 0.44, 0.46, 0.0),
     preset("Watercolor Dense", "Paint & Mix", BrushTip::Watercolor, 0.46, 0.72, 0.72, 0.0),
@@ -74,16 +80,16 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Flat Wash", "Paint & Mix", BrushTip::Chisel, 0.42, 0.54, 0.60, 0.0),
     preset("Smudge", "Paint & Mix", BrushTip::Smudge, 0.34, 0.40, 0.54, 0.0),
     // Marker
-    preset("Felt Tip Pen", "Marker", BrushTip::Round, 0.78, 0.88, 0.96, 0.0),
-    preset("Alcohol Marker", "Marker", BrushTip::Round, 0.34, 0.64, 0.58, 0.0),
+    preset("Felt Tip Pen", "Marker", BrushTip::Marker, 0.78, 0.88, 0.96, 0.0),
+    preset("Alcohol Marker", "Marker", BrushTip::Marker, 0.34, 0.64, 0.58, 0.0),
     preset("Brush Marker", "Marker", BrushTip::Chisel, 0.58, 0.82, 0.86, 18.0),
     preset("Broad Marker", "Marker", BrushTip::Chisel, 0.76, 0.90, 0.92, 35.0),
-    preset("Soft Marker", "Marker", BrushTip::Round, 0.22, 0.58, 0.62, 0.0),
-    preset("Dry Marker", "Marker", BrushTip::Pencil, 0.42, 0.66, 0.74, 0.0),
+    preset("Soft Marker", "Marker", BrushTip::Marker, 0.22, 0.58, 0.62, 0.0),
+    preset("Dry Marker", "Marker", BrushTip::DryBrush, 0.42, 0.66, 0.74, 0.0),
     // Ink
     preset("Sumi Ink", "Ink", BrushTip::Round, 0.52, 0.86, 0.92, 0.0),
     preset("Brush Ink", "Ink", BrushTip::Chisel, 0.32, 0.78, 0.88, 42.0),
-    preset("Dry Ink", "Ink", BrushTip::Pencil, 0.56, 0.72, 0.86, 0.0),
+    preset("Dry Ink", "Ink", BrushTip::DryBrush, 0.56, 0.72, 0.86, 0.0),
     preset("Wet Ink Look", "Ink", BrushTip::Watercolor, 0.20, 0.58, 0.70, 0.0),
     preset("Calligraphy", "Ink", BrushTip::Chisel, 0.92, 1.00, 1.00, 48.0),
     preset("Soft Brush Ink", "Ink", BrushTip::Round, 0.16, 0.72, 0.80, 0.0),
@@ -93,14 +99,14 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 48] = [
     preset("Paper Charcoal", "Texture", BrushTip::Pencil, 0.08, 0.62, 0.58, 0.0),
     preset("Pastel Soft", "Texture", BrushTip::Pencil, 0.22, 0.42, 0.64, 0.0),
     preset("Pastel Hard", "Texture", BrushTip::Pencil, 0.68, 0.78, 0.84, 0.0),
-    preset("Dry Brush", "Texture", BrushTip::Watercolor, 0.72, 0.36, 0.76, 0.0),
+    preset("Dry Brush", "Texture", BrushTip::DryBrush, 0.72, 0.36, 0.76, 0.0),
     // Special
     preset("Soft Erase Look", "Special", BrushTip::Airbrush, 0.04, 0.72, 0.42, 0.0),
     preset("Edge Blender", "Special", BrushTip::Smudge, 0.68, 0.56, 0.62, 0.0),
     preset("Soft Blender", "Special", BrushTip::Smudge, 0.12, 0.32, 0.40, 0.0),
     preset("Chisel Detail", "Special", BrushTip::Chisel, 0.98, 0.88, 0.96, 12.0),
     preset("Round Detail", "Special", BrushTip::Round, 1.00, 0.94, 1.00, 0.0),
-    preset("Wash Texture", "Special", BrushTip::Watercolor, 0.12, 0.40, 0.50, 0.0),
+    preset("Wash Texture", "Special", BrushTip::Spray, 0.12, 0.40, 0.50, 0.0),
 ];
 
 #[derive(Debug, Clone)]
