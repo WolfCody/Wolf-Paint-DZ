@@ -290,234 +290,253 @@ impl DzpApp {
             return;
         }
 
-        let active_stroke = self.runtime.has_active_stroke();
-        // Android touch is represented by egui::Event::Touch. Do not rely only
-        // on the mouse-compatible PointerState projection: some Android/winit
-        // combinations deliver touch phases without a primary-button edge.
-        let (position, pressed, down, released, cancelled, pressure) = ui.input(|input| {
-            let touch_sample = input.events.iter().rev().find_map(|event| match event {
-                egui::Event::Touch {
-                    phase, pos, force, ..
-                } => Some((*phase, *pos, *force)),
-                _ => None,
-            });
+        // Winit can deliver several Android Touch events before one egui frame.
+        // Preserve every phase in order: taking only the last event drops Start/End
+        // when a short stroke is fully queued between redraws.
+        let samples = ui.input(|input| {
+            let touch_samples = input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Touch {
+                        phase, pos, force, ..
+                    } => Some((*phase, *pos, *force)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
 
-            if let Some((phase, position, force)) = touch_sample {
-                let pressure = force.unwrap_or(1.0).clamp(0.05, 1.0);
-                match phase {
-                    egui::TouchPhase::Start => (Some(position), true, true, false, false, pressure),
-                    egui::TouchPhase::Move => (Some(position), false, true, false, false, pressure),
-                    egui::TouchPhase::End => (Some(position), false, false, true, false, pressure),
-                    egui::TouchPhase::Cancel => {
-                        (Some(position), false, false, true, true, pressure)
-                    }
-                }
-            } else {
-                (
+            if touch_samples.is_empty() {
+                vec![(
                     input.pointer.interact_pos(),
                     input.pointer.button_pressed(egui::PointerButton::Primary),
                     input.pointer.button_down(egui::PointerButton::Primary),
                     input.pointer.button_released(egui::PointerButton::Primary),
                     false,
                     1.0,
-                )
+                )]
+            } else {
+                touch_samples
+                    .into_iter()
+                    .map(|(phase, position, force)| {
+                        let pressure = force.unwrap_or(1.0).clamp(0.05, 1.0);
+                        match phase {
+                            egui::TouchPhase::Start => {
+                                (Some(position), true, true, false, false, pressure)
+                            }
+                            egui::TouchPhase::Move => {
+                                (Some(position), false, true, false, false, pressure)
+                            }
+                            egui::TouchPhase::End => {
+                                (Some(position), false, false, true, false, pressure)
+                            }
+                            egui::TouchPhase::Cancel => {
+                                (Some(position), false, false, true, true, pressure)
+                            }
+                        }
+                    })
+                    .collect()
             }
         });
-        if cancelled {
-            self.cancel_canvas_pointer_stroke();
-            ui.ctx().request_repaint();
-            return;
-        }
 
-        let Some(position) = position else {
-            if released {
-                self.canvas_input_gate.finish();
-            }
-            if released && active_stroke {
-                if let Err(error) = self.runtime.stroke_end() {
-                    self.last_error = Some(error.to_string());
-                }
-                self.active_pointer_tool = None;
-                self.stroke_filter.reset();
-                self.leave_canvas_focus();
-                ui.ctx().request_repaint();
-            } else if active_stroke {
+        for (position, pressed, down, released, cancelled, pressure) in samples {
+            let active_stroke = self.runtime.has_active_stroke();
+            if cancelled {
                 self.cancel_canvas_pointer_stroke();
+                ui.ctx().request_repaint();
+                continue;
             }
-            if released {
-                self.import_drag = None;
-                self.stroke_filter.reset();
-            }
-            return;
-        };
 
-        if pressed {
-            let started_on_canvas = response.rect.contains(position)
-                && self
-                    .floating_windows
-                    .as_ref()
-                    .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
-                && !touch::started_over_widget(
-                    ui.ctx(),
-                    position,
-                    response.layer_id,
-                    response.rect,
-                );
-            if !self.canvas_input_gate.begin(started_on_canvas) {
+            let Some(position) = position else {
                 if released {
                     self.canvas_input_gate.finish();
                 }
-                return;
-            }
-        }
-        if !self.canvas_input_gate.owns_canvas() {
-            if released {
-                self.canvas_input_gate.finish();
-            }
-            return;
-        }
-
-        let x = (position.x - response.rect.min.x) * pixels_per_point;
-        let y = (position.y - response.rect.min.y) * pixels_per_point;
-
-        // The contact origin is latched by CanvasInputGate. Once a stroke owns
-        // the canvas, hover/layer changes must not silently cancel touch input.
-
-        if import_active {
-            if pressed {
-                match self.runtime.image_import_quad_screen() {
-                    Ok(base_quad) => {
-                        let corner_radius = 32.0 * pixels_per_point;
-                        let mut selected_corner = None;
-                        let mut nearest_distance = corner_radius * corner_radius;
-                        let mut min_x = f32::INFINITY;
-                        let mut max_x = f32::NEG_INFINITY;
-                        let mut min_y = f32::INFINITY;
-                        let mut max_y = f32::NEG_INFINITY;
-
-                        for corner in 0..4 {
-                            let offset = corner * 2;
-                            let corner_x = base_quad[offset];
-                            let corner_y = base_quad[offset + 1];
-                            min_x = min_x.min(corner_x);
-                            max_x = max_x.max(corner_x);
-                            min_y = min_y.min(corner_y);
-                            max_y = max_y.max(corner_y);
-                            let dx = corner_x - x;
-                            let dy = corner_y - y;
-                            let distance = dx * dx + dy * dy;
-                            if distance <= nearest_distance {
-                                nearest_distance = distance;
-                                selected_corner = Some(corner);
-                            }
-                        }
-
-                        let inside_preview_bounds =
-                            x >= min_x && x <= max_x && y >= min_y && y <= max_y;
-                        if selected_corner.is_some() || inside_preview_bounds {
-                            self.import_drag = Some(ImportDragState {
-                                pointer_start: [x, y],
-                                base_quad,
-                                corner: selected_corner,
-                            });
-                        } else {
-                            self.import_drag = None;
-                        }
-                    }
-                    Err(error) => {
-                        self.import_drag = None;
+                if released && active_stroke {
+                    if let Err(error) = self.runtime.stroke_end() {
                         self.last_error = Some(error.to_string());
                     }
+                    self.active_pointer_tool = None;
+                    self.stroke_filter.reset();
+                    self.leave_canvas_focus();
+                    ui.ctx().request_repaint();
+                } else if active_stroke {
+                    self.cancel_canvas_pointer_stroke();
                 }
-            } else if down {
-                if let Some(drag) = self.import_drag {
-                    let delta_x = x - drag.pointer_start[0];
-                    let delta_y = y - drag.pointer_start[1];
-                    let mut updated = drag.base_quad;
-                    if let Some(corner) = drag.corner {
-                        let offset = corner * 2;
-                        updated[offset] += delta_x;
-                        updated[offset + 1] += delta_y;
-                    } else {
-                        for corner in 0..4 {
+                if released {
+                    self.import_drag = None;
+                    self.stroke_filter.reset();
+                }
+                continue;
+            };
+
+            if pressed {
+                let started_on_canvas = response.rect.contains(position)
+                    && self
+                        .floating_windows
+                        .as_ref()
+                        .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
+                    && !touch::started_over_widget(
+                        ui.ctx(),
+                        position,
+                        response.layer_id,
+                        response.rect,
+                    );
+                if !self.canvas_input_gate.begin(started_on_canvas) {
+                    if released {
+                        self.canvas_input_gate.finish();
+                    }
+                    continue;
+                }
+            }
+            if !self.canvas_input_gate.owns_canvas() {
+                if released {
+                    self.canvas_input_gate.finish();
+                }
+                continue;
+            }
+
+            let x = (position.x - response.rect.min.x) * pixels_per_point;
+            let y = (position.y - response.rect.min.y) * pixels_per_point;
+
+            // The contact origin is latched by CanvasInputGate. Once a stroke owns
+            // the canvas, hover/layer changes must not silently cancel touch input.
+
+            if import_active {
+                if pressed {
+                    match self.runtime.image_import_quad_screen() {
+                        Ok(base_quad) => {
+                            let corner_radius = 32.0 * pixels_per_point;
+                            let mut selected_corner = None;
+                            let mut nearest_distance = corner_radius * corner_radius;
+                            let mut min_x = f32::INFINITY;
+                            let mut max_x = f32::NEG_INFINITY;
+                            let mut min_y = f32::INFINITY;
+                            let mut max_y = f32::NEG_INFINITY;
+
+                            for corner in 0..4 {
+                                let offset = corner * 2;
+                                let corner_x = base_quad[offset];
+                                let corner_y = base_quad[offset + 1];
+                                min_x = min_x.min(corner_x);
+                                max_x = max_x.max(corner_x);
+                                min_y = min_y.min(corner_y);
+                                max_y = max_y.max(corner_y);
+                                let dx = corner_x - x;
+                                let dy = corner_y - y;
+                                let distance = dx * dx + dy * dy;
+                                if distance <= nearest_distance {
+                                    nearest_distance = distance;
+                                    selected_corner = Some(corner);
+                                }
+                            }
+
+                            let inside_preview_bounds =
+                                x >= min_x && x <= max_x && y >= min_y && y <= max_y;
+                            if selected_corner.is_some() || inside_preview_bounds {
+                                self.import_drag = Some(ImportDragState {
+                                    pointer_start: [x, y],
+                                    base_quad,
+                                    corner: selected_corner,
+                                });
+                            } else {
+                                self.import_drag = None;
+                            }
+                        }
+                        Err(error) => {
+                            self.import_drag = None;
+                            self.last_error = Some(error.to_string());
+                        }
+                    }
+                } else if down {
+                    if let Some(drag) = self.import_drag {
+                        let delta_x = x - drag.pointer_start[0];
+                        let delta_y = y - drag.pointer_start[1];
+                        let mut updated = drag.base_quad;
+                        if let Some(corner) = drag.corner {
                             let offset = corner * 2;
                             updated[offset] += delta_x;
                             updated[offset + 1] += delta_y;
+                        } else {
+                            for corner in 0..4 {
+                                let offset = corner * 2;
+                                updated[offset] += delta_x;
+                                updated[offset + 1] += delta_y;
+                            }
                         }
+                        self.update_import_quad(updated);
+                        ui.ctx().request_repaint();
                     }
-                    self.update_import_quad(updated);
-                    ui.ctx().request_repaint();
+                } else if released {
+                    self.import_drag = None;
+                }
+                continue;
+            }
+
+            if self.eyedropper_mode && pressed {
+                if let Some(sampled_color) = self.runtime.sample_visible_color(x, y) {
+                    let mut settings = self.runtime.brush_settings();
+                    self.previous_color = settings.color;
+                    settings.color = sampled_color;
+                    if let Err(error) = self.runtime.set_brush_settings(settings) {
+                        self.last_error = Some(error.to_string());
+                    } else {
+                        self.eyedropper_mode = false;
+                    }
+                }
+                self.canvas_input_gate.finish();
+                self.stroke_filter.reset();
+                ui.ctx().request_repaint();
+                continue;
+            }
+
+            if !self.finger_drawing && !active_stroke {
+                self.leave_canvas_focus();
+                continue;
+            }
+
+            let dt = ui.input(|input| input.stable_dt);
+            let result = if pressed {
+                self.stroke_filter.reset();
+                let _ = self.stroke_filter.filter([x, y], dt);
+                let result = self.runtime.stroke_begin(x, y, pressure);
+                if result.is_ok() {
+                    self.active_pointer_tool = Some(PointerToolType::Finger);
+                    self.enter_canvas_focus();
+                }
+                result
+            } else if down {
+                match self.stroke_filter.filter([x, y], dt) {
+                    Some([filtered_x, filtered_y]) => {
+                        self.runtime.stroke_move(filtered_x, filtered_y, pressure)
+                    }
+                    None => Ok(()),
                 }
             } else if released {
-                self.import_drag = None;
-            }
-            return;
-        }
-
-        if self.eyedropper_mode && pressed {
-            if let Some(sampled_color) = self.runtime.sample_visible_color(x, y) {
-                let mut settings = self.runtime.brush_settings();
-                self.previous_color = settings.color;
-                settings.color = sampled_color;
-                if let Err(error) = self.runtime.set_brush_settings(settings) {
-                    self.last_error = Some(error.to_string());
+                let finish = if active_stroke {
+                    match self.stroke_filter.filter([x, y], dt) {
+                        Some([filtered_x, filtered_y]) => self
+                            .runtime
+                            .stroke_move(filtered_x, filtered_y, pressure)
+                            .and_then(|()| self.runtime.stroke_end()),
+                        None => self.runtime.stroke_end(),
+                    }
                 } else {
-                    self.eyedropper_mode = false;
-                }
-            }
-            self.canvas_input_gate.finish();
-            self.stroke_filter.reset();
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        if !self.finger_drawing && !active_stroke {
-            self.leave_canvas_focus();
-            return;
-        }
-
-        let dt = ui.input(|input| input.stable_dt);
-        let result = if pressed {
-            self.stroke_filter.reset();
-            let _ = self.stroke_filter.filter([x, y], dt);
-            let result = self.runtime.stroke_begin(x, y, pressure);
-            if result.is_ok() {
-                self.active_pointer_tool = Some(PointerToolType::Finger);
-                self.enter_canvas_focus();
-            }
-            result
-        } else if down {
-            match self.stroke_filter.filter([x, y], dt) {
-                Some([filtered_x, filtered_y]) => {
-                    self.runtime.stroke_move(filtered_x, filtered_y, pressure)
-                }
-                None => Ok(()),
-            }
-        } else if released {
-            let finish = if active_stroke {
-                match self.stroke_filter.filter([x, y], dt) {
-                    Some([filtered_x, filtered_y]) => self
-                        .runtime
-                        .stroke_move(filtered_x, filtered_y, pressure)
-                        .and_then(|()| self.runtime.stroke_end()),
-                    None => self.runtime.stroke_end(),
-                }
+                    self.runtime.stroke_end()
+                };
+                self.active_pointer_tool = None;
+                self.stroke_filter.reset();
+                self.canvas_input_gate.finish();
+                self.leave_canvas_focus();
+                finish
             } else {
-                self.runtime.stroke_end()
+                continue;
             };
-            self.active_pointer_tool = None;
-            self.stroke_filter.reset();
-            self.canvas_input_gate.finish();
-            self.leave_canvas_focus();
-            finish
-        } else {
-            return;
-        };
-        if let Err(error) = result {
-            self.cancel_canvas_pointer_stroke();
-            self.last_error = Some(error.to_string());
-        } else {
-            ui.ctx().request_repaint();
+
+            if let Err(error) = result {
+                self.cancel_canvas_pointer_stroke();
+                self.last_error = Some(error.to_string());
+            } else {
+                ui.ctx().request_repaint();
+            }
         }
     }
 }
