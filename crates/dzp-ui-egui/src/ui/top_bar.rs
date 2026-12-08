@@ -1,6 +1,6 @@
-use eframe::egui::{self, Color32, Ui};
+use eframe::egui::{self, Color32, Ui, vec2};
 
-use super::icon::{VectorIcon, icon_button};
+use super::icon::{VectorIcon, icon_button_sized};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
@@ -34,21 +34,24 @@ pub struct TopBarState {
     pub color: Color32,
 }
 
-/// Draws one horizontally scrollable toolbar row. The controller executes actions.
+/// One fixed-height toolbar row. Every interactive icon has at least a 44 dp target.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing.x = 6.0;
+    spacing.button_padding = vec2(2.0, 2.0);
+    spacing.interact_size = vec2(44.0, 44.0);
 
     egui::ScrollArea::horizontal()
-        .id_salt("dzp-mobile-top-bar-scroll")
-        .auto_shrink([false, true])
-        .max_height(52.0)
+        .auto_shrink([false, false])
+        .max_height(48.0)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                if icon_button(ui, VectorIcon::Gallery, false, true).clicked() {
+                if icon_button_sized(ui, VectorIcon::Gallery, false, true, 44.0).clicked() {
                     actions.push(TopBarAction::Gallery);
                 }
 
-                ui.menu_button("📁", |ui| {
+                ui.menu_button("File", |ui| {
                     let enabled = state.can_edit;
                     if ui
                         .add_enabled(enabled, egui::Button::new("Save .rpx"))
@@ -65,7 +68,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(state.can_edit, egui::Button::new("Open RPX from device…"))
+                        .add_enabled(enabled, egui::Button::new("Open RPX from device…"))
                         .clicked()
                     {
                         actions.push(TopBarAction::OpenProject);
@@ -116,36 +119,42 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     }
                 });
 
-                if icon_button(ui, VectorIcon::Undo, false, state.can_undo).clicked() {
+                if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 48.0).clicked() {
                     actions.push(TopBarAction::Undo);
                 }
-                if icon_button(ui, VectorIcon::Redo, false, state.can_redo).clicked() {
+                if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 48.0).clicked() {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit)
-                    .clicked()
-                {
-                    actions.push(TopBarAction::Brush);
+
+                // One segmented slot switches between Brush and Eraser without
+                // duplicating high-frequency controls on narrow phone layouts.
+                let tool_icon = if state.eraser_active {
+                    VectorIcon::Eraser
+                } else {
+                    VectorIcon::Brush
+                };
+                if icon_button_sized(ui, tool_icon, true, state.can_edit, 44.0).clicked() {
+                    actions.push(if state.eraser_active {
+                        TopBarAction::Brush
+                    } else {
+                        TopBarAction::Eraser
+                    });
                 }
-                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit)
-                    .clicked()
-                {
-                    actions.push(TopBarAction::Eraser);
-                }
-                if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
+
+                if icon_button_sized(ui, VectorIcon::Settings, false, true, 44.0).clicked() {
                     actions.push(TopBarAction::ToggleBrushSettings);
                 }
-                if icon_button(ui, VectorIcon::Layers, false, true).clicked() {
+                if icon_button_sized(ui, VectorIcon::Layers, false, true, 44.0).clicked() {
                     actions.push(TopBarAction::ToggleLayers);
                 }
 
                 let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                    ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
                 if ui.is_rect_visible(rect) {
-                    ui.painter().circle_filled(rect.center(), 18.0, state.color);
+                    ui.painter().circle_filled(rect.center(), 15.0, state.color);
                     ui.painter().circle_stroke(
                         rect.center(),
-                        18.0,
+                        15.0,
                         egui::Stroke::new(1.5, Color32::WHITE),
                     );
                 }

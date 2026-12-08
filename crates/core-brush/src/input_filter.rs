@@ -17,6 +17,29 @@ pub struct OneEuroConfig {
     pub derivative_cutoff_hz: f32,
 }
 
+impl OneEuroConfig {
+    /// Maps the editor's 0..=10 stabilizer control to a low-latency One-Euro
+    /// configuration. Level zero is effectively unfiltered; higher levels
+    /// smooth slow hand motion more strongly while beta preserves fast strokes.
+    pub fn from_stabilizer_level(level: u8) -> Self {
+        let level = level.min(10) as f32;
+        if level == 0.0 {
+            return Self {
+                min_cutoff_hz: 1_000.0,
+                beta: 1.0,
+                derivative_cutoff_hz: 1.0,
+            };
+        }
+
+        let amount = level / 10.0;
+        Self {
+            min_cutoff_hz: 4.0 - amount * 3.55,
+            beta: 0.02 + amount * 0.10,
+            derivative_cutoff_hz: 1.0,
+        }
+    }
+}
+
 impl Default for OneEuroConfig {
     fn default() -> Self {
         Self {
@@ -160,6 +183,20 @@ fn low_pass(previous: f32, current: f32, alpha: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stabilizer_levels_are_bounded_and_monotonic() {
+        let off = OneEuroConfig::from_stabilizer_level(0);
+        let light = OneEuroConfig::from_stabilizer_level(1);
+        let maximum = OneEuroConfig::from_stabilizer_level(10);
+        let overflow = OneEuroConfig::from_stabilizer_level(u8::MAX);
+
+        assert!(off.min_cutoff_hz > light.min_cutoff_hz);
+        assert!(light.min_cutoff_hz > maximum.min_cutoff_hz);
+        assert_eq!(maximum, overflow);
+        assert!(maximum.min_cutoff_hz.is_finite());
+        assert!(maximum.beta.is_finite());
+    }
 
     #[test]
     fn first_position_passes_through_and_reset_restarts_filter() {

@@ -3,13 +3,13 @@
 use super::*;
 
 impl DzpApp {
-    fn restore_hardware_eraser(&mut self) {
+    pub(super) fn restore_hardware_eraser(&mut self) {
         if let Some(settings) = self.hardware_eraser_restore.take() {
             let _ = self.runtime.set_brush_settings(settings);
         }
     }
 
-    fn enter_canvas_focus(&mut self) {
+    pub(super) fn enter_canvas_focus(&mut self) {
         if self.focus_restore.is_none() {
             self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
             self.show_layers = false;
@@ -18,7 +18,7 @@ impl DzpApp {
         }
     }
 
-    fn leave_canvas_focus(&mut self) {
+    pub(super) fn leave_canvas_focus(&mut self) {
         if let Some((show_layers, show_brush, show_color_picker)) = self.focus_restore.take() {
             self.show_layers = show_layers;
             self.show_brush = show_brush;
@@ -26,7 +26,7 @@ impl DzpApp {
         }
     }
 
-    fn cancel_canvas_pointer_stroke(&mut self) {
+    pub(super) fn cancel_canvas_pointer_stroke(&mut self) {
         if self.runtime.has_active_stroke() {
             self.runtime.stroke_cancel();
         }
@@ -39,7 +39,7 @@ impl DzpApp {
         self.leave_canvas_focus();
     }
 
-    fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
+    pub(super) fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
         let dt = self
             .last_native_pointer_time_ns
             .map_or(1.0 / 120.0, |previous| {
@@ -49,7 +49,7 @@ impl DzpApp {
         dt
     }
 
-    fn route_native_stylus_sample(
+    pub(super) fn route_native_stylus_sample(
         &mut self,
         ui: &egui::Ui,
         response: &egui::Response,
@@ -72,6 +72,9 @@ impl DzpApp {
                     self.cancel_canvas_pointer_stroke();
                 }
                 let started_on_canvas = inside_canvas
+                    && self.floating_windows.as_ref().is_none_or(|windows| {
+                        windows.canvas_input_allowed(pointer_position.x, pointer_position.y)
+                    })
                     && !touch::started_over_widget(
                         ui.ctx(),
                         pointer_position,
@@ -176,7 +179,7 @@ impl DzpApp {
         }
     }
 
-    fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    pub(super) fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
         let (overflowed, native_samples) = android_input::take_samples();
         let now = Instant::now();
@@ -218,12 +221,19 @@ impl DzpApp {
 
         let import_active = self.import_preview_active;
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
+            self.multi_touch_active = true;
+            self.last_gesture_pivot = None;
+
             // A second contact takes ownership from the brush before navigation
             // or image-preview transforms are applied.
             if self.runtime.has_active_stroke() {
                 self.cancel_canvas_pointer_stroke();
             }
-            if response.rect.contains(gesture.center_pos) {
+            if response.rect.contains(gesture.center_pos)
+                && self.floating_windows.as_ref().is_none_or(|windows| {
+                    windows.canvas_input_allowed(gesture.center_pos.x, gesture.center_pos.y)
+                })
+            {
                 let pivot = (gesture.center_pos - response.rect.min) * pixels_per_point;
                 let pan = gesture.translation_delta * pixels_per_point;
                 let zoom = if gesture.zoom_delta.is_finite() {
@@ -255,12 +265,23 @@ impl DzpApp {
                         Err(error) => self.last_error = Some(error.to_string()),
                     }
                 } else {
+                    self.last_gesture_pivot = Some([pivot.x, pivot.y]);
                     self.runtime
                         .apply_viewport_gesture(pan.x, pan.y, zoom, rotation, pivot.x, pivot.y);
                 }
                 ui.ctx().request_repaint();
             }
             return;
+        }
+
+        // Snap once when all multi-touch contacts have been released. Applying
+        // a snap to every incremental delta would make cardinal angles sticky.
+        if self.multi_touch_active {
+            self.multi_touch_active = false;
+            if let Some([pivot_x, pivot_y]) = self.last_gesture_pivot.take() {
+                self.runtime.snap_viewport_rotation(pivot_x, pivot_y);
+                ui.ctx().request_repaint();
+            }
         }
 
         // Native pen samples already own the active stroke. Do not feed the same
@@ -315,6 +336,10 @@ impl DzpApp {
 
         if pressed {
             let started_on_canvas = response.rect.contains(position)
+                && self
+                    .floating_windows
+                    .as_ref()
+                    .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
                 && !touch::started_over_widget(
                     ui.ctx(),
                     position,

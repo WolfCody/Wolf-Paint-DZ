@@ -27,7 +27,7 @@
 * Stage 4+ input: pointer events are batched into one `FloatArray` per frame (x, y, pressure, tilt, orientation, time, pointerId, buttons), not one JNI call per event.
 * Surface lifecycle (planned for stage 2): `surfaceCreated` -> Rust takes an `ANativeWindow` reference -> wgpu surface; `surfaceChanged` -> resize; `surfaceDestroyed` -> drop the wgpu surface and wait for the render thread **before** releasing the window.
 
-## JNI contract (implemented)
+## Legacy JNI contract (historical; core-ffi removed)
 
 | Kotlin (`RustBridge`) | Rust | Notes |
 |---|---|---|
@@ -42,7 +42,7 @@ Handles are `(generation << 32) | (slot+1)`, always a positive Java `long`; stal
 
 Errors: Rust `RpxError` -> `ErrorKind` -> one Kotlin exception class per kind, thrown with `throw_new`. Panics are caught with `catch_unwind` and become `NativePanic`. `panic = "unwind"` is mandatory in Cargo profiles.
 
-Real error-path code: `run`, `report`, `throw` in `crates/core-ffi/src/jni_bridge.rs`.
+The old `RustBridge`/`core-ffi` error bridge has been removed from this migration branch.
 
 ## Contradictions found in the spec and how they are resolved
 
@@ -66,7 +66,7 @@ The earlier stage-1 entries above document the original Kotlin/JNI baseline and 
 - **Entry and window:** Android NativeActivity loads the Rust `android_main(AndroidApp)` entry through winit. eframe/egui uses the Glow GLES renderer and `ControlFlow::Wait` while idle.
 - **UI/runtime boundary:** `src/android.rs` currently contains the Android app, screens and editor UI; `src/runtime.rs` is the platform-independent `EditorRuntime` adapter over `core-model` and `core-session`. The UI calls Rust directly; there is no Kotlin ViewModel command queue or Bitmap/SurfaceView canvas bridge on this path.
 - **CPU/GPU ownership:** `Document`, sparse raster tiles, active strokes and history remain CPU/Rust-owned. A retained Glow texture presents the CPU-composited frame. The runtime passes the accumulated dirty frame rectangle to the CPU compositor and uploads that same rectangle to the retained GLES texture; viewport resize or explicit full invalidation expands the region to the full frame. GPU textures are presentation cache, never the source of truth.
-- **Android platform shim:** `android/java/.../WolfPaintNativeActivity.java` subclasses the pinned Android framework NativeActivity and currently hosts the SAF system-picker and bounded image decode bridge. It is not the legacy Compose UI. Rust UI picker callbacks use the UI crate's pinned JNI 0.22.4 API; the legacy `core-ffi` still uses the workspace JNI 0.21.1 dependency until cleanup.
+- **Android platform shim:** `android/java/.../WolfPaintNativeActivity.java` is the one remaining project-owned Java source. It subclasses Android framework NativeActivity and hosts SAF result callbacks, bounded image decode, raw MotionEvent metadata and system-window insets. It is not a second app or Compose UI. Replacing this final adapter with a Rust-native equivalent is still required for zero Java source.
 - **Offline/reproducible packaging:** installed app has no INTERNET permission/runtime networking; Cargo dependencies are locked and built with `--locked`; Android linker flags request 16 KiB maximum page size. CI verifies APK manifest, ELF PT_LOAD alignment and APK zip alignment.
 - **Current functional boundaries:** the egui frontend persists editable RPX projects, restores the newest valid checkpoint plus matching append-only WAL transactions, and uses NativeActivity SAF for RPX Open/Save As plus flattened PNG/JPEG/lossless-WebP export. NativeActivity raw MotionEvent mirroring and Rust pen-first routing are implemented. Physical Android 15 verification of ToolType delivery, pressure calibration and palm rejection remains pending; tilt metadata is captured for diagnostics but does not yet change brush geometry. Details and exact gates are tracked in `docs/PURE_RUST_MIGRATION.md`.
 
@@ -110,7 +110,7 @@ This is a refactoring target, not a claim that these files already exist. Keep p
 
 ### Android manifest/build metadata
 
-The Android package metadata is already in `crates/dzp-ui-egui/Cargo.toml`: package id `com.dzekiwolf.wolfpaintdz`, NativeActivity, launcher icon, min SDK 26, target SDK 37, aarch64/x86_64 build targets and `main` cdylib. The workspace already lists the crate. No new workspace member or duplicate application crate is needed.
+The Android package metadata is already in `crates/dzp-ui-egui/Cargo.toml`: package id `com.dzekiwolf.wolfpaintdz`, NativeActivity, launcher icon, min SDK 26, target SDK 37, aarch64 build target and `main` cdylib. The workspace already lists the crate. No new workspace member or duplicate application crate is needed.
 
 The current build uses cargo-rapk 0.24.0 in CI rather than cargo-apk2. Preserve this working packaging path unless a concrete build blocker justifies migration. The root `.cargo/config.toml` already requests `-Wl,-z,max-page-size=16384` for Android targets; the CI adds APK-level ELF and zip-alignment checks.
 

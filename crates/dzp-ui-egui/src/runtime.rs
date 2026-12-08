@@ -1024,6 +1024,25 @@ impl EditorRuntime {
         self.mark_full_frame_dirty();
     }
 
+    /// Snap the completed multi-touch gesture to the nearest quarter turn.
+    /// Kept separate from the per-frame gesture path to preserve free rotation.
+    pub fn snap_viewport_rotation(&mut self, pivot_x: f32, pivot_y: f32) -> bool {
+        const SNAP_STEP_DEG: f32 = 90.0;
+        const SNAP_THRESHOLD_DEG: f32 = 3.0;
+        let current = self.session.viewport.rotation_deg.rem_euclid(360.0);
+        let target = ((current / SNAP_STEP_DEG).round() * SNAP_STEP_DEG).rem_euclid(360.0);
+        let correction = (target - current + 540.0).rem_euclid(360.0) - 180.0;
+        if correction.abs() > SNAP_THRESHOLD_DEG {
+            return false;
+        }
+
+        self.session
+            .viewport
+            .apply_rotation_at(correction, pivot_x, pivot_y);
+        self.mark_full_frame_dirty();
+        true
+    }
+
     pub fn stroke_cancel(&mut self) {
         let mut document = self
             .document
@@ -1105,6 +1124,22 @@ impl EditorRuntime {
         self.mark_full_frame_dirty();
         self.mark_document_dirty(self.document_handle);
         Ok(id.0)
+    }
+
+    /// Duplicates a layer through the drawing session and records an Undo action.
+    pub fn duplicate_layer(&mut self, id: u64, name: &str) -> Result<u64> {
+        self.stroke_cancel();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let duplicate = self
+            .session
+            .duplicate_layer(&mut document, LayerId(id), name)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(duplicate.0)
     }
 
     pub fn remove_layer(&mut self, id: u64) -> Result<()> {
@@ -1223,7 +1258,7 @@ impl EditorRuntime {
 
     pub fn set_brush_settings(&mut self, settings: BrushSettings) -> Result<()> {
         if !settings.size.is_finite()
-            || !(1.0..=512.0).contains(&settings.size)
+            || !(1.0..=1000.0).contains(&settings.size)
             || !settings.hardness.is_finite()
             || !(0.0..=1.0).contains(&settings.hardness)
             || !settings.opacity.is_finite()
@@ -1253,18 +1288,19 @@ impl EditorRuntime {
 
     /// Five curated profiles: Soft, Balanced, Crisp, Sketch and Wash.
     pub fn apply_brush_profile(&mut self, profile: usize) -> Result<()> {
-        let (size, hardness, opacity, flow) = match profile {
-            0 => (28.0, 0.28, 0.88, 0.48),
-            1 => (20.0, 0.76, 1.00, 0.86),
-            2 => (14.0, 1.00, 1.00, 1.00),
-            3 => (7.0, 0.84, 0.78, 0.38),
-            4 => (36.0, 0.34, 0.52, 0.54),
+        // Match the legacy BrushPresetLibrary: presets tune hardness, flow and
+        // opacity without unexpectedly changing the user's selected brush size.
+        let (hardness, flow, opacity) = match profile {
+            0 => (0.24, 0.48, 0.86),
+            1 => (0.76, 0.88, 1.00),
+            2 => (1.00, 1.00, 1.00),
+            3 => (0.84, 0.38, 0.88),
+            4 => (0.34, 0.52, 0.48),
             _ => {
                 return Err(RpxError::InvalidArgument("unknown brush profile".into()));
             }
         };
         let mut settings = self.brush_settings();
-        settings.size = size;
         settings.hardness = hardness;
         settings.opacity = opacity;
         settings.flow = flow;
@@ -2324,13 +2360,27 @@ mod tests {
         let work_dir = temp_work_dir("brush");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
 
-        for profile in 0..5 {
+        let mut initial = runtime.brush_settings();
+        initial.size = 73.0;
+        runtime.set_brush_settings(initial).unwrap();
+
+        let expected = [
+            (0.24, 0.48, 0.86),
+            (0.76, 0.88, 1.00),
+            (1.00, 1.00, 1.00),
+            (0.84, 0.38, 0.88),
+            (0.34, 0.52, 0.48),
+        ];
+        for (profile, (hardness, flow, opacity)) in expected.into_iter().enumerate() {
             runtime.apply_brush_profile(profile).unwrap();
             let settings = runtime.brush_settings();
-            assert!((1.0..=512.0).contains(&settings.size));
-            assert!((0.0..=1.0).contains(&settings.hardness));
-            assert!((0.0..=1.0).contains(&settings.opacity));
-            assert!((0.0..=1.0).contains(&settings.flow));
+            assert_eq!(
+                settings.size, 73.0,
+                "preset {profile} must preserve brush size"
+            );
+            assert_eq!(settings.hardness, hardness);
+            assert_eq!(settings.flow, flow);
+            assert_eq!(settings.opacity, opacity);
             assert!(!settings.eraser);
         }
         assert!(runtime.apply_brush_profile(5).is_err());
@@ -2345,6 +2395,14 @@ mod tests {
         runtime.set_brush_settings(settings).unwrap();
         assert_eq!(runtime.brush_settings(), settings);
 
+        // Preserve the legacy editor's full 1–1000 px brush-size range.
+        settings.size = 1000.0;
+        runtime.set_brush_settings(settings).unwrap();
+        assert_eq!(runtime.brush_settings().size, 1000.0);
+        settings.size = 1000.1;
+        assert!(runtime.set_brush_settings(settings).is_err());
+
+        settings.size = 42.0;
         settings.hardness = f32::NAN;
         assert!(runtime.set_brush_settings(settings).is_err());
         runtime.set_eraser_enabled(false);
@@ -2470,6 +2528,41 @@ mod tests {
         assert!(remaining[0].active);
 
         drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn viewport_rotation_snaps_only_after_the_gesture_finishes() {
+        let work_dir = temp_work_dir("rotation-snap");
+        let mut runtime = EditorRuntime::new(&work_dir).unwrap();
+        runtime.create_document("Rotation", 64, 64).unwrap();
+
+        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, 1.0_f32.to_radians(), 32.0, 32.0);
+        assert!((runtime.session.viewport.rotation_deg - 1.0).abs() < 0.001);
+
+        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, 87.0_f32.to_radians(), 32.0, 32.0);
+        assert!((runtime.session.viewport.rotation_deg - 88.0).abs() < 0.001);
+        assert!(runtime.snap_viewport_rotation(32.0, 32.0));
+        assert!((runtime.session.viewport.rotation_deg - 90.0).abs() < 0.001);
+
+        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, (-89.0_f32).to_radians(), 32.0, 32.0);
+        assert!((runtime.session.viewport.rotation_deg - 1.0).abs() < 0.001);
+        assert!(runtime.snap_viewport_rotation(32.0, 32.0));
+        assert!(runtime.session.viewport.rotation_deg.abs() < 0.001);
+
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn viewport_rotation_does_not_snap_outside_the_cardinal_threshold() {
+        let work_dir = temp_work_dir("rotation-no-snap");
+        let mut runtime = EditorRuntime::new(&work_dir).unwrap();
+        runtime.create_document("Rotation", 64, 64).unwrap();
+
+        runtime.apply_viewport_gesture(0.0, 0.0, 1.0, 85.0_f32.to_radians(), 32.0, 32.0);
+        assert!(!runtime.snap_viewport_rotation(32.0, 32.0));
+        assert!((runtime.session.viewport.rotation_deg - 85.0).abs() < 0.001);
+
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 

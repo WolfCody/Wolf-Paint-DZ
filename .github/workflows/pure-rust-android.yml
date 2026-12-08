@@ -1,4 +1,5 @@
 name: Pure Rust Android APK
+# One workflow, one Android target, one distributable APK.
 
 on:
   push:
@@ -6,19 +7,15 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - ".github/workflows/pure-rust-android.yml"
-      - ".github/workflows/pure-rust.yml"
+      - ".github/workflows/**"
+      - "README.md"
+      - "docs/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "deny.toml"
       - ".cargo/**"
       - "crates/**"
-      - "scripts/check_pure_rust_apk.py"
-      - "scripts/check_lock_policy.py"
-      - "scripts/android-emulator-smoke-test.sh"
-      - "scripts/verify-apk-permissions.sh"
-      - "scripts/tests/**"
       - "docs/VERSIONS.md"
   workflow_dispatch:
 
@@ -53,7 +50,7 @@ jobs:
       - name: Install pinned Rust toolchain and Android targets
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c clippy -c rustfmt \
-            -t aarch64-linux-android -t x86_64-linux-android
+            -t aarch64-linux-android
           rustup default "$RUST_TOOLCHAIN"
           rustc --version
           cargo --version
@@ -88,14 +85,11 @@ jobs:
           set -euo pipefail
           NDK_LLVM_BIN="${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
-          # Keep the native compiler API aligned with app/build.gradle.kts and
-          # crates/dzp-ui-egui/Cargo.toml (minSdk / min_sdk_version = 26).
+          # Keep the native compiler API aligned with crates/dzp-ui-egui/Cargo.toml (min_sdk_version = 26).
           AARCH64_CC="${NDK_LLVM_BIN}/aarch64-linux-android26-clang"
           AARCH64_CXX="${NDK_LLVM_BIN}/aarch64-linux-android26-clang++"
-          X86_64_CC="${NDK_LLVM_BIN}/x86_64-linux-android26-clang"
-          X86_64_CXX="${NDK_LLVM_BIN}/x86_64-linux-android26-clang++"
 
-          for compiler in "$AARCH64_CC" "$AARCH64_CXX" "$X86_64_CC" "$X86_64_CXX"; do
+          for compiler in "$AARCH64_CC" "$AARCH64_CXX"; do
             test -x "$compiler" || {
               echo "::error::Required Android NDK compiler is missing or not executable: $compiler"
               exit 1
@@ -106,35 +100,28 @@ jobs:
           {
             echo "CC_aarch64_linux_android=$AARCH64_CC"
             echo "CXX_aarch64_linux_android=$AARCH64_CXX"
-            echo "CC_x86_64_linux_android=$X86_64_CC"
-            echo "CXX_x86_64_linux_android=$X86_64_CXX"
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$AARCH64_CC"
-            echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$X86_64_CC"
           } >> "$GITHUB_ENV"
 
-      - name: Verify committed lockfile and fetch Android dependencies
+      - name: Verify committed lockfile and fetch ARM64 Android dependencies
         run: |
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
           cargo fetch --locked --target aarch64-linux-android
-          cargo fetch --locked --target x86_64-linux-android
 
       - name: Rust formatting, tests and lint
         run: |
           cargo fmt --package dzp-ui-egui -- --check
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
-          python3 -m unittest discover -s scripts/tests -v
 
       - name: Android target compile checks
         run: |
           cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
-          cargo check --package dzp-ui-egui --target x86_64-linux-android --locked
 
       - name: Verify Android-target dependency policy
         run: |
-          python3 scripts/check_lock_policy.py --target aarch64-linux-android
-          python3 scripts/check_lock_policy.py --target x86_64-linux-android
+          cargo xtask check-offline
           cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
           cargo deny check bans licenses sources
 
@@ -172,7 +159,7 @@ jobs:
 
           # cargo-rapk 0.25.1 does not expose Cargo's --locked flag. The
           # committed lockfile was validated with --locked and both Android
-          # target graphs were fetched above. Build offline and make Cargo.lock
+          # target graph was fetched above. Build offline and make Cargo.lock
           # read-only so the nested cargo build cannot rewrite it.
           LOCK_SHA256="$(sha256sum Cargo.lock | cut -d' ' -f1)"
           LOCK_MODE="$(stat -c '%a' Cargo.lock)"
@@ -190,6 +177,42 @@ jobs:
             exit 1
           }
 
+      - name: Store native library and re-sign 16 KiB aligned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR="target/release/apk"
+          UNALIGNED="$APK_DIR/main-unaligned.apk"
+          APK="$APK_DIR/main.apk"
+          NATIVE_LIB="$APK_DIR/lib/arm64-v8a/libmain.so"
+          AAPT="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt"
+          ZIPALIGN="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign"
+          APKSIGNER="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner"
+
+          test -s "$UNALIGNED"
+          test -s "$NATIVE_LIB"
+          test -x "$AAPT"
+          test -x "$ZIPALIGN"
+          test -x "$APKSIGNER"
+
+          # cargo-rapk 0.25.1 leaves the native .so Deflated even when the
+          # manifest requests extractNativeLibs=false. Replace only that entry
+          # as STORED, then re-align and sign the resulting archive.
+          (
+            cd "$APK_DIR"
+            zip -q -d main-unaligned.apk lib/arm64-v8a/libmain.so
+            "$AAPT" add -0 so main-unaligned.apk lib/arm64-v8a/libmain.so
+            "$ZIPALIGN" -f -v -P 16 4 main-unaligned.apk main.apk
+          )
+
+          "$APKSIGNER" sign \
+            --ks "$CARGO_RAPK_RELEASE_KEYSTORE" \
+            --ks-key-alias "$CARGO_RAPK_RELEASE_KEYSTORE_ALIAS" \
+            --ks-pass "env:CARGO_RAPK_RELEASE_KEYSTORE_PASSWORD" \
+            --key-pass "env:CARGO_RAPK_RELEASE_KEYSTORE_KEY_PASSWORD" \
+            "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+
       - name: Verify APK manifest, native ELF segments and zip alignment
         shell: bash
         run: |
@@ -204,9 +227,9 @@ jobs:
             find target -maxdepth 6 -type f -name '*.apk' -print | sort
             exit 1
           fi
-          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
-            scripts/verify-apk-permissions.sh "$APK"
-          python3 scripts/check_pure_rust_apk.py "$APK" --max-size-mib 48 --expected-abi arm64-v8a
+          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
+          cargo xtask check-manifest "$APK" "$AAPT2"
+          cargo xtask check-apk "$APK"
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" -c -P 16 -v 4 "$APK"
           echo "DZP_PURE_RUST_APK=$APK" >> "$GITHUB_ENV"
           echo "### Pure Rust APK" >> "$GITHUB_STEP_SUMMARY"
@@ -237,48 +260,3 @@ jobs:
           name: dzp-pure-rust-release-apk
           path: ${{ env.DZP_PURE_RUST_APK }}
           if-no-files-found: error
-
-      # The distributable artifact above is arm64. Build a second x86_64 APK only
-      # for launch testing on the API 35 emulator; this does not replace the arm64 artifact.
-      - name: Build x86_64 NativeActivity APK for emulator smoke test
-        env:
-          CARGO_RAPK_PAGE_SIZE_KB: "16"
-        run: |
-          set -euo pipefail
-
-          # Apply the same offline/immutable-lockfile policy to the emulator APK.
-          LOCK_SHA256="$(sha256sum Cargo.lock | cut -d' ' -f1)"
-          LOCK_MODE="$(stat -c '%a' Cargo.lock)"
-          chmod a-w Cargo.lock
-          restore_lockfile() { chmod "$LOCK_MODE" Cargo.lock; }
-          trap restore_lockfile EXIT
-
-          export CARGO_NET_OFFLINE=true
-          cargo rapk build --package dzp-ui-egui --target x86_64-linux-android --release
-
-          restore_lockfile
-          trap - EXIT
-          test "$LOCK_SHA256" = "$(sha256sum Cargo.lock | cut -d' ' -f1)" || {
-            echo "::error::cargo-rapk changed Cargo.lock during the x86_64 release build"
-            exit 1
-          }
-
-          APK="target/release/apk/main.apk"
-          test -s "$APK"
-          cp "$APK" "$RUNNER_TEMP/dzp-pure-rust-x86_64.apk"
-          echo "DZP_PURE_RUST_X86_64_APK=$RUNNER_TEMP/dzp-pure-rust-x86_64.apk" >> "$GITHUB_ENV"
-
-      - name: Enable KVM for Pure Rust emulator smoke test
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: NativeActivity launch and input smoke test (Android 15 emulator)
-        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: sh scripts/android-emulator-smoke-test.sh

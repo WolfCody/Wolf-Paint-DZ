@@ -1,12 +1,30 @@
 //! Brush and layer editor panels.
 
 use super::*;
+use crate::ui::icon::{VectorIcon, icon_button_sized};
 
 impl DzpApp {
-    fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         const PROFILES: [&str; 6] = ["Soft", "Balanced", "Crisp", "Sketch", "Wash", "Custom"];
 
         ui.heading("Brush");
+
+        let mut stabilizer = self.stabilizer_level;
+        if ui
+            .add(egui::Slider::new(&mut stabilizer, 0..=10).text("Stabilizer"))
+            .changed()
+        {
+            self.stabilizer_level = stabilizer;
+            self.stroke_filter =
+                OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
+            self.stroke_filter.reset();
+        }
+        ui.label(if stabilizer == 0 {
+            "Smoothing off"
+        } else {
+            "Adaptive smoothing · fast strokes retain low latency"
+        });
+
         let mut selected = self.brush_profile.min(PROFILES.len() - 1);
         egui::ComboBox::from_id_salt("dzp-brush-profile")
             .selected_text(PROFILES[selected])
@@ -32,7 +50,7 @@ impl DzpApp {
         });
         let mut changed = false;
         changed |= ui
-            .add(egui::Slider::new(&mut settings.size, 1.0..=512.0).text("Size"))
+            .add(egui::Slider::new(&mut settings.size, 1.0..=1000.0).text("Size"))
             .changed();
         changed |= ui
             .add(egui::Slider::new(&mut settings.hardness, 0.0..=1.0).text("Hardness"))
@@ -66,7 +84,7 @@ impl DzpApp {
         }
     }
 
-    fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
         let layers = self.runtime.layers();
         let mut add_layer = false;
         let mut remove_layer = None;
@@ -78,6 +96,7 @@ impl DzpApp {
         let mut rename_commit = None;
         let mut finish_rename = false;
         let mut reorder = None;
+        let mut duplicate_layer = None;
 
         ui.horizontal(|ui| {
             ui.heading("Layers");
@@ -117,6 +136,13 @@ impl DzpApp {
                                     .clicked()
                                 {
                                     lock_change = Some((layer.id, !layer.locked));
+                                }
+                                if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                                    .on_hover_text("Duplicate layer")
+                                    .clicked()
+                                {
+                                    duplicate_layer =
+                                        Some((layer.id, format!("{} copy", layer.name)));
                                 }
                                 if ui.button("✎").on_hover_text("Rename").clicked() {
                                     rename_start = Some((layer.id, layer.name.clone()));
@@ -174,6 +200,12 @@ impl DzpApp {
                 Err(error) => self.last_error = Some(error.to_string()),
             }
         }
+        if let Some((id, name)) = duplicate_layer {
+            match self.runtime.duplicate_layer(id, &name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
         if let Some(id) = activate_layer {
             let result = self.runtime.set_active_layer(id);
             self.record_result(result);
@@ -204,6 +236,66 @@ impl DzpApp {
         if let Some((id, target_index)) = reorder {
             let result = self.runtime.move_layer(id, target_index);
             self.record_result(result);
+        }
+    }
+
+    fn show_edge_brush_controls(&mut self, ui: &egui::Ui, canvas_rect: egui::Rect) {
+        let mut settings = self.runtime.brush_settings();
+        let mut changed = false;
+        let mut dragging = false;
+        let anchor = if self.left_handed {
+            egui::Align2::LEFT_CENTER
+        } else {
+            egui::Align2::RIGHT_CENTER
+        };
+        let offset = if self.left_handed {
+            egui::vec2(8.0, 0.0)
+        } else {
+            egui::vec2(-8.0, 0.0)
+        };
+
+        egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
+            .order(egui::Order::Foreground)
+            .anchor(anchor, offset)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(25, 30, 37, 232))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(52.0);
+                        ui.label("SIZE");
+                        let size = ui.add_sized(
+                            egui::vec2(40.0, 148.0),
+                            egui::Slider::new(&mut settings.size, 1.0..=512.0)
+                                .vertical()
+                                .show_value(false),
+                        );
+                        ui.label("ALPHA");
+                        let opacity = ui.add_sized(
+                            egui::vec2(40.0, 112.0),
+                            egui::Slider::new(&mut settings.opacity, 0.0..=1.0)
+                                .vertical()
+                                .show_value(false),
+                        );
+                        changed = size.changed() || opacity.changed();
+                        dragging = size.dragged() || opacity.dragged();
+                    });
+            });
+
+        if changed {
+            self.brush_profile = 5;
+            if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
+                self.last_error = Some(error.to_string());
+            }
+        }
+        if dragging {
+            let radius = (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
+            ui.painter().circle_stroke(
+                canvas_rect.center(),
+                radius,
+                egui::Stroke::new(1.5, Color32::WHITE),
+            );
+            ui.ctx().request_repaint();
         }
     }
 }

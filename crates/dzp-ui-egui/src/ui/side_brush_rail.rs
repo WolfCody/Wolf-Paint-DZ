@@ -57,7 +57,7 @@ pub fn show_side_brush_rail(
                             ui,
                             &mut state.brush_size,
                             1.0,
-                            512.0,
+                            1000.0,
                             true,
                             Color32::from_rgb(86, 151, 230),
                         );
@@ -197,7 +197,7 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
     settings.size = if state.brush_size.is_finite() {
-        state.brush_size.clamp(1.0, 512.0)
+        state.brush_size.clamp(1.0, 1000.0)
     } else {
         settings.size
     };

@@ -1,3 +1,0 @@
--keep class com.dzekiwolf.wolfpaintdz.core.RustBridge { native <methods>; }
--keep class com.dzekiwolf.wolfpaintdz.core.RpxNativeException { *; }
--keep class com.dzekiwolf.wolfpaintdz.core.RpxNativeException$* { <init>(java.lang.String); }

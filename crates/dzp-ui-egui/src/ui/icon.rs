@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorIcon {
@@ -11,12 +11,29 @@ pub enum VectorIcon {
     Layers,
     Settings,
     Finger,
+    Duplicate,
 }
 
 /// A high-contrast icon control with a 48×48 dp touch target.
 pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -> Response {
+    icon_button_sized(ui, icon, active, enabled, 48.0)
+}
+
+/// Icon controls enforce the 44 dp minimum touch target required by the mobile UI.
+pub fn icon_button_sized(
+    ui: &mut Ui,
+    icon: VectorIcon,
+    active: bool,
+    enabled: bool,
+    size: f32,
+) -> Response {
+    let size = if size.is_finite() {
+        size.max(44.0)
+    } else {
+        48.0
+    };
     let (rect, response) = ui.allocate_exact_size(
-        vec2(48.0, 48.0),
+        vec2(size, size),
         if enabled {
             Sense::click()
         } else {
@@ -40,8 +57,9 @@ pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -
         } else {
             visuals.text_color()
         };
-        ui.painter().rect_filled(rect, 11.0, background);
-        paint_icon(ui.painter(), rect.shrink(13.0), icon, foreground);
+        ui.painter().rect_filled(rect, 10.0, background);
+        let inset = (size * 0.27).clamp(9.0, 13.0);
+        paint_icon(ui.painter(), rect.shrink(inset), icon, foreground);
     }
     response
 }
@@ -188,6 +206,17 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                 ],
                 Stroke::new(3.0, color),
             );
+        }
+        VectorIcon::Duplicate => {
+            let offset = width * 0.18;
+            let size = vec2(width * 0.58, height * 0.58);
+            let back = Rect::from_min_size(pos2(rect.left() + offset, rect.top() + offset), size);
+            let front = Rect::from_min_size(
+                pos2(rect.left() + width * 0.08, rect.top() + height * 0.28),
+                size,
+            );
+            painter.rect_stroke(back, 2.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(front, 2.0, stroke, egui::StrokeKind::Middle);
         }
     }
 }
