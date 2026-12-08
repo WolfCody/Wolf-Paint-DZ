@@ -334,12 +334,16 @@ impl StrokeBuffer {
             })
             .transpose()?;
 
-        *reserved_bytes = requested_bytes;
         if let Some(reservation) = reservation {
-            shared_reservations.try_reserve(1)
+            // Reserve the owner slot before committing the local byte counter.
+            // If Vec growth fails, the uncommitted lease is dropped and neither
+            // accounting layer records memory that the stroke does not own.
+            shared_reservations
+                .try_reserve(1)
                 .map_err(|_| StrokeError::AllocationFailed)?;
             shared_reservations.push(reservation);
         }
+        *reserved_bytes = requested_bytes;
         Ok(())
     }
 
