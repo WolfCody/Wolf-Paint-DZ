@@ -85,6 +85,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             float orientation,
             int buttonState,
             long eventTimeNanos);
+    private static native void nativeOnPointerFocusLost();
     private static native void nativeOnImageCancelled();
     private static native void nativeOnProjectOpened(String localPath, String displayName);
     private static native void nativeOnProjectSaved(String displayName);
@@ -397,6 +398,14 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             if (bitmap != null && !bitmap.isRecycled()) {
                 bitmap.recycle();
             }
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            nativeOnPointerFocusLost();
         }
     }
 
