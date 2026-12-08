@@ -209,7 +209,7 @@ jobs:
             --ks "$CARGO_RAPK_RELEASE_KEYSTORE" \
             --ks-key-alias "$CARGO_RAPK_RELEASE_KEYSTORE_ALIAS" \
             --ks-pass "env:CARGO_RAPK_RELEASE_KEYSTORE_PASSWORD" \
-            --key-pass "env:CARGO_RAPK_RELEASE_KEY_PASSWORD" \
+            --key-pass "env:CARGO_RAPK_RELEASE_KEYSTORE_KEY_PASSWORD" \
             "$APK"
           "$APKSIGNER" verify --verbose "$APK"
 
