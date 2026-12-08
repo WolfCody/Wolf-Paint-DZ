@@ -1,6 +1,6 @@
 //! Touch-friendly HSV hue ring and barycentric saturation/value triangle.
 
-use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 const RING_SEGMENTS: usize = 180;
 const TRIANGLE_STEPS: usize = 40;
