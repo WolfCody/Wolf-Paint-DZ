@@ -550,7 +550,8 @@ impl DzpApp {
             });
 
         if changed {
-            self.brush_profile = 12;
+            // The preset list length is the shared sentinel for custom settings.
+            self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
             if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
                 self.last_error = Some(error.to_string());
             }
