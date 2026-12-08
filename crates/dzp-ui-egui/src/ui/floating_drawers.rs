@@ -60,7 +60,8 @@ fn update_header_drag(
     }
 }
 
-/// Shows a touch-sized edge drawer. Only the title bar is a drag handle; content
+/// Shows a touch-sized floating editor panel. The canvas remains visible and
+/// interactive outside the panel; only the title bar is a drag handle, so content
 /// buttons, sliders and layer rows keep their normal click/drag behavior.
 pub fn show_floating_drawer(
     ctx: &egui::Context,
@@ -121,9 +122,6 @@ pub fn show_floating_drawer(
         return (drawer_rect, action);
     }
 
-    let backdrop = ctx.layer_painter(LayerId::new(Order::Middle, Id::new((id, "backdrop"))));
-    backdrop.rect_filled(safe_rect, 0.0, Color32::from_black_alpha(92));
-
     let response = egui::Area::new(Id::new(id))
         .order(Order::Foreground)
         .fixed_pos(position)
@@ -170,16 +168,6 @@ pub fn show_floating_drawer(
     );
     drawer_rect = drawer_rect.translate(position - drawer_rect.min);
     ctx.data_mut(|data| data.insert_temp(position_id, position));
-
-    let outside_pressed = ctx.input(|input| {
-        input.pointer.button_pressed(egui::PointerButton::Primary)
-            && input.pointer.interact_pos().is_some_and(|pointer| {
-                safe_rect.contains(pointer) && !drawer_rect.contains(pointer)
-            })
-    });
-    if outside_pressed && action == DrawerAction::None {
-        action = DrawerAction::Close;
-    }
 
     (drawer_rect, action)
 }
