@@ -1396,7 +1396,7 @@ mod tests {
 
     #[test]
     fn failed_history_reservation_does_not_mutate_existing_undo_or_redo_stacks() {
-        use core_history::{History, HistoryMemoryBudget};
+        use core_history::HistoryMemoryBudget;
         use core_raster::TILE_BYTES;
 
         let (mut document, layer) = setup();
@@ -1412,6 +1412,7 @@ mod tests {
         // by the pre-existing Redo branch; a non-empty replacement cannot be retained.
         let imported_layer = document.add_layer("temporary").unwrap();
         document.set_pixel(imported_layer.0, 0, 0, 0xFFFFFFFF).unwrap();
+        document.set_pixel(imported_layer.0, 300, 0, 0xFFFFFFFF).unwrap();
         let imported_snapshot = document.snapshot_layer(imported_layer).unwrap();
         let error = history.push_created_layer(imported_snapshot).unwrap_err();
         assert_eq!(error.budget_bytes, TILE_BYTES);

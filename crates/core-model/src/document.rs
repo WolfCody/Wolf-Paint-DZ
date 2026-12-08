@@ -254,9 +254,7 @@ impl Document {
         if self.layers.contains_key(&id) || self.stores.contains_key(&id) {
             return Err(RpxError::InvalidArgument(format!("layer {} already exists", id.0)));
         }
-        if snapshot.index > self.layer_order.len() {
-            return Err(RpxError::InvalidArgument("layer snapshot order is out of range".into()));
-        }
+        let restore_index = snapshot.index.min(self.layer_order.len());
         let next_layer_id = id.0.checked_add(1)
             .ok_or_else(|| RpxError::Internal("layer ID space exhausted".into()))?;
         let mut metadata = LayerMeta::new(id, &snapshot.metadata.name)?;
@@ -278,7 +276,7 @@ impl Document {
         let store = snapshot.store.snapshot();
         self.layers.insert(id, metadata);
         self.stores.insert(id, store);
-        self.layer_order.insert(snapshot.index, id);
+        self.layer_order.insert(restore_index, id);
         self.next_layer_id = self.next_layer_id.max(next_layer_id);
         Ok(())
     }
