@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Ui, vec2};
+use eframe::egui::{self, Ui, vec2};
 
 use super::icon::{VectorIcon, icon_button_sized};
 
@@ -16,25 +16,22 @@ pub enum TopBarAction {
     ToggleHandedness,
     Undo,
     Redo,
-    Brush,
-    Eraser,
-    ToggleBrushSettings,
-    ToggleLayers,
-    OpenColorPicker,
+    ToggleFingerDrawing,
+    ToggleFullscreen,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct TopBarState {
     pub can_edit: bool,
-    pub eraser_active: bool,
     pub can_undo: bool,
     pub can_redo: bool,
     pub debug_hud: bool,
     pub left_handed: bool,
-    pub color: Color32,
+    pub finger_drawing: bool,
+    pub fullscreen: bool,
 }
 
-/// One fixed-height toolbar row. Every interactive icon has at least a 44 dp target.
+/// Compact single-row toolbar. Drawing tools and panels live in the bottom dock.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
     let spacing = ui.spacing_mut();
@@ -47,7 +44,10 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
         .max_height(48.0)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                if icon_button_sized(ui, VectorIcon::Gallery, false, true, 44.0).clicked() {
+                if icon_button_sized(ui, VectorIcon::Gallery, false, true, 44.0)
+                    .on_hover_text("Gallery")
+                    .clicked()
+                {
                     actions.push(TopBarAction::Gallery);
                 }
 
@@ -119,47 +119,29 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     }
                 });
 
-                if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 48.0).clicked() {
+                if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
+                    .on_hover_text("Undo")
+                    .clicked()
+                {
                     actions.push(TopBarAction::Undo);
                 }
-                if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 48.0).clicked() {
+                if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 44.0)
+                    .on_hover_text("Redo")
+                    .clicked()
+                {
                     actions.push(TopBarAction::Redo);
                 }
-
-                // One segmented slot switches between Brush and Eraser without
-                // duplicating high-frequency controls on narrow phone layouts.
-                let tool_icon = if state.eraser_active {
-                    VectorIcon::Eraser
-                } else {
-                    VectorIcon::Brush
-                };
-                if icon_button_sized(ui, tool_icon, true, state.can_edit, 44.0).clicked() {
-                    actions.push(if state.eraser_active {
-                        TopBarAction::Brush
-                    } else {
-                        TopBarAction::Eraser
-                    });
+                if icon_button_sized(ui, VectorIcon::Finger, state.finger_drawing, true, 44.0)
+                    .on_hover_text("Draw with finger")
+                    .clicked()
+                {
+                    actions.push(TopBarAction::ToggleFingerDrawing);
                 }
-
-                if icon_button_sized(ui, VectorIcon::Settings, false, true, 44.0).clicked() {
-                    actions.push(TopBarAction::ToggleBrushSettings);
-                }
-                if icon_button_sized(ui, VectorIcon::Layers, false, true, 44.0).clicked() {
-                    actions.push(TopBarAction::ToggleLayers);
-                }
-
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
-                if ui.is_rect_visible(rect) {
-                    ui.painter().circle_filled(rect.center(), 15.0, state.color);
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        15.0,
-                        egui::Stroke::new(1.5, Color32::WHITE),
-                    );
-                }
-                if response.clicked() {
-                    actions.push(TopBarAction::OpenColorPicker);
+                if icon_button_sized(ui, VectorIcon::Fullscreen, state.fullscreen, true, 44.0)
+                    .on_hover_text("Toggle fullscreen")
+                    .clicked()
+                {
+                    actions.push(TopBarAction::ToggleFullscreen);
                 }
             });
         });
