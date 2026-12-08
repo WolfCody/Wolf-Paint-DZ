@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn suppresses_low_speed_coordinate_jitter() {
         let mut filter = OneEuroFilter2D::default();
-        filter.filter([100.0, 100.0], 1.0 / 60.0);
+        let _ = filter.filter([100.0, 100.0], 1.0 / 60.0);
         let mut maximum_deviation = 0.0_f32;
 
         for index in 0..40 {
@@ -200,8 +200,8 @@ mod tests {
             ..OneEuroConfig::default()
         });
 
-        responsive.filter([0.0, 0.0], 1.0 / 60.0);
-        smooth_only.filter([0.0, 0.0], 1.0 / 60.0);
+        let _ = responsive.filter([0.0, 0.0], 1.0 / 60.0);
+        let _ = smooth_only.filter([0.0, 0.0], 1.0 / 60.0);
         let mut responsive_x = 0.0;
         let mut smooth_only_x = 0.0;
         for index in 1..=5 {
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn invalid_positions_do_not_poison_filter_state() {
         let mut filter = OneEuroFilter2D::default();
-        filter.filter([4.0, 8.0], 1.0 / 60.0);
+        let _ = filter.filter([4.0, 8.0], 1.0 / 60.0);
         assert_eq!(filter.filter([f32::NAN, 10.0], 1.0 / 60.0), None);
         let output = filter.filter([5.0, 9.0], f32::NAN).unwrap();
         assert!(output[0].is_finite() && output[1].is_finite());

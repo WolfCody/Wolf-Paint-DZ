@@ -1391,6 +1391,7 @@ impl DzpApp {
         let dt = ui.input(|input| input.stable_dt);
         let result = if pressed {
             self.stroke_filter.reset();
+            let _ = self.stroke_filter.filter([x, y], dt);
             self.runtime.stroke_begin(x, y, pressure)
         } else if down {
             match self.stroke_filter.filter([x, y], dt) {
