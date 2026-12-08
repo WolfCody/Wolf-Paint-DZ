@@ -432,6 +432,7 @@ dependencies = [
  "eframe",
  "log",
  "winit",
+ "jni 0.22.4",
 ]
 
 [[package]]

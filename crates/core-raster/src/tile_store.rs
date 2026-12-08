@@ -149,6 +149,15 @@ impl DerefMut for TileAllocation {
     }
 }
 
+/// Failure to import a serialized tile payload into a sparse store.
+#[derive(Debug)]
+pub enum TileStoreInsertError {
+    InvalidLength { expected: usize, actual: usize },
+    DuplicateCoordinate,
+    Allocation(std::collections::TryReserveError),
+    BudgetExceeded(TileBudgetExceeded),
+}
+
 /// The pixels of one raster layer.
 ///
 /// * Sparse: a tile exists only after a visible pixel is written.
@@ -277,6 +286,42 @@ impl TileStore {
     pub fn tile_mut(&mut self, coord: TileCoord) -> &mut Tile {
         self.try_tile_mut(coord)
             .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Imports one exact, premultiplied RGBA8 tile payload under the same
+    /// Engine-wide allocation budget used by live painting. The map and payload
+    /// allocations are reserved before the store is mutated.
+    pub fn try_insert_tile_bytes(
+        &mut self,
+        coord: TileCoord,
+        bytes: &[u8],
+    ) -> Result<bool, TileStoreInsertError> {
+        if bytes.len() != TILE_BYTES {
+            return Err(TileStoreInsertError::InvalidLength {
+                expected: TILE_BYTES,
+                actual: bytes.len(),
+            });
+        }
+        if self.tiles.contains_key(&coord) {
+            return Err(TileStoreInsertError::DuplicateCoordinate);
+        }
+        self.tiles.try_reserve(1).map_err(TileStoreInsertError::Allocation)?;
+        let reservation = self.memory_budget.as_ref()
+            .map(|budget| budget.reserve(TILE_BYTES))
+            .transpose()
+            .map_err(TileStoreInsertError::BudgetExceeded)?;
+        let tile = Tile::try_from_bytes(bytes)
+            .map_err(TileStoreInsertError::Allocation)?
+            .ok_or(TileStoreInsertError::InvalidLength {
+                expected: TILE_BYTES,
+                actual: bytes.len(),
+            })?;
+        if tile.is_transparent() {
+            return Ok(false);
+        }
+        let allocation = TileAllocation { tile, _reservation: reservation };
+        self.tiles.insert(coord, Arc::new(allocation));
+        Ok(true)
     }
 
     /// Stores a shared tile allocation (for example when undo restores one).
@@ -663,7 +708,7 @@ mod tests {
         assert_eq!(snapshot.shared_tiles(), 1);
         assert_eq!(budget.used_bytes(), TILE_BYTES);
 
-        store.try_set_pixel(10, 10, BLUE).unwrap_err();
+        assert!(store.try_set_pixel(10, 10, BLUE).is_err());
         assert_eq!(store.pixel(10, 10), RED);
         assert_eq!(budget.used_bytes(), TILE_BYTES);
         drop(snapshot);

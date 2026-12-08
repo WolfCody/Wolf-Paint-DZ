@@ -13,9 +13,9 @@ use core_render::compositor::RenderWorkspace;
 /// These are logical payload/capacity categories, not process RSS. COW tiles
 /// shared between the document and history can be counted in more than one
 /// category, intentionally avoiding under-reporting during budget planning.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub const MAX_IMAGE_IMPORT_OPERATION_PIXELS: u64 = 16 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MemoryUsage {
     /// Pixel bytes in the document's currently allocated raster tiles.
     pub document_tile_bytes: usize,
@@ -227,6 +227,56 @@ impl DrawingSession {
         // Build the candidate before cancelling any live stroke. Invalid data or
         // failed allocation therefore cannot disturb the document's current state.
         let preview = ImageImportSession::new(width, height, rgba, destination)
+            .map_err(map_image_import_error)?;
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        self.image_import_preview = Some(preview);
+        Ok(())
+    }
+
+    /// Starts an image-import preview by taking ownership of a bounded decoder buffer.
+    /// The source allocation is not copied a second time.
+    pub fn begin_image_import_owned(
+        &mut self,
+        document: &mut Document,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<()> {
+        if self.image_import_preview.is_some() {
+            return Err(RpxError::InvalidArgument(
+                "an image-import preview is already active".into(),
+            ));
+        }
+        if document.mode() != DocumentMode::Raster {
+            return Err(RpxError::InvalidArgument(
+                "image import is available only for raster documents".into(),
+            ));
+        }
+        if width == 0 || height == 0 {
+            return Err(RpxError::InvalidArgument(
+                "image dimensions must be greater than zero".into(),
+            ));
+        }
+
+        let canvas = document.canvas();
+        let scale = (f64::from(canvas.width()) / f64::from(width))
+            .min(f64::from(canvas.height()) / f64::from(height));
+        let destination_width = f64::from(width) * scale;
+        let destination_height = f64::from(height) * scale;
+        let left = (f64::from(canvas.width()) - destination_width) * 0.5;
+        let top = (f64::from(canvas.height()) - destination_height) * 0.5;
+        let right = left + destination_width;
+        let bottom = top + destination_height;
+        let destination = TransformQuad::new(
+            TransformPoint::new(left, top),
+            TransformPoint::new(right, top),
+            TransformPoint::new(right, bottom),
+            TransformPoint::new(left, bottom),
+        );
+
+        let preview = ImageImportSession::new_owned(width, height, rgba, destination)
             .map_err(map_image_import_error)?;
         if self.stroke.is_some() {
             self.stroke_cancel(document);
@@ -1329,7 +1379,7 @@ mod tests {
         assert_eq!(document.layer_ids().len(), 2);
         assert_eq!(session.active_layer_id(), Some(layer));
         assert_eq!(document.layer(layer).unwrap().name, "Imported");
-        assert!(document.layer_store(layer).unwrap().len() > 0);
+        assert!(!document.layer_store(layer).unwrap().is_empty());
         assert_eq!(document.layer_store(base_layer).unwrap().len(), 0);
         assert!(session.history.can_undo());
         assert!(!session.history.can_redo());
@@ -1345,7 +1395,7 @@ mod tests {
         assert_eq!(document.layer_ids().len(), 2);
         assert_eq!(document.layer_ids()[1], layer);
         assert_eq!(document.layer(layer).unwrap().name, "Imported");
-        assert!(document.layer_store(layer).unwrap().len() > 0);
+        assert!(!document.layer_store(layer).unwrap().is_empty());
         assert_eq!(session.active_layer_id(), Some(layer));
         assert!(!session.history.can_redo());
     }
@@ -1353,7 +1403,7 @@ mod tests {
     #[test]
     fn import_tile_budget_failure_rolls_back_layer_and_preserves_redo_history() {
         use core_model::TileMemoryBudget;
-        use core_raster::TILE_BYTES;
+        const TILE_BYTES: usize = 256 * 256 * 4;
 
         let canvas = CanvasSize::new(256, 256).unwrap();
         let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES));
@@ -1392,7 +1442,9 @@ mod tests {
         assert!(session.history.can_redo(), "a failed Apply must not clear Redo");
         assert_eq!(session.active_layer_id(), Some(base_layer));
         assert!(session.memory_usage(&document).image_import_source_bytes > 0);
-        assert!(session.redo(&mut document), "the pre-existing Redo action must remain usable");
+        assert!(!session.redo(&mut document), "history is intentionally blocked while the import preview is active");
+        session.cancel_image_import();
+        assert!(session.redo(&mut document), "the pre-existing Redo action must remain usable after cancelling the preview");
         assert_eq!(document.layer_store(base_layer).unwrap().pixel(4, 4), [255, 0, 0, 255]);
     }
 
@@ -1420,7 +1472,7 @@ mod tests {
     #[test]
     fn failed_history_reservation_does_not_mutate_existing_undo_or_redo_stacks() {
         use core_history::HistoryMemoryBudget;
-        use core_raster::TILE_BYTES;
+        const TILE_BYTES: usize = 256 * 256 * 4;
 
         let canvas = CanvasSize::new(512, 256).unwrap();
         let mut document = Document::new("history-reservation-test", DocumentMode::Raster, canvas).unwrap();
