@@ -256,7 +256,7 @@ This is an addendum to the earlier Kotlin/Compose implementation audit. It recor
 | Existing Rust raster core | Preserved in `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` |
 | Platform-independent drawing session | Extracted into `core-session` by merged PR #178 |
 | Legacy JNI bridge / `core-ffi` | Still present; not yet retired |
-| Pure Rust GameActivity/egui UI | Scaffold present in `crates/dzp-ui-egui`; not full feature parity |
+| Pure Rust NativeActivity/egui UI | Scaffold present in `crates/dzp-ui-egui`; not full feature parity |
 | Egui brush/stroke/Undo/Redo integration | Proposed in open PR #179 at this audit; not counted as merged |
 | Stylus pressure, palm rejection, two-finger camera gestures | Not yet verified in Pure Rust path |
 | Dirty-rectangle GL texture updates | Not implemented; full texture replacement is the current proposed first integration fallback |
@@ -312,7 +312,7 @@ This table distinguishes implementation already connected to the new egui path f
 | Sparse raster model/tiles, brush/eraser algorithms, COW history, CPU compositor | Reused from the existing Rust core |
 | Platform-independent drawing session | `core-session`, extracted in PR #178 |
 | Legacy JNI / Kotlin / Compose / Gradle app | Still present as a fallback; not retired |
-| egui/GameActivity application | Merged scaffold and runtime integration |
+| egui/NativeActivity application | Merged scaffold and runtime integration |
 | Basic raster document and layer | Implemented: sparse starter document/layer owned by Engine |
 | Brush stroke begin/move/end/cancel | Implemented via `DrawingSession` |
 | Undo/Redo | Connected to Rust session |
@@ -386,7 +386,7 @@ The in-memory Gallery rows represent open runtime documents, not files on disk. 
 
 | Feature | Pure Rust state |
 |---|---|
-| GameActivity/egui/glow app entry | Implemented in `crates/dzp-ui-egui`; APK build acceptance remains a separate CI/device gate |
+| NativeActivity/egui/glow app entry | Implemented in `crates/dzp-ui-egui`; APK build acceptance remains a separate CI/device gate |
 | Raster document/session/brush/history | Reuses existing Rust crates through `EditorRuntime` and `core-session` |
 | Canvas brush/eraser and Undo/Redo | Connected to the Rust runtime |
 | Dirty-rectangle GL texture upload | Implemented; CPU composition still full-viewport on dirty frames |

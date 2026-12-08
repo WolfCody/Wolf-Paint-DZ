@@ -17,8 +17,8 @@
 | kotlinx-coroutines | 1.11.0 | Latest stable (May 2026). |
 | androidx.test ext-junit / runner | 1.3.0 / 1.7.0 | AndroidX test release page. |
 | JUnit | 4.13.2 | |
-| eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-game-activity. |
-| winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and GameActivity glue; matches egui-winit 0.38.0. |
+| eframe / egui | 0.38.0 | Pinned exact in the Android UI crate; Rust 1.95 MSRV, compatible with the repository's Rust 1.99.1 toolchain. Features are limited to default_fonts, glow and android-native-activity. |
+| winit | 0.30.13 | Exact direct pin for the AndroidApp re-export and NativeActivity glue; matches egui-winit 0.38.0. |
 | android-activity | 0.6.x (resolved by winit) | Do not add directly: use Winit's re-export so only one Android entry-point glue implementation is linked. |
 | AndroidX GameActivity | 4.4.2 | Pinned Maven AAR required by the android-activity game-activity backend; resolved without a Gradle project or project Kotlin source. |
 | AndroidX Core | 1.19.1 | Explicit stable AAR required by the GameActivity Java superclass (`androidx.core.view.OnApplyWindowInsetsListener`); GameActivity 4.4.2's published POM declares no transitive dependencies. |

@@ -1,6 +1,6 @@
 # DZP — Pure Rust Android migration
 
-**Target:** Rust UI with egui/eframe, winit, Android GameActivity and the glow OpenGL ES renderer.  
+**Target:** Rust UI with egui/eframe, winit, Android NativeActivity and the glow OpenGL ES renderer.  
 **Base snapshot:** main at `d13ec43fd3fc257db2289060d6a41a86d4571a85`.  
 **Status:** Iteration 3 is in progress. The egui canvas uses the Rust session directly, retains a GL texture with dirty-rectangle uploads, skips clean CPU composites, and has basic two-touch gesture/cancel routing. The adaptive layer panel is in the UI; full document lifecycle, hardware stylus/palm rejection, image picker/Apply and persistence are still outstanding. This document records actual implementation status, not aspirational feature claims.
 
@@ -12,7 +12,7 @@
 - Platform Android services (raw input metadata and the Storage Access Framework picker) will be isolated from the raster core.
 - The CPU compositor remains the pixel-correct reference implementation. A GPU presentation path must be parity-tested against it.
 
-## Android GameActivity constraint
+## Previous GameActivity design note (superseded)
 
 The Rust `game-activity` backend uses the AndroidX `GameActivity` class supplied by the pinned 4.4.2 AAR. The Pure Rust manifest selects that activity directly and loads the Rust `android_main` entry point; no project-owned Java/Kotlin launcher or application JNI bridge is part of the Pure Rust app.
 
@@ -256,3 +256,18 @@ This section supersedes earlier status statements in this document where they co
 ### Legacy retirement gates
 
 Keep `app/`, Gradle/wrapper, `core-ffi`, the legacy JNI bridge and legacy CI. Remove them only in a separate cleanup PR after durable persistence, feature/input parity, Pure Rust APK and all package-policy checks, emulator tests, and physical Android 15 acceptance pass on the exact cleanup candidate. A successful host test or Android cross-target `cargo check` alone is not proof of a launchable/device-accepted APK.
+
+
+## Current Android backend correction — NativeActivity (2026-12-08)
+
+**This section supersedes the earlier GameActivity choice documented above.** The first Pure Rust APK attempt after merging the JNI 0.22.4 source fix reached Java compilation but failed because the javac classpath contained only the `games-activity:4.4.2` AAR. The compiler could not resolve its AndroidX AppCompat/Core superclass and window-insets interface.
+
+The pinned `cargo-rapk 0.24.0` release documents that every Maven artifact must be listed explicitly (no transitive resolution) and that AARs which require resource/manifest merging are rejected. GameActivity's AndroidX class hierarchy is therefore a poor fit for this Gradle-free packaging path. The UI now uses the framework `android.app.NativeActivity` backend supported by the pinned winit/eframe versions.
+
+- Both eframe and direct winit Android features are `android-native-activity`.
+- The launcher activity is `WolfPaintNativeActivity`, a small Java subclass of `android.app.NativeActivity`. It uses only Android framework APIs for SAF and bounded image decoding; no AndroidX Maven AAR is required.
+- Rust still enters through `android_main(AndroidApp)`. The `EditorRuntime`, egui screens, Glow canvas presenter, JNI 0.22.4 callbacks, offline/permission policy, `Cargo.lock`, Android target list and 16 KiB linker configuration are retained.
+- The activity manifest continues to load native library `main`. The Java code remains a narrow platform adapter, not a Kotlin UI or a replacement for the Rust application.
+- The backend change is **not accepted yet**: the NativeActivity APK must pass Java compilation, packaging, merged-manifest/no-INTERNET verification, every ELF 16 KiB check, APK zip alignment and post-merge CI. Emulator and physical Android 15 acceptance remain separate gates.
+
+The former GameActivity section above is historical design context only; it is no longer the active build target.

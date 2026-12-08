@@ -9,7 +9,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
 
-import com.google.androidgamesdk.GameActivity;
+import android.app.NativeActivity;
 
 import java.io.InputStream;
 import java.io.IOException;
@@ -18,12 +18,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * GameActivity subclass that provides the system Storage Access Framework picker
+ * NativeActivity subclass that provides the system Storage Access Framework picker
  * and a strictly bounded image decoder for the Pure Rust UI.
  *
  * This is intentionally isolated from the legacy app/ Kotlin and JNI fallback.
  */
-public final class WolfPaintGameActivity extends GameActivity {
+public final class WolfPaintNativeActivity extends NativeActivity {
     private static final String TAG = "WolfPaintSAF";
     private static final int REQUEST_OPEN_IMAGE = 0xD2F;
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;

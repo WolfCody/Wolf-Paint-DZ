@@ -1,6 +1,6 @@
 # DZP — Dzek Wolf Paint
 
-DZP is an offline Android raster-painting application. Its active migration target is a Pure Rust UI built with egui/eframe, winit, Android GameActivity and the Glow OpenGL ES renderer.
+DZP is an offline Android raster-painting application. Its active migration target is a Pure Rust UI built with egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
 
 The repository is in a **staged migration**. The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and already contains the Welcome screen, a session-local multi-document gallery, drawing tools, brush settings, layer controls, basic multi-touch viewport gestures and an Android image-import/transform/Apply flow. The Kotlin/Jetpack Compose/Gradle/JNI application remains as a fallback until durable storage, input parity, packaging, CI and physical-device acceptance are complete.
 
@@ -12,7 +12,7 @@ Reviewed source: `main` at `efbb0e8a63641fce898a4b03704abf6d8640277b`; PR #247 c
 
 | Area | Pure Rust status |
 |---|---|
-| Android entry | `dzp-ui-egui`, eframe/egui, winit, Android GameActivity and Glow; idle `ControlFlow::Wait` |
+| Android entry | `dzp-ui-egui`, eframe/egui, winit, Android NativeActivity and Glow; idle `ControlFlow::Wait` |
 | Raster engine | Reuses `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
 | Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture with dirty-rectangle `glTexSubImage2D`; CPU still recomposites the full viewport on a dirty frame |
 | Gallery | In-memory create/list/select/close, per-document session/history, validated custom canvas dimensions, lazy visible-row thumbnails and 32-entry texture cache |
@@ -48,7 +48,7 @@ The old `app/` project still contains the Kotlin/Jetpack Compose UI, the legacy 
 
 The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. Build-time retrieval of pinned Cargo/Maven dependencies is not runtime network access.
 
-The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a GameActivity APK with 16 KiB page-size configuration, checks the merged manifest/ELF segments and verifies APK zip alignment. A successful host test alone is not an installable APK or physical-device acceptance.
+The Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches Android target dependencies, runs Rust formatting/tests/Clippy and Python policy tests, checks Android targets, runs cargo-deny, builds a NativeActivity APK with 16 KiB page-size configuration, checks the merged manifest/ELF segments and verifies APK zip alignment. A successful host test alone is not an installable APK or physical-device acceptance.
 
 The legacy Android fallback is checked separately by `.github/workflows/android.yml`. Its Gradle, JNI export, R8 and instrumentation checks remain relevant until legacy retirement is approved by all acceptance gates.
 
