@@ -454,6 +454,23 @@ impl DzpApp {
             return;
         }
 
+        if self.eyedropper_mode && pressed {
+            if let Some(sampled_color) = self.runtime.sample_visible_color(x, y) {
+                let mut settings = self.runtime.brush_settings();
+                self.previous_color = settings.color;
+                settings.color = sampled_color;
+                if let Err(error) = self.runtime.set_brush_settings(settings) {
+                    self.last_error = Some(error.to_string());
+                } else {
+                    self.eyedropper_mode = false;
+                }
+            }
+            self.canvas_input_gate.finish();
+            self.stroke_filter.reset();
+            ui.ctx().request_repaint();
+            return;
+        }
+
         if !self.finger_drawing && !active_stroke {
             self.leave_canvas_focus();
             return;
