@@ -35,11 +35,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_SAVE_PROJECT = 0xD31;
     private static final int REQUEST_EXPORT_PNG = 0xD32;
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_DIMENSION = 32768;
     private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
     private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
-    private static final int MAX_DIMENSION = 32768;
-    private static final long MAX_RPX_FILE_BYTES = 640L * 1024L * 1024L;
-    private static final long MAX_PNG_FILE_BYTES = 512L * 1024L * 1024L;
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
     private static final String STAGING_DIRECTORY = "saved-projects";
     private static final String STAGING_RPX_NAME = ".dzp-saf-export.rpx";
@@ -48,13 +46,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final ExecutorService BACKGROUND_IO =
             Executors.newSingleThreadExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "wolf-paint-file-io");
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    private static final ExecutorService FILE_TRANSFER =
-            Executors.newSingleThreadExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "wolf-paint-saf-transfer");
                 thread.setDaemon(true);
                 return thread;
             });
@@ -163,10 +154,10 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             BACKGROUND_IO.execute(() -> copyProjectToStaging(selectedUri));
         } else if (requestCode == REQUEST_SAVE_PROJECT) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_RPX_NAME, MAX_RPX_FILE_BYTES, false));
+                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, false));
         } else {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_PNG_NAME, MAX_PNG_FILE_BYTES, true));
+                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, true));
         }
     }
 
@@ -184,7 +175,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 if (input == null) {
                     throw new IOException("The selected project could not be opened");
                 }
-                copyBounded(input, output, MAX_RPX_FILE_BYTES);
+                copyBounded(input, output, MAX_RPX_TRANSFER_BYTES);
                 output.flush();
                 output.getFD().sync();
             }
