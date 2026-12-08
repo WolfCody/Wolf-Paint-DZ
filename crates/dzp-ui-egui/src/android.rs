@@ -622,11 +622,14 @@ impl DzpApp {
                                         size_response.changed() || opacity_response.changed();
                                     dragging =
                                         size_response.dragged() || opacity_response.dragged();
-                                    if ui.small_button(if self.finger_drawing {
-                                        "Finger ✓"
-                                    } else {
-                                        "Finger"
-                                    }).clicked() {
+                                    if ui
+                                        .small_button(if self.finger_drawing {
+                                            "Finger ✓"
+                                        } else {
+                                            "Finger"
+                                        })
+                                        .clicked()
+                                    {
                                         self.finger_drawing = !self.finger_drawing;
                                     }
                                     if ui.small_button("100%").clicked() {
