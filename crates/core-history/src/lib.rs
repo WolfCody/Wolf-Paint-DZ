@@ -618,6 +618,57 @@ mod tests {
     }
 
     #[test]
+    fn rejected_committed_stroke_clears_stale_undo_and_redo_entries() {
+        let (mut document, layer) = document();
+        let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
+        let mut history = History::with_shared_budget(TILE_BYTES * 2, Arc::clone(&shared));
+
+        document.set_pixel(layer.0, 10, 10, 0xFFFF_0000).unwrap();
+        assert!(history.push(StrokeEntry {
+            tiles: vec![TileSnapshot {
+                layer,
+                coord: TileCoord::new(0, 0),
+                before: None,
+            }],
+        }));
+        assert!(history.undo(&mut document));
+        assert!(history.can_redo());
+        assert_eq!(document.layer_store(layer).unwrap().pixel(10, 10)[3], 0);
+
+        // A new committed stroke touches two tiles while the old Redo snapshot
+        // occupies the entire shared history budget.
+        document.set_pixel(layer.0, 20, 20, 0xFF00_FF00).unwrap();
+        document.set_pixel(layer.0, 300, 20, 0xFF00_FF00).unwrap();
+        assert!(!history.push_committed_stroke(StrokeEntry {
+            tiles: vec![
+                TileSnapshot {
+                    layer,
+                    coord: TileCoord::new(0, 0),
+                    before: None,
+                },
+                TileSnapshot {
+                    layer,
+                    coord: TileCoord::new(1, 0),
+                    before: None,
+                },
+            ],
+        }));
+
+        assert!(!history.can_undo());
+        assert!(!history.can_redo());
+        assert_eq!(history.resident_bytes(), 0);
+        assert_eq!(shared.used_bytes(), 0);
+        assert_eq!(
+            document.layer_store(layer).unwrap().pixel(20, 20),
+            [0, 255, 0, 255]
+        );
+        assert_eq!(
+            document.layer_store(layer).unwrap().pixel(300, 20),
+            [0, 255, 0, 255]
+        );
+    }
+
+    #[test]
     fn rejected_shared_budget_push_preserves_existing_redo_entries() {
         let (mut document, layer) = document();
         let shared = Arc::new(HistoryMemoryBudget::new(TILE_BYTES));
