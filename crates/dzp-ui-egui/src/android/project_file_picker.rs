@@ -28,6 +28,12 @@ pub(crate) enum ProjectFileEvent {
     PngExported {
         display_name: String,
     },
+    JpegExported {
+        display_name: String,
+    },
+    WebpExported {
+        display_name: String,
+    },
     Failed(String),
     Cancelled,
 }
@@ -36,6 +42,8 @@ enum Request {
     OpenProject,
     SaveProject,
     ExportPng,
+    ExportJpeg,
+    ExportWebp,
 }
 
 static EVENT: OnceLock<Mutex<Option<ProjectFileEvent>>> = OnceLock::new();
@@ -113,6 +121,22 @@ fn launch(app: &AndroidApp, request: Request) {
                         &[],
                     )?;
                 }
+                Request::ExportJpeg => {
+                    env.call_method(
+                        activity.as_ref(),
+                        jni_str!("launchJpegExportPicker"),
+                        jni_sig!(() -> void),
+                        &[],
+                    )?;
+                }
+                Request::ExportWebp => {
+                    env.call_method(
+                        activity.as_ref(),
+                        jni_str!("launchWebpExportPicker"),
+                        jni_sig!(() -> void),
+                        &[],
+                    )?;
+                }
             }
             Ok(())
         });
@@ -134,6 +158,14 @@ pub(crate) fn launch_save_project(app: &AndroidApp) {
 
 pub(crate) fn launch_png_export(app: &AndroidApp) {
     launch(app, Request::ExportPng);
+}
+
+pub(crate) fn launch_jpeg_export(app: &AndroidApp) {
+    launch(app, Request::ExportJpeg);
+}
+
+pub(crate) fn launch_webp_export(app: &AndroidApp) {
+    launch(app, Request::ExportWebp);
 }
 
 #[unsafe(no_mangle)]
@@ -190,6 +222,38 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
         let display_name = display_name.try_to_string(env)?;
         set_event(ProjectFileEvent::PngExported { display_name });
+        Ok(())
+    });
+    outcome.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnJpegExported<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    display_name: JString<'local>,
+) {
+    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        let display_name = display_name.try_to_string(env)?;
+        set_event(ProjectFileEvent::JpegExported { display_name });
+        Ok(())
+    });
+    outcome.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWebpExported<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    display_name: JString<'local>,
+) {
+    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        let display_name = display_name.try_to_string(env)?;
+        set_event(ProjectFileEvent::WebpExported { display_name });
         Ok(())
     });
     outcome.resolve::<ThrowRuntimeExAndDefault>();
