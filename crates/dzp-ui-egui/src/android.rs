@@ -53,10 +53,10 @@ impl DzpApp {
         visuals.selection.bg_fill = Color32::from_rgb(74, 94, 111);
         context.egui_ctx.set_visuals(visuals);
 
-        let mut style = (*context.egui_ctx.style()).clone();
-        style.spacing.interact_size = egui::Vec2::splat(48.0);
-        style.spacing.item_spacing = egui::vec2(12.0, 10.0);
-        context.egui_ctx.set_style(style);
+        context.egui_ctx.global_style_mut(|style| {
+            style.spacing.interact_size = egui::Vec2::splat(48.0);
+            style.spacing.item_spacing = egui::vec2(12.0, 10.0);
+        });
 
         Ok(Self {
             runtime: EditorRuntime::new(work_dir)?,
@@ -199,9 +199,9 @@ impl DzpApp {
 
     fn show_welcome(&mut self, ui: &mut egui::Ui) {
         let mut next_screen = None;
-        egui::TopBottomPanel::top("dzp-welcome-top")
+        egui::Panel::top("dzp-welcome-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(RichText::new("DZP").strong());
                     ui.label("Dzek Wolf Paint");
@@ -217,7 +217,7 @@ impl DzpApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space((ui.available_height() * 0.16).max(32.0));
                     ui.label(
@@ -266,9 +266,9 @@ impl DzpApp {
         let mut open_document = None;
         let mut close_document = None;
 
-        egui::TopBottomPanel::top("dzp-gallery-top")
+        egui::Panel::top("dzp-gallery-top")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(
                         RichText::new("Your documents")
@@ -285,7 +285,7 @@ impl DzpApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 if documents.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(40.0);
@@ -751,9 +751,9 @@ impl eframe::App for DzpApp {
         }
 
         let mut return_to_gallery = false;
-        egui::TopBottomPanel::top("dzp-top-bar")
+        egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("Gallery").clicked() {
                         return_to_gallery = true;
@@ -801,9 +801,9 @@ impl eframe::App for DzpApp {
         }
 
         if self.show_brush && ui.available_width() >= 560.0 {
-            egui::SidePanel::left("dzp-brush-settings")
-                .default_width(230.0)
-                .min_width(190.0)
+            egui::Panel::left("dzp-brush-settings")
+                .default_size(230.0)
+                .min_size(190.0)
                 .resizable(true)
                 .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(
                     25,
@@ -811,7 +811,7 @@ impl eframe::App for DzpApp {
                     37,
                     (self.panel_opacity * 255.0).round() as u8,
                 )))
-                .show_inside(ui, |ui| self.show_brush_panel(ui));
+                .show(ui, |ui| self.show_brush_panel(ui));
         } else if self.show_brush {
             let mut open = self.show_brush;
             egui::Window::new("Brush")
@@ -823,9 +823,9 @@ impl eframe::App for DzpApp {
         }
 
         if self.show_layers && ui.available_width() >= 560.0 {
-            egui::SidePanel::right("dzp-layers")
-                .default_width(240.0)
-                .min_width(190.0)
+            egui::Panel::right("dzp-layers")
+                .default_size(240.0)
+                .min_size(190.0)
                 .resizable(true)
                 .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(
                     25,
@@ -833,7 +833,7 @@ impl eframe::App for DzpApp {
                     37,
                     (self.panel_opacity * 255.0).round() as u8,
                 )))
-                .show_inside(ui, |ui| self.show_layer_panel(ui));
+                .show(ui, |ui| self.show_layer_panel(ui));
         } else if self.show_layers {
             let mut open = self.show_layers;
             egui::Window::new("Layers")
@@ -846,7 +846,7 @@ impl eframe::App for DzpApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
                 let response = ui.allocate_response(available, Sense::drag());
                 let pixels_per_point = ui.ctx().pixels_per_point().max(1.0);
