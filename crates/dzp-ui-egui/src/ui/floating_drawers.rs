@@ -27,7 +27,7 @@ pub fn show_floating_drawer(
         .order(Order::Foreground)
         .anchor(anchor, offset)
         .show(ctx, |ui| {
-            egui::Frame::default()
+            let frame_response = egui::Frame::default()
                 .fill(Color32::from_rgba_unmultiplied(25, 31, 40, 238))
                 .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(30)))
                 .corner_radius(14.0)
@@ -43,7 +43,7 @@ pub fn show_floating_drawer(
                     ui.separator();
                     add_contents(ui);
                 });
-            drawer_rect = ui.min_rect();
+            drawer_rect = frame_response.response.rect;
         });
 
     let outside_pressed = ctx.input(|input| {
