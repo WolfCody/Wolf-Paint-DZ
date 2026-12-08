@@ -827,6 +827,7 @@ impl DzpApp {
                         &memory,
                         self.frame_render_ms,
                         self.frame_copy_ms,
+                        self.runtime.presentation_buffer_bytes(),
                     );
                 }
 

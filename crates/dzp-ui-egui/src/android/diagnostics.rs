@@ -12,6 +12,7 @@ pub(super) fn paint_memory_hud(
     memory: &MemoryUsage,
     render_ms: f32,
     copy_ms: f32,
+    presentation_bytes: usize,
 ) {
     paint_compact_hud(
         ui.painter(),
@@ -28,6 +29,9 @@ pub(super) fn paint_memory_hud(
             tiles_mib: memory.engine_tile_payload_bytes / (1024 * 1024),
             stroke_mib: memory.engine_active_stroke_bytes / (1024 * 1024),
             history_mib: memory.history_snapshot_bytes / (1024 * 1024),
+            workspace_mib: memory.render_workspace_bytes / (1024 * 1024),
+            import_mib: memory.image_import_source_bytes / (1024 * 1024),
+            frame_mib: presentation_bytes / (1024 * 1024),
         },
     );
 }

@@ -1644,6 +1644,11 @@ impl EditorRuntime {
         self.last_pointer = None;
     }
 
+    /// Retained capacity of the reusable CPU presentation frame buffer.
+    pub fn presentation_buffer_bytes(&self) -> usize {
+        self.frame_rgba.capacity()
+    }
+
     pub fn memory_usage(&self) -> MemoryUsage {
         let document = self
             .document
