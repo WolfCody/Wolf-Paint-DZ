@@ -1092,6 +1092,15 @@ impl EditorRuntime {
     /// Creates a new in-memory document and makes it the active editor document.
     pub fn create_document(&mut self, name: &str, width: u32, height: u32) -> Result<Handle> {
         let canvas = CanvasSize::new(width, height)?;
+        if self.session.has_image_import_preview() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before creating a document".into(),
+            ));
+        }
+        if self.has_active_stroke() {
+            self.stroke_end()?;
+        }
+
         let handle = self
             .engine
             .create_document(name, DocumentMode::Raster, canvas)?;
@@ -1187,12 +1196,9 @@ impl EditorRuntime {
                 self.stroke_end()?;
             }
         }
-        self.autosave_document(handle)?;
-
+        // Finalize the active stroke before writing recovery data so the
+        // snapshot contains the last committed pixels, not the previous frame.
         if self.dirty_since.contains_key(&handle) {
-            if handle == self.document_handle && self.has_active_stroke() {
-                self.stroke_end()?;
-            }
             self.autosave_document(handle)?;
         }
 
@@ -1430,6 +1436,77 @@ mod tests {
         assert!(remaining[0].active);
 
         drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn creating_a_document_finalizes_and_autosaves_the_previous_live_stroke() {
+        let work_dir = temp_work_dir("create-finalizes-stroke");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original = runtime.active_document_handle();
+        let blank = runtime.thumbnail_rgba(original, 64, 48).unwrap();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        let next = runtime.create_document("Next", 64, 64).unwrap();
+
+        assert_eq!(runtime.active_document_handle(), next);
+        assert!(!runtime.has_active_stroke());
+        assert!(runtime.dirty_since.contains_key(&original));
+
+        let storage = runtime.storage.get(&original).unwrap().clone();
+        runtime
+            .dirty_since
+            .insert(original, Instant::now() - AUTOSAVE_DEBOUNCE);
+        assert!(runtime.autosave_if_due().unwrap());
+        assert!(storage.autosave_path.is_file());
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let summary = recovered
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "Untitled" && item.width == 128)
+            .expect("the previous document should survive the transition");
+        assert!(summary.recovered);
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(actual, blank, "the committed stroke must be in the recovery image");
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn closing_a_document_flushes_its_final_live_stroke_before_switching_away() {
+        let work_dir = temp_work_dir("close-finalizes-stroke");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let closing = runtime.active_document_handle();
+        let blank = runtime.thumbnail_rgba(closing, 64, 48).unwrap();
+
+        runtime.create_document("Keep open", 64, 64).unwrap();
+        runtime.select_document(closing).unwrap();
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+
+        let storage = runtime.storage.get(&closing).unwrap().clone();
+        runtime.close_document(closing).unwrap();
+        assert!(storage.autosave_path.is_file());
+        assert!(!runtime.has_active_stroke());
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let summary = recovered
+            .documents()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "Untitled" && item.width == 128)
+            .expect("the closed document should remain recoverable");
+        assert!(summary.recovered);
+        let actual = recovered.thumbnail_rgba(summary.handle, 64, 48).unwrap();
+        assert_ne!(actual, blank, "the final stroke must be in the recovery image");
+
+        drop(recovered);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
 
