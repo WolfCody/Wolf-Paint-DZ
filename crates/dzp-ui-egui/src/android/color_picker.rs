@@ -440,10 +440,7 @@ mod tests {
             Color32::from_rgb(0, 255, 0),
             "saturation/value square top-right must be the selected hue"
         );
-        assert_eq!(
-            image.pixels[SV_STEPS * (SV_STEPS + 1)],
-            Color32::BLACK
-        );
+        assert_eq!(image.pixels[SV_STEPS * (SV_STEPS + 1)], Color32::BLACK);
         assert_eq!(image.pixels[image.pixels.len() - 1], Color32::BLACK);
     }
 
