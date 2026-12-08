@@ -136,11 +136,10 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 }
             }
 
-            contentInsetLeftPx = left;
-            contentInsetTopPx = top;
-
             int paddingLeft = baseLeft + left;
             int paddingTop = baseTop + top;
+            contentInsetLeftPx = paddingLeft;
+            contentInsetTopPx = paddingTop;
             int paddingRight = baseRight + right;
             int paddingBottom = baseBottom + bottom;
             if (view.getPaddingLeft() != paddingLeft
