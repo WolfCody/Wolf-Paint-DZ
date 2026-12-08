@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use core_raster::{TileCoord, TileMemoryBudget, TILE_BYTES, TILE_SIZE};
+use core_raster::{TileCoord, TileMemoryBudget, TILE_BYTES};
 
 use crate::document::{CanvasSize, Document, DocumentMode};
 use crate::error::{Result, RpxError};
