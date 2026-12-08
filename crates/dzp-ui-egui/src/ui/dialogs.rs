@@ -1,6 +1,8 @@
 //! Save and saved-project dialogs.
 
-use super::super::{AppScreen, DzpApp};
+use eframe::egui;
+
+use super::super::{list_saved_projects, safe_project_stem, AppScreen, DzpApp};
 
 impl DzpApp {
     pub(in crate::android) fn render_save_dialog(&mut self, context: &egui::Context) {

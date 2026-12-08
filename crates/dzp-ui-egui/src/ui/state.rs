@@ -1,7 +1,9 @@
 //! Presentation-only state. Raster/document buffers stay in EditorRuntime.
 
 use std::collections::HashMap;
+
 use eframe::egui::TextureHandle;
+
 use super::super::{AppScreen, ImportDragState, DEFAULT_PANEL_OPACITY};
 
 pub(super) struct UiState {
