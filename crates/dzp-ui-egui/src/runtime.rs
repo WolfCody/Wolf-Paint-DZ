@@ -182,10 +182,6 @@ fn autosave_is_newer(project: &Path, autosave: &Path) -> bool {
     }
 }
 
-fn matching_base_is_current(journal_path: &Path, source_path: &Path, document_id: u64, journal_exists: bool) -> bool {
-    journal_exists && RecoveryJournal::matches_base(journal_path, source_path, document_id).unwrap_or(false)
-}
-
 /// Owns one live raster document and its editor session for the lifetime of the UI.
 pub struct EditorRuntime {
     // The Engine owns the process-wide 512 MiB unique-tile budget and registry.
@@ -295,6 +291,7 @@ impl EditorRuntime {
                 }
             }
 
+            let mut journal_matches_source = matching_base.is_some();
             let mut source_path = matching_base.unwrap_or(preferred_path);
             let mut recovered = source_path == autosave_path;
             let mut handle = match engine.open_rpx(&source_path) {
@@ -304,6 +301,7 @@ impl EditorRuntime {
                         "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
                     ));
                     source_path = project_path.clone();
+                    journal_matches_source = false;
                     recovered = false;
                     let _ = fs::remove_file(&autosave_path);
                     match engine.open_rpx(&source_path) {
@@ -322,7 +320,7 @@ impl EditorRuntime {
 
             let mut journal_ready = false;
             let mut journal_was_corrupt = false;
-            if matching_base_is_current(&journal_path, &source_path, id, journal_path.exists()) {
+            if journal_matches_source && journal_path.is_file() {
                 let document = engine.document(handle)?;
                 let replay_result = {
                     let mut guard = document
