@@ -137,12 +137,14 @@ pub fn show_floating_drawer(
                 .rect
         });
     let mut drawer_rect = response.inner;
-    position.x = position
-        .x
-        .clamp(safe_rect.left(), (safe_rect.right() - drawer_rect.width()).max(safe_rect.left()));
-    position.y = position
-        .y
-        .clamp(safe_rect.top(), (safe_rect.bottom() - drawer_rect.height()).max(safe_rect.top()));
+    position.x = position.x.clamp(
+        safe_rect.left(),
+        (safe_rect.right() - drawer_rect.width()).max(safe_rect.left()),
+    );
+    position.y = position.y.clamp(
+        safe_rect.top(),
+        (safe_rect.bottom() - drawer_rect.height()).max(safe_rect.top()),
+    );
     drawer_rect = drawer_rect.translate(position - drawer_rect.min);
     ctx.data_mut(|data| data.insert_temp(position_id, position));
 
