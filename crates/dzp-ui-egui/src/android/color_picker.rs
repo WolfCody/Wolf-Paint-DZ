@@ -183,8 +183,9 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
                 .rem_euclid(360.0);
         } else {
             hsv.v = (delta.length() / disk_radius.max(1.0)).clamp(0.0, 1.0);
-            hsv.s = (delta.angle() + std::f32::consts::FRAC_PI_2)
-                .rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+            let saturation_angle =
+                (delta.angle() + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
+            hsv.s = (1.0 - saturation_angle.cos()) * 0.5;
         }
     };
 
@@ -220,7 +221,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
 
     let hue_handle = center + Vec2::angled((hsv.h - 90.0).to_radians()) * ring_mid;
     let saturation_handle = center
-        + Vec2::angled(-std::f32::consts::FRAC_PI_2 + hsv.s * std::f32::consts::TAU)
+        + Vec2::angled(-std::f32::consts::FRAC_PI_2 + (1.0 - 2.0 * hsv.s).acos())
             * (hsv.v * disk_radius);
     draw_handle(
         ui,
