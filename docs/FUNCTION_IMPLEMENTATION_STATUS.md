@@ -448,17 +448,45 @@ This section supersedes all older feature tables above.
 
 Autosave currently writes full atomic RPX snapshots after a debounce. It is crash-recovery snapshotting, not an append-only write-ahead log (WAL). The Pure Rust frontend is not ready for legacy retirement until its Android APK and device acceptance gates pass.
 
-## Current SAF export milestone — PR #289 (2026-12-08)
+## Verified Pure Rust status — main 3898ec7a (2026-12-08)
 
-The current Pure Rust UI status is:
+This is the current source snapshot and supersedes the older PR #289 export table and earlier feature-status tables. Those earlier entries remain historical records, not current status.
 
-| Feature | Current status |
+| Feature | Current Pure Rust state |
 |---|---|
-| NativeActivity SAF import of local image | Implemented; bounded decode, Rust preview and transactional Apply |
-| NativeActivity SAF Open for RPX | Implemented; selected URI streamed to bounded staging then validated by Rust |
-| NativeActivity SAF Save As for RPX | Implemented; Rust writes a verified archive before Java streams it to the provider |
-| Flattened PNG export | Implemented; Rust renders the full document and encodes a bounded PNG before SAF copy |
-| Flattened JPEG/WebP export | Pending |
-| Append-only operation/tile WAL | Pending; autosave currently uses atomic full-RPX snapshots |
-| Stylus ToolType, tilt/buttons, palm rejection | Pending device input validation |
-| Removal of legacy Kotlin/Compose/Gradle/JNI fallback | Not allowed until acceptance gates pass |
+| Android frontend | egui/eframe + winit + NativeActivity; Rust owns the editor UI, runtime and drawing/session state |
+| Gallery/documents | Create/list/select/close multiple open documents, with per-document session/history and lazy thumbnail rendering; persistent project and recovery index is app-private |
+| Raster engine | Shared Rust sparse-tile engine, brush/eraser, stroke memory budgets, COW history, Undo/Redo and runtime-backed layers |
+| Image import | NativeActivity SAF picker, 64 MiB bounded RGBA8 decode, Rust-owned non-destructive transform preview, Cancel and transactional Apply |
+| Project persistence | Versioned RPX v1, bounded validation, atomic safe writes, app-private recovery snapshots and startup recovery |
+| Incremental recovery | Append-only tile WAL with checkpoint/replay is implemented; host integration tests cover recovery/restart paths |
+| External file exchange | SAF RPX Open/Save As and flattened PNG/JPEG/lossless-WebP export are implemented through bounded staging |
+| Native pointer input | NativeActivity mirrors pointer IDs, ToolType, historical/current coordinates and timestamps, pressure, tilt, orientation and buttons into a bounded Rust queue |
+| Stylus/palm behavior | Rust routes stylus/eraser samples, blocks finger drawing while a pen is hovering/contacting and for 450 ms after release/exit, and restores hardware-eraser settings on cancellation |
+| Tilt behavior | Tilt/orientation are captured for diagnostics; brush-shape dynamics do not yet use them |
+| Physical Android acceptance | Pending: verify input/tool mapping, pressure curves, palm rejection, lifecycle/rotation/resume, sustained drawing and memory on real Android 15 hardware |
+| Diagnostics | Full R/C/S phase-timing HUD is still pending |
+| Legacy fallback | `app/`, Gradle, `core-ffi` and their validation remain until all migration acceptance gates pass |
+
+### Android build evidence
+
+- PR #320 removed stale NativeActivity Rust APIs/duplicate SAF handlers. Its Android ARM64 and x86_64 target compiles passed.
+- PR #321 fixed duplicate Java JNI declarations and replaced the nonexistent framework palm tool constant with a private `-1` sentinel, decoded by Rust as `PointerToolType::Palm`.
+- Pure Rust APK run [48003531618](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48003531618) completed successfully on the PR #321 source SHA. It built and uploaded `dzp-pure-rust-debug-apk`; APK manifest/offline checks, native ELF 16 KiB PT_LOAD alignment and APK ZIP alignment all passed.
+- Post-merge verification on main SHA `3898ec7a36aef3bec68aea8a0038f5f5490b8adc` was running when this audit was written. Check the exact-main Actions run before calling main CI fully green.
+
+### Rust share measurement
+
+A source-tree count of non-empty physical lines (including comments and tests) gives approximately:
+
+| Source | Files | Non-empty lines |
+|---|---:|---:|
+| Rust | 40 | 17,058 |
+| Kotlin | 38 | 6,940 |
+| Java NativeActivity shim | 1 | 510 |
+
+Rust is therefore about **69.6%** of all counted non-empty .rs/.kt/.java lines while the legacy Kotlin application and its tests remain in the repository. Excluding that legacy Kotlin fallback, Rust is about **97.1%** of Rust + Java shim lines. This is a transparent source-line estimate, not a semantic measure of application logic or binary size. The Java file remains Android platform glue for system SAF/input APIs.
+
+### Retirement rule
+
+Do not delete the Kotlin/Compose app, Gradle project/wrapper, `core-ffi` or legacy CI merely to inflate the Rust percentage. Retire them only in a separate change after feature parity, exact-head CI, emulator smoke/lifecycle coverage and physical Android 15 acceptance pass; replace every legacy-only check with equivalent Pure Rust verification.
