@@ -140,6 +140,28 @@ jobs:
       - name: Install pinned cargo-rapk
         run: cargo install cargo-rapk --version "$CARGO_RAPK_VERSION" --locked
 
+      - name: Create ephemeral CI signing key for test APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/dzp-ci-release.p12"
+          PASSWORD="dzp-ci-ephemeral"
+          keytool -genkeypair -noprompt \
+            -keystore "$KEYSTORE" \
+            -storetype PKCS12 \
+            -storepass "$PASSWORD" \
+            -keypass "$PASSWORD" \
+            -alias dzp-ci \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=DZP CI Test, OU=Automated Build, O=WolfCody, L=CI, ST=CI, C=US"
+          {
+            echo "CARGO_RAPK_RELEASE_KEYSTORE=$KEYSTORE"
+            echo "CARGO_RAPK_RELEASE_KEYSTORE_PASSWORD=$PASSWORD"
+            echo "CARGO_RAPK_RELEASE_KEYSTORE_ALIAS=dzp-ci"
+            echo "CARGO_RAPK_RELEASE_KEYSTORE_KEY_PASSWORD=$PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "A temporary CI-only signing key was generated for installable smoke-test APKs."
+
       - name: Build Pure Rust NativeActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
@@ -190,6 +212,7 @@ jobs:
           echo "- Artifact: dzp-pure-rust-release-apk" >> "$GITHUB_STEP_SUMMARY"
           echo "- Profile: release (symbols stripped)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Size limit: 48 MiB; ABI: arm64-v8a only" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing: ephemeral CI-only key (not for production distribution)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manifest: no INTERNET permission" >> "$GITHUB_STEP_SUMMARY"
           echo "- Native libraries: every PT_LOAD segment checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
 
