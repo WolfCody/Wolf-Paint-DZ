@@ -1,5 +1,4 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
-use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorIcon {
@@ -19,8 +18,7 @@ pub fn icon_button(ui: &mut Ui, icon: VectorIcon, active: bool, enabled: bool) -
     icon_button_sized(ui, icon, active, enabled, 48.0)
 }
 
-/// A compact icon control for dense toolbars. The caller chooses the hit target;
-/// Undo/Redo keep the full 48 dp target while secondary actions use 40 dp.
+/// Icon controls enforce the 44 dp minimum touch target required by the mobile UI.
 pub fn icon_button_sized(
     ui: &mut Ui,
     icon: VectorIcon,
@@ -29,7 +27,7 @@ pub fn icon_button_sized(
     size: f32,
 ) -> Response {
     let size = if size.is_finite() {
-        size.max(32.0)
+        size.max(44.0)
     } else {
         48.0
     };
