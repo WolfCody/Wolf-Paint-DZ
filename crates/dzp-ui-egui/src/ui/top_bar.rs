@@ -34,8 +34,7 @@ pub struct TopBarState {
     pub color: Color32,
 }
 
-/// Draws one compact toolbar row. Every direct-touch control is at least 44 dp;
-/// Undo/Redo retain 48 dp for their high-frequency actions.
+/// One fixed-height toolbar row. Every interactive icon has at least a 44 dp target.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     let mut actions = Vec::new();
     let spacing = ui.spacing_mut();
@@ -145,8 +144,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
             actions.push(TopBarAction::ToggleLayers);
         }
 
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
         if ui.is_rect_visible(rect) {
             ui.painter().circle_filled(rect.center(), 15.0, state.color);
             ui.painter().circle_stroke(
