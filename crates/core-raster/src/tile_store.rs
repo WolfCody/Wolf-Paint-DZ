@@ -144,9 +144,7 @@ pub struct TileAllocation {
 }
 
 impl TileAllocation {
-    fn transparent(
-        budget: Option<&Arc<TileMemoryBudget>>,
-    ) -> Result<Self, TileStoreMutationError> {
+    fn transparent(budget: Option<&Arc<TileMemoryBudget>>) -> Result<Self, TileStoreMutationError> {
         let reservation = budget
             .map(|budget| budget.reserve(TILE_BYTES))
             .transpose()
