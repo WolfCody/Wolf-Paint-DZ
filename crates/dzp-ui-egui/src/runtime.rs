@@ -249,7 +249,6 @@ impl EditorRuntime {
                 match engine.open_rpx(&autosave_path) {
                     Ok(handle) => Some(handle),
                     Err(autosave_error) if has_project => {
-                        recovered = false;
                         warnings.push(format!(
                             "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
                         ));
