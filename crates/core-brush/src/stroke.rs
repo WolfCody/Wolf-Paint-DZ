@@ -248,13 +248,17 @@ impl StrokeState {
             return Ok(());
         }
 
-        let phase = if self.last_spacing.is_finite() && self.last_spacing > 0.0 {
-            (self.distance_acc / self.last_spacing).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
         let spacing = effective_dab_spacing(&self.brush, zoom, distance, self.distance_acc);
-        self.distance_acc = phase * spacing;
+        if !self.last_spacing.is_finite()
+            || self.last_spacing <= 0.0
+            || (spacing - self.last_spacing).abs() > f32::EPSILON * spacing.max(self.last_spacing)
+        {
+            // distance_acc is measured in canvas pixels, not as a fraction of
+            // the previous spacing. Restart the phase when zoom or the safety
+            // cap changes the step so an old remainder cannot create stacked
+            // dabs at the next input point.
+            self.distance_acc = 0.0;
+        }
         self.last_spacing = spacing;
         let mut distance_to_next_dab = spacing - self.distance_acc;
         while distance_to_next_dab <= distance {
@@ -332,6 +336,28 @@ mod tests {
         assert!((at_one_to_one - 0.5).abs() <= f32::EPSILON);
         assert!((at_minimum_zoom * MIN_ZOOM - MIN_DAB_SCREEN_SPACING).abs() < 0.0001);
         assert!((zoomed_in - 0.5).abs() <= f32::EPSILON);
+    }
+
+    #[test]
+    fn changing_zoom_restarts_spacing_phase_in_canvas_units() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            size: 1.0,
+            spacing: 0.25,
+            ..Brush::default()
+        };
+        let mut stroke = StrokeState::begin(20.0, 20.0, 1.0, &mut store, 64, 64, &brush).unwrap();
+
+        // Simulate a partial interval at 1:1, then zoom far out before the next
+        // sample. A canvas-space remainder must not be scaled as a percentage.
+        stroke.distance_acc = 0.25;
+        stroke.last_spacing = 0.5;
+        stroke
+            .move_to_with_zoom(30.0, 20.0, 1.0, &mut store, 64, 64, MIN_ZOOM)
+            .unwrap();
+
+        assert!((stroke.last_spacing - 512.0).abs() < 0.001);
+        assert!((stroke.distance_acc - 10.0).abs() < 0.001);
     }
 
     #[test]
