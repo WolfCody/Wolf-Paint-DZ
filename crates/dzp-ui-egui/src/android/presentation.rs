@@ -3,7 +3,7 @@
 use super::*;
 
 impl DzpApp {
-    fn update_canvas_texture(
+    pub(super) fn update_canvas_texture(
         &mut self,
         ctx: &egui::Context,
         frame: &mut eframe::Frame,
