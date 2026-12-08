@@ -267,5 +267,4 @@ impl DzpApp {
             ui.ctx().request_repaint();
         }
     }
-
 }
