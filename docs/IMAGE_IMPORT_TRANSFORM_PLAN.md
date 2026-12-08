@@ -1,6 +1,6 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status on main 8840998b8e5bf7b2409f6c826307e7dadd409706 (2026-12-08):** projective geometry, bounded Android image decode, the framework NativeActivity `ACTION_OPEN_DOCUMENT` picker, Rust-owned transform preview, move/scale/rotate, perspective-corner editing, transactional Apply into one sparse raster layer/Undo operation, and non-destructive Cancel are implemented. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. User-selected project-file SAF Save As/Open and flattened PNG/JPEG/WebP export remain unimplemented.
+**Status on main 8840998b8e5bf7b2409f6c826307e7dadd409706 (2026-12-08):** projective geometry, bounded Android image decode, the framework NativeActivity `ACTION_OPEN_DOCUMENT` picker, Rust-owned transform preview, move/scale/rotate, perspective-corner editing, transactional Apply into one sparse raster layer/Undo operation, and non-destructive Cancel are implemented. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. User-selected RPX SAF Open/Save As and flattened PNG export are now implemented through NativeActivity; flattened JPEG/WebP remain unimplemented.
 
 ## Product behavior
 
@@ -112,7 +112,7 @@ This is not yet the full feature. Transform gestures now update the temporary qu
 4. **Transform interaction (implemented in the current slice):** move the image by dragging inside its frame, edit perspective by dragging one of four corner handles, and scale/rotate with two fingers. Rust returns and validates the quad; every pointer coordinate is mapped through the existing Rust viewport. The visible blue outline/handles are drawn only into the opaque editor frame, never into document pixels or transparent export. The input queue coalesces adjacent absolute quad updates to the newest pointer position without crossing stroke or Cancel commands.
 5. **Commit/history:** add Apply after transform interaction is validated. Rasterize into sparse tiles with complete tile-budget rollback and exactly one new layer / one Undo-Redo unit. Keep Cancel non-destructive.
 6. **Save/open .rpx:** native ZIP serializer/parser, versioned manifest, deterministic entries, transactional loading and atomic internal snapshot.
-7. **Flattened export:** full-document PNG/JPEG/WebP output through SAF, with alpha rules and streaming bounds.
+7. **Flattened export:** full-document PNG output through SAF is implemented; JPEG/WebP output and format-specific options remain pending.
 8. **Recovery and acceptance:** atomic RPX autosave/recovery and malformed-file tests are implemented; append-only WAL, emulator/physical-device tests and Android 15 acceptance remain pending.
 
 ## Required regression tests
@@ -165,7 +165,7 @@ The bridge used by the image picker is a small Java/JNI platform adapter, not th
 4. Move, perspective-corner editing and two-finger scale/rotation — implemented in the Pure Rust UI.
 5. Apply into a sparse raster layer with transactional allocation and one Undo/Redo entry — implemented; retain regression tests for success and failure paths.
 6. Versioned .rpx archive save/open with transactional loading — implemented in core-model and connected to the app-private Saved Projects UI.
-7. SAF project-file import/export and flattened PNG/JPEG/WebP export — pending; the current NativeActivity picker is wired for image import only.
+7. SAF RPX import/Save As and flattened PNG export — implemented in PR #289; JPEG/WebP export remains pending.
 8. Debounced atomic RPX autosave and startup crash recovery — implemented and covered by restart/corruption tests. Append-only WAL journaling and physical Android 15 acceptance remain pending.
 
 Do not carry forward the earlier statements that steps 3–5 are wholly pending. The next product milestone is external SAF project-file interchange and flattened image export, followed by hardware stylus/palm validation; do not reimplement the already-connected app-private RPX store or image Apply.
@@ -181,3 +181,14 @@ Earlier milestones in this document are historical snapshots. The active Pure Ru
 **Integrated:** persistent runtime IDs, debounced app-private autosave and startup recovery after committed edits. The recovery path restores the newest valid project/autosave and retains the saved project when an autosave is corrupt. Merged PRs #270 and #277 repair startup recovery parsing and ensure corrupt-autosave fallback clears stale recovery state. Exact-head CI and Android device acceptance remain separate gates.
 
 Current app-private Save is separate from SAF export; flattened PNG/JPEG/WebP export, raster-to-vector conversion, and vector/animation RPX content are not included. RPX v1 is raster-only.
+## Current project-file SAF and PNG export integration — PR #289 (2026-12-08)
+
+This section supersedes earlier statements above that the NativeActivity SAF shim is wired only for image import.
+
+- RPX Open uses ACTION_OPEN_DOCUMENT, a bounded background file copy into app-private staging, then the existing Rust RPX parser and transactional runtime open.
+- RPX Save As creates a validated local snapshot with the existing bounded RPX writer, then streams it through ACTION_CREATE_DOCUMENT to the selected destination.
+- Flattened PNG export renders the full document (not the editor camera viewport), encodes PNG in Rust, and sends the completed staging file through ACTION_CREATE_DOCUMENT.
+- Cancellation or provider I/O errors are returned as UI events; app-private canonical projects remain the source of truth.
+- The Java NativeActivity shim does not decode pixels for project export. It performs only bounded file streaming; the raster compositor, RPX parsing/writing and PNG encoding are Rust.
+- The JNI bridge invokes zero-argument Java picker methods, and Rust and Java staging files share the same app-private saved-projects directory/filenames.
+- Remaining export work: JPEG/WebP, user-configurable flattening/background/quality options, append-only WAL, and physical-device verification of SAF providers and large-file handling.

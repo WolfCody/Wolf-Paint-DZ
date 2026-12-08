@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use core_model::raster_layer::LayerId;
 use core_model::{
-    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, Result, RpxError,
+    CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
+    RecoveryJournal, RecoverySnapshot, Result, RpxError,
 };
 use core_session::{DrawingSession, MemoryUsage, new_shared_raster_drawing_session};
 
@@ -23,6 +24,7 @@ const MAX_FLATTENED_EXPORT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
 const PROJECT_DIRECTORY: &str = "projects";
 const AUTOSAVE_DIRECTORY: &str = "autosaves";
+const JOURNAL_DIRECTORY: &str = "journals";
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
 
 fn checked_frame_buffer_len(width: u32, height: u32, budget_bytes: usize) -> Result<usize> {
@@ -106,14 +108,19 @@ pub struct DocumentSummary {
     pub recovered: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct DocumentStorage {
+    id: u64,
     project_path: PathBuf,
     autosave_path: PathBuf,
+    journal_path: PathBuf,
+    journal_base_path: PathBuf,
+    journal_ready: bool,
+    recovery_snapshot: RecoverySnapshot,
     recovered: bool,
 }
 
-fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
+fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf, PathBuf) {
     (
         work_dir
             .join(PROJECT_DIRECTORY)
@@ -121,6 +128,9 @@ fn storage_paths(work_dir: &Path, id: u64) -> (PathBuf, PathBuf) {
         work_dir
             .join(AUTOSAVE_DIRECTORY)
             .join(format!("autosave-{id}.rpx")),
+        work_dir
+            .join(JOURNAL_DIRECTORY)
+            .join(format!("journal-{id}.wal")),
     )
 }
 
@@ -188,9 +198,11 @@ pub struct EditorRuntime {
     storage: HashMap<Handle, DocumentStorage>,
     projects_dir: PathBuf,
     autosaves_dir: PathBuf,
+    journals_dir: PathBuf,
     next_document_id: u64,
     dirty_since: HashMap<Handle, Instant>,
     startup_warning: Option<String>,
+    persistence_warning: Option<String>,
 }
 
 fn make_session(document: &Document) -> Result<DrawingSession> {
@@ -223,8 +235,10 @@ impl EditorRuntime {
         let work_dir = work_dir.as_ref();
         let projects_dir = work_dir.join(PROJECT_DIRECTORY);
         let autosaves_dir = work_dir.join(AUTOSAVE_DIRECTORY);
+        let journals_dir = work_dir.join(JOURNAL_DIRECTORY);
         fs::create_dir_all(&projects_dir).map_err(|error| RpxError::Io(error.to_string()))?;
         fs::create_dir_all(&autosaves_dir).map_err(|error| RpxError::Io(error.to_string()))?;
+        fs::create_dir_all(&journals_dir).map_err(|error| RpxError::Io(error.to_string()))?;
         let engine = Engine::new(EngineConfig::new(work_dir))?;
 
         let project_files = scan_storage_ids(&projects_dir, "project-")?;
@@ -239,65 +253,136 @@ impl EditorRuntime {
         let mut warnings = Vec::new();
 
         for id in ids {
-            let (project_path, autosave_path) = storage_paths(work_dir, id);
+            let (project_path, autosave_path, journal_path) = storage_paths(work_dir, id);
             let has_project = project_files.contains_key(&id);
             let has_autosave = autosave_files.contains_key(&id);
             let prefer_autosave =
                 has_autosave && (!has_project || autosave_is_newer(&project_path, &autosave_path));
-            let mut recovered = prefer_autosave;
-            let loaded = if prefer_autosave {
-                match engine.open_rpx(&autosave_path) {
-                    Ok(handle) => Some(handle),
-                    Err(autosave_error) if has_project => {
+            let preferred_path = if prefer_autosave {
+                autosave_path.clone()
+            } else {
+                project_path.clone()
+            };
+            // Always prefer the newest checkpoint first. A journal that still
+            // matches an older RPX must never make us discard a newer, valid
+            // autosave (for example, when checkpoint commit succeeded but WAL
+            // rebase was interrupted).
+            let mut source_path = preferred_path;
+            let mut recovered = source_path == autosave_path;
+            let mut handle = match engine.open_rpx(&source_path) {
+                Ok(handle) => handle,
+                Err(autosave_error) if source_path == autosave_path && has_project => {
+                    warnings.push(format!(
+                        "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                    ));
+                    source_path = project_path.clone();
+                    recovered = false;
+                    let _ = fs::remove_file(&autosave_path);
+                    match engine.open_rpx(&source_path) {
+                        Ok(handle) => handle,
+                        Err(project_error) => {
+                            warnings
+                                .push(format!("Project {id} could not be opened: {project_error}"));
+                            continue;
+                        }
+                    }
+                }
+                Err(error) => {
+                    warnings.push(format!(
+                        "Project/recovery file {id} could not be opened: {error}"
+                    ));
+                    continue;
+                }
+            };
+
+            // Only replay a WAL whose fingerprint matches the checkpoint that
+            // was actually selected and successfully opened. Never fall back
+            // to an older checkpoint just because the journal matches it.
+            let mut journal_matches_source = false;
+            if journal_path.is_file() {
+                match RecoveryJournal::matches_base(&journal_path, &source_path, id) {
+                    Ok(true) => journal_matches_source = true,
+                    Ok(false) => warnings.push(format!(
+                        "Recovery journal for project {id} did not match the newest valid checkpoint; the stale journal was not replayed"
+                    )),
+                    Err(error) => warnings.push(format!(
+                        "Recovery journal for project {id} could not be checked ({error}); it was not replayed"
+                    )),
+                }
+            }
+
+            let mut journal_ready = false;
+            let mut journal_was_corrupt = false;
+            if journal_matches_source && journal_path.is_file() {
+                let document = engine.document(handle)?;
+                let replay_result = {
+                    let mut guard = document
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    RecoveryJournal::replay(&journal_path, &source_path, id, &mut guard)
+                };
+                match replay_result {
+                    Ok(sequence) => {
+                        recovered |= sequence != 0;
+                        journal_ready = true;
+                    }
+                    Err(error) => {
                         warnings.push(format!(
-                            "Autosave for project {id} could not be restored ({autosave_error}); the last saved project was opened instead"
+                            "Recovery journal for project {id} was rejected ({error}); the last valid RPX checkpoint was restored"
                         ));
-                        recovered = false;
-                        match engine.open_rpx(&project_path) {
-                            Ok(handle) => {
-                                let _ = fs::remove_file(&autosave_path);
-                                Some(handle)
-                            }
-                            Err(project_error) => {
+                        journal_was_corrupt = true;
+                        let _ = engine.close_document(handle);
+                        match engine.open_rpx(&source_path) {
+                            Ok(reopened) => handle = reopened,
+                            Err(reopen_error) => {
                                 warnings.push(format!(
-                                    "Project {id} could not be opened: {project_error}"
+                                    "Project {id} could not be reopened after journal rejection: {reopen_error}"
                                 ));
-                                None
+                                continue;
                             }
                         }
                     }
-                    Err(error) => {
-                        warnings.push(format!("Recovery file {id} could not be opened: {error}"));
-                        None
+                }
+            }
+
+            if !journal_ready {
+                if journal_path.exists() {
+                    let diagnostic = if journal_was_corrupt {
+                        journal_path.with_extension("wal.corrupt")
+                    } else {
+                        journal_path.with_extension("wal.stale")
+                    };
+                    if let Err(error) = fs::rename(&journal_path, diagnostic) {
+                        warnings.push(format!(
+                            "Old recovery journal for project {id} could not be archived: {error}"
+                        ));
                     }
                 }
-            } else {
-                if has_autosave {
-                    let _ = fs::remove_file(&autosave_path);
+                match RecoveryJournal::reset(&journal_path, &source_path, id) {
+                    Ok(()) => journal_ready = true,
+                    Err(error) => warnings.push(format!(
+                        "Recovery journal for project {id} could not be initialized: {error}"
+                    )),
                 }
-                match engine.open_rpx(&project_path) {
-                    Ok(handle) => Some(handle),
-                    Err(error) => {
-                        warnings.push(format!("Project {id} could not be opened: {error}"));
-                        None
-                    }
-                }
-            };
-            let Some(handle) = loaded else {
-                continue;
-            };
+            }
+
             let document = engine.document(handle)?;
-            let session = {
+            let (session, recovery_snapshot) = {
                 let guard = document
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                make_session(&guard)?
+                (make_session(&guard)?, RecoverySnapshot::capture(&guard)?)
             };
             storage.insert(
                 handle,
                 DocumentStorage {
+                    id,
                     project_path,
                     autosave_path,
+                    journal_path,
+                    journal_base_path: source_path,
+                    journal_ready,
+                    recovery_snapshot,
                     recovered,
                 },
             );
@@ -345,6 +430,7 @@ impl EditorRuntime {
             storage,
             projects_dir,
             autosaves_dir,
+            journals_dir,
             next_document_id,
             dirty_since: HashMap::new(),
             startup_warning: if warnings.is_empty() {
@@ -352,6 +438,7 @@ impl EditorRuntime {
             } else {
                 Some(warnings.join("; "))
             },
+            persistence_warning: None,
         };
 
         // The first-run empty canvas is a valid project recovery point too.
@@ -368,19 +455,135 @@ impl EditorRuntime {
             .next_document_id
             .checked_add(1)
             .ok_or_else(|| RpxError::Internal("persistent document ID space exhausted".into()))?;
+        let project_path = self.projects_dir.join(format!("project-{id}.rpx"));
+        let autosave_path = self.autosaves_dir.join(format!("autosave-{id}.rpx"));
+        let journal_path = self.journals_dir.join(format!("journal-{id}.wal"));
+        let document = self.engine.document(handle)?;
+        let recovery_snapshot = {
+            let guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            RecoverySnapshot::capture(&guard)?
+        };
         self.storage.insert(
             handle,
             DocumentStorage {
-                project_path: self.projects_dir.join(format!("project-{id}.rpx")),
-                autosave_path: self.autosaves_dir.join(format!("autosave-{id}.rpx")),
+                id,
+                project_path: project_path.clone(),
+                autosave_path,
+                journal_path,
+                journal_base_path: project_path,
+                journal_ready: false,
+                recovery_snapshot,
                 recovered: false,
             },
         );
         Ok(())
     }
 
+    /// Appends a tile/metadata delta before allowing the event loop to return.
+    /// A failed append is surfaced to the UI and the full RPX autosave remains
+    /// scheduled as a bounded fallback.
     fn mark_document_dirty(&mut self, handle: Handle) {
         self.dirty_since.insert(handle, Instant::now());
+        let current = match self.engine.document(handle) {
+            Ok(document) => {
+                let guard = document
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match RecoverySnapshot::capture(&guard) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        self.persistence_warning = Some(format!(
+                            "Incremental recovery snapshot failed; a full autosave is scheduled: {error}"
+                        ));
+                        return;
+                    }
+                }
+            }
+            Err(error) => {
+                self.persistence_warning = Some(format!(
+                    "Incremental recovery could not access the document; a full autosave is scheduled: {error}"
+                ));
+                return;
+            }
+        };
+
+        let Some(storage) = self.storage.get(&handle) else {
+            self.persistence_warning = Some(
+                "Incremental recovery has no persistent document identity; a full autosave is scheduled".into(),
+            );
+            return;
+        };
+        let journal_path = storage.journal_path.clone();
+        let base_path = storage.journal_base_path.clone();
+        let document_id = storage.id;
+        let journal_ready = storage.journal_ready;
+        let previous = storage.recovery_snapshot.clone();
+
+        if !journal_ready {
+            match RecoveryJournal::reset(&journal_path, &base_path, document_id) {
+                Ok(()) => {
+                    if let Some(record) = self.storage.get_mut(&handle) {
+                        record.journal_ready = true;
+                    }
+                }
+                Err(error) => {
+                    self.persistence_warning = Some(format!(
+                        "Incremental recovery journal could not be initialized; a full autosave is scheduled: {error}"
+                    ));
+                    return;
+                }
+            }
+        }
+
+        let delta = match previous.encode_delta(&current) {
+            Ok(delta) => delta,
+            Err(RpxError::ResourceLimit {
+                requested_bytes,
+                budget_bytes,
+            }) => {
+                if let Err(error) = self.autosave_document(handle) {
+                    self.persistence_warning = Some(format!(
+                        "Large edit needs a checkpoint ({requested_bytes} bytes, limit {budget_bytes}) and autosave failed: {error}"
+                    ));
+                }
+                return;
+            }
+            Err(error) => {
+                self.persistence_warning = Some(format!(
+                    "Incremental recovery delta could not be encoded; a full autosave is scheduled: {error}"
+                ));
+                return;
+            }
+        };
+
+        let Some(delta) = delta else {
+            if let Some(record) = self.storage.get_mut(&handle) {
+                record.recovery_snapshot = current;
+            }
+            return;
+        };
+        if delta.len() > MAX_JOURNAL_RECORD_BYTES {
+            if let Err(error) = self.autosave_document(handle) {
+                self.persistence_warning = Some(format!(
+                    "Large edit checkpoint failed; recovery remains at the previous committed state: {error}"
+                ));
+            }
+            return;
+        }
+        match RecoveryJournal::append(&journal_path, document_id, &delta) {
+            Ok(_) => {
+                if let Some(record) = self.storage.get_mut(&handle) {
+                    record.recovery_snapshot = current;
+                }
+            }
+            Err(error) => {
+                self.persistence_warning = Some(format!(
+                    "Incremental recovery write failed; a full autosave is scheduled: {error}"
+                ));
+            }
+        }
     }
 
     fn autosave_document(&mut self, handle: Handle) -> Result<()> {
@@ -388,6 +591,27 @@ impl EditorRuntime {
             RpxError::Internal("document has no persistent storage identity".into())
         })?;
         self.engine.save_rpx(handle, &storage.autosave_path)?;
+        let document = self.engine.document(handle)?;
+        let recovery_snapshot = {
+            let guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            RecoverySnapshot::capture(&guard)?
+        };
+        let reset_result =
+            RecoveryJournal::reset(&storage.journal_path, &storage.autosave_path, storage.id);
+        if let Some(record) = self.storage.get_mut(&handle) {
+            record.journal_base_path = storage.autosave_path;
+            record.recovery_snapshot = recovery_snapshot;
+            record.journal_ready = reset_result.is_ok();
+        }
+        if let Err(error) = reset_result {
+            // The checkpoint is already durable. Keep it as the recovery source;
+            // the next edit retries journal initialization before appending.
+            self.persistence_warning = Some(format!(
+                "Autosave checkpoint succeeded, but the journal could not be rebased: {error}"
+            ));
+        }
         self.dirty_since.remove(&handle);
         Ok(())
     }
@@ -426,8 +650,13 @@ impl EditorRuntime {
         self.startup_warning.as_deref()
     }
 
-    /// Writes the active or selected document as its canonical in-app RPX project
-    /// and removes the crash-recovery journal only after the durable project succeeds.
+    /// Returns and clears the most recent persistence warning for the UI.
+    pub fn take_persistence_warning(&mut self) -> Option<String> {
+        self.persistence_warning.take()
+    }
+
+    /// Writes a canonical RPX checkpoint and rebases the journal only after
+    /// the replacement project has been atomically committed.
     pub fn save_persistent_document(&mut self, handle: Handle) -> Result<()> {
         if handle == self.document_handle && self.session.has_image_import_preview() {
             return Err(RpxError::InvalidArgument(
@@ -446,10 +675,29 @@ impl EditorRuntime {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(RpxError::Io(error.to_string())),
         }
-        self.dirty_since.remove(&handle);
+        let document = self.engine.document(handle)?;
+        let recovery_snapshot = {
+            let guard = document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            RecoverySnapshot::capture(&guard)?
+        };
+        let reset_result =
+            RecoveryJournal::reset(&storage.journal_path, &storage.project_path, storage.id);
         if let Some(record) = self.storage.get_mut(&handle) {
+            record.journal_base_path = storage.project_path;
+            record.recovery_snapshot = recovery_snapshot;
+            record.journal_ready = reset_result.is_ok();
             record.recovered = false;
         }
+        if let Err(error) = reset_result {
+            // The canonical project is already durable; the next edit retries
+            // journal initialization against this new base before any append.
+            self.persistence_warning = Some(format!(
+                "Project save succeeded, but the recovery journal could not be rebased: {error}"
+            ));
+        }
+        self.dirty_since.remove(&handle);
         Ok(())
     }
 
@@ -592,12 +840,27 @@ impl EditorRuntime {
         let height = canvas.height();
         let byte_len = checked_frame_buffer_len(width, height, MAX_FLATTENED_EXPORT_BYTES)?;
         let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(byte_len)
-            .map_err(|error| RpxError::Internal(format!("unable to reserve export pixels: {error}")))?;
+        pixels.try_reserve_exact(byte_len).map_err(|error| {
+            RpxError::Internal(format!("unable to reserve export pixels: {error}"))
+        })?;
         pixels.resize(byte_len, 0);
         self.session.render_canvas_to_buffer(&document, &mut pixels);
         Ok((width, height, pixels))
+    }
+
+    /// Writes the flattened document as a straight-alpha PNG through the bounded
+    /// streaming encoder. The temporary viewport used by render_flattened_rgba
+    /// excludes editor zoom, pan, rotation and UI chrome.
+    pub fn export_flattened_png(&mut self, destination: impl AsRef<Path>) -> Result<()> {
+        let (width, height, pixels) = self.render_flattened_rgba()?;
+        crate::png_export::write_rgba_png_atomic(destination.as_ref(), width, height, &pixels)
+            .map_err(|error| RpxError::Io(format!("PNG export failed: {error}")))?;
+        Ok(())
+    }
+
+    /// Produces a safe Unicode filename stem for a Save As suggestion.
+    pub fn suggested_project_file_name(&self) -> String {
+        crate::project_paths::safe_project_stem(&self.document_name())
     }
 
     pub fn frame_rgba(&self) -> &[u8] {
@@ -732,7 +995,7 @@ impl EditorRuntime {
             self.mark_dirty_rect(rect);
         }
         self.last_pointer = None;
-        if result.is_ok() {
+        if result.is_ok() && had_active_stroke {
             self.mark_document_dirty(self.document_handle);
         }
         result
@@ -1604,6 +1867,133 @@ mod tests {
     }
 
     #[test]
+    fn runtime_replays_committed_wal_after_restart_before_autosave_debounce() {
+        let work_dir = temp_work_dir("wal-crash-recovery");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let original_handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&original_handle).unwrap().clone();
+
+        runtime.stroke_begin(24.0, 32.0, 1.0).unwrap();
+        runtime.stroke_move(52.0, 40.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+
+        // The append-only transaction is synced before the two-second full
+        // autosave debounce expires. Simulate process death at this boundary.
+        assert!(storage.journal_path.is_file());
+        assert!(std::fs::metadata(&storage.journal_path).unwrap().len() > 36);
+        assert!(!storage.autosave_path.exists());
+        let expected = runtime.thumbnail_rgba(original_handle, 64, 48).unwrap();
+        drop(runtime);
+
+        let mut recovered = EditorRuntime::new(&work_dir).unwrap();
+        let documents = recovered.documents().unwrap();
+        let restored = documents
+            .iter()
+            .find(|item| item.name == "Untitled")
+            .expect("WAL-recovered document should be present after restart");
+        assert_eq!((restored.width, restored.height), (128, 96));
+        assert_eq!(restored.layer_count, 1);
+        assert!(restored.recovered);
+        let actual = recovered.thumbnail_rgba(restored.handle, 64, 48).unwrap();
+        assert_eq!(actual, expected);
+
+        drop(recovered);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn newest_valid_autosave_wins_when_journal_rebase_is_interrupted() {
+        let work_dir = temp_work_dir("newest-autosave-stale-wal");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+
+        runtime.stroke_begin(12.0, 18.0, 1.0).unwrap();
+        runtime.stroke_move(32.0, 26.0, 0.9).unwrap();
+        runtime.stroke_end().unwrap();
+        // Preserve a valid WAL bound to the original canonical project, before
+        // the later edit is incorporated into the autosave checkpoint.
+        let stale_project_wal = fs::read(&storage.journal_path).unwrap();
+
+        runtime.stroke_begin(72.0, 58.0, 1.0).unwrap();
+        runtime.stroke_move(102.0, 72.0, 0.85).unwrap();
+        runtime.stroke_end().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        runtime.autosave_document(handle).unwrap();
+        let expected = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+
+        // Simulate a crash after the RPX autosave has been committed but before
+        // its WAL rebase becomes durable: the old journal still matches project.rpx.
+        fs::write(&storage.journal_path, stale_project_wal).unwrap();
+        assert!(autosave_is_newer(
+            &storage.project_path,
+            &storage.autosave_path
+        ));
+        assert!(
+            RecoveryJournal::matches_base(&storage.journal_path, &storage.project_path, storage.id)
+                .unwrap()
+        );
+
+        drop(runtime);
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(
+            documents[0].recovered,
+            "the newest autosave checkpoint must win"
+        );
+        assert!(
+            restored.startup_warning().is_some_and(|warning| {
+                warning.contains("did not match the newest valid checkpoint")
+            }),
+            "the stale project-bound WAL should be reported and ignored"
+        );
+        let actual = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(actual, expected, "no committed edit may be lost");
+
+        drop(restored);
+        fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_wal_falls_back_to_the_last_valid_project_checkpoint() {
+        let work_dir = temp_work_dir("wal-corrupt-fallback");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 96, 80).unwrap();
+        let handle = runtime.active_document_handle();
+        let storage = runtime.storage.get(&handle).unwrap().clone();
+        let checkpoint_pixels = runtime.thumbnail_rgba(handle, 64, 48).unwrap();
+
+        runtime.stroke_begin(32.0, 28.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        assert!(storage.journal_path.is_file());
+        drop(runtime);
+
+        let mut bytes = std::fs::read(&storage.journal_path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x80;
+        std::fs::write(&storage.journal_path, bytes).unwrap();
+
+        let mut restored = EditorRuntime::new(&work_dir).unwrap();
+        let documents = restored.documents().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(!documents[0].recovered);
+        assert!(
+            restored
+                .startup_warning()
+                .is_some_and(|warning| warning.contains("journal") && warning.contains("rejected"))
+        );
+        let pixels = restored
+            .thumbnail_rgba(documents[0].handle, 64, 48)
+            .unwrap();
+        assert_eq!(pixels, checkpoint_pixels);
+
+        drop(restored);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn runtime_autosaves_committed_strokes_and_recovers_them_after_restart() {
         let work_dir = temp_work_dir("autosave-recovery");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 96).unwrap();
@@ -2006,6 +2396,29 @@ mod tests {
                 .all(|pixel| pixel[3] == 255)
         );
         assert!(runtime.thumbnail_rgba(handle, 8192, 8192).is_err());
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn flattened_export_is_native_resolution_and_independent_of_editor_viewport() {
+        let work_dir = temp_work_dir("flattened-export");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 48).unwrap();
+
+        runtime.stroke_begin(16.0, 18.0, 1.0).unwrap();
+        runtime.stroke_move(42.0, 24.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        let (width, height, expected) = runtime.render_flattened_rgba().unwrap();
+        assert_eq!((width, height), (64, 48));
+        assert_eq!(expected.len(), 64 * 48 * 4);
+        assert!(expected.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
+
+        // Editor camera gestures must not change a full-resolution file export.
+        runtime.apply_viewport_gesture(37.0, -19.0, 2.4, 43.0, 32.0, 24.0);
+        let (after_width, after_height, actual) = runtime.render_flattened_rgba().unwrap();
+        assert_eq!((after_width, after_height), (64, 48));
+        assert_eq!(actual, expected);
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();

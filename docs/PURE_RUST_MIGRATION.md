@@ -237,7 +237,7 @@ This section supersedes earlier status statements in this document where they co
 
 ### Still incomplete or not accepted
 
-- User-selected SAF `.rpx` Open/Save As, flattened PNG/JPEG/WebP export and append-only operation/tile journal replay remain pending. Current app-private RPX snapshots persist across process restarts; autosave is not a WAL.
+- NativeActivity SAF RPX Open/Save As and flattened PNG export are implemented. Flattened JPEG/WebP export and append-only operation/tile journal replay remain pending. Current app-private RPX snapshots persist across process restarts; autosave is not a WAL.
 - Android `ToolType::Stylus` classification and verified hardware pressure/tilt/buttons, eraser-tool metadata and palm rejection. Passing egui touch force is not proof of full stylus support.
 - Complete pointer-priority routing and exhaustive multitouch conflict behavior on Android hardware.
 - R/C/S phase timing HUD; current HUD reports FPS and selected memory categories, not the full requested timing breakdown.
@@ -291,8 +291,17 @@ This addendum supersedes earlier statements above that describe the Pure Rust ga
 
 ### Remaining boundaries
 
-- Current project Save/Open uses app-private storage; user-selected SAF export and flattened PNG/JPEG/WebP export are separate work.
+- Current project Save/Open uses app-private storage; PR #289 also connects SAF project Open/Save As and flattened PNG export. JPEG/WebP remain separate work.
 - Autosave is triggered after a committed edit and cannot checkpoint an uncommitted pointer stroke.
 - RPX v1 is raster-only, stored-only ZIP32. Unsupported ZIP features and non-raster documents are rejected.
 - The 512 MiB figure limits Engine tile payloads, not total process RSS.
 - Stylus ToolType/tilt/buttons, palm rejection, comprehensive input validation, and physical Android 15 acceptance remain pending.
+## Current SAF exchange/export status — main 4fe4f87d3f6e451831d9d42fdea0f280bf03067b (2026-12-08)
+
+PR #289 wires the existing bounded Rust/NativeActivity file bridge to the editor UI. This supersedes earlier addenda that say project-file SAF or all flattened export is pending.
+
+- **Open RPX from device:** NativeActivity launches ACTION_OPEN_DOCUMENT, streams the chosen content URI into a bounded app-private staging file, then Rust validates and opens it through the RPX v1 reader.
+- **Save As RPX:** Rust writes and validates a local RPX snapshot first; NativeActivity launches ACTION_CREATE_DOCUMENT and streams the completed file to the selected provider. A canceled or failed copy does not replace the internal canonical project.
+- **Export PNG:** Rust renders the full document at document resolution (not the rotated/zoomed editor viewport), encodes a bounded RGBA PNG with the internal streaming encoder, then NativeActivity streams it to the chosen destination.
+- **Bridge boundary:** Rust calls the zero-argument Java NativeActivity picker methods; Java owns only system intents and bounded ContentResolver file-copy. Pixel/document rendering and archive validation remain in Rust. This is still a narrow Java/JNI platform shim, not a Kotlin UI or drawing-command bridge.
+- **Still pending:** flattened JPEG/WebP, append-only operation/tile WAL, advanced export options, stylus ToolType/tilt/buttons/palm rejection, and physical Android 15 validation. Keep app/ and Gradle fallback until all feature/CI/device gates pass.

@@ -6,7 +6,7 @@
 //! a time, as required by the PNG format.
 
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -37,7 +37,7 @@ fn write_chunk(writer: &mut impl Write, kind: &[u8; 4], data: &[u8]) -> io::Resu
     writer.write_all(&checksum.to_be_bytes())
 }
 
-fn make_crc_table() -> [u32; 256] {
+const fn make_crc_table() -> [u32; 256] {
     let mut table = [0; 256];
     let mut index = 0;
     while index < table.len() {
@@ -67,32 +67,41 @@ fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     checksum
 }
 
-#[derive(Default)]
 struct Adler32 {
     a: u32,
     b: u32,
 }
 
+impl Default for Adler32 {
+    fn default() -> Self {
+        Self { a: 1, b: 0 }
+    }
+}
+
 impl Adler32 {
     fn update(&mut self, bytes: &[u8]) {
         const MODULUS: u32 = 65_521;
-        if self.a == 0 {
-            self.a = 1;
-        }
-        for byte in bytes {
-            self.a = (self.a + u32::from(*byte)) % MODULUS;
-            self.b = (self.b + self.a) % MODULUS;
+        // 5,552 input bytes keep both accumulators safely below u32::MAX.
+        for block in bytes.chunks(5_552) {
+            for byte in block {
+                self.a += u32::from(*byte);
+                self.b += self.a;
+            }
+            self.a %= MODULUS;
+            self.b %= MODULUS;
         }
     }
 
     fn finish(&self) -> u32 {
-        let a = if self.a == 0 { 1 } else { self.a };
-        (self.b << 16) | a
+        (self.b << 16) | self.a
     }
 }
 
 fn unpremultiply_rgba_row(source: &[u8], destination: &mut [u8]) {
-    for (source, destination) in source.chunks_exact(4).zip(destination.chunks_exact_mut(4)) {
+    let (source_pixels, _) = source.as_chunks::<4>();
+    let (destination_pixels, _) = destination.as_chunks_mut::<4>();
+
+    for (source, destination) in source_pixels.iter().zip(destination_pixels.iter_mut()) {
         let alpha = u32::from(source[3]);
         destination[3] = source[3];
         if alpha == 0 {
@@ -100,9 +109,11 @@ fn unpremultiply_rgba_row(source: &[u8], destination: &mut [u8]) {
         } else if alpha == 255 {
             destination[..3].copy_from_slice(&source[..3]);
         } else {
-            for channel in 0..3 {
-                let value = (u32::from(source[channel]) * 255 + alpha / 2) / alpha;
-                destination[channel] = value.min(255) as u8;
+            for (source_channel, destination_channel) in
+                source[..3].iter().zip(destination[..3].iter_mut())
+            {
+                let value = (u32::from(*source_channel) * 255 + alpha / 2) / alpha;
+                *destination_channel = value.min(255) as u8;
             }
         }
     }
@@ -126,10 +137,15 @@ pub(crate) fn write_rgba_png_atomic(
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or_else(|| invalid_input("PNG dimensions overflow addressable memory"))?;
     if premultiplied_rgba.len() != pixel_bytes {
-        return Err(invalid_input("RGBA buffer length does not match PNG dimensions"));
+        return Err(invalid_input(
+            "RGBA buffer length does not match PNG dimensions",
+        ));
     }
 
-    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let temporary = temporary_path(destination)?;
     match fs::remove_file(&temporary) {
@@ -279,13 +295,13 @@ mod tests {
         let mut cursor = 8usize;
         let mut idat = Vec::new();
         while cursor < encoded.len() {
-            let length = u32::from_be_bytes(encoded[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let length =
+                u32::from_be_bytes(encoded[cursor..cursor + 4].try_into().unwrap()) as usize;
             let kind = &encoded[cursor + 4..cursor + 8];
             let data_start = cursor + 8;
             let data_end = data_start + length;
-            let stored_crc = u32::from_be_bytes(
-                encoded[data_end..data_end + 4].try_into().unwrap(),
-            );
+            let stored_crc =
+                u32::from_be_bytes(encoded[data_end..data_end + 4].try_into().unwrap());
             let actual_crc = crc32_update(
                 crc32_update(0xffff_ffff, kind),
                 &encoded[data_start..data_end],
@@ -307,6 +323,28 @@ mod tests {
         assert_eq!(&idat[7..12], &[0, 255, 0, 0, 128]);
         assert_eq!(idat.len(), 16);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn adler32_preserves_the_initial_seed_across_incremental_updates() {
+        let input = vec![255u8; 11_105];
+        let mut incremental = Adler32::default();
+        incremental.update(&input[..5_552]);
+        incremental.update(&input[5_552..]);
+
+        let mut single_pass = Adler32::default();
+        single_pass.update(&input);
+
+        let mut reference_a = 1u64;
+        let mut reference_b = 0u64;
+        for byte in input {
+            reference_a = (reference_a + u64::from(byte)) % 65_521;
+            reference_b = (reference_b + reference_a) % 65_521;
+        }
+        let reference = ((reference_b as u32) << 16) | reference_a as u32;
+
+        assert_eq!(incremental.finish(), reference);
+        assert_eq!(single_pass.finish(), reference);
     }
 
     #[test]

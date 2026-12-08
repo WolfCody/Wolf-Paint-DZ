@@ -3,7 +3,7 @@
 //! The Java NativeActivity shim only launches platform document intents and streams
 //! files to/from app-private staging paths. RPX parsing and PNG generation remain Rust-owned.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
@@ -12,7 +12,7 @@ use jni::{
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     jni_sig, jni_str,
-    objects::{JClass, JString, JValue},
+    objects::{JClass, JString},
 };
 use winit::platform::android::activity::AndroidApp;
 
@@ -28,20 +28,22 @@ pub(crate) enum ProjectFileEvent {
     PngExported {
         display_name: String,
     },
+    JpegExported {
+        display_name: String,
+    },
+    WebpExported {
+        display_name: String,
+    },
     Failed(String),
     Cancelled,
 }
 
 enum Request {
     OpenProject,
-    SaveProject {
-        staged_path: String,
-        suggested_name: String,
-    },
-    ExportPng {
-        staged_path: String,
-        suggested_name: String,
-    },
+    SaveProject,
+    ExportPng,
+    ExportJpeg,
+    ExportWebp,
 }
 
 static EVENT: OnceLock<Mutex<Option<ProjectFileEvent>>> = OnceLock::new();
@@ -103,30 +105,36 @@ fn launch(app: &AndroidApp, request: Request) {
                         &[],
                     )?;
                 }
-                Request::SaveProject {
-                    staged_path,
-                    suggested_name,
-                } => {
-                    let path = env.new_string(staged_path)?;
-                    let name = env.new_string(suggested_name)?;
+                Request::SaveProject => {
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchProjectSavePicker"),
-                        jni_sig!((staged_path: JString, suggested_name: JString) -> void),
-                        &[JValue::Object(&path), JValue::Object(&name)],
+                        jni_sig!(() -> void),
+                        &[],
                     )?;
                 }
-                Request::ExportPng {
-                    staged_path,
-                    suggested_name,
-                } => {
-                    let path = env.new_string(staged_path)?;
-                    let name = env.new_string(suggested_name)?;
+                Request::ExportPng => {
                     env.call_method(
                         activity.as_ref(),
                         jni_str!("launchPngExportPicker"),
-                        jni_sig!((staged_path: JString, suggested_name: JString) -> void),
-                        &[JValue::Object(&path), JValue::Object(&name)],
+                        jni_sig!(() -> void),
+                        &[],
+                    )?;
+                }
+                Request::ExportJpeg => {
+                    env.call_method(
+                        activity.as_ref(),
+                        jni_str!("launchJpegExportPicker"),
+                        jni_sig!(() -> void),
+                        &[],
+                    )?;
+                }
+                Request::ExportWebp => {
+                    env.call_method(
+                        activity.as_ref(),
+                        jni_str!("launchWebpExportPicker"),
+                        jni_sig!(() -> void),
+                        &[],
                     )?;
                 }
             }
@@ -144,32 +152,20 @@ pub(crate) fn launch_open_project(app: &AndroidApp) {
     launch(app, Request::OpenProject);
 }
 
-pub(crate) fn launch_save_project(
-    app: &AndroidApp,
-    staged_path: &Path,
-    suggested_name: &str,
-) {
-    launch(
-        app,
-        Request::SaveProject {
-            staged_path: staged_path.to_string_lossy().into_owned(),
-            suggested_name: suggested_name.to_owned(),
-        },
-    );
+pub(crate) fn launch_save_project(app: &AndroidApp) {
+    launch(app, Request::SaveProject);
 }
 
-pub(crate) fn launch_png_export(
-    app: &AndroidApp,
-    staged_path: &Path,
-    suggested_name: &str,
-) {
-    launch(
-        app,
-        Request::ExportPng {
-            staged_path: staged_path.to_string_lossy().into_owned(),
-            suggested_name: suggested_name.to_owned(),
-        },
-    );
+pub(crate) fn launch_png_export(app: &AndroidApp) {
+    launch(app, Request::ExportPng);
+}
+
+pub(crate) fn launch_jpeg_export(app: &AndroidApp) {
+    launch(app, Request::ExportJpeg);
+}
+
+pub(crate) fn launch_webp_export(app: &AndroidApp) {
+    launch(app, Request::ExportWebp);
 }
 
 #[unsafe(no_mangle)]
@@ -226,6 +222,38 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
         let display_name = display_name.try_to_string(env)?;
         set_event(ProjectFileEvent::PngExported { display_name });
+        Ok(())
+    });
+    outcome.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnJpegExported<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    display_name: JString<'local>,
+) {
+    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        let display_name = display_name.try_to_string(env)?;
+        set_event(ProjectFileEvent::JpegExported { display_name });
+        Ok(())
+    });
+    outcome.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWebpExported<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    display_name: JString<'local>,
+) {
+    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        let display_name = display_name.try_to_string(env)?;
+        set_event(ProjectFileEvent::WebpExported { display_name });
         Ok(())
     });
     outcome.resolve::<ThrowRuntimeExAndDefault>();
