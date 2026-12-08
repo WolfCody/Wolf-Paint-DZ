@@ -47,7 +47,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
             actions.push(TopBarAction::Gallery);
         }
 
-        ui.menu_button("📁", |ui| {
+        ui.menu_button(egui::Button::new("File").min_size(vec2(44.0, 44.0)), |ui| {
             let enabled = state.can_edit;
             if ui
                 .add_enabled(enabled, egui::Button::new("Save .rpx"))
@@ -122,14 +122,14 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
             actions.push(TopBarAction::Redo);
         }
 
-        // A single segmented tool slot switches between Brush and Eraser.
-        // This avoids two separate 48 dp controls on a narrow phone.
+        // One segmented slot switches between Brush and Eraser without
+        // duplicating high-frequency controls on narrow phone layouts.
         let tool_icon = if state.eraser_active {
             VectorIcon::Eraser
         } else {
             VectorIcon::Brush
         };
-        if icon_button_sized(ui, tool_icon, true, state.can_edit, 40.0).clicked() {
+        if icon_button_sized(ui, tool_icon, true, state.can_edit, 44.0).clicked() {
             actions.push(if state.eraser_active {
                 TopBarAction::Brush
             } else {
@@ -147,8 +147,11 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
         let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
         if ui.is_rect_visible(rect) {
             ui.painter().circle_filled(rect.center(), 15.0, state.color);
-            ui.painter()
-                .circle_stroke(rect.center(), 15.0, egui::Stroke::new(1.5, Color32::WHITE));
+            ui.painter().circle_stroke(
+                rect.center(),
+                15.0,
+                egui::Stroke::new(1.5, Color32::WHITE),
+            );
         }
         if response.clicked() {
             actions.push(TopBarAction::OpenColorPicker);
