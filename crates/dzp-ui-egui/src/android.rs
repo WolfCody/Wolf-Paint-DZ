@@ -600,7 +600,7 @@ impl DzpApp {
                 .resizable(true)
                 .collapsible(true)
                 .show(ui.ctx(), |ui| {
-                    ui.color_edit_button_srgba(&mut color);
+                    changed |= ui.color_edit_button_srgba(&mut color).changed();
                     const PALETTE: [[u8; 3]; 12] = [
                         [0, 0, 0],
                         [255, 255, 255],
