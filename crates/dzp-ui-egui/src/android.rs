@@ -585,15 +585,26 @@ impl DzpApp {
                         }
                         Action::Brush => {
                             self.runtime.set_eraser_enabled(false);
+                            self.show_layers = false;
                             self.show_brush = true;
                         }
                         Action::Eraser => {
                             self.runtime.set_eraser_enabled(true);
+                            self.show_layers = false;
                             self.show_brush = true;
                         }
-                        Action::ToggleBrushSettings => self.show_brush = !self.show_brush,
-                        Action::OpenColorPicker => self.show_brush = true,
-                        Action::ToggleLayers => self.show_layers = !self.show_layers,
+                        Action::ToggleBrushSettings => {
+                            self.show_brush = !self.show_brush;
+                            if self.show_brush { self.show_layers = false; }
+                        }
+                        Action::OpenColorPicker => {
+                            self.show_brush = true;
+                            self.show_layers = false;
+                        }
+                        Action::ToggleLayers => {
+                            self.show_layers = !self.show_layers;
+                            if self.show_layers { self.show_brush = false; }
+                        }
                         Action::ToggleHandedness => self.left_handed = !self.left_handed,
                     }
                 }
@@ -667,23 +678,17 @@ impl DzpApp {
                 )))
                 .show(ui, |ui| self.show_brush_panel(ui));
         } else if self.show_brush {
-            let mut open = self.show_brush;
-            let window_response = egui::Window::new("Brush")
-                .open(&mut open)
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
-                .default_width((ui.available_width() - 24.0).min(460.0))
-                .resizable(true)
-                .show(ui.ctx(), |ui| self.show_brush_panel(ui));
-            if let Some(window_response) = window_response {
-                let outside_tap = ui.ctx().input(|input| {
-                    input.pointer.button_clicked(egui::PointerButton::Primary)
-                        && input.pointer.interact_pos().is_some_and(|position| {
-                            !window_response.response.rect.contains(position)
-                        })
-                });
-                if outside_tap { open = false; }
-            }
-            self.show_brush = open;
+            let (_, close) = crate::ui::floating_drawers::show_floating_drawer(
+                ui.ctx(),
+                safe_area_rect,
+                "dzp-brush-drawer",
+                "Brush settings",
+                egui::Align2::CENTER_BOTTOM,
+                egui::vec2(0.0, -8.0),
+                (safe_area_rect.width() - 24.0).min(480.0),
+                |ui| self.show_brush_panel(ui),
+            );
+            if close { self.show_brush = false; }
         }
 
         if self.show_layers && ui.available_width() >= 600.0 {
@@ -699,23 +704,17 @@ impl DzpApp {
                 )))
                 .show(ui, |ui| self.show_layer_panel(ui));
         } else if self.show_layers {
-            let mut open = self.show_layers;
-            let window_response = egui::Window::new("Layers")
-                .open(&mut open)
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
-                .default_width((ui.available_width() - 24.0).min(460.0))
-                .resizable(true)
-                .show(ui.ctx(), |ui| self.show_layer_panel(ui));
-            if let Some(window_response) = window_response {
-                let outside_tap = ui.ctx().input(|input| {
-                    input.pointer.button_clicked(egui::PointerButton::Primary)
-                        && input.pointer.interact_pos().is_some_and(|position| {
-                            !window_response.response.rect.contains(position)
-                        })
-                });
-                if outside_tap { open = false; }
-            }
-            self.show_layers = open;
+            let (_, close) = crate::ui::floating_drawers::show_floating_drawer(
+                ui.ctx(),
+                safe_area_rect,
+                "dzp-layers-drawer",
+                "Layers",
+                egui::Align2::CENTER_BOTTOM,
+                egui::vec2(0.0, -8.0),
+                (safe_area_rect.width() - 24.0).min(480.0),
+                |ui| self.show_layer_panel(ui),
+            );
+            if close { self.show_layers = false; }
         }
 
         egui::CentralPanel::default()
