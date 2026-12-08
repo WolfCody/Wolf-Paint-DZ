@@ -59,7 +59,11 @@ pub fn paint_dab(
     let soft_start = radius * hardness;
     let soft_start_squared = soft_start * soft_start;
     let soft_edge_width = radius - soft_start;
-    let (angle_sin, angle_cos) = brush.angle_degrees.to_radians().sin_cos();
+    let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
+        brush.angle_degrees.to_radians().sin_cos()
+    } else {
+        (0.0, 1.0)
+    };
     let chisel_minor_radius = (radius * 0.28).max(0.5);
 
     let Some(tile_range) = TileRange::covering(clip) else {
@@ -95,29 +99,45 @@ pub fn paint_dab(
                     let dx = px as f32 - cx;
                     let dy = py as f32 - cy;
                     let distance_squared = dx * dx + dy * dy;
-                    let normalized_distance = if brush.tip == BrushTip::Chisel {
-                        let rotated_x = dx * angle_cos + dy * angle_sin;
-                        let rotated_y = -dx * angle_sin + dy * angle_cos;
-                        let ellipse = rotated_x * rotated_x / radius_squared
-                            + rotated_y * rotated_y
-                                / (chisel_minor_radius * chisel_minor_radius);
-                        if ellipse > 1.0 {
-                            continue;
+                    let normalized_distance = match brush.tip {
+                        BrushTip::Chisel => {
+                            let rotated_x = dx * angle_cos + dy * angle_sin;
+                            let rotated_y = -dx * angle_sin + dy * angle_cos;
+                            let ellipse = rotated_x * rotated_x / radius_squared
+                                + rotated_y * rotated_y
+                                    / (chisel_minor_radius * chisel_minor_radius);
+                            if ellipse > 1.0 {
+                                continue;
+                            }
+                            ellipse.sqrt()
                         }
-                        ellipse.sqrt()
-                    } else {
-                        if distance_squared > radius_squared {
-                            continue;
+                        BrushTip::Airbrush | BrushTip::Pencil | BrushTip::Watercolor => {
+                            if distance_squared > radius_squared {
+                                continue;
+                            }
+                            distance_squared.sqrt() / radius
                         }
-                        distance_squared.sqrt() / radius
+                        BrushTip::Round | BrushTip::Smudge => {
+                            if distance_squared > radius_squared {
+                                continue;
+                            }
+                            if distance_squared <= soft_start_squared {
+                                0.0
+                            } else {
+                                distance_squared.sqrt() / radius
+                            }
+                        }
                     };
 
-                    // Deterministic screen-space grain: no texture allocation,
-                    // random state, or per-frame asset lookup is required.
-                    let grain_hash = (px.wrapping_mul(0x9E37_79B9)
-                        ^ py.wrapping_mul(0x85EB_CA6B))
-                        .rotate_left(13);
-                    let grain = (grain_hash >> 24) as f32 / 255.0;
+                    // Grain is calculated only for the two textured tip families.
+                    let grain = if matches!(brush.tip, BrushTip::Pencil | BrushTip::Watercolor) {
+                        let grain_hash = (px.wrapping_mul(0x9E37_79B9)
+                            ^ py.wrapping_mul(0x85EB_CA6B))
+                            .rotate_left(13);
+                        (grain_hash >> 24) as f32 / 255.0
+                    } else {
+                        0.0
+                    };
                     let edge_alpha = match brush.tip {
                         BrushTip::Airbrush => {
                             let falloff = 1.0 - normalized_distance;
@@ -140,11 +160,10 @@ pub fn paint_dab(
                             base * (0.82 + grain * 0.18)
                         }
                         BrushTip::Round | BrushTip::Chisel | BrushTip::Smudge => {
-                            let distance = normalized_distance * radius;
-                            if distance <= soft_start {
+                            if normalized_distance <= hardness {
                                 1.0
                             } else {
-                                1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                                (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
                             }
                         }
                     };
@@ -541,6 +560,46 @@ mod tests {
         assert_eq!(store.pixel(20, 20), before.pixel(20, 20));
         assert_eq!(store.shared_tiles(), 1, "transparent paint must not trigger COW");
         assert_eq!(store.len(), 1);
+    }
+
+    #[test]
+    fn procedural_tip_families_paint_pixels() {
+        for tip in [
+            BrushTip::Round,
+            BrushTip::Chisel,
+            BrushTip::Pencil,
+            BrushTip::Airbrush,
+            BrushTip::Watercolor,
+        ] {
+            let mut store = TileStore::new();
+            let brush = Brush {
+                tip,
+                size: 18.0,
+                hardness: 0.55,
+                color: [40, 120, 220, 255],
+                ..Brush::default()
+            };
+            paint_dab(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0).unwrap();
+            assert!(!store.is_empty(), "{tip:?} should produce a visible dab");
+        }
+    }
+
+    #[test]
+    fn smudge_dab_spreads_the_sampled_canvas_colour() {
+        let mut store = TileStore::new();
+        store.set_pixel(32, 32, [0, 200, 0, 255]);
+        let brush = Brush {
+            tip: BrushTip::Smudge,
+            size: 16.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            ..Brush::default()
+        };
+
+        paint_dab(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0).unwrap();
+
+        assert_eq!(store.pixel(35, 32), [0, 200, 0, 255]);
     }
 
 }
