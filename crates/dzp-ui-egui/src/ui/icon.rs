@@ -13,6 +13,15 @@ pub enum VectorIcon {
     Finger,
     Duplicate,
     Fullscreen,
+    DragHandle,
+    MoveUp,
+    MoveDown,
+    Visible,
+    Hidden,
+    Locked,
+    Unlocked,
+    Rename,
+    Delete,
 }
 
 /// A high-contrast icon control with a 48×48 dp touch target.
@@ -247,6 +256,120 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                     stroke,
                 );
             }
+        }
+        VectorIcon::DragHandle => {
+            let radius = (width * 0.055).clamp(1.5, 2.5);
+            for row in 0..3 {
+                for column in 0..2 {
+                    painter.circle_filled(
+                        pos2(
+                            center.x + (column as f32 - 0.5) * width * 0.24,
+                            rect.top() + height * (0.25 + row as f32 * 0.25),
+                        ),
+                        radius,
+                        color,
+                    );
+                }
+            }
+        }
+        VectorIcon::MoveUp | VectorIcon::MoveDown => {
+            let direction = if icon == VectorIcon::MoveUp { -1.0 } else { 1.0 };
+            let tip_y = center.y + direction * height * 0.30;
+            let base_y = center.y - direction * height * 0.16;
+            painter.line_segment([pos2(center.x, base_y), pos2(center.x, tip_y)], stroke);
+            painter.line_segment(
+                [pos2(center.x, tip_y), pos2(center.x - width * 0.20, tip_y - direction * height * 0.18)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(center.x, tip_y), pos2(center.x + width * 0.20, tip_y - direction * height * 0.18)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(rect.left() + width * 0.16, center.y - direction * height * 0.22),
+                 pos2(rect.right() - width * 0.16, center.y - direction * height * 0.22)],
+                Stroke::new(1.5, color),
+            );
+        }
+        VectorIcon::Visible => {
+            let left = pos2(rect.left() + width * 0.05, center.y);
+            let right = pos2(rect.right() - width * 0.05, center.y);
+            painter.add(egui::Shape::line(
+                vec![left, pos2(center.x, rect.top() + height * 0.12), right,
+                     pos2(center.x, rect.bottom() - height * 0.12), left],
+                stroke,
+            ));
+            painter.circle_stroke(center, width * 0.15, stroke);
+            painter.circle_filled(center, width * 0.06, color);
+        }
+        VectorIcon::Hidden => {
+            let left = pos2(rect.left() + width * 0.05, center.y);
+            let right = pos2(rect.right() - width * 0.05, center.y);
+            painter.add(egui::Shape::line(
+                vec![left, pos2(center.x, rect.top() + height * 0.12), right,
+                     pos2(center.x, rect.bottom() - height * 0.12), left],
+                stroke,
+            ));
+            painter.line_segment(
+                [pos2(rect.left() + width * 0.12, rect.top() + height * 0.12),
+                 pos2(rect.right() - width * 0.12, rect.bottom() - height * 0.12)],
+                Stroke::new(2.4, color),
+            );
+        }
+        VectorIcon::Locked | VectorIcon::Unlocked => {
+            let body = Rect::from_min_max(
+                pos2(rect.left() + width * 0.18, center.y),
+                pos2(rect.right() - width * 0.18, rect.bottom() - height * 0.08),
+            );
+            painter.rect_stroke(body, 3.0, stroke, egui::StrokeKind::Middle);
+            let shackle_top = if icon == VectorIcon::Locked { rect.top() + height * 0.12 } else { rect.top() + height * 0.22 };
+            let shackle_left = rect.left() + width * 0.30;
+            let shackle_right = rect.right() - width * 0.30;
+            painter.line_segment(
+                [pos2(shackle_left, center.y), pos2(shackle_left, shackle_top + height * 0.08)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(shackle_right, center.y), pos2(shackle_right, shackle_top + height * 0.08)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(shackle_left, shackle_top + height * 0.08), pos2(shackle_right, shackle_top + height * 0.08)],
+                stroke,
+            );
+        }
+        VectorIcon::Rename => {
+            painter.line_segment(
+                [pos2(rect.left() + width * 0.18, rect.bottom() - height * 0.18),
+                 pos2(rect.right() - width * 0.16, rect.top() + height * 0.18)],
+                Stroke::new(3.0, color),
+            );
+            painter.line_segment(
+                [pos2(rect.left() + width * 0.12, rect.bottom() - height * 0.12),
+                 pos2(rect.left() + width * 0.30, rect.bottom() - height * 0.16)],
+                stroke,
+            );
+        }
+        VectorIcon::Delete => {
+            painter.line_segment(
+                [pos2(rect.left() + width * 0.22, rect.top() + height * 0.25),
+                 pos2(rect.right() - width * 0.22, rect.top() + height * 0.25)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(center.x - width * 0.15, rect.top() + height * 0.12),
+                 pos2(center.x + width * 0.15, rect.top() + height * 0.12)],
+                stroke,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(
+                    pos2(rect.left() + width * 0.28, rect.top() + height * 0.30),
+                    pos2(rect.right() - width * 0.28, rect.bottom() - height * 0.10),
+                ),
+                2.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
         }
     }
 }

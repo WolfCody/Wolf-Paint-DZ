@@ -609,6 +609,11 @@ impl DrawingSession {
     }
 
     /// Returns conservative tracked memory categories for this session and document.
+    /// Reports whether the last compositor pass failed a fallible scratch allocation.
+    pub fn render_workspace_allocation_failed(&self) -> bool {
+        self.render_workspace.allocation_failed()
+    }
+
     pub fn memory_usage(&self, document: &Document) -> MemoryUsage {
         MemoryUsage {
             document_tile_bytes: document.resident_tile_bytes(),
