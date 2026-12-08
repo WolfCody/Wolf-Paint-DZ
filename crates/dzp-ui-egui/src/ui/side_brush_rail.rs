@@ -23,7 +23,7 @@ pub struct RailState {
 pub struct RailResult {
     pub size_changed: bool,
     pub opacity_changed: bool,
-    pub preview_size: Option<f32>,
+    pub preview: Option<(f32, f32)>,
     pub action: Option<RailAction>,
 }
 
@@ -45,6 +45,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut Ra
                 .inner_margin(egui::Margin::same(5))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
+                        ui.label("Size");
                         let (size_response, size_changed) = vertical_brush_slider(
                             ui,
                             &mut state.brush_size,
@@ -55,9 +56,10 @@ pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut Ra
                         );
                         result.size_changed = size_changed;
                         if size_response.dragged() {
-                            result.preview_size = Some(state.brush_size);
+                            result.preview = Some((state.brush_size, state.opacity));
                         }
                         ui.add_space(8.0);
+                        ui.label("Opacity");
                         let (opacity_response, opacity_changed) = vertical_brush_slider(
                             ui,
                             &mut state.opacity,
@@ -68,7 +70,7 @@ pub fn show_side_brush_rail(ctx: &egui::Context, safe_rect: Rect, state: &mut Ra
                         );
                         result.opacity_changed = opacity_changed;
                         if opacity_response.dragged() {
-                            result.preview_size = Some(state.brush_size);
+                            result.preview = Some((state.brush_size, state.opacity));
                         }
                         ui.add_space(4.0);
                         if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
@@ -130,20 +132,23 @@ pub fn vertical_brush_slider(
         );
         let thumb_y = egui::lerp(bottom..=top, normalized);
         ui.painter().rect_filled(
-            Rect::from_min_max(pos2(center_x - width * 0.5, thumb_y), pos2(center_x + width * 0.5, bottom)),
+            Rect::from_min_max(
+                pos2(center_x - width * 0.5, thumb_y),
+                pos2(center_x + width * 0.5, bottom),
+            ),
             width * 0.5,
             accent,
         );
         let radius = if response.dragged() { 11.0 } else { 8.5 };
         ui.painter().circle_filled(pos2(center_x, thumb_y), radius, Color32::WHITE);
-        ui.painter().circle_stroke(center_x_pos(center_x, thumb_y), radius, Stroke::new(2.0, Color32::from_black_alpha(160)));
+        ui.painter().circle_stroke(
+            pos2(center_x, thumb_y),
+            radius,
+            Stroke::new(2.0, Color32::from_black_alpha(160)),
+        );
     }
 
     (response, changed)
-}
-
-fn center_x_pos(x: f32, y: f32) -> egui::Pos2 {
-    pos2(x, y)
 }
 
 fn value_to_norm(value: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
@@ -167,4 +172,22 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
     settings.size = state.brush_size;
     settings.opacity = state.opacity;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{norm_to_value, value_to_norm};
+
+    #[test]
+    fn logarithmic_slider_round_trips_midpoint() {
+        let normalized = value_to_norm(16.0, 1.0, 256.0, true);
+        assert!((normalized - 0.5).abs() < 0.0001);
+        assert!((norm_to_value(normalized, 1.0, 256.0, true) - 16.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn linear_slider_clamps_to_its_range() {
+        assert_eq!(norm_to_value(-1.0, 0.0, 1.0, false), 0.0);
+        assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
+    }
 }
