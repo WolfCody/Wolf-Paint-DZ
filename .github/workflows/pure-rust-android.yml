@@ -140,6 +140,28 @@ jobs:
       - name: Install pinned cargo-rapk
         run: cargo install cargo-rapk --version "$CARGO_RAPK_VERSION" --locked
 
+      - name: Create ephemeral CI signing key for test APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/dzp-ci-release.p12"
+          PASSWORD="dzp-ci-ephemeral"
+          keytool -genkeypair -noprompt \
+            -keystore "$KEYSTORE" \
+            -storetype PKCS12 \
+            -storepass "$PASSWORD" \
+            -keypass "$PASSWORD" \
+            -alias dzp-ci \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=DZP CI Test, OU=Automated Build, O=WolfCody, L=CI, ST=CI, C=US"
+          {
+            echo "CARGO_RAPK_RELEASE_KEYSTORE=$KEYSTORE"
+            echo "CARGO_RAPK_RELEASE_KEYSTORE_PASSWORD=$PASSWORD"
+            echo "CARGO_RAPK_RELEASE_KEYSTORE_ALIAS=dzp-ci"
+            echo "CARGO_RAPK_RELEASE_KEYSTORE_KEY_PASSWORD=$PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "A temporary CI-only signing key was generated for installable smoke-test APKs."
+
       - name: Build Pure Rust NativeActivity APK (16 KiB pages)
         env:
           CARGO_RAPK_PAGE_SIZE_KB: "16"
@@ -190,6 +212,7 @@ jobs:
           echo "- Artifact: dzp-pure-rust-release-apk" >> "$GITHUB_STEP_SUMMARY"
           echo "- Profile: release (symbols stripped)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Size limit: 48 MiB; ABI: arm64-v8a only" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing: ephemeral CI-only key (not for production distribution)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manifest: no INTERNET permission" >> "$GITHUB_STEP_SUMMARY"
           echo "- Native libraries: every PT_LOAD segment checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
 
@@ -243,7 +266,9 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            set -euo pipefail
+            # android-emulator-runner executes this block with /usr/bin/sh.
+            # Keep the smoke test POSIX instead of relying on Bash-only syntax.
+            set -eu
             PACKAGE="com.dzekiwolf.wolfpaintdz"
             ACTIVITY="com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
             COMPONENT="$PACKAGE/$ACTIVITY"
@@ -262,10 +287,10 @@ jobs:
             PID=""
             for attempt in $(seq 1 30); do
               PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
-              [[ -n "$PID" ]] && break
+              [ -n "$PID" ] && break
               sleep 1
             done
-            if [[ -z "$PID" ]]; then
+            if [ -z "$PID" ]; then
               echo "::error::Pure Rust NativeActivity process did not stay alive after launch"
               adb logcat -d -v brief
               exit 1
@@ -275,7 +300,7 @@ jobs:
             adb shell input tap 540 900
             sleep 2
             PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
-            if [[ -z "$PID" ]]; then
+            if [ -z "$PID" ]; then
               echo "::error::Pure Rust NativeActivity exited after the input smoke test"
               adb logcat -d -v brief
               exit 1
@@ -294,7 +319,7 @@ jobs:
             printf '%s\n' "$RESUME_OUTPUT" | grep -q "Status: ok"
             sleep 2
             PID="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
-            if [[ -z "$PID" ]]; then
+            if [ -z "$PID" ]; then
               echo "::error::Pure Rust NativeActivity did not survive Android background/resume"
               adb logcat -d -v brief
               exit 1
@@ -303,7 +328,7 @@ jobs:
             sleep 2
 
             CRASH_LOG="$(adb logcat -d -v brief | grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+' || true)"
-            if [[ -n "$CRASH_LOG" ]]; then
+            if [ -n "$CRASH_LOG" ]; then
               echo "::error::Android runtime reported a fatal exception or native signal"
               printf '%s\n' "$CRASH_LOG"
               exit 1
