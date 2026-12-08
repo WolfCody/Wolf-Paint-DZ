@@ -67,27 +67,33 @@ fn crc32_update(mut checksum: u32, bytes: &[u8]) -> u32 {
     checksum
 }
 
-#[derive(Default)]
 struct Adler32 {
     a: u32,
     b: u32,
 }
 
+impl Default for Adler32 {
+    fn default() -> Self {
+        Self { a: 1, b: 0 }
+    }
+}
+
 impl Adler32 {
     fn update(&mut self, bytes: &[u8]) {
         const MODULUS: u32 = 65_521;
-        if self.a == 0 {
-            self.a = 1;
-        }
-        for byte in bytes {
-            self.a = (self.a + u32::from(*byte)) % MODULUS;
-            self.b = (self.b + self.a) % MODULUS;
+        // The zlib Adler-32 bound of 5,552 bytes keeps both accumulators in u32.
+        for block in bytes.chunks(5_552) {
+            for byte in block {
+                self.a += u32::from(*byte);
+                self.b += self.a;
+            }
+            self.a %= MODULUS;
+            self.b %= MODULUS;
         }
     }
 
     fn finish(&self) -> u32 {
-        let a = if self.a == 0 { 1 } else { self.a };
-        (self.b << 16) | a
+        (self.b << 16) | self.a
     }
 }
 
@@ -100,9 +106,11 @@ fn unpremultiply_rgba_row(source: &[u8], destination: &mut [u8]) {
         } else if alpha == 255 {
             destination[..3].copy_from_slice(&source[..3]);
         } else {
-            for channel in 0..3 {
-                let value = (u32::from(source[channel]) * 255 + alpha / 2) / alpha;
-                destination[channel] = value.min(255) as u8;
+            for (source_channel, destination_channel) in
+                source[..3].iter().zip(destination[..3].iter_mut())
+            {
+                let value = (u32::from(*source_channel) * 255 + alpha / 2) / alpha;
+                *destination_channel = value.min(255) as u8;
             }
         }
     }
@@ -309,6 +317,28 @@ mod tests {
         assert_eq!(&idat[7..12], &[0, 255, 0, 0, 128]);
         assert_eq!(idat.len(), 16);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn adler32_preserves_the_initial_seed_across_incremental_updates() {
+        let input = vec![255u8; 11_105];
+        let mut incremental = Adler32::default();
+        incremental.update(&input[..5_552]);
+        incremental.update(&input[5_552..]);
+
+        let mut single_pass = Adler32::default();
+        single_pass.update(&input);
+
+        let mut reference_a = 1u64;
+        let mut reference_b = 0u64;
+        for byte in input {
+            reference_a = (reference_a + u64::from(byte)) % 65_521;
+            reference_b = (reference_b + reference_a) % 65_521;
+        }
+        let reference = ((reference_b as u32) << 16) | reference_a as u32;
+
+        assert_eq!(incremental.finish(), reference);
+        assert_eq!(single_pass.finish(), reference);
     }
 
     #[test]
