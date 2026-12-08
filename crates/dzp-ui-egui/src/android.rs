@@ -1962,6 +1962,60 @@ impl DzpApp {
                     }
                     ui.add(egui::Slider::new(&mut self.panel_opacity, 0.55..=1.0).text("Panel"));
                 });
+
+                // Keep the zoom control separate from drawing tools so it stays easy to reach
+                // on narrow phones. It edits the same Rust viewport used by pinch gestures.
+                ui.separator();
+                let mut zoom = self.runtime.viewport_zoom();
+                let mut zoom_changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("ZOOM")
+                            .strong()
+                            .color(Color32::from_rgb(232, 82, 91)),
+                    );
+
+                    if ui.small_button("−").clicked() {
+                        zoom = (zoom / 1.2).clamp(1.0 / 1024.0, 64.0);
+                        zoom_changed = true;
+                    }
+
+                    let zoom_slider = ui.scope(|ui| {
+                        let visuals = ui.visuals_mut();
+                        visuals.selection.bg_fill = Color32::from_rgb(198, 37, 47);
+                        visuals.widgets.inactive.bg_fill = Color32::from_rgb(45, 23, 28);
+                        visuals.widgets.hovered.bg_fill = Color32::from_rgb(88, 29, 38);
+                        visuals.widgets.active.bg_fill = Color32::from_rgb(153, 32, 43);
+                        ui.add_sized(
+                            egui::vec2(132.0, 24.0),
+                            egui::Slider::new(&mut zoom, (1.0 / 1024.0)..=64.0)
+                                .logarithmic(true)
+                                .show_value(false)
+                                .trailing_fill(true),
+                        )
+                    }).inner;
+                    zoom_changed |= zoom_slider.changed();
+
+                    if ui.small_button("+").clicked() {
+                        zoom = (zoom * 1.2).clamp(1.0 / 1024.0, 64.0);
+                        zoom_changed = true;
+                    }
+
+                    ui.label(
+                        RichText::new(format!("{:.0}%", zoom * 100.0))
+                            .monospace()
+                            .color(Color32::from_rgb(191, 201, 211)),
+                    );
+
+                    if ui.small_button("100%").clicked() {
+                        zoom = 1.0;
+                        zoom_changed = true;
+                    }
+                });
+                if zoom_changed {
+                    self.runtime.set_viewport_zoom(zoom);
+                    ui.ctx().request_repaint();
+                }
             });
 
         if export_rpx {
