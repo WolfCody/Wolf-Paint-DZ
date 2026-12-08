@@ -459,7 +459,7 @@ impl TileStore {
         px: u32,
         py: u32,
         color: Rgba,
-    ) -> Result<(), TileBudgetExceeded> {
+    ) -> Result<(), TileStoreMutationError> {
         let (coord, local_x, local_y) = TileCoord::locate(px, py);
         if color[3] == 0 && !self.tiles.contains_key(&coord) {
             return Ok(());
