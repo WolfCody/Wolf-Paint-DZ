@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use core_brush::OneEuroFilter2D;
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::event_loop::ControlFlow;
@@ -126,6 +127,7 @@ struct DzpApp {
     gl_texture_size: [u32; 2],
     panel_opacity: f32,
     finger_drawing: bool,
+    stroke_filter: OneEuroFilter2D,
     fps: f32,
     last_error: Option<String>,
     show_layers: bool,
@@ -194,6 +196,7 @@ impl DzpApp {
             gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
+            stroke_filter: OneEuroFilter2D::default(),
             fps: 0.0,
             last_error: startup_warning,
             show_layers: false,
@@ -1242,6 +1245,7 @@ impl DzpApp {
         let import_active = self.import_preview_active;
 
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
+            self.stroke_filter.reset();
             if response.rect.contains(gesture.center_pos) {
                 if import_active {
                     if let Ok(mut points) = self.runtime.image_import_quad_screen() {
@@ -1312,10 +1316,12 @@ impl DzpApp {
                 if let Err(error) = self.runtime.stroke_end() {
                     self.last_error = Some(error.to_string());
                 }
+                self.stroke_filter.reset();
                 ui.ctx().request_repaint();
             }
             if released {
                 self.import_drag = None;
+                self.stroke_filter.reset();
             }
             return;
         };
@@ -1379,16 +1385,40 @@ impl DzpApp {
         {
             return;
         }
+        // egui/winit currently exposes the latest pointer location here, not
+        // Android MotionEvent historical samples. Stabilise that stream before
+        // the Rust brush resampler and always deliver the release coordinate.
+        let dt = ui.input(|input| input.stable_dt);
         let result = if pressed {
+            self.stroke_filter.reset();
+            let _ = self.stroke_filter.filter([x, y], dt);
             self.runtime.stroke_begin(x, y, pressure)
         } else if down {
-            self.runtime.stroke_move(x, y, pressure)
+            match self.stroke_filter.filter([x, y], dt) {
+                Some([filtered_x, filtered_y]) => {
+                    self.runtime.stroke_move(filtered_x, filtered_y, pressure)
+                }
+                None => Ok(()),
+            }
         } else if released {
-            self.runtime.stroke_end()
+            let finish = if active_stroke {
+                match self.stroke_filter.filter([x, y], dt) {
+                    Some([filtered_x, filtered_y]) => self
+                        .runtime
+                        .stroke_move(filtered_x, filtered_y, pressure)
+                        .and_then(|()| self.runtime.stroke_end()),
+                    None => self.runtime.stroke_end(),
+                }
+            } else {
+                self.runtime.stroke_end()
+            };
+            self.stroke_filter.reset();
+            finish
         } else {
             return;
         };
         if let Err(error) = result {
+            self.stroke_filter.reset();
             self.last_error = Some(error.to_string());
         } else {
             ui.ctx().request_repaint();

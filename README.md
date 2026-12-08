@@ -19,7 +19,7 @@ Reviewed source: `main` at `8840998b8e5bf7b2409f6c826307e7dadd409706` (2026-12-0
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
 | Brushes | Five parameter profiles, size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
 | Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
-| Input | Finger-drawing toggle, egui touch force when supplied, basic two-touch pan/zoom/rotation and cancel on recognised second contact |
+| Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation before brush resampling, release-coordinate delivery, basic two-touch pan/zoom/rotation and cancel on recognised second contact; hardware ToolType/stylus metadata and palm rejection remain pending |
 | Persistence | Versioned `.rpx` v1 project archive, validated ZIP32 stored entries, manifest/tile CRC checks, atomic save/open, debounced autosave and startup recovery from the newest valid local snapshot |
 | Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
 
