@@ -226,7 +226,11 @@ impl DzpApp {
             if self.runtime.has_active_stroke() {
                 self.cancel_canvas_pointer_stroke();
             }
-            if response.rect.contains(gesture.center_pos) {
+            if response.rect.contains(gesture.center_pos)
+                && self.floating_windows.as_ref().is_none_or(|windows| {
+                    windows.canvas_input_allowed(gesture.center_pos.x, gesture.center_pos.y)
+                })
+            {
                 let pivot = (gesture.center_pos - response.rect.min) * pixels_per_point;
                 let pan = gesture.translation_delta * pixels_per_point;
                 let zoom = if gesture.zoom_delta.is_finite() {
