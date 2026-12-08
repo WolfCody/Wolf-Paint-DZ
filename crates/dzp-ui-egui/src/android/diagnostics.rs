@@ -3,7 +3,7 @@
 use core_session::MemoryUsage;
 use eframe::egui;
 
-use crate::ui::compact_hud::{paint_compact_hud, FrameTimings, MemorySummary};
+use crate::ui::compact_hud::{FrameTimings, MemorySummary, paint_compact_hud};
 
 pub(super) fn paint_memory_hud(
     ui: &egui::Ui,
