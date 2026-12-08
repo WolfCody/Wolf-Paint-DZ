@@ -397,7 +397,9 @@ impl DzpApp {
                 let position = ui.ctx().input(|input| input.pointer.interact_pos());
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_brush = false;
-                } else {
+                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
+                    && !ui.ctx().is_pointer_over_egui()
+                {
                     self.dismiss_drawer_after_outside_tap();
                 }
             }
@@ -430,7 +432,9 @@ impl DzpApp {
                 let position = ui.ctx().input(|input| input.pointer.interact_pos());
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_layers = false;
-                } else {
+                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
+                    && !ui.ctx().is_pointer_over_egui()
+                {
                     self.dismiss_drawer_after_outside_tap();
                 }
             }
@@ -473,7 +477,9 @@ impl DzpApp {
                 let position = ui.ctx().input(|input| input.pointer.interact_pos());
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_color_picker = false;
-                } else {
+                } else if position.is_some_and(|position| position.y < safe_area_rect.top() + 52.0)
+                    && !ui.ctx().is_pointer_over_egui()
+                {
                     self.dismiss_drawer_after_outside_tap();
                 }
             }
@@ -518,7 +524,11 @@ impl DzpApp {
                         self.frame_copy_ms,
                     );
                 }
-                if !self.runtime.has_active_stroke() {
+                if !self.runtime.has_active_stroke()
+                    && !self.show_brush
+                    && !self.show_layers
+                    && !self.show_color_picker
+                {
                     let mut settings = self.runtime.brush_settings();
                     let mut rail_state = crate::ui::side_brush_rail::RailState {
                         brush_size: settings.size,
