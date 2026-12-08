@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::android_input::{self, NativePointerSample};
 use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
-use crate::android_input::{self, NativePointerSample};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::event_loop::ControlFlow;
@@ -258,10 +258,7 @@ impl DzpApp {
         }
 
         let destination = self.new_saf_staging_path("rpx");
-        let suggested_name = format!(
-            "{}.rpx",
-            safe_project_stem(&self.runtime.document_name())
-        );
+        let suggested_name = format!("{}.rpx", safe_project_stem(&self.runtime.document_name()));
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
                 self.pending_saf_export = Some(destination.clone());
@@ -280,9 +277,8 @@ impl DzpApp {
 
     fn start_png_export(&mut self) {
         if self.import_preview_active {
-            self.last_error = Some(
-                "Apply or cancel the image-import preview before exporting PNG".to_owned(),
-            );
+            self.last_error =
+                Some("Apply or cancel the image-import preview before exporting PNG".to_owned());
             return;
         }
 
@@ -302,17 +298,10 @@ impl DzpApp {
             return;
         }
 
-        let suggested_name = format!(
-            "{}.png",
-            safe_project_stem(&self.runtime.document_name())
-        );
+        let suggested_name = format!("{}.png", safe_project_stem(&self.runtime.document_name()));
         self.pending_saf_export = Some(destination.clone());
         self.status_message = None;
-        project_file_picker::launch_png_export(
-            &self.android_app,
-            &destination,
-            &suggested_name,
-        );
+        project_file_picker::launch_png_export(&self.android_app, &destination, &suggested_name);
     }
 
     fn poll_project_file_events(&mut self) {
@@ -336,8 +325,7 @@ impl DzpApp {
                         self.status_message = Some(format!("Opened {display_name}"));
                     }
                     Err(error) => {
-                        self.last_error =
-                            Some(format!("Unable to open {display_name}: {error}"));
+                        self.last_error = Some(format!("Unable to open {display_name}: {error}"));
                         self.status_message = None;
                     }
                 }
@@ -1497,9 +1485,11 @@ impl DzpApp {
     }
 
     fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
-        let dt = self.last_native_pointer_time_ns.map_or(1.0 / 120.0, |previous| {
-            (event_time_nanos.saturating_sub(previous) as f32) / 1_000_000_000.0
-        });
+        let dt = self
+            .last_native_pointer_time_ns
+            .map_or(1.0 / 120.0, |previous| {
+                (event_time_nanos.saturating_sub(previous) as f32) / 1_000_000_000.0
+            });
         self.last_native_pointer_time_ns = Some(event_time_nanos);
         dt
     }
@@ -1523,10 +1513,7 @@ impl DzpApp {
             sample.button_state
         ));
 
-        let pointer_position = egui::pos2(
-            sample.x / pixels_per_point,
-            sample.y / pixels_per_point,
-        );
+        let pointer_position = egui::pos2(sample.x / pixels_per_point, sample.y / pixels_per_point);
         let inside_canvas = response.rect.contains(pointer_position);
         let canvas_x = sample.x - response.rect.min.x * pixels_per_point;
         let canvas_y = sample.y - response.rect.min.y * pixels_per_point;
@@ -1572,7 +1559,8 @@ impl DzpApp {
                     return;
                 }
                 let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let result = self.stroke_filter
+                let result = self
+                    .stroke_filter
                     .filter([canvas_x, canvas_y], dt)
                     .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
                 if let Err(error) = result {
@@ -1588,7 +1576,8 @@ impl DzpApp {
                 }
                 let result = if inside_canvas {
                     let dt = self.native_pointer_dt(sample.event_time_nanos);
-                    let finish_sample = self.stroke_filter
+                    let finish_sample = self
+                        .stroke_filter
                         .filter([canvas_x, canvas_y], dt)
                         .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
                     finish_sample.and_then(|()| self.runtime.stroke_end())
@@ -1607,7 +1596,9 @@ impl DzpApp {
                 ui.ctx().request_repaint();
             }
             PointerAction::Cancel | PointerAction::HoverExit => {
-                if self.active_native_pointer_id == Some(sample.pointer_id) {
+                if sample.action == PointerAction::Cancel
+                    || self.active_native_pointer_id == Some(sample.pointer_id)
+                {
                     self.cancel_canvas_pointer_stroke();
                     ui.ctx().request_repaint();
                 }
