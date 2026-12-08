@@ -54,12 +54,4 @@ pub fn show_floating_drawer(
                 .is_some_and(|position| safe_rect.contains(position) && !drawer_rect.contains(position))
     });
     (drawer_rect, close_button || outside_pressed)
-    let pointer_outside = ctx.input(|input| {
-        input.pointer.button_clicked(egui::PointerButton::Primary)
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|position| !drawer_rect.contains(position))
-    });
-    (drawer_rect, close || backdrop_clicked || pointer_outside)
 }
