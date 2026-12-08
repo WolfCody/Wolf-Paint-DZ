@@ -417,7 +417,7 @@ This is the newest source-state matrix. It supersedes older audit tables below t
 | Transactional image Apply | Implemented; new sparse raster layer, exactly one Undo/Redo unit, allocation/tile-budget rollback |
 | RPX save/open | Implemented; versioned ZIP32 stored-only archive, bounded manifest, CRC checks, atomic save, transactional candidate open and shared tile budget |
 | Autosave and crash recovery | Implemented in EditorRuntime; debounced app-private recovery snapshots and startup restoration of the newest valid state |
-| Persistent gallery | Implemented for app-private `.rpx` projects; SAF export and flattened image export remain separate |
+| Persistent gallery | App-private RPX persistence plus NativeActivity SAF Open/Save As and flattened PNG export are implemented |
 | Custom canvas dimensions/name | Implemented with CanvasSize validation; 2048×2048 remains the default |
 | Incremental CPU composition | Implemented; CPU recomposites only the requested dirty frame region |
 | Partial GLES upload | Implemented; updates the same dirty rectangle via `glTexSubImage2D` |
@@ -426,7 +426,7 @@ This is the newest source-state matrix. It supersedes older audit tables below t
 | Physical Android 15 acceptance | Pending real-device validation |
 | Legacy Kotlin/Compose/Gradle/JNI fallback | Preserved; the Pure Rust PRs do not modify `app/` |
 
-RPX v1 is a local raster project format, not an interchange/export format. The 512 MiB limit applies to Engine tile payloads, not total process RSS. App-private projects persist between launches; SAF export and flattened PNG/JPEG/WebP export remain future work.
+RPX v1 is a local raster project format and now also has a NativeActivity SAF import/export path. Flattened PNG export is connected; JPEG/WebP remain future work. The 512 MiB limit applies to Engine tile payloads, not total process RSS. App-private projects persist between launches.
 
 ## Current follow-up audit — after PR #276–#280 (2026-12-08)
 
@@ -442,8 +442,23 @@ This section supersedes all older feature tables above.
 | Project filenames | Unicode-safe basenames preserve Cyrillic and other letters, filter path punctuation and cap UTF-8 byte length |
 | CPU/GLES partial rendering | CPU compositor recomputes only the dirty frame region; GLES updates the same dirty rectangle; equivalence tests compare against full-frame output |
 | Android stylus/palm handling | Raw stylus ToolType, verified hardware pressure/tilt/buttons and palm rejection remain incomplete or not device-validated |
-| External project interchange/export | SAF project import/export and flattened PNG/JPEG/WebP export remain pending |
+| External project interchange/export | SAF RPX Open/Save As and flattened PNG export are implemented; JPEG/WebP remain pending |
 | Diagnostics/device acceptance | R/C/S phase HUD and physical Android 15 acceptance remain pending |
 | Legacy fallback | Kotlin/Compose/Gradle/JNI app/ remains preserved until all migration acceptance gates pass |
 
 Autosave currently writes full atomic RPX snapshots after a debounce. It is crash-recovery snapshotting, not an append-only write-ahead log (WAL). The Pure Rust frontend is not ready for legacy retirement until its Android APK and device acceptance gates pass.
+
+## Current SAF export milestone — PR #289 (2026-12-08)
+
+The current Pure Rust UI status is:
+
+| Feature | Current status |
+|---|---|
+| NativeActivity SAF import of local image | Implemented; bounded decode, Rust preview and transactional Apply |
+| NativeActivity SAF Open for RPX | Implemented; selected URI streamed to bounded staging then validated by Rust |
+| NativeActivity SAF Save As for RPX | Implemented; Rust writes a verified archive before Java streams it to the provider |
+| Flattened PNG export | Implemented; Rust renders the full document and encodes a bounded PNG before SAF copy |
+| Flattened JPEG/WebP export | Pending |
+| Append-only operation/tile WAL | Pending; autosave currently uses atomic full-RPX snapshots |
+| Stylus ToolType, tilt/buttons, palm rejection | Pending device input validation |
+| Removal of legacy Kotlin/Compose/Gradle/JNI fallback | Not allowed until acceptance gates pass |
