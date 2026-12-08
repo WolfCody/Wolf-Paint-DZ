@@ -14,7 +14,6 @@ pub mod rpx;
 
 pub use core_raster::{
     Tile, TileAllocation, TileBudgetExceeded, TileCoord, TileMemoryBudget, TileStore,
-    TileStoreMutationError,
 };
 pub use document::{
     BYTES_PER_PIXEL, CanvasSize, Document, DocumentInfo, DocumentLayerSnapshot, DocumentMode,

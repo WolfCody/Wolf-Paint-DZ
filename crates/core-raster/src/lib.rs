@@ -22,5 +22,4 @@ pub use tile::{
 };
 pub use tile_store::{
     TileAllocation, TileBudgetExceeded, TileMemoryBudget, TileStore, TileStoreInsertError,
-    TileStoreMutationError,
 };

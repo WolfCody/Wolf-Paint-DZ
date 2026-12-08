@@ -485,24 +485,9 @@ impl DrawingSession {
                     }
                     store
                         .try_set_pixel(x, y, pixel)
-                        .map_err(|error| match error {
-                            core_model::TileStoreMutationError::BudgetExceeded(error) => {
-                                RpxError::ResourceLimit {
-                                    requested_bytes: error.requested_bytes,
-                                    budget_bytes: error.budget_bytes,
-                                }
-                            }
-                            core_model::TileStoreMutationError::Allocation(error) => {
-                                RpxError::Internal(format!(
-                                    "unable to reserve raster tile index memory: {error}"
-                                ))
-                            }
-                            core_model::TileStoreMutationError::InvariantViolation => {
-                                RpxError::Internal(
-                                    "raster tile store mutable-access invariant was violated"
-                                        .into(),
-                                )
-                            }
+                        .map_err(|error| RpxError::ResourceLimit {
+                            requested_bytes: error.requested_bytes,
+                            budget_bytes: error.budget_bytes,
                         })?;
                 }
             }
@@ -678,8 +663,7 @@ impl DrawingSession {
                 });
             }
         }
-        self.history
-            .push_committed_stroke(StrokeEntry { tiles: changed });
+        self.history.push(StrokeEntry { tiles: changed });
         Ok(())
     }
 

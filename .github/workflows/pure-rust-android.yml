@@ -66,10 +66,22 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          # Ignore only the expected SIGPIPE from yes; preserve sdkmanager's exit status.
+          NDK_ROOT="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          PLATFORM_ROOT="${ANDROID_HOME}/platforms/${PLATFORM}"
+          BUILD_TOOLS_ROOT="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}"
+
+          # Disable pipefail only for yes(1)'s expected SIGPIPE; check sdkmanager's exit code explicitly below.
           set +o pipefail
-          yes | "$SDKMANAGER" --licenses > /dev/null
+          if yes | "$SDKMANAGER" --licenses > /dev/null; then
+            LICENSE_STATUS=0
+          else
+            LICENSE_STATUS=$?
+          fi
           set -o pipefail
+          if (( LICENSE_STATUS != 0 )); then
+            echo "::error::Android SDK license acceptance failed"
+            exit "$LICENSE_STATUS"
+          fi
 
           PACKAGES=("platforms;${PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}")
           SDK_READY=false
@@ -80,7 +92,7 @@ jobs:
                 ALL_INSTALLED=true
                 for package in "${PACKAGES[@]}"; do
                   if ! printf '%s\n' "$INSTALLED" | grep -qF "$package"; then
-                    echo "::warning::Android SDK package not installed: $package"
+                    echo "::warning::Android SDK package not reported as installed: $package"
                     ALL_INSTALLED=false
                   fi
                 done
@@ -90,15 +102,16 @@ jobs:
               fi
 
               if [[ "$ALL_INSTALLED" == true ]] \
-                && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2" \
-                && test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/zipalign" \
-                && test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}" \
-                && test -s "${ANDROID_HOME}/ndk/${NDK_VERSION}/source.properties" \
+                && test -s "$PLATFORM_ROOT/android.jar" \
+                && test -x "$BUILD_TOOLS_ROOT/aapt2" \
+                && test -x "$BUILD_TOOLS_ROOT/zipalign" \
+                && test -x "$BUILD_TOOLS_ROOT/apksigner" \
+                && test -s "$NDK_ROOT/source.properties" \
                 && awk -F= -v expected="${NDK_VERSION}" \
                   '$1 ~ /^[[:space:]]*Pkg\.Revision[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); found = ($2 == expected) } END { exit !found }' \
-                  "${ANDROID_HOME}/ndk/${NDK_VERSION}/source.properties" \
-                && test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
-                && test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"; then
+                  "$NDK_ROOT/source.properties" \
+                && test -x "$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
+                && test -x "$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"; then
                 SDK_READY=true
                 break
               fi
@@ -106,23 +119,21 @@ jobs:
               echo "::warning::sdkmanager failed during package installation"
             fi
 
-            # sdkmanager can leave both a partial package directory and a
-            # temporary archive after a truncated download. Clear only this
-            # pinned NDK and SDK-root temporary directories before retrying.
-            rm -rf "${ANDROID_HOME}/ndk/${NDK_VERSION}"
-            find "${ANDROID_HOME}" -maxdepth 1 -type d -name 'tmp*' -exec rm -rf -- {} +
+            # A truncated SDK archive can leave a package directory present but
+            # unusable. Clear only the pinned package paths and SDK temp dirs.
+            rm -rf "$NDK_ROOT" "$PLATFORM_ROOT" "$BUILD_TOOLS_ROOT"
+            find "$ANDROID_HOME" -maxdepth 1 -type d -name 'tmp*' -exec rm -rf -- {} +
             if (( attempt < 3 )); then
               sleep $((attempt * 5))
             fi
           done
 
           if [[ "$SDK_READY" != true ]]; then
-            echo "::error::Android SDK/NDK installation did not pass verification after 3 attempts"
+            echo "::error::Android SDK/NDK packages failed verification after 3 attempts"
             exit 1
           fi
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-          echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
-
+          echo "ANDROID_NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "$BUILD_TOOLS_ROOT" >> "$GITHUB_PATH"
       - name: Configure target-specific Android C, C++ and Rust linkers
         shell: bash
         run: |
