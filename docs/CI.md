@@ -83,9 +83,8 @@ The workflow:
 4. Checks arm64 and x86_64 Android targets and the Android-target cargo-deny policy.
 5. Installs cargo-rapk 0.25.1 and builds the distributable ARM64 NativeActivity APK with `--release` and 16 KiB page-size configuration. The workspace release profile uses size optimization, LTO, one codegen unit and symbol stripping.
 6. Rejects an ARM64 APK over 48 MiB or one containing native libraries for unexpected ABIs; verifies the offline manifest, every packaged native ELF PT_LOAD segment and APK zip alignment.
-7. Builds a separate x86_64 **release** APK solely for the API 35 emulator smoke test; it is not included in the ARM64 distributable.
-8. Installs and launches the Pure Rust NativeActivity on an Android 15 (API 35) x86_64 emulator, taps the UI, and checks that the process remains alive without a fatal Java exception or native signal.
-9. Uploads the ARM64 APK as `dzp-pure-rust-release-apk`.
+7. Uploads the ARM64 APK as `dzp-pure-rust-release-apk`.
+8. Builds a separate x86_64 **release** APK solely for the API 35 emulator smoke test; it is not included in the ARM64 distributable. The emulator step installs and launches the Pure Rust NativeActivity, taps the UI, and checks that the process remains alive without a fatal Java exception or native signal.
 
 The emulator test is a launch-and-input smoke test, not proof of every Android lifecycle transition, sustained drawing, hardware stylus/palm accuracy or physical-device compatibility. Those still require separate acceptance on the actual Android 15 device. The older instrumentation suite belongs to the legacy `:app` Kotlin/Compose target and must not be counted as Pure Rust runtime acceptance.
 
