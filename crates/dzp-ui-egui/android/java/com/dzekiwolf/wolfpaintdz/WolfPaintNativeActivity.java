@@ -9,6 +9,12 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.util.Locale;
+
 import android.app.NativeActivity;
 
 import java.io.File;
@@ -35,6 +41,8 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_SAVE_PROJECT = 0xD31;
     private static final int REQUEST_EXPORT_PNG = 0xD32;
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+    private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
+    private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
     private static final int MAX_DIMENSION = 32768;
     private static final long MAX_RPX_FILE_BYTES = 640L * 1024L * 1024L;
     private static final long MAX_PNG_FILE_BYTES = 512L * 1024L * 1024L;
@@ -46,6 +54,13 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final ExecutorService BACKGROUND_IO =
             Executors.newSingleThreadExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "wolf-paint-file-io");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    private static final ExecutorService FILE_TRANSFER =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "wolf-paint-saf-transfer");
                 thread.setDaemon(true);
                 return thread;
             });

@@ -2026,6 +2026,29 @@ mod tests {
     }
 
     #[test]
+    fn flattened_export_is_native_resolution_and_independent_of_editor_viewport() {
+        let work_dir = temp_work_dir("flattened-export");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 48).unwrap();
+
+        runtime.stroke_begin(16.0, 18.0, 1.0).unwrap();
+        runtime.stroke_move(42.0, 24.0, 0.8).unwrap();
+        runtime.stroke_end().unwrap();
+        let (width, height, expected) = runtime.render_flattened_rgba().unwrap();
+        assert_eq!((width, height), (64, 48));
+        assert_eq!(expected.len(), 64 * 48 * 4);
+        assert!(expected.chunks_exact(4).any(|pixel| pixel[3] > 0));
+
+        // Editor camera gestures must not change a full-resolution file export.
+        runtime.apply_viewport_gesture(37.0, -19.0, 2.4, 43.0, 32.0, 24.0);
+        let (after_width, after_height, actual) = runtime.render_flattened_rgba().unwrap();
+        assert_eq!((after_width, after_height), (64, 48));
+        assert_eq!(actual, expected);
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn closing_a_document_invalidates_its_generational_handle() {
         let work_dir = temp_work_dir("gallery-document-close");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 64, 64).unwrap();
