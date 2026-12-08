@@ -5,7 +5,24 @@ use crate::ui::icon::{VectorIcon, icon_button_sized};
 
 impl DzpApp {
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
-        const PROFILES: [&str; 6] = ["Soft", "Balanced", "Crisp", "Sketch", "Wash", "Custom"];
+        // These are parameter profiles for the current round raster tip. They
+        // deliberately do not claim texture, wet-paint mixing or blend-mode
+        // behavior that the raster engine does not implement yet.
+        const CATEGORIES: [&str; 4] = ["Pen", "Pencil-like", "Airbrush-like", "Paint-like"];
+        const PROFILES: [(&str, f32, f32, f32); 12] = [
+            ("Dip Pen Hard", 1.00, 1.00, 1.00),
+            ("Dip Pen Soft", 0.62, 0.82, 0.92),
+            ("G-Pen", 0.94, 0.96, 1.00),
+            ("Mechanical Pencil", 0.88, 0.92, 0.94),
+            ("Graphite Pencil", 0.38, 0.62, 0.78),
+            ("Charcoal", 0.18, 0.74, 0.66),
+            ("Airbrush", 0.08, 0.48, 0.52),
+            ("Soft Glow", 0.04, 0.76, 0.40),
+            ("Fine Spray", 0.16, 0.34, 0.46),
+            ("Watercolor", 0.28, 0.44, 0.46),
+            ("Flat Brush", 0.86, 0.78, 0.92),
+            ("Wash", 0.34, 0.40, 0.54),
+        ];
 
         ui.heading("Brush");
 
@@ -25,22 +42,49 @@ impl DzpApp {
             "Adaptive smoothing · fast strokes retain low latency"
         });
 
-        let mut selected = self.brush_profile.min(PROFILES.len() - 1);
-        egui::ComboBox::from_id_salt("dzp-brush-profile")
-            .selected_text(PROFILES[selected])
-            .show_ui(ui, |ui| {
-                for (index, name) in PROFILES.iter().enumerate() {
-                    ui.selectable_value(&mut selected, index, *name);
-                }
-            });
-        if selected != self.brush_profile {
-            self.brush_profile = selected;
-            if selected < 5 {
-                if let Err(error) = self.runtime.apply_brush_profile(selected) {
-                    self.last_error = Some(error.to_string());
+        ui.separator();
+        ui.label("Preset library");
+        let original_category = if self.brush_profile < PROFILES.len() {
+            self.brush_profile / 3
+        } else {
+            0
+        };
+        let mut category = original_category;
+        ui.horizontal_wrapped(|ui| {
+            for (index, name) in CATEGORIES.iter().enumerate() {
+                ui.selectable_value(&mut category, index, *name);
+            }
+        });
+
+        let mut selected = if category != original_category {
+            category * 3
+        } else {
+            self.brush_profile.min(PROFILES.len() - 1)
+        };
+        let mut profile_changed = category != original_category;
+        ui.horizontal_wrapped(|ui| {
+            for (index, (name, _, _, _)) in PROFILES.iter().enumerate() {
+                if index / 3 == category
+                    && ui.selectable_value(&mut selected, index, *name).changed()
+                {
+                    profile_changed = true;
                 }
             }
+        });
+
+        if profile_changed {
+            self.brush_profile = selected;
+            let mut preset = self.runtime.brush_settings();
+            let (_, hardness, flow, opacity) = PROFILES[selected];
+            preset.hardness = hardness;
+            preset.flow = flow;
+            preset.opacity = opacity;
+            preset.eraser = false;
+            self.record_result(self.runtime.set_brush_settings(preset));
+        } else if self.brush_profile == 12 {
+            ui.label("Custom settings");
         }
+        ui.small("Round-tip parameter profiles; texture and wet mixing are not enabled yet.");
 
         let mut settings = self.runtime.brush_settings();
         ui.label(if settings.eraser {
@@ -77,7 +121,7 @@ impl DzpApp {
         });
 
         if changed {
-            self.brush_profile = 5;
+            self.brush_profile = 12;
             if let Err(error) = self.runtime.set_brush_settings(settings) {
                 self.last_error = Some(error.to_string());
             }
