@@ -1,15 +1,21 @@
-//! Touch-friendly HSV hue ring with a circular saturation selector.
+//! Touch-friendly HSV picker with a hue strip and a square saturation/value field.
 
-use eframe::egui::{self, Color32, Pos2, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
-const RING_SEGMENTS: usize = 240;
-const DISK_RINGS: usize = 32;
+const HUE_SEGMENTS: usize = 180;
+const SV_STEPS: usize = 64;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Hsv {
     h: f32,
     s: f32,
     v: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PickerState {
+    hsv: Hsv,
+    rgb: [u8; 3],
 }
 
 fn rgb_to_hsv(rgb: [u8; 3]) -> Hsv {
@@ -30,11 +36,7 @@ fn rgb_to_hsv(rgb: [u8; 3]) -> Hsv {
     };
     Hsv {
         h: h.rem_euclid(360.0),
-        s: if max <= f32::EPSILON {
-            0.0
-        } else {
-            delta / max
-        },
+        s: if max <= f32::EPSILON { 0.0 } else { delta / max },
         v: max,
     }
 }
@@ -66,105 +68,111 @@ fn hue_color(h: f32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn draw_hue_ring(ui: &Ui, center: Pos2, outer: f32, inner: f32) {
+fn hue_from_pointer(rect: Rect, pointer: Pos2) -> f32 {
+    ((pointer.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0) * 360.0
+}
+
+fn sv_from_pointer(rect: Rect, pointer: Pos2) -> (f32, f32) {
+    let s = ((pointer.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+    let v = (1.0 - (pointer.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+    (s, v)
+}
+
+fn hue_handle_position(rect: Rect, hue: f32) -> Pos2 {
+    Pos2::new(
+        rect.left() + rect.width() * (hue.rem_euclid(360.0) / 360.0),
+        rect.center().y,
+    )
+}
+
+fn sv_handle_position(rect: Rect, s: f32, v: f32) -> Pos2 {
+    Pos2::new(
+        rect.left() + rect.width() * s.clamp(0.0, 1.0),
+        rect.bottom() - rect.height() * v.clamp(0.0, 1.0),
+    )
+}
+
+fn draw_hue_strip(ui: &Ui, rect: Rect) {
     let mut mesh = egui::Mesh::default();
-    for i in 0..RING_SEGMENTS {
-        let a0 =
-            std::f32::consts::TAU * i as f32 / RING_SEGMENTS as f32 - std::f32::consts::FRAC_PI_2;
-        let a1 = std::f32::consts::TAU * (i + 1) as f32 / RING_SEGMENTS as f32
-            - std::f32::consts::FRAC_PI_2;
-        let p0 = center + Vec2::angled(a0) * outer;
-        let p1 = center + Vec2::angled(a1) * outer;
-        let q0 = center + Vec2::angled(a0) * inner;
-        let q1 = center + Vec2::angled(a1) * inner;
-        let c0 = hue_color(i as f32 * 360.0 / RING_SEGMENTS as f32);
-        let c1 = hue_color((i + 1) as f32 * 360.0 / RING_SEGMENTS as f32);
-        let base = mesh.vertices.len() as u32;
-        mesh.vertices.extend([
-            egui::epaint::Vertex {
-                pos: p0,
-                uv: egui::epaint::WHITE_UV,
-                color: c0,
-            },
-            egui::epaint::Vertex {
-                pos: p1,
-                uv: egui::epaint::WHITE_UV,
-                color: c1,
-            },
-            egui::epaint::Vertex {
-                pos: q1,
-                uv: egui::epaint::WHITE_UV,
-                color: c1,
-            },
-            egui::epaint::Vertex {
-                pos: q0,
-                uv: egui::epaint::WHITE_UV,
-                color: c0,
-            },
-        ]);
-        mesh.indices
-            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    for segment in 0..=HUE_SEGMENTS {
+        let t = segment as f32 / HUE_SEGMENTS as f32;
+        let x = egui::lerp(rect.left()..=rect.right(), t);
+        let color = hue_color(t * 360.0);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(x, rect.top()),
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(x, rect.bottom()),
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
+    }
+    for segment in 0..HUE_SEGMENTS {
+        let a = (segment * 2) as u32;
+        let b = a + 1;
+        let c = a + 2;
+        let d = a + 3;
+        mesh.indices.extend([a, c, b, b, c, d]);
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.painter().circle_stroke(
-        center,
-        outer,
-        Stroke::new(1.0, Color32::from_black_alpha(110)),
+    ui.painter().line_segment(
+        [rect.left_top(), rect.right_top()],
+        Stroke::new(1.0, Color32::from_black_alpha(180)),
     );
-    ui.painter().circle_stroke(
-        center,
-        inner,
-        Stroke::new(1.0, Color32::from_black_alpha(110)),
+    ui.painter().line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(1.0, Color32::from_black_alpha(180)),
     );
 }
 
-/// Circular HSV disk: angle selects saturation and radius selects value.
-fn draw_saturation_disk(ui: &Ui, center: Pos2, radius: f32, hue: f32) {
+fn draw_sv_square(ui: &Ui, rect: Rect, hue: f32) {
     let mut mesh = egui::Mesh::default();
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: center,
-        uv: egui::epaint::WHITE_UV,
-        color: Color32::BLACK,
-    });
-    for ring in 1..=DISK_RINGS {
-        let value = ring as f32 / DISK_RINGS as f32;
-        for segment in 0..RING_SEGMENTS {
-            let saturation = segment as f32 / RING_SEGMENTS as f32;
-            let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * saturation;
+    let stride = SV_STEPS + 1;
+    for y in 0..=SV_STEPS {
+        let value = 1.0 - y as f32 / SV_STEPS as f32;
+        let py = egui::lerp(rect.top()..=rect.bottom(), y as f32 / SV_STEPS as f32);
+        for x in 0..=SV_STEPS {
+            let saturation = x as f32 / SV_STEPS as f32;
+            let px = egui::lerp(rect.left()..=rect.right(), saturation);
             let [r, g, b] = hsv_to_rgb(Hsv {
                 h: hue,
                 s: saturation,
                 v: value,
             });
             mesh.vertices.push(egui::epaint::Vertex {
-                pos: center + Vec2::angled(angle) * (radius * value),
+                pos: Pos2::new(px, py),
                 uv: egui::epaint::WHITE_UV,
                 color: Color32::from_rgb(r, g, b),
             });
         }
     }
-    for segment in 0..RING_SEGMENTS {
-        let next = (segment + 1) % RING_SEGMENTS;
-        mesh.indices
-            .extend([0, (1 + segment) as u32, (1 + next) as u32]);
-    }
-    for ring in 1..DISK_RINGS {
-        let inner_start = 1 + (ring - 1) * RING_SEGMENTS;
-        let outer_start = 1 + ring * RING_SEGMENTS;
-        for segment in 0..RING_SEGMENTS {
-            let next = (segment + 1) % RING_SEGMENTS;
-            let a = (inner_start + segment) as u32;
-            let b = (inner_start + next) as u32;
-            let c = (outer_start + segment) as u32;
-            let d = (outer_start + next) as u32;
-            mesh.indices.extend([a, c, b, b, c, d]);
+    for y in 0..SV_STEPS {
+        for x in 0..SV_STEPS {
+            let a = (y * stride + x) as u32;
+            let b = a + 1;
+            let c = a + stride as u32;
+            let d = c + 1;
+            mesh.indices.extend([a, b, c, b, d, c]);
         }
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.painter().circle_stroke(
-        center,
-        radius,
-        Stroke::new(1.0, Color32::from_white_alpha(150)),
+    ui.painter().line_segment(
+        [rect.left_top(), rect.right_top()],
+        Stroke::new(1.0, Color32::from_black_alpha(190)),
+    );
+    ui.painter().line_segment(
+        [rect.right_top(), rect.right_bottom()],
+        Stroke::new(1.0, Color32::from_black_alpha(190)),
+    );
+    ui.painter().line_segment(
+        [rect.right_bottom(), rect.left_bottom()],
+        Stroke::new(1.0, Color32::from_black_alpha(190)),
+    );
+    ui.painter().line_segment(
+        [rect.left_bottom(), rect.left_top()],
+        Stroke::new(1.0, Color32::from_black_alpha(190)),
     );
 }
 
@@ -184,10 +192,16 @@ fn draw_handle(ui: &Ui, position: Pos2, radius: f32, active: bool) {
     painter.circle_stroke(position, radius - 2.0, Stroke::new(1.5, Color32::BLACK));
 }
 
-/// Draws the HSV hue ring and circular saturation disk; returns whether RGBA changed.
+/// Draws a hue strip and a square HSV saturation/value field; returns whether RGBA changed.
 pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let original = *rgba;
-    let mut hsv = rgb_to_hsv([rgba[0], rgba[1], rgba[2]]);
+    let rgb = [rgba[0], rgba[1], rgba[2]];
+    let state_id = ui.id().with("hsv-square-picker-state");
+    let stored = ui.ctx().data(|data| data.get_temp::<PickerState>(state_id));
+    let mut hsv = stored
+        .filter(|state| state.rgb == rgb)
+        .map(|state| state.hsv)
+        .unwrap_or_else(|| rgb_to_hsv(rgb));
 
     ui.horizontal(|ui| {
         ui.label("Current");
@@ -206,53 +220,60 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
         );
     });
 
+    ui.add_space(8.0);
     let available = ui.available_width().max(180.0);
     let side = (available - 12.0).clamp(180.0, 340.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::drag());
-    let center = rect.center();
-    let outer = side * 0.47;
-    let ring_inner = outer * 0.82;
-    let ring_mid = (outer + ring_inner) * 0.5;
-    let disk_radius = ring_inner * 0.82;
+    let hue_height = 24.0;
+    let gap = 10.0;
+    let total_height = hue_height + gap + side;
+    let (picker_rect, response) =
+        ui.allocate_exact_size(Vec2::new(side, total_height), Sense::click_and_drag());
+    let hue_rect = Rect::from_min_size(picker_rect.min, Vec2::new(side, hue_height));
+    let square_rect = Rect::from_min_min(
+        Pos2::new(picker_rect.left(), picker_rect.top() + hue_height + gap),
+        picker_rect.right_bottom(),
+    );
 
-    draw_hue_ring(ui, center, outer, ring_inner);
-    draw_saturation_disk(ui, center, disk_radius, hsv.h);
+    draw_hue_strip(ui, hue_rect);
+    draw_sv_square(ui, square_rect, hsv.h);
 
-    let drag_region_id = ui.id().with("hsv-picker-drag-region");
+    let drag_region_id = ui.id().with("hsv-square-picker-drag-region");
     let active_region = ui.ctx().data(|data| data.get_temp::<u8>(drag_region_id));
-    let apply_pointer = |pointer: Pos2, region: u8, hsv: &mut Hsv| {
-        let delta = pointer - center;
-        if region == 1 {
-            hsv.h = (delta.angle() + std::f32::consts::FRAC_PI_2)
-                .to_degrees()
-                .rem_euclid(360.0);
+
+    let region_for_pointer = |pointer: Pos2| {
+        if hue_rect.expand(12.0).contains(pointer) {
+            Some(1_u8)
+        } else if square_rect.expand(12.0).contains(pointer) {
+            Some(2_u8)
         } else {
-            hsv.v = (delta.length() / disk_radius.max(1.0)).clamp(0.0, 1.0);
-            let saturation_angle =
-                (delta.angle() + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
-            hsv.s = (1.0 - saturation_angle.cos()) * 0.5;
+            None
+        }
+    };
+    let apply_pointer = |pointer: Pos2, region: u8, hsv: &mut Hsv| {
+        if region == 1 {
+            hsv.h = hue_from_pointer(hue_rect, pointer);
+        } else {
+            (hsv.s, hsv.v) = sv_from_pointer(square_rect, pointer);
         }
     };
 
-    if response.drag_started() || response.clicked() {
+    if response.drag_started() {
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
-            let distance = pointer.distance(center);
-            let ring_hit = distance >= ring_inner - 14.0 && distance <= outer + 14.0;
-            let disk_hit = distance <= disk_radius + 16.0;
-            let region = if ring_hit {
-                Some(1_u8)
-            } else if disk_hit {
-                Some(2_u8)
-            } else {
-                None
-            };
-            if let Some(region) = region {
+            if let Some(region) = region_for_pointer(pointer) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(drag_region_id, region));
                 apply_pointer(pointer, region, &mut hsv);
             }
         }
-    } else if response.dragged() {
+    } else if response.clicked() {
+        if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
+            if let Some(region) = region_for_pointer(pointer) {
+                apply_pointer(pointer, region, &mut hsv);
+            }
+        }
+    }
+
+    if response.dragged() {
         if let (Some(pointer), Some(region)) = (
             ui.input(|input| input.pointer.interact_pos()),
             active_region,
@@ -260,28 +281,25 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
             apply_pointer(pointer, region, &mut hsv);
         }
     }
-    if response.drag_stopped() {
-        ui.ctx().data_mut(|data| data.remove::<u8>(drag_region_id));
+    if response.drag_stopped() || !ui.input(|input| input.pointer.primary_down()) {
+        ui.ctx()
+            .data_mut(|data| data.remove::<u8>(drag_region_id));
     }
 
-    let hue_handle = center + Vec2::angled((hsv.h - 90.0).to_radians()) * ring_mid;
-    let saturation_handle = center
-        + Vec2::angled(-std::f32::consts::FRAC_PI_2 + (1.0 - 2.0 * hsv.s).acos())
-            * (hsv.v * disk_radius);
     draw_handle(
         ui,
-        hue_handle,
-        10.0,
+        hue_handle_position(hue_rect, hsv.h),
+        9.0,
         active_region == Some(1) && response.dragged(),
     );
     draw_handle(
         ui,
-        saturation_handle,
+        sv_handle_position(square_rect, hsv.s, hsv.v),
         10.0,
         active_region == Some(2) && response.dragged(),
     );
 
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     let mut alpha = rgba[3] as f32 / 255.0;
     ui.add(
         egui::Slider::new(&mut alpha, 0.0..=1.0)
@@ -295,6 +313,15 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     rgba[1] = g;
     rgba[2] = b;
     ui.label(format!("#{r:02X}{g:02X}{b:02X}{:02X}", rgba[3]));
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            state_id,
+            PickerState {
+                hsv,
+                rgb: [r, g, b],
+            },
+        );
+    });
     *rgba != original
 }
 
@@ -323,29 +350,51 @@ mod tests {
     }
 
     #[test]
-    fn circular_disk_maps_angle_to_saturation_and_radius_to_value() {
-        let radius = 100.0_f32;
-        let point = Vec2::angled(0.0) * 50.0;
-        let value = (point.length() / radius).clamp(0.0, 1.0);
-        let saturation_angle =
-            (point.angle() + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
-        let saturation = (1.0 - saturation_angle.cos()) * 0.5;
-        assert!((value - 0.5).abs() < 1.0e-5);
-        assert!((saturation - 0.5).abs() < 1.0e-5);
+    fn square_corners_map_to_expected_hsv_values() {
+        let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 220.0));
+        assert_eq!(sv_from_pointer(rect, rect.left_top()), (0.0, 1.0));
+        assert_eq!(sv_from_pointer(rect, rect.right_top()), (1.0, 1.0));
+        assert_eq!(sv_from_pointer(rect, rect.left_bottom()), (0.0, 0.0));
+        assert_eq!(sv_from_pointer(rect, rect.right_bottom()), (1.0, 0.0));
+    }
+
+    #[test]
+    fn square_pointer_coordinates_are_clamped_when_dragged_outside() {
+        let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 220.0));
         assert_eq!(
-            (Vec2::new(180.0, 0.0).length() / radius).clamp(0.0, 1.0),
-            1.0
+            sv_from_pointer(rect, Pos2::new(-100.0, 400.0)),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            sv_from_pointer(rect, Pos2::new(400.0, -100.0)),
+            (1.0, 1.0)
         );
     }
 
     #[test]
-    fn hue_ring_handle_and_picker_use_same_angle() {
-        for hue in [0.0, 90.0, 180.0, 270.0, 359.0] {
-            let angle = (hue - 90.0).to_radians();
-            let pointer_hue = (angle + std::f32::consts::FRAC_PI_2)
-                .to_degrees()
-                .rem_euclid(360.0);
-            assert!((pointer_hue - hue).abs() < 1.0e-4);
-        }
+    fn hue_strip_maps_both_ends_and_clamps() {
+        let rect = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(210.0, 44.0));
+        assert_eq!(hue_from_pointer(rect, rect.left_center()), 0.0);
+        assert_eq!(hue_from_pointer(rect, rect.right_center()), 360.0);
+        assert_eq!(hue_from_pointer(rect, Pos2::new(-100.0, 20.0)), 0.0);
+        assert_eq!(hue_from_pointer(rect, Pos2::new(400.0, 20.0)), 360.0);
+    }
+
+    #[test]
+    fn hsv_selection_survives_black_and_gray_values() {
+        let hsv = Hsv {
+            h: 217.0,
+            s: 0.85,
+            v: 0.0,
+        };
+        let rgb = hsv_to_rgb(hsv);
+        let restored = PickerState { hsv, rgb }.hsv;
+        assert_eq!(restored, hsv);
+        let gray = Hsv {
+            h: 217.0,
+            s: 0.0,
+            v: 0.5,
+        };
+        assert_eq!(PickerState { hsv: gray, rgb: hsv_to_rgb(gray) }.hsv.h, 217.0);
     }
 }
