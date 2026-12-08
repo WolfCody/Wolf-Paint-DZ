@@ -1,9 +1,11 @@
-//! Egui presentation modules and presentation-only state.
+//! Mobile-first editor UI primitives for the Pure Rust egui frontend.
+//!
+//! Components are deliberately presentation-only. The Android app/controller
+//! translates their returned actions into existing EditorRuntime operations.
 
-mod dialogs;
-mod gallery;
-mod import_preview;
-mod panels;
-mod state;
-
-pub(super) use state::UiState;
+pub mod compact_hud;
+pub mod floating_drawers;
+pub mod icon;
+pub mod layout;
+pub mod side_brush_rail;
+pub mod top_bar;

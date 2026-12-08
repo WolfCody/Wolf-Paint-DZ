@@ -1,17 +1,27 @@
 #![cfg(target_os = "android")]
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
-use eframe::egui::{self, Color32, RichText, Sense, TextureHandle};
-use eframe::glow;
-use winit::event_loop::ControlFlow;
-use winit::platform::android::EventLoopBuilderExtAndroid as _;
+use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
+use eframe::glow::{self, HasContext, PixelUnpackData};
 use winit::platform::android::activity::AndroidApp;
+
+mod diagnostics;
+mod gallery;
+mod image_import;
+mod image_picker;
+mod input_router;
+mod lifecycle;
+mod panels;
+mod persistence;
+mod presentation;
+mod project_file_picker;
+mod touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::input::{self, NativePointerSample};
@@ -28,85 +38,6 @@ mod render;
 mod ui;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
-const MAX_SAVED_PROJECTS: usize = 64;
-const MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN: usize = 512;
-const SAF_RPX_STAGING_NAME: &str = ".dzp-saf-export.rpx";
-const SAF_PNG_STAGING_NAME: &str = ".dzp-saf-export.png";
-const SAF_JPEG_STAGING_NAME: &str = ".dzp-saf-export.jpg";
-const SAF_WEBP_STAGING_NAME: &str = ".dzp-saf-export.webp";
-
-#[derive(Debug, Clone)]
-struct SavedProject {
-    path: PathBuf,
-    name: String,
-    size_bytes: u64,
-}
-
-fn is_internal_project_snapshot_name(stem: &str) -> bool {
-    stem.strip_prefix("project-")
-        .and_then(|id| id.parse::<u64>().ok())
-        .is_some_and(|id| id > 0)
-}
-
-fn list_saved_projects(
-    directory: &Path,
-    legacy_internal_directory: &Path,
-) -> std::io::Result<Vec<SavedProject>> {
-    let mut projects = Vec::new();
-    for (candidate_directory, is_legacy) in [(directory, false), (legacy_internal_directory, true)]
-    {
-        let entries = match std::fs::read_dir(candidate_directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-
-        for entry in entries.take(MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN) {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let path = entry.path();
-            if !path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("rpx"))
-            {
-                continue;
-            }
-            let name = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or("Untitled project")
-                .to_owned();
-            // Hidden staging files are transient SAF export buffers, not user projects.
-            if name.starts_with('.') {
-                continue;
-            }
-            // Older app-private saves lived beside internal project-{id}.rpx
-            // recovery snapshots. Keep legacy user files visible without
-            // exposing the runtime's canonical snapshots as duplicate cards.
-            if is_legacy && is_internal_project_snapshot_name(&name) {
-                continue;
-            }
-            let metadata = entry.metadata()?;
-            projects.push(SavedProject {
-                path,
-                name,
-                size_bytes: metadata.len(),
-            });
-        }
-    }
-
-    projects.sort_by(|left, right| {
-        left.name
-            .to_ascii_lowercase()
-            .cmp(&right.name.to_ascii_lowercase())
-    });
-    projects.truncate(MAX_SAVED_PROJECTS);
-    Ok(projects)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppScreen {
     Welcome,
@@ -138,6 +69,16 @@ struct DzpApp {
     last_native_pointer_time_ns: Option<i64>,
     hardware_eraser_restore: Option<BrushSettings>,
     android_app: AndroidApp,
+    file_transfer_in_progress: bool,
+    last_status: Option<String>,
+    import_preview_active: bool,
+    import_display_name: String,
+    import_layer_name: String,
+    import_drag: Option<ImportDragState>,
+    canvas_input_gate: touch::CanvasInputGate,
+    focus_restore: Option<(bool, bool)>,
+    left_handed: bool,
+    brush_preview_active: bool,
 }
 
 impl DzpApp {
@@ -216,655 +157,24 @@ impl DzpApp {
             last_native_pointer_time_ns: None,
             hardware_eraser_restore: None,
             android_app,
+            file_transfer_in_progress: false,
+            last_status: None,
+            import_preview_active: false,
+            import_display_name: String::new(),
+            import_layer_name: String::new(),
+            import_drag: None,
+            canvas_input_gate: touch::CanvasInputGate::default(),
+            focus_restore: None,
+            left_handed: false,
+            brush_preview_active: false,
         })
-    }
-
-    fn process_autosave(&mut self, context: &egui::Context) {
-        if let Err(error) = self.runtime.autosave_if_due() {
-            self.ui.last_error = Some(format!("Autosave failed: {error}"));
-        }
-        if let Some(warning) = self.runtime.take_persistence_warning() {
-            self.ui.last_error = Some(warning);
-        }
-        if let Some(delay) = self.runtime.autosave_delay() {
-            context.request_repaint_after(delay.max(std::time::Duration::from_millis(16)));
-        }
-    }
-
-    fn poll_image_picker_events(&mut self) {
-        if let Some(event) = image_picker::take_event() {
-            match event {
-                ImagePickerEvent::Picked {
-                    width,
-                    height,
-                    rgba,
-                    display_name,
-                } => match self.runtime.begin_image_import_owned(width, height, rgba) {
-                    Ok(()) => {
-                        self.ui.import_display_name = display_name.clone();
-                        self.ui.import_layer_name = display_name;
-                        self.ui.import_preview_active = true;
-                        self.ui.import_drag = None;
-                        self.ui.last_error = None;
-                    }
-                    Err(error) => self.ui.last_error = Some(error.to_string()),
-                },
-                ImagePickerEvent::Failed(message) => self.ui.last_error = Some(message),
-                ImagePickerEvent::Cancelled => {}
-            }
-        }
-    }
-
-    fn saf_rpx_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_RPX_STAGING_NAME)
-    }
-
-    fn saf_png_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_PNG_STAGING_NAME)
-    }
-
-    fn saf_jpeg_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_JPEG_STAGING_NAME)
-    }
-
-    fn saf_webp_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_WEBP_STAGING_NAME)
-    }
-
-    fn begin_open_project_from_device(&mut self) {
-        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
-            return;
-        }
-        self.ui.file_transfer_in_progress = true;
-        self.ui.last_error = None;
-        self.ui.last_status = Some("Choose an RPX project…".to_owned());
-        project_file_picker::launch_open_project(&self.android_app);
-    }
-
-    fn export_active_project_to_device(&mut self) {
-        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
-            return;
-        }
-        let destination = self.saf_rpx_staging_path();
-        match self.runtime.save_active_document_rpx(&destination) {
-            Ok(()) => {
-                self.ui.file_transfer_in_progress = true;
-                self.ui.last_error = None;
-                self.ui.last_status = Some("Choose where to save the RPX project…".to_owned());
-                project_file_picker::launch_save_project(&self.android_app);
-            }
-            Err(error) => {
-                let _ = std::fs::remove_file(destination);
-                self.ui.last_error = Some(format!("Unable to prepare RPX export: {error}"));
-            }
-        }
-    }
-
-    fn export_active_canvas_as_png(&mut self) {
-        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
-            return;
-        }
-        let (width, height, pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.ui.last_error = Some(format!("Unable to render PNG export: {error}"));
-                return;
-            }
-        };
-        let destination = self.saf_png_staging_path();
-        if let Err(error) = write_rgba_png_atomic(&destination, width, height, &pixels) {
-            self.ui.last_error = Some(format!("Unable to prepare PNG export: {error}"));
-            return;
-        }
-
-        self.ui.file_transfer_in_progress = true;
-        self.ui.last_error = None;
-        self.ui.last_status = Some("Choose where to save the PNG image…".to_owned());
-        project_file_picker::launch_png_export(&self.android_app);
-    }
-
-    fn export_active_canvas_as_jpeg(&mut self) {
-        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
-            return;
-        }
-        let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.ui.last_error = Some(format!("Unable to render JPEG export: {error}"));
-                return;
-            }
-        };
-        let destination = self.saf_jpeg_staging_path();
-        if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
-            let _ = std::fs::remove_file(destination);
-            self.ui.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
-            return;
-        }
-
-        self.ui.file_transfer_in_progress = true;
-        self.ui.last_error = None;
-        self.ui.last_status = Some("Choose where to save the JPEG image…".to_owned());
-        project_file_picker::launch_jpeg_export(&self.android_app);
-    }
-
-    fn export_active_canvas_as_webp(&mut self) {
-        if self.ui.file_transfer_in_progress || self.ui.import_preview_active {
-            return;
-        }
-        let (width, height, mut pixels) = match self.runtime.render_flattened_rgba() {
-            Ok(image) => image,
-            Err(error) => {
-                self.ui.last_error = Some(format!("Unable to render WebP export: {error}"));
-                return;
-            }
-        };
-        let destination = self.saf_webp_staging_path();
-        if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
-            let _ = std::fs::remove_file(destination);
-            self.ui.last_error = Some(format!("Unable to prepare WebP export: {error}"));
-            return;
-        }
-
-        self.ui.file_transfer_in_progress = true;
-        self.ui.last_error = None;
-        self.ui.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
-        project_file_picker::launch_webp_export(&self.android_app);
-    }
-
-    fn poll_project_file_events(&mut self) {
-        let Some(event) = project_file_picker::take_event() else {
-            return;
-        };
-
-        match event {
-            ProjectFileEvent::Opened {
-                local_path,
-                display_name,
-            } => {
-                let opened = self.runtime.open_document_rpx(&local_path);
-                let _ = std::fs::remove_file(&local_path);
-                self.ui.file_transfer_in_progress = false;
-                match opened {
-                    Ok(handle) => {
-                        self.project_paths.remove(&handle.raw());
-                        self.ui.thumbnail_cache.clear();
-                        self.ui.last_error = None;
-                        self.ui.last_status = Some(format!("Opened {display_name}"));
-                        self.ui.screen = AppScreen::Editor;
-                    }
-                    Err(error) => {
-                        self.ui.last_error = Some(format!("Unable to open RPX project: {error}"));
-                        self.ui.last_status = None;
-                    }
-                }
-            }
-            ProjectFileEvent::RpxSaved { display_name } => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                self.ui.file_transfer_in_progress = false;
-                self.ui.last_error = None;
-                self.ui.last_status = Some(format!("Exported {display_name}"));
-                self.ui.thumbnail_cache.clear();
-            }
-            ProjectFileEvent::PngExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                self.ui.file_transfer_in_progress = false;
-                self.ui.last_error = None;
-                self.ui.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::JpegExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                self.ui.file_transfer_in_progress = false;
-                self.ui.last_error = None;
-                self.ui.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::WebpExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.ui.file_transfer_in_progress = false;
-                self.ui.last_error = None;
-                self.ui.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::Failed(message) => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.ui.file_transfer_in_progress = false;
-                self.ui.last_error = Some(message);
-                self.ui.last_status = None;
-            }
-            ProjectFileEvent::Cancelled => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.ui.file_transfer_in_progress = false;
-                self.ui.last_status = None;
-            }
-        }
-    }
-
-    fn update_import_quad(&mut self, points: [f32; 8]) {
-        match self.runtime.update_image_import_quad_from_screen(points) {
-            Ok(()) => self.ui.last_error = None,
-            Err(error) => self.ui.last_error = Some(error.to_string()),
-        }
     }
 
     fn record_result(&mut self, result: core_model::Result<()>) {
         if let Err(error) = result {
-            self.ui.last_error = Some(error.to_string());
+            self.last_error = Some(error.to_string());
         } else {
-            self.ui.last_error = None;
-        }
-    }
-
-    fn restore_hardware_eraser(&mut self) {
-        if let Some(settings) = self.hardware_eraser_restore.take() {
-            let _ = self.runtime.set_brush_settings(settings);
-        }
-    }
-
-    fn cancel_canvas_pointer_stroke(&mut self) {
-        if self.runtime.has_active_stroke() {
-            self.runtime.stroke_cancel();
-        }
-        self.active_pointer_tool = None;
-        self.active_native_pointer_id = None;
-        self.last_native_pointer_time_ns = None;
-        self.stroke_filter.reset();
-        self.restore_hardware_eraser();
-    }
-
-    fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
-        let dt = self
-            .last_native_pointer_time_ns
-            .map_or(1.0 / 120.0, |previous| {
-                (event_time_nanos.saturating_sub(previous) as f32) / 1_000_000_000.0
-            });
-        self.last_native_pointer_time_ns = Some(event_time_nanos);
-        dt
-    }
-
-    fn route_native_stylus_sample(
-        &mut self,
-        ui: &egui::Ui,
-        response: &egui::Response,
-        sample: NativePointerSample,
-        pixels_per_point: f32,
-    ) {
-        if !sample.tool.is_stylus() {
-            return;
-        }
-
-        self.ui.last_status = Some(format!(
-            "Pen · {:.0}% · tilt {:.0}° · orientation {:.0}° · buttons 0x{:x}",
-            sample.pressure * 100.0,
-            sample.tilt.to_degrees(),
-            sample.orientation.to_degrees(),
-            sample.button_state
-        ));
-
-        let pointer_position = egui::pos2(sample.x / pixels_per_point, sample.y / pixels_per_point);
-        let inside_canvas = response.rect.contains(pointer_position);
-        let canvas_x = sample.x - response.rect.min.x * pixels_per_point;
-        let canvas_y = sample.y - response.rect.min.y * pixels_per_point;
-        let pressure = sample.pressure.clamp(0.05, 1.0);
-
-        match sample.action {
-            PointerAction::Down => {
-                if self.ui.import_preview_active || !inside_canvas {
-                    return;
-                }
-                if self.runtime.has_active_stroke() {
-                    self.cancel_canvas_pointer_stroke();
-                }
-
-                if sample.tool == PointerToolType::Eraser {
-                    self.hardware_eraser_restore = Some(self.runtime.brush_settings().clone());
-                    let _ = self.runtime.set_eraser_enabled(true);
-                }
-
-                self.stroke_filter.reset();
-                let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let _ = self.stroke_filter.filter([canvas_x, canvas_y], dt);
-                match self.runtime.stroke_begin(canvas_x, canvas_y, pressure) {
-                    Ok(()) => {
-                        self.active_pointer_tool = Some(sample.tool);
-                        self.active_native_pointer_id = Some(sample.pointer_id);
-                        ui.ctx().request_repaint();
-                    }
-                    Err(error) => {
-                        self.ui.last_error = Some(error.to_string());
-                        self.restore_hardware_eraser();
-                        self.stroke_filter.reset();
-                    }
-                }
-            }
-            PointerAction::Move => {
-                if self.active_native_pointer_id != Some(sample.pointer_id) {
-                    return;
-                }
-                if !inside_canvas {
-                    self.cancel_canvas_pointer_stroke();
-                    ui.ctx().request_repaint();
-                    return;
-                }
-                let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let result = self
-                    .stroke_filter
-                    .filter([canvas_x, canvas_y], dt)
-                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
-                if let Err(error) = result {
-                    self.ui.last_error = Some(error.to_string());
-                    self.cancel_canvas_pointer_stroke();
-                } else {
-                    ui.ctx().request_repaint();
-                }
-            }
-            PointerAction::Up => {
-                if self.active_native_pointer_id != Some(sample.pointer_id) {
-                    return;
-                }
-                let result = if inside_canvas {
-                    let dt = self.native_pointer_dt(sample.event_time_nanos);
-                    let finish_sample = self
-                        .stroke_filter
-                        .filter([canvas_x, canvas_y], dt)
-                        .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
-                    finish_sample.and_then(|()| self.runtime.stroke_end())
-                } else {
-                    self.runtime.stroke_cancel();
-                    Ok(())
-                };
-                self.active_pointer_tool = None;
-                self.active_native_pointer_id = None;
-                self.last_native_pointer_time_ns = None;
-                self.stroke_filter.reset();
-                self.restore_hardware_eraser();
-                if let Err(error) = result {
-                    self.ui.last_error = Some(error.to_string());
-                }
-                ui.ctx().request_repaint();
-            }
-            PointerAction::Cancel | PointerAction::HoverExit => {
-                if sample.action == PointerAction::Cancel
-                    || self.active_native_pointer_id == Some(sample.pointer_id)
-                {
-                    self.cancel_canvas_pointer_stroke();
-                    ui.ctx().request_repaint();
-                }
-            }
-            PointerAction::HoverEnter
-            | PointerAction::HoverMove
-            | PointerAction::ButtonPress
-            | PointerAction::ButtonRelease => {}
-        }
-    }
-
-    fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
-        let (overflowed, native_samples) = input::take_samples();
-        let now = Instant::now();
-        let mut palm_seen = false;
-
-        for sample in native_samples {
-            self.stylus_guard
-                .observe(sample.pointer_id, sample.tool, sample.action, now);
-            if sample.tool.is_palm() {
-                palm_seen = true;
-                if self.active_pointer_tool == Some(PointerToolType::Finger) {
-                    self.cancel_canvas_pointer_stroke();
-                }
-            }
-            if sample.tool.is_stylus() && !self.ui.import_preview_active {
-                self.route_native_stylus_sample(ui, response, sample, pixels_per_point);
-            } else if sample.action == PointerAction::Cancel
-                && self.active_native_pointer_id.is_some()
-            {
-                self.cancel_canvas_pointer_stroke();
-            }
-        }
-
-        if overflowed {
-            self.cancel_canvas_pointer_stroke();
-            self.stylus_guard.cancel_all();
-            self.ui.last_error = Some(
-                "Native pointer queue overflowed; the active stroke was safely cancelled"
-                    .to_owned(),
-            );
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        let finger_blocked = palm_seen || self.stylus_guard.blocks_finger_drawing(Instant::now());
-        if finger_blocked && self.active_pointer_tool == Some(PointerToolType::Finger) {
-            self.cancel_canvas_pointer_stroke();
-        }
-
-        let import_active = self.ui.import_preview_active;
-        if let Some(gesture) = ui.input(|input| input.multi_touch()) {
-            // A second contact takes ownership from the brush before navigation
-            // or image-preview transforms are applied.
-            if self.runtime.has_active_stroke() {
-                self.cancel_canvas_pointer_stroke();
-            }
-            if response.rect.contains(gesture.center_pos) {
-                let pivot = (gesture.center_pos - response.rect.min) * pixels_per_point;
-                let pan = gesture.translation_delta * pixels_per_point;
-                let zoom = if gesture.zoom_delta.is_finite() {
-                    gesture.zoom_delta.clamp(0.1, 16.0)
-                } else {
-                    1.0
-                };
-                let rotation = if gesture.rotation_delta.is_finite() {
-                    gesture.rotation_delta
-                } else {
-                    0.0
-                };
-
-                if import_active {
-                    match self.runtime.image_import_quad_screen() {
-                        Ok(mut points) => {
-                            let (sin, cos) = rotation.sin_cos();
-                            for corner in 0..4 {
-                                let offset = corner * 2;
-                                let relative_x = (points[offset] - pivot.x) * zoom;
-                                let relative_y = (points[offset + 1] - pivot.y) * zoom;
-                                points[offset] =
-                                    pivot.x + relative_x * cos - relative_y * sin + pan.x;
-                                points[offset + 1] =
-                                    pivot.y + relative_x * sin + relative_y * cos + pan.y;
-                            }
-                            self.update_import_quad(points);
-                        }
-                        Err(error) => self.ui.last_error = Some(error.to_string()),
-                    }
-                } else {
-                    self.runtime
-                        .apply_viewport_gesture(pan.x, pan.y, zoom, rotation, pivot.x, pivot.y);
-                }
-                ui.ctx().request_repaint();
-            }
-            return;
-        }
-
-        // Native pen samples already own the active stroke. Do not feed the same
-        // physical input through egui's reduced pointer representation a second time.
-        if self.active_native_pointer_id.is_some() || finger_blocked {
-            return;
-        }
-
-        let active_stroke = self.runtime.has_active_stroke();
-        let (position, pressed, down, released, pressure) = ui.input(|input| {
-            let pressure = input
-                .events
-                .iter()
-                .rev()
-                .find_map(|event| match event {
-                    egui::Event::Touch {
-                        force: Some(force), ..
-                    } => Some(*force),
-                    _ => None,
-                })
-                .unwrap_or(1.0)
-                .clamp(0.05, 1.0);
-            (
-                input.pointer.interact_pos(),
-                input.pointer.button_pressed(egui::PointerButton::Primary),
-                input.pointer.button_down(egui::PointerButton::Primary),
-                input.pointer.button_released(egui::PointerButton::Primary),
-                pressure,
-            )
-        });
-        let Some(position) = position else {
-            if released && active_stroke {
-                if let Err(error) = self.runtime.stroke_end() {
-                    self.ui.last_error = Some(error.to_string());
-                }
-                self.active_pointer_tool = None;
-                self.stroke_filter.reset();
-                ui.ctx().request_repaint();
-            } else if active_stroke {
-                self.cancel_canvas_pointer_stroke();
-            }
-            if released {
-                self.ui.import_drag = None;
-                self.stroke_filter.reset();
-            }
-            return;
-        };
-
-        let x = (position.x - response.rect.min.x) * pixels_per_point;
-        let y = (position.y - response.rect.min.y) * pixels_per_point;
-
-        if active_stroke && !response.hovered() {
-            self.cancel_canvas_pointer_stroke();
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        if !response.hovered() {
-            if import_active && self.ui.import_drag.is_some() {
-                self.ui.import_drag = None;
-                ui.ctx().request_repaint();
-            }
-            return;
-        }
-
-        if import_active {
-            if pressed {
-                match self.runtime.image_import_quad_screen() {
-                    Ok(base_quad) => {
-                        let corner_radius = 32.0 * pixels_per_point;
-                        let mut selected_corner = None;
-                        let mut nearest_distance = corner_radius * corner_radius;
-                        let mut min_x = f32::INFINITY;
-                        let mut max_x = f32::NEG_INFINITY;
-                        let mut min_y = f32::INFINITY;
-                        let mut max_y = f32::NEG_INFINITY;
-
-                        for corner in 0..4 {
-                            let offset = corner * 2;
-                            let corner_x = base_quad[offset];
-                            let corner_y = base_quad[offset + 1];
-                            min_x = min_x.min(corner_x);
-                            max_x = max_x.max(corner_x);
-                            min_y = min_y.min(corner_y);
-                            max_y = max_y.max(corner_y);
-                            let dx = corner_x - x;
-                            let dy = corner_y - y;
-                            let distance = dx * dx + dy * dy;
-                            if distance <= nearest_distance {
-                                nearest_distance = distance;
-                                selected_corner = Some(corner);
-                            }
-                        }
-
-                        let inside_preview_bounds =
-                            x >= min_x && x <= max_x && y >= min_y && y <= max_y;
-                        if selected_corner.is_some() || inside_preview_bounds {
-                            self.ui.import_drag = Some(ImportDragState {
-                                pointer_start: [x, y],
-                                base_quad,
-                                corner: selected_corner,
-                            });
-                        } else {
-                            self.ui.import_drag = None;
-                        }
-                    }
-                    Err(error) => {
-                        self.ui.import_drag = None;
-                        self.ui.last_error = Some(error.to_string());
-                    }
-                }
-            } else if down {
-                if let Some(drag) = self.ui.import_drag {
-                    let delta_x = x - drag.pointer_start[0];
-                    let delta_y = y - drag.pointer_start[1];
-                    let mut updated = drag.base_quad;
-                    if let Some(corner) = drag.corner {
-                        let offset = corner * 2;
-                        updated[offset] += delta_x;
-                        updated[offset + 1] += delta_y;
-                    } else {
-                        for corner in 0..4 {
-                            let offset = corner * 2;
-                            updated[offset] += delta_x;
-                            updated[offset + 1] += delta_y;
-                        }
-                    }
-                    self.update_import_quad(updated);
-                    ui.ctx().request_repaint();
-                }
-            } else if released {
-                self.ui.import_drag = None;
-            }
-            return;
-        }
-
-        if !self.ui.finger_drawing && !active_stroke {
-            return;
-        }
-
-        let dt = ui.input(|input| input.stable_dt);
-        let result = if pressed {
-            self.stroke_filter.reset();
-            let _ = self.stroke_filter.filter([x, y], dt);
-            let result = self.runtime.stroke_begin(x, y, pressure);
-            if result.is_ok() {
-                self.active_pointer_tool = Some(PointerToolType::Finger);
-            }
-            result
-        } else if down {
-            match self.stroke_filter.filter([x, y], dt) {
-                Some([filtered_x, filtered_y]) => {
-                    self.runtime.stroke_move(filtered_x, filtered_y, pressure)
-                }
-                None => Ok(()),
-            }
-        } else if released {
-            let finish = if active_stroke {
-                match self.stroke_filter.filter([x, y], dt) {
-                    Some([filtered_x, filtered_y]) => self
-                        .runtime
-                        .stroke_move(filtered_x, filtered_y, pressure)
-                        .and_then(|()| self.runtime.stroke_end()),
-                    None => self.runtime.stroke_end(),
-                }
-            } else {
-                self.runtime.stroke_end()
-            };
-            self.active_pointer_tool = None;
-            self.stroke_filter.reset();
-            finish
-        } else {
-            return;
-        };
-        if let Err(error) = result {
-            self.cancel_canvas_pointer_stroke();
-            self.ui.last_error = Some(error.to_string());
-        } else {
-            ui.ctx().request_repaint();
+            self.last_error = None;
         }
     }
 
@@ -904,6 +214,12 @@ impl DzpApp {
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let phone_layout = ui.available_width() < 600.0;
+        if self.touch_style_phone != Some(phone_layout) {
+            touch::apply_style(ui.ctx(), ui.available_width());
+            self.touch_style_phone = Some(phone_layout);
+        }
+        touch::apply_touch_style(ui.ctx(), ui.available_width());
         self.poll_image_picker_events();
         self.poll_project_file_events();
         self.process_autosave(ui.ctx());
@@ -1039,7 +355,12 @@ impl DzpApp {
                     if !self.ui.import_preview_active && ui.button("Import image").clicked() {
                         image_picker::launch(&self.android_app);
                     }
-                    ui.checkbox(&mut self.ui.finger_drawing, "Draw with finger");
+                    ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+                    if ui.available_width() >= 600.0
+                        && ui.button(if self.left_handed { "Right-handed" } else { "Left-handed" }).clicked()
+                    {
+                        self.left_handed = !self.left_handed;
+                    }
                     if ui.button("Brush").clicked() {
                         self.runtime.set_eraser_enabled(false);
                         self.ui.show_brush = true;
@@ -1136,7 +457,7 @@ impl DzpApp {
         self.render_save_dialog(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
-        if self.ui.show_brush && ui.available_width() >= 560.0 {
+        if self.show_brush && ui.available_width() >= 600.0 {
             egui::Panel::left("dzp-brush-settings")
                 .default_size(230.0)
                 .min_size(190.0)
@@ -1148,14 +469,24 @@ impl DzpApp {
                     (self.ui.panel_opacity * 255.0).round() as u8,
                 )))
                 .show(ui, |ui| self.show_brush_panel(ui));
-        } else if self.ui.show_brush {
-            let mut open = self.ui.show_brush;
-            egui::Window::new("Brush")
+        } else if self.show_brush {
+            let mut open = self.show_brush;
+            let window_response = egui::Window::new("Brush")
                 .open(&mut open)
-                .default_width(250.0)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+                .default_width((ui.available_width() - 24.0).min(460.0))
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_brush_panel(ui));
-            self.ui.show_brush = open;
+            if let Some(window_response) = window_response {
+                let outside_tap = ui.ctx().input(|input| {
+                    input.pointer.button_clicked(egui::PointerButton::Primary)
+                        && input.pointer.interact_pos().is_some_and(|position| {
+                            !window_response.response.rect.contains(position)
+                        })
+                });
+                if outside_tap { open = false; }
+            }
+            self.show_brush = open;
         }
 
         if self.ui.show_layers && ui.available_width() >= 560.0 {
@@ -1170,14 +501,24 @@ impl DzpApp {
                     (self.ui.panel_opacity * 255.0).round() as u8,
                 )))
                 .show(ui, |ui| self.show_layer_panel(ui));
-        } else if self.ui.show_layers {
-            let mut open = self.ui.show_layers;
-            egui::Window::new("Layers")
+        } else if self.show_layers {
+            let mut open = self.show_layers;
+            let window_response = egui::Window::new("Layers")
                 .open(&mut open)
-                .default_width(250.0)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+                .default_width((ui.available_width() - 24.0).min(460.0))
                 .resizable(true)
                 .show(ui.ctx(), |ui| self.show_layer_panel(ui));
-            self.ui.show_layers = open;
+            if let Some(window_response) = window_response {
+                let outside_tap = ui.ctx().input(|input| {
+                    input.pointer.button_clicked(egui::PointerButton::Primary)
+                        && input.pointer.interact_pos().is_some_and(|position| {
+                            !window_response.response.rect.contains(position)
+                        })
+                });
+                if outside_tap { open = false; }
+            }
+            self.show_layers = open;
         }
 
         egui::CentralPanel::default()
@@ -1195,48 +536,85 @@ impl DzpApp {
 
                 self.route_canvas_pointer(ui, &response);
                 self.update_canvas_texture(ui.ctx(), frame, width, height);
-                let canvas_texture_id = self.gl_texture_id.or_else(|| self.ui.texture.as_ref().map(TextureHandle::id));
+                let canvas_texture_id = self
+                    .gl_texture_id
+                    .or_else(|| self.texture.as_ref().map(TextureHandle::id));
                 if let Some(texture_id) = canvas_texture_id {
                     ui.painter().image(
                         texture_id,
                         response.rect,
-                        egui::Rect::from_min_max(
-                            egui::Pos2::ZERO,
-                            egui::pos2(1.0, 1.0),
-                        ),
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
                 }
 
                 let memory = self.runtime.memory_usage();
-                let hud = format!(
-                    "FPS {:.0}  |  Tiles {} / 512 MiB  |  Stroke {} / 128 MiB  |  History {} / 256 MiB",
-                    self.ui.fps,
-                    memory.engine_tile_payload_bytes / (1024 * 1024),
-                    memory.engine_active_stroke_bytes / (1024 * 1024),
-                    memory.history_snapshot_bytes / (1024 * 1024),
+                diagnostics::paint_memory_hud(
+                    ui,
+                    response.rect,
+                    self.fps,
+                    &memory,
+                    self.panel_opacity,
                 );
-                let hud_rect = egui::Rect::from_min_size(
-                    response.rect.left_bottom() - egui::vec2(0.0, 30.0),
-                    egui::vec2(response.rect.width(), 30.0),
-                );
-                ui.painter().rect_filled(
-                    hud_rect,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(
-                        20,
-                        25,
-                        32,
-                        (self.ui.panel_opacity * 255.0).round() as u8,
-                    ),
-                );
-                ui.painter().text(
-                    hud_rect.left_center() + egui::vec2(10.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    hud,
-                    egui::FontId::monospace(11.0),
-                    Color32::from_rgb(175, 190, 204),
-                );
+                if response.rect.width() >= 600.0 {
+                    self.show_edge_brush_controls(ui, response.rect);
+                } else {
+                    self.brush_preview_active = false;
+                }
+
+                if response.rect.width() >= 600.0 {
+                    let mut settings = self.runtime.brush_settings();
+                    let mut settings_changed = false;
+                    let mut dragging = false;
+                    let anchor = if self.left_handed { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER };
+                    let offset = if self.left_handed { egui::vec2(8.0, 0.0) } else { egui::vec2(-8.0, 0.0) };
+                    egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
+                        .order(egui::Order::Foreground)
+                        .anchor(anchor, offset)
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::default()
+                                .fill(Color32::from_rgba_unmultiplied(25, 30, 37, 225))
+                                .corner_radius(egui::CornerRadius::same(12))
+                                .inner_margin(egui::Margin::same(6))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(48.0);
+                                    ui.label("SIZE");
+                                    let size_response = ui.add_sized(
+                                        egui::vec2(36.0, 142.0),
+                                        egui::Slider::new(&mut settings.size, 1.0..=512.0)
+                                            .vertical()
+                                            .show_value(false),
+                                    );
+                                    ui.label("ALPHA");
+                                    let opacity_response = ui.add_sized(
+                                        egui::vec2(36.0, 112.0),
+                                        egui::Slider::new(&mut settings.opacity, 0.0..=1.0)
+                                            .vertical()
+                                            .show_value(false),
+                                    );
+                                    settings_changed = size_response.changed() || opacity_response.changed();
+                                    dragging = size_response.dragged() || opacity_response.dragged();
+                                });
+                        });
+                    self.brush_preview_active = dragging;
+                    if settings_changed {
+                        self.brush_profile = 5;
+                        if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
+                            self.last_error = Some(error.to_string());
+                        }
+                    }
+                    if dragging {
+                        let radius = (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
+                        ui.painter().circle_stroke(
+                            response.rect.center(),
+                            radius,
+                            egui::Stroke::new(1.5, Color32::WHITE),
+                        );
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    self.brush_preview_active = false;
+                }
 
                 if let Some(error) = &self.ui.last_error {
                     ui.painter().text(
@@ -1258,81 +636,3 @@ impl eframe::App for DzpApp {
     }
 }
 
-/// NativeActivity enters Rust through android-activity. Winit is explicitly put
-/// into Wait mode so the UI thread sleeps while the canvas is idle.
-#[unsafe(no_mangle)]
-pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_max_level(if cfg!(debug_assertions) {
-                log::LevelFilter::Debug
-            } else {
-                log::LevelFilter::Info
-            })
-            .with_tag("DZP"),
-    );
-
-    // Never allow an unwinding Rust panic to cross the NativeActivity entry
-    // boundary. The panic hook still writes the backtrace/message to logcat.
-    if let Err(payload) =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| android_main_inner(app)))
-    {
-        let message = payload
-            .downcast_ref::<&'static str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("non-string Rust panic payload");
-        log::error!("Unhandled Rust panic in DZP NativeActivity: {message}");
-    }
-}
-
-fn android_main_inner(app: AndroidApp) {
-    // NativeActivity's internalDataPath is the same app-private files
-    // directory exposed by Context.getFilesDir() to the SAF Java shim.
-    // Never silently fall back to a different directory: project staging and
-    // exported RPX/PNG files must be visible to both Rust and the platform
-    // adapter, and user projects must survive process restarts.
-    let Some(work_dir) = app.internal_data_path() else {
-        log::error!(
-            "Android NativeActivity did not provide internalDataPath; refusing an unsafe data-directory fallback"
-        );
-        return;
-    };
-
-    let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
-        .with_android_app(app.clone())
-        .build()
-    {
-        Ok(event_loop) => event_loop,
-        Err(error) => {
-            log::error!("Failed to create Android NativeActivity event loop: {error}");
-            return;
-        }
-    };
-    event_loop.set_control_flow(ControlFlow::Wait);
-
-    let app_for_ui = app.clone();
-    let options = eframe::NativeOptions {
-        android_app: Some(app),
-        renderer: eframe::Renderer::Glow,
-        ..Default::default()
-    };
-    let mut runner = eframe::create_native(
-        "DZP — Dzek Wolf Paint",
-        options,
-        Box::new(move |context| {
-            DzpApp::new(context, work_dir.clone(), app_for_ui.clone())
-                .map(|app| Box::new(app) as Box<dyn eframe::App>)
-                .map_err(|error| {
-                    Box::new(std::io::Error::other(format!(
-                        "failed to initialize DZP raster runtime: {error}"
-                    ))) as Box<dyn std::error::Error + Send + Sync>
-                })
-        }),
-        &event_loop,
-    );
-
-    if let Err(error) = event_loop.run_app(&mut runner) {
-        log::error!("DZP egui event loop exited with an error: {error}");
-    }
-}

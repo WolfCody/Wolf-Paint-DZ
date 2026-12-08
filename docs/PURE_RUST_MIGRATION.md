@@ -338,3 +338,10 @@ Still required before deleting legacy Android components: verify ToolType and ho
 - **PR #325:** added Python regression coverage for current/history normalization and app-private Palm sentinel mapping. The PR head host suite passed 176 Python tests with zero failures.
 - **Physical Android 15 acceptance remains mandatory:** verify a real stylus's ToolType, pressure curve, hover, hardware eraser, actual palm rejection, stroke cancellation, rotation/resume and sustained drawing/memory. The emulator tap test cannot prove these hardware behaviours.
 - **Legacy retirement remains blocked until all acceptance gates pass:** keep `app/`, Gradle/wrapper, `core-ffi` and legacy validation intact. The only Gradle module is the legacy `:app`; `core-ffi` supports that fallback, while the remaining Rust crates are part of the active shared engine/frontend.
+
+
+## Current UI decomposition follow-up — 2026-12-08
+
+The Android egui shell is now split into dedicated gallery, image-import, input-router, panel, persistence, presentation and diagnostics modules. PR #339 adds reusable mobile-first UI components; PR #340 adds touch ownership and panel-priority handling. The next small structural slice moves the remaining SAF project exchange and project-directory scan into `android/persistence.rs`, and NativeActivity startup/event-loop ownership into `android/lifecycle.rs`.
+
+See [ANDROID_UI_REFACTOR_PLAN.md](ANDROID_UI_REFACTOR_PLAN.md) for the dependency boundaries, R/C/S instrumentation design, tilt-sensitive brush plan, memory accounting rules and parity acceptance sequence. This does not change the fact that R/C/S timings and tilt-driven brush geometry are pending, and physical Android 15 acceptance remains mandatory.

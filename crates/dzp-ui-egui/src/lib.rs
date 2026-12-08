@@ -5,6 +5,7 @@
 //! crate for the pinned Android targets.
 
 pub mod runtime;
+pub mod ui;
 
 #[cfg(target_os = "android")]
 mod android;
