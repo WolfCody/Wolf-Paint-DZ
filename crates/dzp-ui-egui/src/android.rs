@@ -10,8 +10,6 @@ use core_brush::OneEuroFilter2D;
 use core_brush::stylus_guard::{PointerAction, PointerToolType, StylusGuard};
 use eframe::egui::{self, Color32, RichText, Sense, TextureHandle, TextureOptions};
 use eframe::glow::{self, HasContext, PixelUnpackData};
-use winit::event_loop::ControlFlow;
-use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
 
 mod diagnostics;
