@@ -119,7 +119,7 @@ fn atomic_encode(
 }
 
 fn composite_premultiplied_over_white(rgba: &mut [u8]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let inverse_alpha = 255_u16 - u16::from(pixel[3]);
         pixel[0] = (u16::from(pixel[0]) + inverse_alpha).min(255) as u8;
         pixel[1] = (u16::from(pixel[1]) + inverse_alpha).min(255) as u8;
@@ -129,7 +129,7 @@ fn composite_premultiplied_over_white(rgba: &mut [u8]) {
 }
 
 fn unpremultiply_rgba(rgba: &mut [u8]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         if alpha == 0 {
             pixel[..3].fill(0);
