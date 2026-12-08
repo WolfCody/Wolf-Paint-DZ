@@ -1,6 +1,8 @@
 //! NativeActivity entry point and winit/eframe lifecycle setup.
 
 use super::*;
+use winit::event_loop::ControlFlow;
+use winit::platform::android::EventLoopBuilderExtAndroid as _;
 
 /// NativeActivity enters Rust through android-activity. Winit is explicitly put
 /// into Wait mode so the UI thread sleeps while the canvas is idle.
