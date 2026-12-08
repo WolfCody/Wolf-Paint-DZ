@@ -252,8 +252,9 @@ impl DzpApp {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (display_index, layer) in layers.iter().enumerate() {
-                let target_index = layer_document_index(layers.len(), display_index)
-                    .expect("display index comes from the current layer list");
+                let Some(target_index) = layer_document_index(layers.len(), display_index) else {
+                    continue;
+                };
                 let frame = egui::Frame::default()
                     .fill(Color32::from_rgba_unmultiplied(
                         42,
