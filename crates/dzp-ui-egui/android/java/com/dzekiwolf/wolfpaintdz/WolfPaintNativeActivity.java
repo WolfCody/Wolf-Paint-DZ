@@ -73,11 +73,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     // Accessed only on the Android UI thread.
     private String pendingProjectExportPath;
     private String pendingPngExportPath;
-    // Decor/content insets are applied to the NativeActivity content container.
-    // MotionEvents are mirrored before View dispatch, so mirror coordinates are
-    // translated by the same left/top offsets to match the resized native surface.
-    private int contentInsetLeftPx;
-    private int contentInsetTopPx;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -138,8 +133,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
 
             int paddingLeft = baseLeft + left;
             int paddingTop = baseTop + top;
-            contentInsetLeftPx = paddingLeft;
-            contentInsetTopPx = paddingTop;
             int paddingRight = baseRight + right;
             int paddingBottom = baseBottom + bottom;
             if (view.getPaddingLeft() != paddingLeft
@@ -149,6 +142,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 view.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom);
             }
 
+            nativeOnWindowInsetsChanged();
             if (Build.VERSION.SDK_INT >= 30) {
                 return WindowInsets.CONSUMED;
             }
@@ -176,6 +170,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             int buttonState,
             long eventTimeNanos);
     private static native void nativeOnPointerFocusLost();
+    private static native void nativeOnWindowInsetsChanged();
     private static native void nativeOnImageCancelled();
     private static native void nativeOnProjectOpened(String localPath, String displayName);
     private static native void nativeOnProjectSaved(String displayName);
@@ -592,7 +587,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         }
     }
 
-    private void sendPointerSample(
+    private static void sendPointerSample(
             int action,
             int pointerId,
             int toolType,
@@ -603,12 +598,11 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             float orientation,
             int buttonState,
             long eventTimeNanos) {
-        // Activity.dispatchTouchEvent sees coordinates in the window frame,
-        // before the content container applies its safe-area padding. Translate
-        // them to the same local physical-pixel space used by the native surface.
+        // Keep native samples in window-local physical pixels. egui positions
+        // its safe-area viewport in this same coordinate space using the
+        // NativeActivity content rect; do not subtract the insets here.
         nativeOnPointerSample(
-                action, pointerId, toolType,
-                x - contentInsetLeftPx, y - contentInsetTopPx, pressure,
+                action, pointerId, toolType, x, y, pressure,
                 tilt, orientation, buttonState, eventTimeNanos);
     }
 
