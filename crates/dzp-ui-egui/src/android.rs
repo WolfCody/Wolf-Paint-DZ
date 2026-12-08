@@ -28,6 +28,7 @@ use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
 use crate::runtime::{BrushSettings, EditorRuntime};
+use crate::ui::brush_preview::paint_brush_preview;
 use image_picker::ImagePickerEvent;
 use project_file_picker::ProjectFileEvent;
 
@@ -179,26 +180,7 @@ impl DzpApp {
         })
     }
 
-    fn dismiss_drawer_after_outside_tap(
-        &mut self,
-        context: &egui::Context,
-        safe_rect: egui::Rect,
-        drawer_rect: egui::Rect,
-    ) {
-        let position = context.input(|input| input.pointer.interact_pos());
-        let outside = position.is_some_and(|position| !drawer_rect.contains(position));
-        let left_inset = if self.left_handed { 8.0 } else { 64.0 };
-        let right_inset = if self.left_handed { 64.0 } else { 8.0 };
-        let canvas_tap = outside
-            && position.is_some_and(|position| {
-                position.y >= safe_rect.top() + 52.0
-                    && position.y <= safe_rect.bottom()
-                    && position.x >= safe_rect.left() + left_inset
-                    && position.x <= safe_rect.right() - right_inset
-            });
-        if canvas_tap && !self.import_preview_active && self.focus_restore.is_none() {
-            self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
-        }
+    fn dismiss_drawer_after_outside_tap(&mut self) {
         self.show_layers = false;
         self.show_brush = false;
         self.show_color_picker = false;
@@ -416,7 +398,7 @@ impl DzpApp {
                 if position.is_some_and(|position| drawer_rect.contains(position)) {
                     self.show_brush = false;
                 } else {
-                    self.dismiss_drawer_after_outside_tap(ui.ctx(), safe_area_rect, drawer_rect);
+                    self.dismiss_drawer_after_outside_tap();
                 }
             }
         }
@@ -497,7 +479,7 @@ impl DzpApp {
             }
         }
 
-        let mut brush_preview: Option<(f32, f32, egui::Pos2)> = None;
+        let mut brush_preview: Option<(f32, egui::Pos2)> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
             .show(ui, |ui| {
@@ -557,9 +539,9 @@ impl DzpApp {
                             self.last_error = Some(error.to_string());
                         }
                     }
-                    brush_preview = rail_result.preview.map(|(size, opacity)| {
-                        (size, opacity, response.rect.center())
-                    });
+                    brush_preview = rail_result
+                        .preview_size
+                        .map(|size| (size, response.rect.center()));
                     match rail_result.action {
                         Some(crate::ui::side_brush_rail::RailAction::ToggleFingerDrawing) => {
                             self.finger_drawing = !self.finger_drawing;
@@ -582,6 +564,28 @@ impl DzpApp {
                     );
                 }
             });
+        if let Some((size, center)) = brush_preview {
+            let settings = self.runtime.brush_settings();
+            let color = Color32::from_rgba_unmultiplied(
+                settings.color[0],
+                settings.color[1],
+                settings.color[2],
+                settings.color[3],
+            );
+            let preview_painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("dzp-brush-preview"),
+            ));
+            paint_brush_preview(
+                &preview_painter,
+                center,
+                size,
+                self.runtime.viewport_zoom(),
+                settings.opacity,
+                color,
+            );
+            ui.ctx().request_repaint();
+        }
         self.process_autosave(ui.ctx());
     }
 }

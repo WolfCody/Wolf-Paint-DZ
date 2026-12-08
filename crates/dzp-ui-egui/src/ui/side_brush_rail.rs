@@ -38,7 +38,7 @@ pub fn show_side_brush_rail(
     } else {
         safe_rect.right() - 64.0
     };
-    let y = safe_rect.center().y - 164.0;
+    let y = (safe_rect.center().y - 164.0).max(safe_rect.top() + 8.0);
     let mut result = RailResult::default();
 
     egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
@@ -82,7 +82,8 @@ pub fn show_side_brush_rail(
                         }
 
                         ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked() {
+                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
+                        {
                             result.action = Some(RailAction::ToggleFingerDrawing);
                         }
                         if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
@@ -104,8 +105,7 @@ pub fn vertical_brush_slider(
     logarithmic: bool,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
@@ -154,7 +154,7 @@ pub fn vertical_brush_slider(
         ui.painter()
             .circle_filled(pos2(center.x, thumb_y), radius, Color32::WHITE);
         ui.painter().circle_stroke(
-            pos2(center_x, thumb_y),
+            pos2(center.x, thumb_y),
             radius,
             Stroke::new(2.0, Color32::from_black_alpha(160)),
         );
@@ -164,15 +164,29 @@ pub fn vertical_brush_slider(
 }
 
 fn value_to_norm(value: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
+    if !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
+        return 0.0;
+    }
+
     let value = value.clamp(min, max);
-    if logarithmic && min > 0.0 {
+    let normalized = if logarithmic && min > 0.0 {
         (value / min).ln() / (max / min).ln()
     } else {
         (value - min) / (max - min)
+    };
+
+    if normalized.is_finite() {
+        normalized.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
 fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
+    if !normalized.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
+        return min;
+    }
+
     let normalized = normalized.clamp(0.0, 1.0);
     if logarithmic && min > 0.0 {
         min * (max / min).powf(normalized)
@@ -182,8 +196,16 @@ fn norm_to_value(normalized: f32, min: f32, max: f32, logarithmic: bool) -> f32 
 }
 
 pub fn apply_rail_to_brush(settings: &mut BrushSettings, state: &RailState) {
-    settings.size = state.brush_size;
-    settings.opacity = state.opacity;
+    settings.size = if state.brush_size.is_finite() {
+        state.brush_size.clamp(1.0, 512.0)
+    } else {
+        settings.size
+    };
+    settings.opacity = if state.opacity.is_finite() {
+        state.opacity.clamp(0.0, 1.0)
+    } else {
+        settings.opacity
+    };
 }
 
 #[cfg(test)]
@@ -201,5 +223,13 @@ mod tests {
     fn linear_slider_clamps_to_its_range() {
         assert_eq!(norm_to_value(-1.0, 0.0, 1.0, false), 0.0);
         assert_eq!(norm_to_value(2.0, 0.0, 1.0, false), 1.0);
+    }
+
+    #[test]
+    fn invalid_ranges_and_non_finite_values_are_safe() {
+        assert_eq!(value_to_norm(f32::NAN, 1.0, 10.0, false), 0.0);
+        assert_eq!(value_to_norm(5.0, 2.0, 2.0, false), 0.0);
+        assert_eq!(norm_to_value(0.5, 2.0, 2.0, false), 2.0);
+        assert!(value_to_norm(5.0, 1.0, 10.0, false).is_finite());
     }
 }

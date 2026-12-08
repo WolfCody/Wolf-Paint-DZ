@@ -122,10 +122,14 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 if icon_button(ui, VectorIcon::Redo, false, state.can_redo).clicked() {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit).clicked() {
+                if icon_button(ui, VectorIcon::Brush, !state.eraser_active, state.can_edit)
+                    .clicked()
+                {
                     actions.push(TopBarAction::Brush);
                 }
-                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit).clicked() {
+                if icon_button(ui, VectorIcon::Eraser, state.eraser_active, state.can_edit)
+                    .clicked()
+                {
                     actions.push(TopBarAction::Eraser);
                 }
                 if icon_button(ui, VectorIcon::Settings, false, true).clicked() {
