@@ -70,7 +70,7 @@ jobs:
           PLATFORM_ROOT="${ANDROID_HOME}/platforms/${PLATFORM}"
           BUILD_TOOLS_ROOT="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}"
 
-          # Ignore only yes(1)'s expected SIGPIPE; retain sdkmanager's exit code.
+          # Disable pipefail only for yes(1)'s expected SIGPIPE; check sdkmanager's exit code explicitly below.
           set +o pipefail
           if yes | "$SDKMANAGER" --licenses > /dev/null; then
             LICENSE_STATUS=0
