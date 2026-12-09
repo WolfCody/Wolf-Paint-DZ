@@ -17,7 +17,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration
 | Raster engine | Shared `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
 | Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor update accumulated dirty rectangles |
 | Gallery | App-private RPX projects, multi-document sessions, create/list/select/close, thumbnails and texture cache |
-| Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
+| Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock/duplicate; Merge Down with Undo/Redo restores layer presentation metadata |
 | Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable pressure curves, opt-in tilt shaping, production Smudge colour sampling and Brush/Eraser mode |
 | Image import | egui file browser, bounded local-file staging, Android BitmapFactory called from Rust JNI, transform preview and transactional Apply to a new raster layer |
 | Export | PNG/JPEG/lossless WebP to `Pictures/WolfPaint`; RPX to `Download/WolfPaint`, streamed through MediaStore with pending-row cleanup |
@@ -36,7 +36,7 @@ Direct public-folder export uses MediaStore on Android 10+ (API 29+). App-privat
 - Exact-head CI must pass formatting, tests, strict Clippy, ARM64 Android compilation, offline/dependency policy, source-tree checks, APK DEX/manifest checks and 16 KiB packaging.
 - Physical Android 15 verification is still required for permission behavior, MediaStore publication, orientation/IME insets, stylus pressure/tilt/buttons, palm handling and sustained drawing.
 - R/C/S phase timing HUD and complete render/presentation memory diagnostics remain incomplete.
-- Advanced layers (merge, masks and advanced blend modes), custom texture-tip import and ibisPaint `.ipcfg` import are not implemented.
+- Merge Down is implemented with Undo/Redo. Selection/clipping masks and advanced blend modes, custom texture-tip import and ibisPaint `.ipcfg` import are not implemented.
 
 ## Build source of truth
 
