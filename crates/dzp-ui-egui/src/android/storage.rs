@@ -261,7 +261,13 @@ pub(crate) fn export_path(
             }
         };
 
-        let write_result = stream_file_to_java(env, &stream, source_path, max_bytes);
+        let write_result = stream_file_to_java(
+            env,
+            &stream,
+            source_path,
+            metadata.len(),
+            max_bytes,
+        );
         let close_result = env.call_method(
             &stream,
             jni_str!("close"),
@@ -335,10 +341,12 @@ fn stream_file_to_java(
     env: &mut jni::Env<'_>,
     stream: &JObject<'_>,
     source_path: &Path,
+    expected_bytes: u64,
     max_bytes: u64,
 ) -> Result<(), StorageError> {
     let mut file = File::open(source_path)?;
     let mut buffer = vec![0_u8; JNI_CHUNK_BYTES];
+    let chunk = JByteArray::new(env, JNI_CHUNK_BYTES)?;
     let mut written = 0_u64;
 
     loop {
@@ -359,21 +367,26 @@ fn stream_file_to_java(
             .iter()
             .map(|byte| *byte as jni::sys::jbyte)
             .collect();
-        let chunk = JByteArray::new(env, count).map_err(StorageError::from)?;
-        chunk
-            .set_region(env, 0, &signed)
-            .map_err(StorageError::from)?;
+        chunk.set_region(env, 0, &signed)?;
         env.call_method(
             stream,
             jni_str!("write"),
-            jni_sig!("([B)V"),
-            &[JValue::Object(chunk.as_ref())],
-        )
-        .map_err(StorageError::from)?;
+            jni_sig!("([BII)V"),
+            &[
+                JValue::Object(chunk.as_ref()),
+                JValue::Int(0),
+                JValue::Int(count as i32),
+            ],
+        )?;
     }
 
-    env.call_method(stream, jni_str!("flush"), jni_sig!("()V"), &[])
-        .map_err(StorageError::from)?;
+    if written != expected_bytes {
+        return Err(StorageError::Message(format!(
+            "export staging file changed while streaming: wrote {written} of {expected_bytes} bytes"
+        )));
+    }
+
+    env.call_method(stream, jni_str!("flush"), jni_sig!("()V"), &[])?;
     Ok(())
 }
 
