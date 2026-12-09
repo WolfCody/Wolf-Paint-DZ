@@ -56,23 +56,28 @@ The project has an active Rust Android frontend and Rust-owned editing engine, b
 
 ## Java adapter method inventory — 2026-12-09
 
-The remaining source is one 647-line file: `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. Its responsibilities are not a second UI, but the adapter still contains more than a single callback stub.
+The remaining source is one 623-line file: `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. Its responsibilities are not a second UI, but the adapter still contains more than a single callback stub.
 
 | Java responsibility | Current methods | Rust replacement path | Constraint |
 |---|---|---|---|
 | Activity bootstrap and insets | `onCreate`, `installSystemBarInsets`, `onWindowFocusChanged` | Investigate NDK NativeActivity lifecycle/content-rect callbacks and the existing Rust Android event loop. | Must preserve Android 15 edge-to-edge, cutouts, IME and focus-loss cancellation. |
 | SAF intent launch/result | `launchImagePicker`, `launchProjectPicker`, `launchProjectSavePicker`, export launchers, `onActivityResult` | Intent construction can be moved behind Rust JNI calls; result dispatch needs an Activity callback. | **Hard blocker:** NDK `ANativeActivityCallbacks` has no `onActivityResult` callback. SAF cannot be retained by simply deleting this subclass. |
-| SAF byte transfer | `copyProjectToStaging`, `copyStagingToSaf`, `copyBounded` | Rust can call `ContentResolver.openInputStream/openOutputStream` through JNI and use bounded Rust I/O. | Preserve URI grants, byte limits, atomic staging and cancellation/error semantics. |
+| SAF byte transfer | `copyProjectToStaging`, `copyStagingToSaf` (now descriptor hand-off only) | **Moved to Rust:** Java opens a `ParcelFileDescriptor`, detaches its fd and passes ownership to `stage_from_owned_fd` / `copy_path_to_owned_fd` in `saf_transfer.rs`. Rust enforces byte caps, atomic local staging and export validation. | Keep URI grants, detached-fd ownership, provider pipe compatibility, size preflight and cancellation/error semantics covered by Android tests. |
 | Image decode and metadata | `decodeAndSend`, `queryDisplayName` | Read the granted URI into a bounded Rust stream, decode supported PNG/JPEG/WebP formats in Rust, and query metadata through JNI. | Preserve the 64 MiB input cap, dimension/pixel caps, alpha and EXIF/orientation behaviour. Verify format parity before deleting Android BitmapFactory code. |
 | Raw pointer/stylus side-channel | `dispatchTouchEvent`, `dispatchGenericMotionEvent`, `forwardPointerEvent`, `sendPointerSample`, tool helpers | Candidate: consume NDK `AInputEvent`/AInputQueue data in the Rust Android event loop or extend the winit backend. | Must preserve historical samples, pointer IDs, tool type, pressure, tilt, orientation, buttons, palm classification and terminal-event delivery. Do not remove the current path until parity tests pass. |
 | Error formatting | `safeMessage` | Rust error types and bounded user-facing error mapping. | Avoid leaking URI contents or sensitive provider paths into logs/UI. |
 
 ### Safe retirement sequence
 
-1. Port bounded SAF stream transfer, image decode and display-name lookup to Rust/JNI while keeping the existing Activity result trampoline.
+1. **Completed in source:** port bounded SAF stream transfer to Rust using detached ParcelFileDescriptors; keep the Activity-result trampoline. Next, port image decode and display-name lookup to Rust/JNI.
 2. Port insets/focus and raw stylus input to supported NDK callbacks/input queues; prove parity with Android instrumentation tests.
 3. Reduce Java to the minimum launcher/Activity-result bridge and keep it explicitly allow-listed if preserving SAF is a product requirement.
 4. If **zero Java source** is non-negotiable, replace in-app SAF Open/Save As with a different product flow (for example external ACTION_VIEW/ACTION_SEND import plus MediaStore/Downloads export) or change the Activity architecture. This is a user-visible file-workflow trade-off and must not be made silently.
 5. Only then remove the Java file, enable the zero-Java source gate in CI and run physical-device SAF/lifecycle/input acceptance.
 
 Generated Java/Dex glue is not a genuine Rust replacement and must not be used to make the source scan appear green while preserving the same hidden dependency.
+
+
+### Current SAF transfer implementation
+
+The Java adapter no longer copies RPX or raster export bytes. It only launches the picker, validates the selected file name/size before opening a destination, detaches the provider descriptor and calls Rust. Rust owns the descriptor, enforces the 640 MiB project / 272 MiB raster limits, stages imports atomically and streams exports. Unit tests cover exact limits, oversize rejection, empty input, atomic staging, existing-destination preservation and owned-descriptor transfer. Image decoding still uses Android BitmapFactory, and the Activity-result, MotionEvent and inset callbacks remain Java.
