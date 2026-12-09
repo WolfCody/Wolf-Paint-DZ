@@ -823,10 +823,8 @@ impl DzpApp {
             } else {
                 (safe_area_rect.height() - 120.0).clamp(220.0, 560.0)
             };
-            let settings_position = egui::pos2(
-                safe_area_rect.left() + 8.0,
-                safe_area_rect.top() + 60.0,
-            );
+            let settings_position =
+                egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0);
             let (_rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                 ui.ctx(),
                 safe_area_rect,
@@ -861,8 +859,9 @@ impl DzpApp {
                     .as_ref()
                     .map(crate::floating_windows::FloatingWindowManager::viewport)
                 {
-                    self.floating_windows =
-                        Some(crate::floating_windows::FloatingWindowManager::new(viewport));
+                    self.floating_windows = Some(
+                        crate::floating_windows::FloatingWindowManager::new(viewport),
+                    );
                     self.window_layout_pending = None;
                     self.window_layout_dirty_since = Some(Instant::now());
                     ui.ctx().request_repaint();
