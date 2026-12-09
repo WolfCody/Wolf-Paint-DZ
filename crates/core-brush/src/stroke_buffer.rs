@@ -721,7 +721,7 @@ impl StrokeBuffer {
                                         distance_squared.sqrt() / radius
                                     }
                                 }
-                                BrushTip::Chisel => unreachable!("chisel uses the elliptical path"),
+                                BrushTip::Chisel => distance_squared.sqrt() / radius,
                             }
                         };
 
@@ -1257,6 +1257,74 @@ mod tests {
 
         assert!(store.pixel(41, 32)[3] > 0, "major axis should be covered");
         assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should stay narrow");
+    }
+
+    fn render_tilted_round_dab(tilt_radians: f32, orientation_radians: f32) -> TileStore {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            tilt_dynamics: crate::brush::TiltDynamics {
+                enabled: true,
+                minimum_minor_axis_ratio: 0.35,
+            },
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store,
+                64,
+                64,
+                &brush,
+                32.0,
+                32.0,
+                1.0,
+                StylusInput {
+                    tilt_radians,
+                    orientation_radians,
+                },
+            )
+            .expect("tilt-aware dab should render");
+        store
+    }
+
+    #[test]
+    fn stylus_tilt_narrows_dab_footprint_along_minor_axis() {
+        let upright = render_tilted_round_dab(0.0, 0.0);
+        let tilted_up = render_tilted_round_dab(
+            MAX_STYLUS_TILT_RADIANS,
+            0.0,
+        );
+
+        assert!(upright.pixel(40, 32)[3] > 0, "upright sample stays circular");
+        assert!(upright.pixel(32, 40)[3] > 0, "upright sample stays circular");
+        assert_eq!(
+            tilted_up.pixel(40, 32)[3],
+            0,
+            "tilt toward screen-up narrows the horizontal minor axis"
+        );
+        assert!(
+            tilted_up.pixel(32, 40)[3] > 0,
+            "the major axis follows the stylus inclination"
+        );
+    }
+
+    #[test]
+    fn stylus_orientation_rotates_the_tilted_footprint() {
+        let tilted_up = render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, 0.0);
+        let tilted_right = render_tilted_round_dab(
+            MAX_STYLUS_TILT_RADIANS,
+            std::f32::consts::FRAC_PI_2,
+        );
+
+        assert!(tilted_up.pixel(32, 40)[3] > 0);
+        assert_eq!(tilted_up.pixel(40, 32)[3], 0);
+        assert!(tilted_right.pixel(40, 32)[3] > 0);
+        assert_eq!(tilted_right.pixel(32, 40)[3], 0);
     }
 
     #[test]
