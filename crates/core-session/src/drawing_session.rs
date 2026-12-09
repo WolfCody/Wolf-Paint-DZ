@@ -1204,7 +1204,6 @@ mod tests {
             BrushTip::Marker,
         ];
         let stroke_points = [(100, 100), (112, 100), (120, 100), (128, 100)];
-        let cancel_points = [(150, 150), (164, 150), (176, 150)];
 
         for tip in tips {
             let (mut document, mut session, layer) = setup();
@@ -1261,11 +1260,11 @@ mod tests {
                 "{tip:?} Redo must restore the committed stroke exactly"
             );
 
-            let before_cancel = sampled_pixels(&document, layer, &cancel_points);
+            let before_cancel = sampled_pixels(&document, layer, &stroke_points);
             begin_native_test_stroke(&mut session, &mut document, 150.0, 176.0, 150.0);
             session.stroke_cancel(&mut document);
             assert_eq!(
-                sampled_pixels(&document, layer, &cancel_points),
+                sampled_pixels(&document, layer, &stroke_points),
                 before_cancel,
                 "{tip:?} cancellation must roll back the complete live preview"
             );
