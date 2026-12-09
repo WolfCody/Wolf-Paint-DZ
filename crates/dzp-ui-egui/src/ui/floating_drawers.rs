@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Button, Color32, Id, LayerId, Order, Rect, ScrollArea, Sense, Ui, Vec2, vec2,
+    self, Button, Color32, Id, Order, Rect, ScrollArea, Sense, Ui, Vec2, vec2,
 };
 
 /// Phone/tablet breakpoint shared by editor panels.
@@ -11,6 +11,7 @@ pub enum DrawerAction {
     Close,
     Collapse,
     Expand,
+    Rotate,
 }
 
 pub fn is_phone(ctx: &egui::Context) -> bool {
@@ -20,6 +21,12 @@ pub fn is_phone(ctx: &egui::Context) -> bool {
 #[derive(Clone, Copy)]
 struct HeaderPressState {
     pressed_at: f64,
+    start_position: egui::Pos2,
+    start_pointer: egui::Pos2,
+}
+
+#[derive(Clone, Copy)]
+struct HandleDragState {
     start_position: egui::Pos2,
     start_pointer: egui::Pos2,
 }
@@ -60,9 +67,44 @@ fn update_header_drag(
     }
 }
 
-/// Shows a touch-sized floating editor panel. The canvas remains visible and
-/// interactive outside the panel; only the title bar is a drag handle, so content
-/// buttons, sliders and layer rows keep their normal click/drag behavior.
+/// A dedicated corner grip starts moving immediately, without the header long-press delay.
+fn update_handle_drag(
+    ctx: &egui::Context,
+    id: &'static str,
+    position: &mut egui::Pos2,
+    response: &egui::Response,
+) {
+    let drag_id = Id::new((id, "corner-handle-drag"));
+    if response.drag_started() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    drag_id,
+                    HandleDragState {
+                        start_position: *position,
+                        start_pointer: pointer,
+                    },
+                )
+            });
+        }
+    }
+
+    if response.dragged() {
+        if let (Some(pointer), Some(state)) = (
+            response.interact_pointer_pos(),
+            ctx.data(|data| data.get_temp::<HandleDragState>(drag_id)),
+        ) {
+            *position = state.start_position + (pointer - state.start_pointer);
+        }
+    }
+
+    if !response.is_pointer_button_down_on() {
+        ctx.data_mut(|data| data.remove::<HandleDragState>(drag_id));
+    }
+}
+
+/// Shows a touch-sized floating editor panel. A dedicated corner grip moves it
+/// immediately; the title also supports a deliberate long-press drag as a fallback.
 pub fn show_floating_drawer(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -70,11 +112,13 @@ pub fn show_floating_drawer(
     title: &'static str,
     initial_pos: egui::Pos2,
     width: f32,
+    max_height: f32,
     collapsed: bool,
     add_contents: impl FnOnce(&mut Ui),
 ) -> (Rect, DrawerAction) {
     let mut action = DrawerAction::None;
     let width = width.min((safe_rect.width() - 16.0).max(160.0));
+    let max_height = max_height.min((safe_rect.height() - 16.0).max(160.0));
     let position_id = Id::new((id, "position"));
     let mut position = ctx
         .data(|data| data.get_temp::<egui::Pos2>(position_id))
@@ -92,8 +136,16 @@ pub fn show_floating_drawer(
                     .inner_margin(egui::Margin::same(4))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            let handle = ui
+                                .add_sized(
+                                    vec2(44.0, 44.0),
+                                    egui::Label::new("⠿").sense(Sense::drag()),
+                                )
+                                .on_hover_text("Drag this corner to move the panel");
+                            update_handle_drag(ctx, id, &mut position, &handle);
+
                             let header = ui.add_sized(
-                                vec2(width.min(180.0), 44.0),
+                                vec2(width.min(150.0), 44.0),
                                 egui::Label::new(title).sense(Sense::click_and_drag()),
                             );
                             if header.clicked() {
@@ -134,12 +186,21 @@ pub fn show_floating_drawer(
                 .show(ui, |ui| {
                     ui.set_width(width);
                     ui.horizontal(|ui| {
-                        let header_width = (width - 96.0).max(44.0);
+                        let handle = ui
+                            .add_sized(
+                                vec2(44.0, 44.0),
+                                egui::Label::new("⠿").sense(Sense::drag()),
+                            )
+                            .on_hover_text("Drag this corner to move the panel");
+                        update_handle_drag(ctx, id, &mut position, &handle);
+
+                        let header_width = (width - 184.0).max(40.0);
                         let header = ui.add_sized(
                             vec2(header_width, 44.0),
                             egui::Label::new(title).sense(Sense::drag()),
                         );
                         update_header_drag(ctx, id, &mut position, &header);
+
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
                                 action = DrawerAction::Close;
@@ -147,11 +208,21 @@ pub fn show_floating_drawer(
                             if ui.add_sized(Vec2::splat(44.0), Button::new("—")).clicked() {
                                 action = DrawerAction::Collapse;
                             }
+                            if ui
+                                .add_sized(Vec2::splat(44.0), Button::new("↻"))
+                                .on_hover_text("Rotate panel layout by 90°")
+                                .clicked()
+                            {
+                                action = DrawerAction::Rotate;
+                            }
                         });
                     });
                     ui.separator();
+                    let available_scroll_height = (safe_rect.height() - 112.0).max(88.0);
+                    let preferred_scroll_height =
+                        (max_height - 100.0).clamp(88.0, available_scroll_height);
                     ScrollArea::vertical()
-                        .max_height((safe_rect.height() - 112.0).max(160.0))
+                        .max_height(preferred_scroll_height)
                         .show(ui, add_contents);
                 })
                 .response

@@ -230,14 +230,6 @@ impl DzpApp {
             *open = false;
         }
         if let Some(windows) = &mut self.floating_windows {
-            match action {
-                crate::ui::floating_drawers::DrawerAction::Collapse => windows.collapse(kind),
-                crate::ui::floating_drawers::DrawerAction::Expand => windows.expand(kind),
-                crate::ui::floating_drawers::DrawerAction::Close => {
-                    windows.set_visible(kind, false)
-                }
-                crate::ui::floating_drawers::DrawerAction::None => {}
-            }
             windows.set_rect(
                 kind,
                 crate::floating_windows::WindowRect {
@@ -247,6 +239,15 @@ impl DzpApp {
                     height: rect.height(),
                 },
             );
+            match action {
+                crate::ui::floating_drawers::DrawerAction::Collapse => windows.collapse(kind),
+                crate::ui::floating_drawers::DrawerAction::Expand => windows.expand(kind),
+                crate::ui::floating_drawers::DrawerAction::Rotate => windows.rotate(kind),
+                crate::ui::floating_drawers::DrawerAction::Close => {
+                    windows.set_visible(kind, false)
+                }
+                crate::ui::floating_drawers::DrawerAction::None => {}
+            }
         }
     }
 
@@ -577,6 +578,8 @@ impl DzpApp {
                 .copied();
             if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
+                let drawer_width = state.map_or(drawer_width, |window| window.rect.width);
+                let drawer_height = state.map_or(320.0, |window| window.rect.height);
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
                     safe_area_rect,
@@ -596,6 +599,7 @@ impl DzpApp {
                         |window| egui::pos2(window.rect.x, window.rect.y),
                     ),
                     drawer_width,
+                    drawer_height,
                     collapsed,
                     |ui| self.show_brush_panel(ui),
                 );
@@ -636,6 +640,8 @@ impl DzpApp {
                 .copied();
             if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
+                let drawer_width = state.map_or(drawer_width, |window| window.rect.width);
+                let drawer_height = state.map_or(380.0, |window| window.rect.height);
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
                     safe_area_rect,
@@ -655,6 +661,7 @@ impl DzpApp {
                         |window| egui::pos2(window.rect.x, window.rect.y),
                     ),
                     drawer_width,
+                    drawer_height,
                     collapsed,
                     |ui| self.show_layer_panel(ui),
                 );
@@ -703,6 +710,8 @@ impl DzpApp {
                 .copied();
             if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
+                let drawer_width = state.map_or(drawer_width, |window| window.rect.width);
+                let drawer_height = state.map_or(260.0, |window| window.rect.height);
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
                     safe_area_rect,
@@ -722,6 +731,7 @@ impl DzpApp {
                         |window| egui::pos2(window.rect.x, window.rect.y),
                     ),
                     drawer_width,
+                    drawer_height,
                     collapsed,
                     |ui| {
                         changed = color_picker::show(ui, &mut color, self.previous_color);
