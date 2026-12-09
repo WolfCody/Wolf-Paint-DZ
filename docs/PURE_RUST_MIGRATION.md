@@ -48,8 +48,8 @@ The CPU document and raster model remain authoritative. GLES textures are presen
 | Export | RPX, PNG, JPEG and lossless WebP via SAF |
 | Touch/camera | Finger drawing control and two-touch pan/zoom/rotation |
 | Stylus | MotionEvent side-channel and Rust routing; physical Android 15 acceptance pending |
-| Tilt-sensitive brush geometry | Not implemented |
-| Configurable pressure curves | Not implemented |
+| Tilt-sensitive brush geometry | Implemented in the Rust stroke path; Android hardware acceptance pending |
+| Configurable pressure curves | Implemented as an editable monotonic three-anchor curve in the Rust stroke path |
 | Custom texture-tip library/import | Not implemented |
 | ibisPaint `.ipcfg` import | Not implemented; binary format not yet established |
 | Advanced layers (merge, masks, advanced blend modes) | Not implemented |
