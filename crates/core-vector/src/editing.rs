@@ -2233,4 +2233,5 @@ mod tests {
             dash_is_on(f64::INFINITY, &[1.0, 1.0]),
             Err(VectorError::InvalidGeometry(_))
         ));
+    }
 }
