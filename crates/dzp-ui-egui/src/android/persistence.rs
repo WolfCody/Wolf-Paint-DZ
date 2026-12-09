@@ -265,10 +265,286 @@ impl DzpApp {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
-        self.file_transfer_in_progress = true;
         self.last_error = None;
-        self.last_status = Some("Choose an RPX project…".to_owned());
-        project_file_picker::launch_open_project(&self.android_app);
+        self.last_status = None;
+        self.file_browser = Some(FileBrowserState::new(
+            FileBrowserMode::Project,
+            "App Projects",
+            self.project_dir.clone(),
+        ));
+    }
+
+    pub(super) fn begin_import_image(&mut self) {
+        if self.file_transfer_in_progress || self.import_preview_active {
+            return;
+        }
+        self.last_error = None;
+        self.last_status = None;
+        self.file_browser = Some(FileBrowserState::new(
+            FileBrowserMode::Image,
+            "Pictures",
+            PathBuf::from("/storage/emulated/0/Pictures"),
+        ));
+    }
+
+    pub(super) fn show_file_browser_window(&mut self, context: &egui::Context) {
+        let Some(browser_snapshot) = self.file_browser.clone() else {
+            return;
+        };
+
+        let roots: Vec<(&'static str, PathBuf)> = match browser_snapshot.mode {
+            FileBrowserMode::Project => vec![
+                ("App Projects", self.project_dir.clone()),
+                ("Legacy Projects", self.legacy_project_dir.clone()),
+                ("Downloads", PathBuf::from("/storage/emulated/0/Download")),
+                ("Documents", PathBuf::from("/storage/emulated/0/Documents")),
+            ],
+            FileBrowserMode::Image => vec![
+                ("Pictures", PathBuf::from("/storage/emulated/0/Pictures")),
+                ("DCIM", PathBuf::from("/storage/emulated/0/DCIM")),
+                ("Downloads", PathBuf::from("/storage/emulated/0/Download")),
+                ("App Projects", self.project_dir.clone()),
+            ],
+        };
+
+        let mut entries: Vec<(bool, String, PathBuf)> = Vec::new();
+        let mut directory_error = None;
+        match std::fs::read_dir(&browser_snapshot.current_dir) {
+            Ok(directory) => {
+                for entry in directory.take(MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN) {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            directory_error = Some(format!("Unable to read directory entry: {error}"));
+                            continue;
+                        }
+                    };
+                    let file_type = match entry.file_type() {
+                        Ok(file_type) => file_type,
+                        Err(error) => {
+                            directory_error = Some(format!("Unable to inspect entry: {error}"));
+                            continue;
+                        }
+                    };
+                    if file_type.is_symlink() {
+                        continue;
+                    }
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    if file_type.is_dir() {
+                        entries.push((true, name, path));
+                        continue;
+                    }
+                    if !file_type.is_file() {
+                        continue;
+                    }
+                    let extension = path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let accepted = match browser_snapshot.mode {
+                        FileBrowserMode::Project => extension == "rpx",
+                        FileBrowserMode::Image => {
+                            matches!(
+                                extension.as_str(),
+                                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+                            )
+                        }
+                    };
+                    if accepted {
+                        entries.push((false, name, path));
+                    }
+                }
+            }
+            Err(error) => {
+                directory_error = Some(format!(
+                    "This folder is not accessible to DZP: {error}"
+                ));
+            }
+        }
+        entries.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then_with(|| left.1.to_ascii_lowercase().cmp(&right.1.to_ascii_lowercase()))
+        });
+
+        let mut window_open = true;
+        let mut close_requested = false;
+        let mut go_up = None;
+        let mut switch_root = None;
+        let mut open_directory = None;
+        let mut selected_file = None;
+        let mut request_permission = false;
+
+        egui::Window::new(match browser_snapshot.mode {
+            FileBrowserMode::Project => "Open RPX project",
+            FileBrowserMode::Image => "Import image",
+        })
+        .id(egui::Id::unique("dzp-native-file-browser"))
+        .collapsible(false)
+        .resizable(true)
+        .default_size(egui::vec2(420.0, 480.0))
+        .open(&mut window_open)
+        .show(context, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (label, path) in &roots {
+                    if ui
+                        .selectable_label(
+                            browser_snapshot.root_path == *path,
+                            *label,
+                        )
+                        .clicked()
+                    {
+                        switch_root = Some(((*label).to_owned(), path.clone()));
+                    }
+                }
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.strong(&browser_snapshot.root_label);
+                if browser_snapshot.current_dir != browser_snapshot.root_path
+                    && ui.button("↑ Up").clicked()
+                {
+                    go_up = browser_snapshot
+                        .current_dir
+                        .parent()
+                        .filter(|parent| parent.starts_with(&browser_snapshot.root_path))
+                        .map(PathBuf::from);
+                }
+                ui.add_space(8.0);
+                ui.label(browser_snapshot.current_dir.display().to_string());
+            });
+            ui.separator();
+
+            if let Some(error) = &directory_error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                if browser_snapshot.mode == FileBrowserMode::Image
+                    && (browser_snapshot.root_label == "Pictures"
+                        || browser_snapshot.root_label == "DCIM")
+                    && ui.button("Grant access to photos").clicked()
+                {
+                    request_permission = true;
+                }
+            }
+
+            if entries.is_empty() && directory_error.is_none() {
+                ui.label(match browser_snapshot.mode {
+                    FileBrowserMode::Project => "No .rpx projects in this accessible folder.",
+                    FileBrowserMode::Image => "No supported images in this accessible folder.",
+                });
+            }
+
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for (is_directory, name, path) in &entries {
+                        ui.horizontal(|ui| {
+                            let label = if *is_directory {
+                                format!("📁 {name}")
+                            } else {
+                                name.clone()
+                            };
+                            if ui.selectable_label(false, label).clicked() {
+                                if *is_directory {
+                                    open_directory = Some(path.clone());
+                                } else {
+                                    selected_file = Some(path.clone());
+                                }
+                            }
+                            if !is_directory
+                                && ui.small_button(match browser_snapshot.mode {
+                                    FileBrowserMode::Project => "Open",
+                                    FileBrowserMode::Image => "Import",
+                                }).clicked()
+                            {
+                                selected_file = Some(path.clone());
+                            }
+                        });
+                    }
+                });
+
+            if browser_snapshot.mode == FileBrowserMode::Project
+                && (browser_snapshot.root_label == "Downloads"
+                    || browser_snapshot.root_label == "Documents")
+            {
+                ui.separator();
+                ui.label("Android scoped storage may hide files created by other apps in these folders. DZP exports are saved to Download/WolfPaint.");
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Close").clicked() {
+                    close_requested = true;
+                }
+            });
+        });
+
+        if close_requested || !window_open {
+            self.file_browser = None;
+            return;
+        }
+        if let Some((label, path)) = switch_root {
+            if let Some(browser) = &mut self.file_browser {
+                browser.root_label = label;
+                browser.root_path = path.clone();
+                browser.current_dir = path;
+            }
+        } else if let Some(path) = go_up.or(open_directory) {
+            if path.starts_with(&browser_snapshot.root_path) {
+                if let Some(browser) = &mut self.file_browser {
+                    browser.current_dir = path;
+                }
+            }
+        }
+        if request_permission {
+            storage::request_image_permission(&self.android_app);
+            self.last_status = Some(
+                "Android photo permission requested. Return to Pictures and reopen the folder.".to_owned(),
+            );
+        }
+        if let Some(path) = selected_file {
+            let display_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Selected file")
+                .to_owned();
+            match browser_snapshot.mode {
+                FileBrowserMode::Project => {
+                    match self.runtime.open_document_rpx(&path) {
+                        Ok(handle) => {
+                            self.project_paths.insert(handle.raw(), path);
+                            self.thumbnail_cache.clear();
+                            self.last_error = None;
+                            self.last_status = Some(format!("Opened {display_name}"));
+                            self.screen = AppScreen::Editor;
+                            self.file_browser = None;
+                        }
+                        Err(error) => {
+                            self.last_error = Some(format!("Unable to open RPX project: {error}"));
+                        }
+                    }
+                }
+                FileBrowserMode::Image => {
+                    match image_picker::launch_local_file(
+                        &self.android_app,
+                        path,
+                        display_name.clone(),
+                    ) {
+                        Ok(()) => {
+                            self.file_transfer_in_progress = true;
+                            self.file_browser = None;
+                            self.last_error = None;
+                            self.last_status = Some(format!("Importing {display_name}…"));
+                        }
+                        Err(error) => self.last_error = Some(error),
+                    }
+                }
+            }
+        }
     }
 
     fn start_media_store_export(
