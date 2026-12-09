@@ -326,16 +326,8 @@ mod tests {
         let mut store = TileStore::new();
         let brush = Brush::default();
 
-        let stroke = StrokeState::begin(
-            -f32::MAX,
-            -f32::MAX,
-            1.0,
-            &mut store,
-            64,
-            64,
-            &brush,
-        )
-        .expect("finite coordinates outside the canvas should be ignored safely");
+        let stroke = StrokeState::begin(-f32::MAX, -f32::MAX, 1.0, &mut store, 64, 64, &brush)
+            .expect("finite coordinates outside the canvas should be ignored safely");
 
         assert!(store.is_empty());
         stroke.cancel(&mut store);
