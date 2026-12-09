@@ -1222,8 +1222,7 @@ fn inverse_point_and_scales(
     point: Point,
     world_tolerance: f64,
 ) -> Result<Option<(Point, f64, f64)>> {
-    let Some((inverse_a, inverse_b, inverse_c, inverse_d)) =
-        inverse_linear_components(transform)
+    let Some((inverse_a, inverse_b, inverse_c, inverse_d)) = inverse_linear_components(transform)
     else {
         // Singular or unrepresentable inverses cannot produce an exact hit.
         return Ok(None);
@@ -1257,9 +1256,7 @@ fn inverse_point_and_scales(
 /// Inverts the 2×2 linear part after normalization. Using the raw determinant
 /// underflows for tiny zooms and overflows for large zooms even when the inverse
 /// itself is representable. The normalized determinant avoids both failure modes.
-fn inverse_linear_components(
-    transform: AffineTransform,
-) -> Option<(f64, f64, f64, f64)> {
+fn inverse_linear_components(transform: AffineTransform) -> Option<(f64, f64, f64, f64)> {
     if !transform.is_finite() {
         return None;
     }
@@ -1453,8 +1450,8 @@ fn subpath_has_non_collinear_area(points: &[Point]) -> bool {
         let axis_y = axis.y / scale;
         let point_x = point.x / scale;
         let point_y = point.y / scale;
-        let cross = (axis_x - origin_x) * (point_y - origin_y)
-            - (axis_y - origin_y) * (point_x - origin_x);
+        let cross =
+            (axis_x - origin_x) * (point_y - origin_y) - (axis_y - origin_y) * (point_x - origin_x);
         cross.is_finite() && cross != 0.0
     })
 }
@@ -1470,8 +1467,7 @@ fn path_contains_fill(
     // when tolerance is non-zero; they remain selectable through a stroke.
     let rings = subpaths.iter().filter_map(|subpath| {
         let points = &subpath.points;
-        (points.len() >= 3 && subpath_has_non_collinear_area(points))
-            .then_some(points.as_slice())
+        (points.len() >= 3 && subpath_has_non_collinear_area(points)).then_some(points.as_slice())
     });
     point_in_rings(rings, point, tolerance, fill_rule)
 }
