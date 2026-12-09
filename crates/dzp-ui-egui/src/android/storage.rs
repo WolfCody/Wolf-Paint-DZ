@@ -6,6 +6,7 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -18,6 +19,35 @@ use winit::platform::android::activity::AndroidApp;
 
 const MEDIASTORE_API_LEVEL: i32 = 29;
 const JNI_CHUNK_BYTES: usize = 64 * 1024;
+
+#[derive(Debug)]
+enum StorageError {
+    Jni(jni::errors::Error),
+    Io(std::io::Error),
+    Message(String),
+}
+
+impl From<jni::errors::Error> for StorageError {
+    fn from(error: jni::errors::Error) -> Self {
+        Self::Jni(error)
+    }
+}
+
+impl From<std::io::Error> for StorageError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Jni(error) => write!(formatter, "JNI operation failed: {error}"),
+            Self::Io(error) => write!(formatter, "file operation failed: {error}"),
+            Self::Message(message) => formatter.write_str(message),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum ExportEvent {
@@ -130,14 +160,14 @@ pub(crate) fn export_path(
 
     let app = app.clone();
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
-    vm.attach_current_thread(|env| -> Result<String, String> {
+    vm.attach_current_thread(|env| -> Result<String, StorageError> {
         jni::bind_java_type! {
             AndroidActivity => "android/app/Activity"
         }
         let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
         let activity = unsafe {
             env.as_cast_raw::<jni::refs::Global<AndroidActivity>>(&activity_raw)
-                .map_err(|error| error.to_string())?
+                .map_err(StorageError::from)?
         };
 
         let sdk_level = env
@@ -147,11 +177,11 @@ pub(crate) fn export_path(
                 jni_sig!("I"),
             )
             .and_then(|value| value.i())
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
         if sdk_level < MEDIASTORE_API_LEVEL {
-            return Err(format!(
+            return Err(StorageError::Message(format!(
                 "direct public-folder export requires Android 10 or newer; this device reports API {sdk_level}"
-            ));
+            )));
         }
 
         let resolver = env
@@ -162,30 +192,30 @@ pub(crate) fn export_path(
                 &[],
             )
             .and_then(|value| value.l())
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
 
         let collection_uri = if mime_type.starts_with("image/") {
             let collection = env
                 .find_class(jni_str!("android/provider/MediaStore$Images$Media"))
-                .map_err(|error| error.to_string())?;
+                .map_err(StorageError::from)?;
             env.get_static_field(
                 collection,
                 jni_str!("EXTERNAL_CONTENT_URI"),
                 jni_sig!("Landroid/net/Uri;"),
             )
             .and_then(|value| value.l())
-            .map_err(|error| error.to_string())?
+            .map_err(StorageError::from)?
         } else {
             let collection = env
                 .find_class(jni_str!("android/provider/MediaStore$Downloads"))
-                .map_err(|error| error.to_string())?;
+                .map_err(StorageError::from)?;
             env.get_static_field(
                 collection,
                 jni_str!("EXTERNAL_CONTENT_URI"),
                 jni_sig!("Landroid/net/Uri;"),
             )
             .and_then(|value| value.l())
-            .map_err(|error| error.to_string())?
+            .map_err(StorageError::from)?
         };
 
         let values = env
@@ -194,7 +224,7 @@ pub(crate) fn export_path(
                 jni_sig!("()V"),
                 &[],
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
         put_string(env, &values, "_display_name", display_name)?;
         put_string(env, &values, "mime_type", mime_type)?;
         put_string(env, &values, "relative_path", relative_path)?;
@@ -208,9 +238,9 @@ pub(crate) fn export_path(
                 &[JValue::Object(&collection_uri), JValue::Object(&values)],
             )
             .and_then(|value| value.l())
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
         if item_uri.is_null() {
-            return Err("MediaStore insert returned a null URI".to_owned());
+            return Err(StorageError::Message("MediaStore insert returned a null URI".to_owned()));
         }
 
         let stream = match env
@@ -225,11 +255,11 @@ pub(crate) fn export_path(
             Ok(stream) if !stream.is_null() => stream,
             Ok(_) => {
                 delete_media_row(env, &resolver, &item_uri);
-                return Err("MediaStore returned a null output stream".to_owned());
+                return Err(StorageError::Message("MediaStore returned a null output stream".to_owned()));
             }
             Err(error) => {
                 delete_media_row(env, &resolver, &item_uri);
-                return Err(error.to_string());
+                return Err(StorageError::from(error));
             }
         };
 
@@ -247,7 +277,7 @@ pub(crate) fn export_path(
         }
         close_result.map_err(|error| {
             delete_media_row(env, &resolver, &item_uri);
-            error.to_string()
+            StorageError::from(error)
         })?;
 
         let published_values = env
@@ -258,7 +288,7 @@ pub(crate) fn export_path(
             )
             .map_err(|error| {
                 delete_media_row(env, &resolver, &item_uri);
-                error.to_string()
+                StorageError::from(error)
             })?;
         if let Err(error) = put_integer(env, &published_values, "is_pending", 0) {
             delete_media_row(env, &resolver, &item_uri);
@@ -279,11 +309,11 @@ pub(crate) fn export_path(
             .and_then(|value| value.i())
             .map_err(|error| {
                 delete_media_row(env, &resolver, &item_uri);
-                error.to_string()
+                StorageError::from(error)
             })?;
         if updated <= 0 {
             delete_media_row(env, &resolver, &item_uri);
-            return Err("MediaStore could not publish the completed export".to_owned());
+            return Err(StorageError::Message("MediaStore could not publish the completed export".to_owned()));
         }
 
         let uri_object = env
@@ -294,12 +324,13 @@ pub(crate) fn export_path(
                 &[],
             )
             .and_then(|value| value.l())
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
         let uri_string = jni::objects::JString::from(uri_object)
             .try_to_string(env)
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
         Ok(uri_string)
     })
+    .map_err(|error| error.to_string())
 }
 
 fn stream_file_to_java(
@@ -307,45 +338,42 @@ fn stream_file_to_java(
     stream: &JObject<'_>,
     source_path: &Path,
     max_bytes: u64,
-) -> Result<(), String> {
-    let mut file = File::open(source_path)
-        .map_err(|error| format!("cannot open export staging file: {error}"))?;
+) -> Result<(), StorageError> {
+    let mut file = File::open(source_path)?;
     let mut buffer = vec![0_u8; JNI_CHUNK_BYTES];
     let mut written = 0_u64;
 
     loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|error| format!("cannot read export staging file: {error}"))?;
+        let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
         }
         written = written
             .checked_add(count as u64)
-            .ok_or_else(|| "export byte count overflowed".to_owned())?;
+            .ok_or_else(|| StorageError::Message("export byte count overflowed".to_owned()))?;
         if written > max_bytes {
-            return Err(format!("export exceeds the {max_bytes}-byte limit"));
+            return Err(StorageError::Message(format!("export exceeds the {max_bytes}-byte limit")));
         }
 
         let signed: Vec<jni::sys::jbyte> = buffer[..count]
             .iter()
             .map(|byte| *byte as jni::sys::jbyte)
             .collect();
-        let chunk = JByteArray::new(env, count).map_err(|error| error.to_string())?;
+        let chunk = JByteArray::new(env, count).map_err(StorageError::from)?;
         chunk
             .set_region(env, 0, &signed)
-            .map_err(|error| error.to_string())?;
+            .map_err(StorageError::from)?;
         env.call_method(
             stream,
             jni_str!("write"),
             jni_sig!("([B)V"),
             &[JValue::Object(chunk.as_ref())],
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(StorageError::from)?;
     }
 
     env.call_method(stream, jni_str!("flush"), jni_sig!("()V"), &[])
-        .map_err(|error| error.to_string())?;
+        .map_err(StorageError::from)?;
     Ok(())
 }
 
@@ -354,16 +382,16 @@ fn put_string(
     values: &JObject<'_>,
     key: &str,
     value: &str,
-) -> Result<(), String> {
-    let key = env.new_string(key).map_err(|error| error.to_string())?;
-    let value = env.new_string(value).map_err(|error| error.to_string())?;
+) -> Result<(), StorageError> {
+    let key = env.new_string(key).map_err(StorageError::from)?;
+    let value = env.new_string(value).map_err(StorageError::from)?;
     env.call_method(
         values,
         jni_str!("put"),
         jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
         &[JValue::Object(&key), JValue::Object(&value)],
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(StorageError::from)?;
     Ok(())
 }
 
@@ -372,8 +400,8 @@ fn put_integer(
     values: &JObject<'_>,
     key: &str,
     value: i32,
-) -> Result<(), String> {
-    let key = env.new_string(key).map_err(|error| error.to_string())?;
+) -> Result<(), StorageError> {
+    let key = env.new_string(key).map_err(StorageError::from)?;
     let boxed = env
         .call_static_method(
             jni_str!("java/lang/Integer"),
@@ -382,14 +410,14 @@ fn put_integer(
             &[JValue::Int(value)],
         )
         .and_then(|value| value.l())
-        .map_err(|error| error.to_string())?;
+        .map_err(StorageError::from)?;
     env.call_method(
         values,
         jni_str!("put"),
         jni_sig!("(Ljava/lang/String;Ljava/lang/Integer;)V"),
         &[JValue::Object(&key), JValue::Object(&boxed)],
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(StorageError::from)?;
     Ok(())
 }
 
