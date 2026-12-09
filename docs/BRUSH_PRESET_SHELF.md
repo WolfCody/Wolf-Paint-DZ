@@ -13,7 +13,7 @@ The Pure Rust editor contains **104 built-in brush recipes** in eight categories
 | Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush, Sponge Texture, Stipple Brush, Canvas Grain, Speckle Scatter, Dusty Pastel, Charcoal Grain, Dry Bristle |
 | Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture, Feather Blender, Hard Detail, Soft Edge Blender, Directional Blender, Fine Chisel, Wide Chisel, Particle Wash |
 
-The UI provides category tabs with preset counts, case-insensitive search across names/categories, full-width brush rows with procedural stroke previews, and quick All / Recent / Starred views. Starred presets and the last 12 selected brushes are held in egui session memory (not in a saved custom-preset file). The live stroke preview, 0–10 One-Euro stabilizer and editable Size, Hardness, Opacity, Flow, Color and (for Chisel) Tip angle controls remain available. Selecting a preset preserves the current brush size and color.
+The phone Brush Studio has two dedicated views: **Library** and **Adjust**. Library places a category navigator beside the brush list, with case-insensitive search, All / Recent / Starred scopes, a full-width selection target, a larger procedural stroke preview and a one-tap Star control. Adjust contains Hardness, Flow, stabilization, pressure response, tilt dynamics and Chisel angle controls; Size and Opacity remain on the persistent side rail. Starred presets and the last 12 selected brushes remain in egui session memory (not in a saved custom-preset file). Selecting a preset preserves the current brush size and colour.
 
 ## Procedural tip families
 
