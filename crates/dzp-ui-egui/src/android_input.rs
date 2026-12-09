@@ -1,15 +1,14 @@
 //! Bounded raw Android pointer side-channel for the egui/winit application.
 //!
-//! The NativeActivity Java adapter mirrors MotionEvent metadata into this queue
-//! before forwarding the original event to Android. It never consumes the event.
-//! UI state is only read from the queue on the egui thread.
+//! The vendored Winit Android backend forwards NDK MotionEvent metadata into this
+//! bounded queue while it owns the input event. UI state is only read on the egui thread.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
 use core_brush::{PointerAction, PointerToolType};
 use eframe::egui::Context;
-use jni::{EnvUnowned, objects::JClass};
+use winit::platform::android::NativeMotionSample;
 
 const MAX_PENDING_SAMPLES: usize = 512;
 
@@ -131,44 +130,33 @@ fn decode_tool(tool_type: i32) -> PointerToolType {
         2 => PointerToolType::Stylus,
         3 => PointerToolType::Mouse,
         4 => PointerToolType::Eraser,
+        5 => PointerToolType::Palm,
         _ => PointerToolType::Unknown,
     }
 }
 
-/// Cancels all tracked stylus pointers when Android removes window focus.
-/// The synthetic sample is handled on the normal egui thread with other input.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnPointerFocusLost<
-    'local,
->(
-    _unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) {
-    enqueue(NativePointerSample {
-        action: PointerAction::Cancel,
-        pointer_id: -1,
-        tool: PointerToolType::Stylus,
-        x: 0.0,
-        y: 0.0,
-        pressure: 0.0,
-        tilt: 0.0,
-        orientation: 0.0,
-        button_state: 0,
-        event_time_nanos: 0,
-    });
-}
 
-/// Requests a repaint when NativeActivity's content rect changes after
-/// applying system-bar, cutout or IME insets. Winit currently exposes the new
-/// content rect but does not turn ContentRectChanged into a window event.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWindowInsetsChanged<
-    'local,
->(
-    _unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) {
-    request_repaint();
+/// Receives a raw sample from Winit's NDK input callback. The callback is invoked
+/// before Winit translates the same event into its normal egui-compatible touch
+/// event, preserving historical samples and stylus-only axes.
+pub(crate) fn enqueue_from_winit(sample: NativeMotionSample) {
+    let Some(action) = decode_action(sample.action as i32) else {
+        return;
+    };
+    if let Some(normalized) = normalize_pointer_sample(
+        action,
+        sample.pointer_id,
+        sample.tool_type as i32,
+        sample.x,
+        sample.y,
+        sample.pressure,
+        sample.tilt,
+        sample.orientation,
+        sample.button_state as i32,
+        sample.event_time_nanos,
+    ) {
+        enqueue(normalized);
+    }
 }
 
 fn normalize_pointer_sample(
@@ -226,44 +214,6 @@ fn normalize_pointer_sample(
         button_state,
         event_time_nanos,
     })
-}
-
-/// Receives one pointer sample from the NativeActivity Java event mirror.
-/// Floats are validated at the trust boundary; malformed metadata is dropped.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnPointerSample<
-    'local,
->(
-    _unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    action: i32,
-    pointer_id: i32,
-    tool_type: i32,
-    x: f32,
-    y: f32,
-    pressure: f32,
-    tilt: f32,
-    orientation: f32,
-    button_state: i32,
-    event_time_nanos: i64,
-) {
-    let Some(action) = decode_action(action) else {
-        return;
-    };
-    if let Some(sample) = normalize_pointer_sample(
-        action,
-        pointer_id,
-        tool_type,
-        x,
-        y,
-        pressure,
-        tilt,
-        orientation,
-        button_state,
-        event_time_nanos,
-    ) {
-        enqueue(sample);
-    }
 }
 
 #[cfg(test)]
