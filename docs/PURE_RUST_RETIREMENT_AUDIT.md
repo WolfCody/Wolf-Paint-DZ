@@ -55,12 +55,12 @@ Other scripts validate the legacy Gradle/JNI/R8 project and its workflows. They 
 
 ## Current completion statement
 
-The project has an active Rust Android frontend and Rust-owned editing engine. The legacy Kotlin/Compose and Gradle application paths are absent from current main. The repository is not yet a zero-Java-source migration: the remaining NativeActivity adapter still supplies SAF Activity-result delivery, BitmapFactory image decoding, insets and raw stylus MotionEvent metadata. SAF byte streaming has moved into Rust; the remaining Android framework callbacks have not.
+The project has an active Rust Android frontend and Rust-owned editing engine. The legacy Kotlin/Compose and Gradle application paths are absent from current main. The repository is not yet a zero-Java-source migration: the remaining NativeActivity adapter still supplies SAF Activity-result delivery, BitmapFactory image decoding, insets and raw stylus MotionEvent metadata. SAF byte streaming and image-import orchestration have moved into Rust. Rust stages the encoded image, applies byte/dimension limits, invokes the Android BitmapFactory codec through JNI and converts ARGB rows into RGBA. The Java source no longer decodes or converts pixels. The remaining Java code supplies Activity-result delivery, SAF intent launch, insets/focus and raw stylus MotionEvent metadata.
 
 
 ## Java adapter method inventory — 2026-12-09
 
-The remaining source is one 574-line file at the start of this audit update: `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. This count is a source snapshot and should be refreshed after adapter changes.
+The remaining source is one 519-line file at the start of this audit update. `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. This count is a source snapshot and should be refreshed after adapter changes.
 
 | Java responsibility | Current methods | Rust replacement path | Constraint |
 |---|---|---|---|
@@ -73,7 +73,7 @@ The remaining source is one 574-line file at the start of this audit update: `cr
 
 ### Safe retirement sequence
 
-1. **Completed in source:** port bounded SAF stream transfer to Rust through detached `ParcelFileDescriptor` ownership; retain the Activity-result trampoline. Next, port image decode and metadata lookup to Rust/JNI.
+1. **Completed in source:** port bounded SAF file transfer and image-import orchestration to Rust through detached `ParcelFileDescriptor` ownership. Rust validates image bounds and performs ARGB-to-RGBA conversion; Android BitmapFactory remains the codec called through JNI. Retain the Activity-result trampoline.
 2. Port insets/focus and raw stylus input to supported NDK callbacks/input queues; prove parity with Android instrumentation tests.
 3. Reduce Java to the minimum launcher/Activity-result bridge and keep it explicitly allow-listed if preserving SAF is a product requirement.
 4. If **zero Java source** is non-negotiable, replace in-app SAF Open/Save As with a different product flow (for example external ACTION_VIEW/ACTION_SEND import plus MediaStore/Downloads export) or change the Activity architecture. This is a user-visible file-workflow trade-off and must not be made silently.

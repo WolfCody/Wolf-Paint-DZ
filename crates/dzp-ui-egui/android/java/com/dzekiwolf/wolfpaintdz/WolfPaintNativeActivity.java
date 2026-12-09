@@ -3,8 +3,6 @@ package com.dzekiwolf.wolfpaintdz;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.database.Cursor;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -16,8 +14,6 @@ import android.view.View;
 import android.view.WindowInsets;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,7 +24,7 @@ import java.util.concurrent.Executors;
  * This class launches SAF intents and forwards Activity results, system insets and
  * raw MotionEvent metadata. It detaches selected ParcelFileDescriptors and transfers
  * ownership to Rust, where bounded project import and RPX/PNG/JPEG/WebP export run.
- * BitmapFactory image decoding remains here until its separate Rust port is verified.
+ * Bounded image staging, platform decoding and pixel conversion run from Rust through JNI.
  * No INTERNET permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
@@ -47,11 +43,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_EXPORT_PNG = 0xD32;
     private static final int REQUEST_EXPORT_JPEG = 0xD33;
     private static final int REQUEST_EXPORT_WEBP = 0xD34;
-    private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
     // Application-only sentinel; Android MotionEvent has no TOOL_TYPE_PALM value.
     // Rust maps this negative value to PointerToolType::Palm.
     private static final int NATIVE_TOOL_TYPE_PALM = -1;
-    private static final int MAX_DIMENSION = 32768;
 
     private static final ExecutorService BACKGROUND_IO =
             Executors.newSingleThreadExecutor(runnable -> {
@@ -141,8 +135,8 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         content.requestApplyInsets();
     }
 
-    private static native void nativeOnImagePicked(
-            int width, int height, ByteBuffer rgba, String displayName);
+    private static native void nativeOnImageDescriptor(
+            int detachedFileDescriptor, String displayName);
     private static native void nativeOnImageFailed(String message);
     private static native void nativeOnPointerSample(
             int action,
@@ -249,7 +243,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 return;
             }
             final Uri selectedUri = data.getData();
-            BACKGROUND_IO.execute(() -> decodeAndSend(selectedUri));
+            BACKGROUND_IO.execute(() -> openImageDescriptor(selectedUri));
             return;
         }
 
@@ -337,80 +331,31 @@ public final class WolfPaintNativeActivity extends NativeActivity {
         }
     }
 
-    private void decodeAndSend(Uri uri) {
-        Bitmap bitmap = null;
+    /**
+     * Transfers the SAF image descriptor to Rust. Rust stages the bounded source,
+     * validates decoded dimensions and performs platform codec and pixel conversion.
+     */
+    private void openImageDescriptor(Uri uri) {
+        ParcelFileDescriptor descriptor = null;
         try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
-                if (input == null) {
-                    throw new IOException("The selected document could not be opened");
-                }
-                BitmapFactory.decodeStream(input, null, bounds);
-            }
-
-            int width = bounds.outWidth;
-            int height = bounds.outHeight;
-            if (width <= 0 || height <= 0) {
-                throw new IOException("The selected file is not a supported raster image");
-            }
-            if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-                throw new IOException("Image dimensions exceed " + MAX_DIMENSION + " pixels");
-            }
-            long byteCount = (long) width * (long) height * 4L;
-            if (byteCount <= 0L || byteCount > MAX_IMAGE_BYTES) {
-                throw new IOException("Image exceeds the 64 MiB decoded import limit");
-            }
-
-            BitmapFactory.Options decode = new BitmapFactory.Options();
-            decode.inJustDecodeBounds = false;
-            decode.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            decode.inScaled = false;
-            decode.inSampleSize = 1;
-            decode.inPremultiplied = false;
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
-                if (input == null) {
-                    throw new IOException("The selected document could not be reopened");
-                }
-                bitmap = BitmapFactory.decodeStream(input, null, decode);
-            }
-            if (bitmap == null) {
-                throw new IOException("Android could not decode this image");
-            }
-            if (bitmap.getWidth() != width || bitmap.getHeight() != height
-                    || bitmap.getConfig() != Bitmap.Config.ARGB_8888
-                    || bitmap.getAllocationByteCount() > MAX_IMAGE_BYTES) {
-                throw new IOException("Decoded image does not fit the bounded RGBA8 format");
-            }
-
-            int expectedBytes = (int) byteCount;
-            ByteBuffer rgba = ByteBuffer.allocateDirect(expectedBytes);
-            int[] row = new int[width];
-            for (int y = 0; y < height; y++) {
-                bitmap.getPixels(row, 0, width, 0, y, width, 1);
-                for (int x = 0; x < width; x++) {
-                    int argb = row[x];
-                    rgba.put((byte) ((argb >>> 16) & 0xff));
-                    rgba.put((byte) ((argb >>> 8) & 0xff));
-                    rgba.put((byte) (argb & 0xff));
-                    rgba.put((byte) ((argb >>> 24) & 0xff));
-                }
-            }
-            rgba.position(0);
             String displayName = queryDisplayName(uri);
-            bitmap.recycle();
-            bitmap = null;
-
-            // The Rust callback copies the direct buffer into a try-reserved Vec
-            // before this method returns. The Java pixel buffer is then collectible.
-            nativeOnImagePicked(width, height, rgba, displayName);
+            descriptor = getContentResolver().openFileDescriptor(uri, "r");
+            if (descriptor == null) {
+                throw new IOException("The selected image could not be opened");
+            }
+            int detachedFd = descriptor.detachFd();
+            nativeOnImageDescriptor(detachedFd, displayName);
         } catch (OutOfMemoryError error) {
-            nativeOnImageFailed("Not enough memory to decode this image safely");
+            nativeOnImageFailed("Not enough memory to transfer this image safely");
         } catch (Exception error) {
             nativeOnImageFailed("Image import failed: " + safeMessage(error));
         } finally {
-            if (bitmap != null && !bitmap.isRecycled()) {
-                bitmap.recycle();
+            if (descriptor != null) {
+                try {
+                    descriptor.close();
+                } catch (IOException ignored) {
+                    // detachFd transfers descriptor ownership to Rust; close is then a no-op.
+                }
             }
         }
     }

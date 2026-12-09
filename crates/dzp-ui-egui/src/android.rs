@@ -146,7 +146,7 @@ impl DzpApp {
             style.spacing.item_spacing = egui::vec2(12.0, 10.0);
         });
 
-        image_picker::register_ui_context(context.egui_ctx.clone());
+        image_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
         project_file_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
         android_input::register_ui_context(context.egui_ctx.clone());
         let previous_color = runtime.brush_settings().color;
