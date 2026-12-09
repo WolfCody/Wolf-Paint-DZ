@@ -111,7 +111,8 @@ pub fn show_side_brush_rail(
         let shelf_width = (safe_rect.width() - 16.0).clamp(180.0, 340.0);
         let position_id = egui::Id::new("dzp-side-brush-rail-position");
         let collapsed_id = egui::Id::new("dzp-side-brush-rail-collapsed");
-        let default_position = default_phone_shelf_position(safe_rect, shelf_width, state.left_side);
+        let default_position =
+            default_phone_shelf_position(safe_rect, shelf_width, state.left_side);
         let mut position = ctx
             .data(|data| data.get_temp::<egui::Pos2>(position_id))
             .unwrap_or(default_position);
@@ -177,14 +178,9 @@ pub fn show_side_brush_rail(
                                 if response.dragged() {
                                     result.preview_size = Some(state.brush_size);
                                 }
-                                if icon_button(
-                                    ui,
-                                    VectorIcon::Finger,
-                                    state.finger_drawing,
-                                    true,
-                                )
-                                .on_hover_text("Toggle finger drawing")
-                                .clicked()
+                                if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
+                                    .on_hover_text("Toggle finger drawing")
+                                    .clicked()
                                 {
                                     result.action = Some(RailAction::ToggleFingerDrawing);
                                 }
@@ -200,9 +196,7 @@ pub fn show_side_brush_rail(
                                 if response.dragged() {
                                     result.preview_size = Some(state.brush_size);
                                 }
-                                if (state.zoom - 1.0).abs() > 0.01
-                                    && ui.button("100%").clicked()
-                                {
+                                if (state.zoom - 1.0).abs() > 0.01 && ui.button("100%").clicked() {
                                     result.action = Some(RailAction::ResetZoom);
                                 }
                             });
@@ -229,7 +223,10 @@ pub fn show_side_brush_rail(
     } else {
         safe_rect.right() - width - 6.0
     };
-    let default_position = pos2(default_x, (safe_rect.center().y - height * 0.5).max(safe_rect.top() + 8.0));
+    let default_position = pos2(
+        default_x,
+        (safe_rect.center().y - height * 0.5).max(safe_rect.top() + 8.0),
+    );
     let mut position = ctx
         .data(|data| data.get_temp::<egui::Pos2>(position_id))
         .unwrap_or(default_position);
@@ -248,10 +245,7 @@ pub fn show_side_brush_rail(
                 .inner_margin(egui::Margin::same(5))
                 .show(ui, |ui| {
                     let handle = ui
-                        .add_sized(
-                            vec2(48.0, 44.0),
-                            egui::Label::new("≡").sense(Sense::drag()),
-                        )
+                        .add_sized(vec2(48.0, 44.0), egui::Label::new("≡").sense(Sense::drag()))
                         .on_hover_text("Drag to move Size/Opacity controls");
                     update_rail_drag(ctx, &mut position, &handle);
                     if ui
@@ -457,11 +451,12 @@ mod tests {
         assert!(value_to_norm(5.0, 1.0, 10.0, false).is_finite());
     }
 }
-
-
+ 
 #[cfg(test)]
 mod movable_rail_tests {
-    use super::{PHONE_SHELF_GAP, PHONE_SHELF_HEIGHT, clamp_rail_position, default_phone_shelf_position};
+    use super::{
+        PHONE_SHELF_GAP, PHONE_SHELF_HEIGHT, clamp_rail_position, default_phone_shelf_position,
+    };
     use eframe::egui::{Rect, pos2, vec2};
 
     #[test]
