@@ -252,7 +252,6 @@ pub fn show_floating_drawer(
     (drawer_rect, action)
 }
 
-
 /// Shows app-wide settings as a stable, nearly full-screen sheet.
 ///
 /// Unlike tool drawers this panel is not draggable or collapsible: its width and
@@ -279,11 +278,8 @@ pub fn show_settings_sheet(
         .fixed_pos(safe_rect.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
-            ui.painter().rect_filled(
-                rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 132),
-            );
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 132));
         });
 
     egui::Area::new(Id::new("dzp-editor-settings-sheet"))
@@ -304,18 +300,15 @@ pub fn show_settings_sheet(
 
                     ui.horizontal(|ui| {
                         ui.heading("Settings");
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui
-                                    .add_sized(Vec2::splat(44.0), Button::new("✓"))
-                                    .on_hover_text("Done")
-                                    .clicked()
-                                {
-                                    close_requested = true;
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_sized(Vec2::splat(44.0), Button::new("✓"))
+                                .on_hover_text("Done")
+                                .clicked()
+                            {
+                                close_requested = true;
+                            }
+                        });
                     });
                     ui.separator();
 
