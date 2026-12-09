@@ -21,12 +21,16 @@ pub struct Bounds {
 
 impl Bounds {
     pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<Self> {
-        if [min_x, min_y, max_x, max_y].iter().any(|v| !v.is_finite())
+        let width = max_x - min_x;
+        let height = max_y - min_y;
+        if [min_x, min_y, max_x, max_y, width, height]
+            .iter()
+            .any(|value| !value.is_finite())
             || min_x > max_x
             || min_y > max_y
         {
             return Err(VectorError::InvalidGeometry(
-                "bounds are non-finite or inverted",
+                "bounds are non-finite, overflowing or inverted",
             ));
         }
         Ok(Self {
@@ -666,7 +670,7 @@ fn point_in_rings<'a>(
     point: Point,
     tolerance: f64,
     fill_rule: FillRule,
-) -> bool {
+) -> Result<bool> {
     let mut winding_number = 0_i64;
     let mut crossings = false;
 
@@ -678,48 +682,53 @@ fn point_in_rings<'a>(
             let start = ring[index];
             let end = ring[(index + 1) % ring.len()];
 
-            if distance_to_segment(point, start, end) <= tolerance {
-                return true;
+            let (distance, _) = segment_distance(point, start, end)?;
+            if distance <= tolerance {
+                return Ok(true);
             }
 
-            let cross =
-                (end.x - start.x) * (point.y - start.y) - (point.x - start.x) * (end.y - start.y);
-            if start.y <= point.y {
-                if end.y > point.y && cross > 0.0 {
-                    winding_number += 1;
-                }
-            } else if end.y <= point.y && cross < 0.0 {
-                winding_number -= 1;
-            }
-
+            // Avoid direct cross products and x-intersection division on unscaled
+            // f64 coordinates: finite inputs can still overflow those intermediates.
+            let orientation = scaled_orientation(start, end, point);
             if (start.y > point.y) != (end.y > point.y) {
-                let intersection_x =
-                    start.x + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
-                if intersection_x > point.x {
+                let crosses_right = if end.y > start.y {
+                    orientation > 0.0
+                } else {
+                    orientation < 0.0
+                };
+                if crosses_right {
                     crossings = !crossings;
+                    if end.y > start.y {
+                        winding_number += 1;
+                    } else {
+                        winding_number -= 1;
+                    }
                 }
             }
         }
     }
 
-    match fill_rule {
+    Ok(match fill_rule {
         FillRule::NonZero => winding_number != 0,
         FillRule::EvenOdd => crossings,
-    }
+    })
 }
 
-fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let length_squared = dx * dx + dy * dy;
-    if length_squared <= f64::EPSILON {
-        return (point.x - start.x).hypot(point.y - start.y);
+/// Returns the signed orientation using normalized deltas, keeping products bounded.
+fn scaled_orientation(start: Point, end: Point, point: Point) -> f64 {
+    let dx = end.x * 0.5 - start.x * 0.5;
+    let dy = end.y * 0.5 - start.y * 0.5;
+    let px = point.x * 0.5 - start.x * 0.5;
+    let py = point.y * 0.5 - start.y * 0.5;
+    let scale = dx.abs().max(dy.abs()).max(px.abs()).max(py.abs());
+    if scale == 0.0 {
+        return 0.0;
     }
-    let projection =
-        (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared).clamp(0.0, 1.0);
-    let nearest_x = start.x + projection * dx;
-    let nearest_y = start.y + projection * dy;
-    (point.x - nearest_x).hypot(point.y - nearest_y)
+    let dx = dx / scale;
+    let dy = dy / scale;
+    let px = px / scale;
+    let py = py / scale;
+    dx.mul_add(py, -(dy * px))
 }
 
 #[cfg(test)]
