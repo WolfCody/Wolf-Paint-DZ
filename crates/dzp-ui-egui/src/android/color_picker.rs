@@ -156,6 +156,15 @@ fn sv_handle_position(rect: Rect, s: f32, v: f32) -> Pos2 {
     )
 }
 
+fn picker_side(available_width: f32) -> f32 {
+    let available = if available_width.is_finite() {
+        available_width.max(1.0)
+    } else {
+        340.0
+    };
+    (available - 12.0).clamp(96.0, 340.0).min(available)
+}
+
 fn draw_hue_strip(ui: &Ui, rect: Rect) {
     let mut mesh = egui::Mesh::default();
     for segment in 0..=HUE_SEGMENTS {
@@ -378,8 +387,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     }
 
     ui.add_space(8.0);
-    let available = ui.available_width().max(180.0);
-    let side = (available - 12.0).clamp(180.0, 340.0);
+    let side = picker_side(ui.available_width());
     let hue_height = 36.0;
     let gap = 10.0;
     let total_height = hue_height + gap + side;
@@ -485,6 +493,16 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hsv_field_never_exceeds_a_narrow_phone_drawer() {
+        for available in [96.0, 120.0, 148.0, 180.0, 228.0, 360.0, 720.0] {
+            let side = picker_side(available);
+            assert!(side.is_finite());
+            assert!(side > 0.0);
+            assert!(side <= available);
+        }
+    }
 
     #[test]
     fn quick_palette_contains_unique_named_colors() {

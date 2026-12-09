@@ -450,6 +450,7 @@ impl DzpApp {
     }
 
     pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 4.0;
         let layers = self.runtime.layers();
         let mut add_layer = false;
         let mut remove_layer = None;
@@ -515,24 +516,7 @@ impl DzpApp {
                             visibility_change = Some((layer.id, !layer.visible));
                         }
 
-                        if icon_button_sized(
-                            ui,
-                            if layer.locked {
-                                VectorIcon::Locked
-                            } else {
-                                VectorIcon::Unlocked
-                            },
-                            layer.locked,
-                            true,
-                            44.0,
-                        )
-                        .on_hover_text(if layer.locked { "Unlock layer" } else { "Lock layer" })
-                        .clicked()
-                        {
-                            lock_change = Some((layer.id, !layer.locked));
-                        }
-
-                        let name_width = (ui.available_width() - 56.0).max(72.0);
+                        let name_width = (ui.available_width() - 52.0).max(48.0);
                         if ui
                             .add_sized(
                                 vec2(name_width, 44.0),
@@ -544,6 +528,14 @@ impl DzpApp {
                         }
 
                         ui.menu_button("⋯", |ui| {
+                            if ui
+                                .button(if layer.locked { "Unlock layer" } else { "Lock layer" })
+                                .clicked()
+                            {
+                                lock_change = Some((layer.id, !layer.locked));
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui
                                 .add_enabled(display_index > 0, egui::Button::new("Move up"))
                                 .clicked()

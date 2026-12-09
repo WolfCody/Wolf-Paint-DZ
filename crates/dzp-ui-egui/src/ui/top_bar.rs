@@ -12,6 +12,7 @@ pub enum TopBarAction {
     ExportPng,
     ExportJpeg,
     ExportWebp,
+    ResetZoom,
     ToggleDebugHud,
     ToggleHandedness,
     Undo,
@@ -101,6 +102,10 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         .clicked()
                     {
                         actions.push(TopBarAction::ExportWebp);
+                        ui.close();
+                    }
+                    if ui.button("Reset canvas zoom to 100%").clicked() {
+                        actions.push(TopBarAction::ResetZoom);
                         ui.close();
                     }
                     ui.separator();

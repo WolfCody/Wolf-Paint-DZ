@@ -44,18 +44,15 @@ fn labeled_icon_button(
 }
 
 /// Canvas-first dock with labeled, one-tap access to the five most-used actions.
-/// The dock scrolls horizontally on narrow phones instead of shrinking touch targets.
+/// Phone layouts wrap only when the available width is genuinely too small.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
     let mut actions = Vec::new();
+    let phone_layout = ui.available_width() < 600.0;
     let spacing = ui.spacing_mut();
     spacing.item_spacing.x = 4.0;
     spacing.item_spacing.y = 0.0;
 
-    egui::ScrollArea::horizontal()
-        .auto_shrink([false, false])
-        .max_height(72.0)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
                 ui.add_space(4.0);
 
                 let tool = if state.eraser_active {
@@ -178,8 +175,9 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                     ui.label(egui::RichText::new("Layers").size(10.0));
                 });
 
-                ui.vertical_centered(|ui| {
-                    ui.menu_button("More", |ui| {
+                if !phone_layout {
+                    ui.vertical_centered(|ui| {
+                        ui.menu_button("More", |ui| {
                         if ui.button("Reset canvas zoom to 100%").clicked() {
                             actions.push(BottomDockAction::ResetZoom);
                             ui.close();
@@ -198,13 +196,13 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                             actions.push(BottomDockAction::ToggleDebugHud);
                             ui.close();
                         }
+                        });
+                        ui.label(egui::RichText::new("Tools").size(10.0));
                     });
-                    ui.label(egui::RichText::new("Tools").size(10.0));
-                });
+                }
 
                 ui.add_space(4.0);
-            });
-        });
+    });
 
     actions
 }

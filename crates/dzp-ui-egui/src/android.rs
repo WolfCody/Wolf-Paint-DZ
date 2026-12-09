@@ -413,6 +413,10 @@ impl DzpApp {
                         Action::ExportPng => self.export_active_canvas_as_png(),
                         Action::ExportJpeg => self.export_active_canvas_as_jpeg(),
                         Action::ExportWebp => self.export_active_canvas_as_webp(),
+                        Action::ResetZoom => {
+                            self.runtime.set_viewport_zoom(1.0);
+                            ui.ctx().request_repaint();
+                        }
                         Action::ToggleDebugHud => self.debug_hud = !self.debug_hud,
                         Action::ToggleHandedness => self.left_handed = !self.left_handed,
                         Action::Undo => {
@@ -552,7 +556,7 @@ impl DzpApp {
         }
 
         let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
-        let drawer_width = (safe_area_rect.width() * 0.56).clamp(180.0, 320.0);
+        let drawer_width = (safe_area_rect.width() * 0.72).clamp(220.0, 360.0);
 
         // All three tool windows are independent. egui owns their interactive
         // chrome; the platform-independent model supplies tested geometry and
@@ -804,7 +808,7 @@ impl DzpApp {
                 opacity: brush_settings.opacity,
                 zoom: self.runtime.viewport_zoom(),
                 finger_drawing: self.finger_drawing,
-                left_side: self.left_handed,
+                left_side: !self.left_handed,
             };
             let rail = crate::ui::side_brush_rail::show_side_brush_rail(
                 ui.ctx(),
