@@ -19,6 +19,8 @@ The components are presentation-only. Toolbar and rail actions call the existing
 
 ## Layout behavior
 
+- The bottom dock keeps Brush/Eraser, Brushes, Eyedropper, Color and Layers visible as separately labeled actions; the active panel/tool receives a visible state cue.
+- Dock controls retain 48 dp touch targets. The dock scrolls horizontally on narrow phones rather than compressing its controls. Less frequent viewport, import, export and diagnostic actions remain under More.
 - The editor top bar is one 52 dp row. Its document menu contains Save, Save As, Open, Import, PNG/JPEG/WebP export, Debug HUD and handedness.
 - Pinch zoom remains in the viewport gesture path; the side rail exposes a conditional 100% reset.
 - Brush Size and Opacity are vertical drag sliders at the screen edge. Right-handed layout places the rail on the left; left-handed layout places it on the right.
