@@ -1,17 +1,17 @@
 # Brush preset shelf — current Pure Rust implementation
 
-The Pure Rust editor contains **64 built-in brush recipes** in eight categories (eight recipes per category). The library is implemented in crates/core-brush/src/brush.rs and rendered by crates/dzp-ui-egui/src/android/panels.rs.
+The Pure Rust editor contains **104 built-in brush recipes** in eight categories (13 recipes per category). The library is implemented in crates/core-brush/src/brush.rs and rendered by crates/dzp-ui-egui/src/android/panels.rs.
 
 | Category | Presets |
 |---|---|
-| Pen | Dip Pen Hard, Dip Pen Soft, G-Pen, Mapping Pen, Crowquill, School Pen, Fineliner, Technical Pen |
-| Pencil | Graphite HB, Graphite 2H, Graphite 2B, Mechanical 0.5, Charcoal Soft, Chalk Pencil, Soft Graphite 6B, Blue Sketch Pencil |
-| Airbrush | Airbrush Fine, Airbrush Soft, Airbrush Dense, Soft Glow, Wide Spray, Shadow Mist, Bloom Airbrush, Soft Shadow |
-| Paint & Mix | Watercolor Light, Watercolor Dense, Watercolor Edge, Flat Brush, Flat Wash, Smudge, Opaque Gouache, Dry Watercolor |
-| Marker | Felt Tip Pen, Alcohol Marker, Brush Marker, Broad Marker, Soft Marker, Dry Marker, Twin Marker, Brush Tip Marker |
-| Ink | Sumi Ink, Brush Ink, Dry Ink, Wet Ink Look, Calligraphy, Soft Brush Ink, Expressive Ink, Outline Ink |
-| Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush, Sponge Texture, Stipple Brush |
-| Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture, Feather Blender, Hard Detail |
+| Pen | Dip Pen Hard, Dip Pen Soft, G-Pen, Mapping Pen, Crowquill, School Pen, Fineliner, Technical Pen, Studio Pen, Monoline Pen, Drafting Pen, Flex Nib, Fine Liner 02 |
+| Pencil | Graphite HB, Graphite 2H, Graphite 2B, Mechanical 0.5, Charcoal Soft, Chalk Pencil, Soft Graphite 6B, Blue Sketch Pencil, Graphite 4H, Graphite 4B, Graphite 8B, Colored Pencil, Loose Sketch |
+| Airbrush | Airbrush Fine, Airbrush Soft, Airbrush Dense, Soft Glow, Wide Spray, Shadow Mist, Bloom Airbrush, Soft Shadow, Airbrush Ultra Fine, Airbrush Wide, Airbrush Low Flow, Highlight Mist, Particle Cloud |
+| Paint & Mix | Watercolor Light, Watercolor Dense, Watercolor Edge, Flat Brush, Flat Wash, Smudge, Opaque Gouache, Dry Watercolor, Watercolor Glaze, Watercolor Bloom, Watercolor Wash, Gouache Detail, Soft Blend Smudge |
+| Marker | Felt Tip Pen, Alcohol Marker, Brush Marker, Broad Marker, Soft Marker, Dry Marker, Twin Marker, Brush Tip Marker, Chisel Marker Fine, Chisel Marker Bold, Pastel Marker, Layering Marker, Dry Felt Marker |
+| Ink | Sumi Ink, Brush Ink, Dry Ink, Wet Ink Look, Calligraphy, Soft Brush Ink, Expressive Ink, Outline Ink, Sumi Detail, Sumi Broad, Comic Inker, Brush Lettering, Contour Ink |
+| Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush, Sponge Texture, Stipple Brush, Canvas Grain, Speckle Scatter, Dusty Pastel, Charcoal Grain, Dry Bristle |
+| Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture, Feather Blender, Hard Detail, Soft Edge Blender, Directional Blender, Fine Chisel, Wide Chisel, Particle Wash |
 
 The UI provides category tabs with preset counts, case-insensitive search across names/categories, full-width brush rows with procedural stroke previews, and quick All / Recent / Starred views. Starred presets and the last 12 selected brushes are held in egui session memory (not in a saved custom-preset file). The live stroke preview, 0–10 One-Euro stabilizer and editable Size, Hardness, Opacity, Flow, Color and (for Chisel) Tip angle controls remain available. Selecting a preset preserves the current brush size and color.
 
@@ -29,7 +29,7 @@ The CPU dab engine implements nine tip families:
 - **DryBrush** — broken, canvas-anchored grain.
 - **Marker** — broad, even felt-tip coverage.
 
-These are real procedural CPU brush behaviours, not imported bitmap textures. The preset recipes configure tip family, hardness, flow, opacity and angle. They do not claim to reproduce proprietary ibisPaint brush algorithms or textures. The procedural Watercolor tip is not a wet-pigment/fluid simulation; Smudge is source-colour sampling and redistribution with memory-budgeted accumulation.
+These are real procedural CPU brush behaviours, not imported bitmap textures. All 104 preset recipes configure one of the nine existing tip families plus hardness, flow, opacity and angle. The expanded catalogue adds ready-to-use parameter combinations; it does not claim 104 separate brush algorithms or reproduce proprietary ibisPaint brush textures. The procedural Watercolor tip is not a wet-pigment/fluid simulation; Smudge is source-colour sampling and redistribution with memory-budgeted accumulation.
 
 ## Known limitations
 
