@@ -1615,14 +1615,14 @@ fn contains_node(root: &VectorNode, target: NodeId) -> bool {
     }
 }
 
-fn node_height(node: &VectorNode) -> usize {
+pub(super) fn node_height(node: &VectorNode) -> usize {
     match &node.kind {
         NodeKind::Group { children } => 1 + children.iter().map(node_height).max().unwrap_or(0),
         _ => 1,
     }
 }
 
-fn node_depth(nodes: &[VectorNode], target: NodeId, depth: usize) -> Option<usize> {
+pub(super) fn node_depth(nodes: &[VectorNode], target: NodeId, depth: usize) -> Option<usize> {
     for node in nodes {
         if node.id == target {
             return Some(depth);

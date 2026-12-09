@@ -866,10 +866,12 @@ impl VectorDocument {
             }
         }
 
-        let moving_height = node_height(moving_node);
+        let moving_height = editing::node_height(moving_node);
         let target_parent_depth = match target_parent_id {
-            Some(parent_id) => node_depth(&self.layers[target_layer_index].nodes, parent_id, 1)
-                .ok_or(VectorError::MissingNode)?,
+            Some(parent_id) => {
+                editing::node_depth(&self.layers[target_layer_index].nodes, parent_id, 1)
+                    .ok_or(VectorError::MissingNode)?
+            },
             None => 0,
         };
         if target_parent_depth
