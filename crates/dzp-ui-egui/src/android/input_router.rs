@@ -1,6 +1,7 @@
 //! Native stylus arbitration and canvas pointer routing.
 
 use super::*;
+use core_brush::StylusInput;
 
 impl DzpApp {
     pub(super) fn restore_hardware_eraser(&mut self) {
@@ -65,6 +66,10 @@ impl DzpApp {
         let canvas_x = sample.x - response.rect.min.x * pixels_per_point;
         let canvas_y = sample.y - response.rect.min.y * pixels_per_point;
         let pressure = sample.pressure.clamp(0.05, 1.0);
+        let stylus_input = StylusInput {
+            tilt_radians: sample.tilt,
+            orientation_radians: sample.orientation,
+        };
 
         match sample.action {
             PointerAction::Down => {
@@ -97,7 +102,7 @@ impl DzpApp {
                 self.stroke_filter.reset();
                 let dt = self.native_pointer_dt(sample.event_time_nanos);
                 let _ = self.stroke_filter.filter([canvas_x, canvas_y], dt);
-                match self.runtime.stroke_begin(canvas_x, canvas_y, pressure) {
+                match self.runtime.stroke_begin_with_stylus_input(canvas_x, canvas_y, pressure, stylus_input) {
                     Ok(()) => {
                         self.active_pointer_tool = Some(sample.tool);
                         self.active_native_pointer_id = Some(sample.pointer_id);
@@ -126,7 +131,7 @@ impl DzpApp {
                 let result = self
                     .stroke_filter
                     .filter([canvas_x, canvas_y], dt)
-                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
+                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input));
                 if let Err(error) = result {
                     self.last_error = Some(error.to_string());
                     self.cancel_canvas_pointer_stroke();
