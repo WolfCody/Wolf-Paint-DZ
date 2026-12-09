@@ -4,6 +4,7 @@ The Android egui editor presents Brush settings, Layers and Color as independent
 
 ## Interaction
 
+- **Size/Opacity sidebar:** on phones the compact two-row shelf is movable using its header grip, collapses to a small handle, and is constrained to the safe area above the bottom dock. On wider screens the vertical slider sidebar can also be moved and collapsed. Settings can show/hide it or reset its position.
 - **App-wide Settings:** the top-bar gear opens a centered safe-area sheet with a fixed header and independent vertical scrolling. Its backdrop keeps canvas input from leaking through while it is open. The sheet is intentionally not draggable or collapsible; tool-specific controls remain in their Brush, Layers and Color panels.
 - **Open/close:** use the matching editor control. Each window has a stable egui ID; its position and size are retained while the editor context remains alive.
 - **Move:** tablet/desktop-style egui windows use native title-bar dragging. Compact phone drawers have a dedicated 44 dp corner grip for immediate drag, plus the existing 400 ms title hold as a second path. Panel content and buttons do not become a drag surface.

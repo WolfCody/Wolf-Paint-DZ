@@ -135,7 +135,7 @@ pub fn show_side_brush_rail(
                             let handle = ui
                                 .add_sized(
                                     vec2(44.0, 44.0),
-                                    egui::Label::new("⠿").sense(Sense::drag()),
+                                    egui::Label::new("≡").sense(Sense::drag()),
                                 )
                                 .on_hover_text("Drag to move Size/Opacity controls");
                             update_rail_drag(ctx, &mut position, &handle);
@@ -250,7 +250,7 @@ pub fn show_side_brush_rail(
                     let handle = ui
                         .add_sized(
                             vec2(48.0, 44.0),
-                            egui::Label::new("⠿").sense(Sense::drag()),
+                            egui::Label::new("≡").sense(Sense::drag()),
                         )
                         .on_hover_text("Drag to move Size/Opacity controls");
                     update_rail_drag(ctx, &mut position, &handle);
