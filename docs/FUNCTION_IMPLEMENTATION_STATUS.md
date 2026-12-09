@@ -583,3 +583,23 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 ### Merge discipline
 
 Do not merge a closed/unmerged branch merely because it contains a desired feature name. Compare its exact diff against current main and verify the behaviour in the current source. Do not describe a feature as complete because a UI control or enum exists: require an end-to-end Rust operation and targeted tests. Keep physical-device acceptance distinct from GitHub Actions success.
+
+## Stage 3 closeout update — 2026-12-09
+
+**Base main audited:** `725361c98e60c7f2ad2669abf600cc35c5650a01`.  
+**Scope:** layers/colour panel parity from `docs/UI_MIGRATION_PLAN.md`, not the later editable-vector architecture stage.
+
+The mobile/wide-panel implementation is present in the source: Rust-backed add/remove/select/rename/reorder/visibility/opacity/lock/duplicate layer operations; compact phone drawers below 600 dp; wide-layout egui windows; safe-area geometry clamping; topmost panel hit testing and latched canvas/UI pointer ownership; HSV hue/SV/alpha editing and HEX readout.
+
+This closeout patch restores the fixed quick-colour palette required by the original Stage 3 plan:
+- 16 named fixed RGB swatches;
+- 48 dp interaction targets;
+- swatch selection updates the active colour and synchronizes the HSV state;
+- the currently selected alpha channel is preserved;
+- regression tests verify swatch uniqueness and alpha preservation.
+
+**Source-level gate:** the Stage 3 feature set is complete after this patch is validated by the exact-head workflow. Targeted tests cover layer-order mapping, panel geometry/z-order/hit testing, pointer-origin ownership, HSV conversion/mapping and quick-swatch behavior.
+
+**Still not device-accepted:** physical phone/tablet tests for touch ergonomics, stylus priority/pass-through, safe-area behaviour after rotation, sustained drawing and lifecycle/resume. The current Pure Rust workflow does not run a physical device. Panel geometry/visibility/collapse state is session-local, not a persisted customizable HUD profile. Compact phone drawers are not edge-resizable. Advanced layer features such as thumbnails, Alpha Lock, clipping masks, Merge Down and advanced blend modes are outside Stage 3 and remain unimplemented.
+
+The exact-main APK packaging run before this patch is [run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623). It passed Rust formatting/tests/Clippy, Android ARM64 compilation and APK manifest/16 KiB ELF/ZIP alignment checks. This evidence does not substitute for the new patch's exact-head CI or physical-device acceptance.
