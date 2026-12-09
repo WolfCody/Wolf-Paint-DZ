@@ -777,7 +777,9 @@ impl DzpApp {
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
 
-        ui.add(egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"));
+        ui.add(
+            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"),
+        );
 
         ui.separator();
         ui.label("Drawing feel");
