@@ -4,10 +4,11 @@ use super::icon::{VectorIcon, icon_button_sized, paint_icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomDockAction {
-    ToolTap,
+    OpenBrushLibrary,
+    SelectSmudge,
+    SelectEraser,
     OpenColorPicker,
     ToggleLayers,
-    OpenBrushSettings,
     ResetZoom,
     ImportImage,
     ExportPng,
@@ -15,6 +16,8 @@ pub enum BottomDockAction {
 }
 
 pub struct BottomDockState<'a> {
+    pub brush_active: bool,
+    pub smudge_active: bool,
     pub eraser_active: bool,
     pub brush_panel_open: bool,
     pub color_panel_open: bool,
@@ -27,8 +30,8 @@ pub struct BottomDockState<'a> {
 const DOCK_ITEM_WIDTH: f32 = 60.0;
 const DOCK_ITEM_HEIGHT: f32 = 64.0;
 
-/// Give every dock entry a compact, fixed cell. `vertical_centered` uses the
-/// whole available layout width, so it must not be used as a row item directly.
+/// Give every dock entry a compact, fixed cell. The five primary tools fit a
+/// 360 dp phone without wrapping; narrower screens scroll instead of shrinking.
 fn dock_item(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(DOCK_ITEM_WIDTH, DOCK_ITEM_HEIGHT),
@@ -54,130 +57,146 @@ fn labeled_icon_button(
     clicked
 }
 
-/// Canvas-first dock with labeled, one-tap access to the five most-used actions.
-/// Phone layouts wrap only when the available width is genuinely too small.
+fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
+    let mut clicked = false;
+    dock_item(ui, |ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+        if ui.is_rect_visible(rect) {
+            let center = rect.center();
+            ui.painter().circle_filled(center, 15.0, state.current_color);
+            ui.painter()
+                .circle_stroke(center, 15.0, Stroke::new(2.0, Color32::WHITE));
+            let previous_center = pos2(rect.right() - 7.0, rect.bottom() - 7.0);
+            ui.painter()
+                .circle_filled(previous_center, 6.0, state.previous_color);
+            ui.painter()
+                .circle_stroke(previous_center, 6.0, Stroke::new(1.0, Color32::WHITE));
+            if state.color_panel_open {
+                ui.painter().circle_stroke(
+                    center,
+                    20.0,
+                    Stroke::new(2.0, Color32::from_rgb(112, 168, 238)),
+                );
+            }
+        }
+        clicked = response
+            .on_hover_text("Current color and palette")
+            .clicked();
+        ui.label(egui::RichText::new("Color").size(10.0));
+    });
+    clicked
+}
+
+fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
+    let mut clicked = false;
+    dock_item(ui, |ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+        if ui.is_rect_visible(rect) {
+            paint_icon(
+                ui.painter(),
+                rect.shrink(12.0),
+                VectorIcon::Layers,
+                ui.visuals().text_color(),
+            );
+            let badge = Rect::from_center_size(
+                pos2(rect.right() - 7.0, rect.top() + 7.0),
+                vec2(26.0, 16.0),
+            );
+            ui.painter().rect_filled(
+                badge,
+                5.0,
+                if state.layers_panel_open {
+                    Color32::from_rgb(83, 139, 221)
+                } else {
+                    Color32::from_rgb(56, 78, 101)
+                },
+            );
+            ui.painter().text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                state.active_layer_label,
+                FontId::proportional(8.0),
+                Color32::WHITE,
+            );
+            if state.layers_panel_open {
+                ui.painter().rect_stroke(
+                    rect.shrink(1.0),
+                    10.0,
+                    Stroke::new(1.5, Color32::from_rgb(112, 168, 238)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        clicked = response.on_hover_text("Open layer stack").clicked();
+        ui.label(egui::RichText::new("Layers").size(10.0));
+    });
+    clicked
+}
+
+/// Five always-visible painting actions, ordered like a drawing-app tool strip:
+/// Brush, Smudge, Eraser, Layers and Color. On small phones the dock scrolls
+/// rather than wrapping into a second row or compressing touch targets.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
     let mut actions = Vec::new();
     let phone_layout = ui.available_width() < 600.0;
-    let spacing = ui.spacing_mut();
-    spacing.item_spacing.x = 4.0;
-    spacing.item_spacing.y = 0.0;
+    ui.spacing_mut().item_spacing.x = 4.0;
+    ui.spacing_mut().item_spacing.y = 0.0;
 
-    ui.horizontal_wrapped(|ui| {
+    let mut show_primary = |ui: &mut Ui| {
         ui.add_space(4.0);
 
-        let tool = if state.eraser_active {
-            VectorIcon::Eraser
-        } else {
-            VectorIcon::Brush
-        };
-        let tool_label = if state.eraser_active {
-            "Eraser"
-        } else {
-            "Brush"
-        };
         if labeled_icon_button(
             ui,
-            tool,
-            true,
-            tool_label,
-            "Switch between brush and eraser",
+            VectorIcon::Brush,
+            state.brush_active || state.brush_panel_open,
+            "Brush",
+            "Open the brush library and select a painting brush",
         ) {
-            actions.push(BottomDockAction::ToolTap);
+            actions.push(BottomDockAction::OpenBrushLibrary);
         }
 
         if labeled_icon_button(
             ui,
-            VectorIcon::Adjustments,
-            state.brush_panel_open,
-            "Brushes",
-            "Open brush library and brush settings",
+            VectorIcon::Smudge,
+            state.smudge_active,
+            "Smudge",
+            "Switch to the Smudge tool",
         ) {
-            actions.push(BottomDockAction::OpenBrushSettings);
+            actions.push(BottomDockAction::SelectSmudge);
         }
 
-        let mut color_clicked = false;
-        dock_item(ui, |ui| {
-            let (color_rect, color_response) =
-                ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-            if ui.is_rect_visible(color_rect) {
-                let center = color_rect.center();
-                ui.painter()
-                    .circle_filled(center, 15.0, state.current_color);
-                ui.painter()
-                    .circle_stroke(center, 15.0, Stroke::new(2.0, Color32::WHITE));
-                let previous_center = pos2(color_rect.right() - 7.0, color_rect.bottom() - 7.0);
-                ui.painter()
-                    .circle_filled(previous_center, 6.0, state.previous_color);
-                ui.painter()
-                    .circle_stroke(previous_center, 6.0, Stroke::new(1.0, Color32::WHITE));
-                if state.color_panel_open {
-                    ui.painter().circle_stroke(
-                        center,
-                        20.0,
-                        Stroke::new(2.0, Color32::from_rgb(112, 168, 238)),
-                    );
-                }
-            }
-            color_clicked = color_response
-                .on_hover_text("Current color and palette")
-                .clicked();
-            ui.label(egui::RichText::new("Color").size(10.0));
-        });
-        if color_clicked {
-            actions.push(BottomDockAction::OpenColorPicker);
+        if labeled_icon_button(
+            ui,
+            VectorIcon::Eraser,
+            state.eraser_active,
+            "Eraser",
+            "Switch to the eraser",
+        ) {
+            actions.push(BottomDockAction::SelectEraser);
         }
 
-        let mut layers_clicked = false;
-        dock_item(ui, |ui| {
-            let (layers_rect, layers_response) =
-                ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-            if ui.is_rect_visible(layers_rect) {
-                paint_icon(
-                    ui.painter(),
-                    layers_rect.shrink(12.0),
-                    VectorIcon::Layers,
-                    ui.visuals().text_color(),
-                );
-                let badge = Rect::from_center_size(
-                    pos2(layers_rect.right() - 7.0, layers_rect.top() + 7.0),
-                    vec2(26.0, 16.0),
-                );
-                ui.painter().rect_filled(
-                    badge,
-                    5.0,
-                    if state.layers_panel_open {
-                        Color32::from_rgb(83, 139, 221)
-                    } else {
-                        Color32::from_rgb(56, 78, 101)
-                    },
-                );
-                ui.painter().text(
-                    badge.center(),
-                    Align2::CENTER_CENTER,
-                    state.active_layer_label,
-                    FontId::proportional(8.0),
-                    Color32::WHITE,
-                );
-                if state.layers_panel_open {
-                    ui.painter().rect_stroke(
-                        layers_rect.shrink(1.0),
-                        10.0,
-                        Stroke::new(1.5, Color32::from_rgb(112, 168, 238)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            }
-            layers_clicked = layers_response.on_hover_text("Open layer stack").clicked();
-            ui.label(egui::RichText::new("Layers").size(10.0));
-        });
-        if layers_clicked {
+        if layers_button(ui, &state) {
             actions.push(BottomDockAction::ToggleLayers);
         }
 
-        // The compact phone dock stays focused on drawing. File, export, import
-        // and viewport actions remain reachable from the top-bar menu.
-        if !phone_layout {
+        if color_button(ui, &state) {
+            actions.push(BottomDockAction::OpenColorPicker);
+        }
+
+        ui.add_space(4.0);
+    };
+
+    if phone_layout {
+        egui::ScrollArea::horizontal()
+            .id_salt("dzp-phone-primary-tool-dock")
+            .auto_shrink([false, false])
+            .max_height(DOCK_ITEM_HEIGHT + 2.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| show_primary(ui));
+            });
+    } else {
+        ui.horizontal(|ui| {
+            show_primary(ui);
             dock_item(ui, |ui| {
                 ui.menu_button("More", |ui| {
                     if ui.button("Reset canvas zoom to 100%").clicked() {
@@ -199,12 +218,10 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                         ui.close();
                     }
                 });
-                ui.label(egui::RichText::new("Tools").size(10.0));
+                ui.label(egui::RichText::new("More").size(10.0));
             });
-        }
-
-        ui.add_space(4.0);
-    });
+        });
+    }
 
     actions
 }
