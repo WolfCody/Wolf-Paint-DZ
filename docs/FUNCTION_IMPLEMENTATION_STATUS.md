@@ -1,8 +1,26 @@
 # Wolf Paint DZ — function implementation status
 
-## Current-main verification — 2026-12-09
+# Wolf Paint DZ — function implementation status
 
-**Audited source:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09). This is a source audit, not a claim that the entire product specification is complete.
+## Current verified status — main 9604cd8 (2026-12-09)
+
+**Main commit:** `9604cd8ec302c1145e2155900115e60d336c662e`, including PR #638. The PR-head workflow [#48298062367](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298062367) passed the complete Pure Rust Android pipeline: formatting, locked workspace tests, strict Clippy, Android SDK/NDK and ARM64 checks, zero-Java/offline/dependency gates, release ARM64 APK creation, signing/zipalign, manifest/DEX/ELF/ZIP 16 KiB validation and artifact upload. The post-merge `main` run [#48298938034](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298938034) is the exact-main follow-up and must be checked separately before making a new claim about current-main CI.
+
+**Mobile UI correction:** PRs #632 and #634 are included in this source history. Android editor chrome is constrained to the NativeActivity visible content rectangle with conservative fallback insets when that rectangle is empty or reports the full edge-to-edge window. The former wide draggable phone Brush Size/Opacity shelf is replaced with a narrow vertical edge rail that can move vertically but cannot be dragged over the canvas. Automated geometry tests passed in run #48298062367; physical phone/rotation acceptance remains open.
+
+**Layers:** the Layers UI exposes add/remove/select/rename/reorder/visibility/opacity/lock/duplicate and Merge Down. Merge Down composites the upper raster layer into the lower layer as one Undo/Redo operation. PR #638 fixes a history defect by retaining the lower layer's pre/post visibility and opacity; Undo restores the original lower metadata and upper layer, while Redo restores the merged state. Regression coverage checks the hidden lower-layer/non-default-opacity case. Clipping masks, selection masks and advanced blend modes remain unimplemented.
+
+**Stage 5 — source implementation:** RPX v1 save/open uses bounded validation, CRC checks, candidate-only publication and atomic replacement. App-private canonical projects, debounced autosave snapshots and the checksummed append-only WAL are connected to EditorRuntime. The WAL is bound to its exact RPX checkpoint; torn tails are truncated, complete corrupt transactions are rejected, and recovery falls back to the latest valid checkpoint. PR #637 adds regression coverage for incomplete WAL headers, payloads and commit footers. The egui browser is limited to app-private and Android-scoped-storage-accessible locations; selected images are bounded/staged for Rust-owned transform preview and transactional Apply. RPX export streams through MediaStore Downloads; flattened PNG/JPEG/lossless WebP export streams through MediaStore Pictures. Arbitrary third-party RPX files may be inaccessible in shared Documents/Downloads under scoped storage.
+
+**Android source migration:** the tracked application tree contains zero Java and zero Kotlin files. The launcher is the system `android.app.NativeActivity`; Winit owns the NDK event loop, pointer/focus/inset forwarding, while Rust JNI calls Android framework APIs where required. The old custom Java Activity and SAF Activity-result flow are retired. This does not claim unrestricted filesystem access or device acceptance.
+
+**Remaining acceptance:** physical Android testing is still required for scoped-storage folder visibility/permission denial, MediaStore provider success and cleanup on failure, process interruption during save/export, restart recovery, repeated open/save/export, rotation/resume/IME/cutouts and stylus calibration/palm rejection/latency. GitHub Actions builds the ARM64 APK but does not run a physical device or emulator. Do not mark Stage 5 device-accepted until these checks are recorded.
+
+---
+
+## Historical verification snapshot — main 264fe5d (2026-12-09)
+
+**Historical audited source:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09). This is retained for traceability; the current verified state is recorded above. This is a source audit, not a claim that the entire product specification is complete.
 
 **Exact-head CI:** [Pure Rust Android run #48263224258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48263224258) is running on this exact source SHA. At this refresh, formatting, locked workspace tests, strict Clippy, Android SDK/NDK setup, ARM64 linker setup and dependency fetch have passed; ARM64 target compilation is in progress. APK packaging, manifest validation, ELF/ZIP 16 KiB checks and artifact upload are not yet verified on this SHA. The previous full candidate [run #969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed on a different SHA and is not exact-main evidence.
 
@@ -46,7 +64,7 @@ The older migration and implementation matrices below are retained for history; 
 | Java/Kotlin source | 0 Java / 0 Kotlin | `cargo xtask check-project` rejects Java/Kotlin sources and custom Java packaging metadata; APK validation rejects DEX entries. Exact-head CI still required. |
 | Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. If a committed stroke cannot fit the bounded history budget, stale Undo/Redo is cleared safely and the UI warns without rolling back the stroke. |
 | Gallery / RPX / autosave / recovery | Implemented in Rust | App-private projects, versioned RPX persistence, WAL recovery and multi-document UI. |
-| Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock; duplicate/merge/masks/advanced blend modes remain unimplemented. |
+| Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock/duplicate and Merge Down with Undo/Redo; clipping/selection masks and advanced blend modes remain unimplemented. |
 | Brush profiles | 64 built-in recipes in eight categories; nine procedural tip families | Recipes tune tip, hardness, flow, opacity and angle. Imported textures, wet-pigment mixing, user-saved presets, editable pressure curves and tilt-shaped stamps remain unimplemented. |
 | Custom texture brushes / .ipcfg import | Not implemented | Wait for the clean-settings .ipcfg sample before defining the format; do not guess the binary schema. |
 | Stylus and palm rejection | Native pointer ownership and foreign-Up protection implemented; device acceptance pending | MotionEvent data is routed to Rust; unrelated stylus Up events cannot release the active pointer's canvas capture. Physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
@@ -571,9 +589,9 @@ The Pure Rust editor uses the one-row icon top bar, vertical Size/Opacity rail o
 Render and texture-transfer durations are measured; EGL swap timing is unavailable from the eframe callback and is displayed as unavailable. Exact-head CI and physical-device validation remain separate gates.
 
 
-## Current-main feature audit — 2026-12-09
+## Historical feature audit — main 57c9047 (2026-12-09)
 
-**Audited main:** 57c9047dbcae3e45b7c3fbea8c1966df9898d840 (PR #443 merge). This section supersedes older feature snapshots in this file. The current color-picker replacement is being developed separately in PR #444 and is not part of this main SHA until merged.
+**Historical audited main:** 57c9047dbcae3e45b7c3fbea8c1966df9898d840 (PR #443 merge). This section is a dated snapshot and is superseded by the current verified status at the top of this file. The current color-picker replacement was being developed separately at that historical point.
 
 ### Verification evidence
 
@@ -593,7 +611,7 @@ Render and texture-transfer durations are measured; EGL swap timing is unavailab
 | Brush/Eraser dock | One icon toggles Brush/Eraser; a second tap within 380 ms opens the brush library | Physical touch ergonomics still need device testing |
 | Brush library | 64 presets in eight categories, search, preview, editable core parameters; nine procedural tip families | No custom saved preset library, imported texture pipeline, .ipcfg/QR/ABR import, wet mixing, additive brush mode, pressure curves or tilt geometry |
 | Stabilizer | One-Euro pointer smoothing, level 0–10 | This smooths pointer samples; it is not a complete stroke taper/force-fade engine |
-| Layers | Add, remove, select, rename, reorder by dedicated drag grip or move buttons, visibility, opacity, lock and duplicate | No layer thumbnails, Alpha Lock, clipping masks, Merge Down, invert or advanced blend modes |
+| Layers | Add, remove, select, rename, reorder by dedicated drag grip or move buttons, visibility, opacity, lock, duplicate and Merge Down | No layer thumbnails, Alpha Lock, clipping masks, invert or advanced blend modes |
 | Color picker | Hue strip and square saturation/value field with clamped drag mapping, retained hue for black/gray, a hue-keyed texture cache and an allocation-fallible mesh fallback | Palette import and comparison loupe are not implemented; physical-device touch ergonomics still require validation. |
 | Floating panels | Layers/Brush/Color drawers; position stored through floating-window manager; 400 ms header hold before panel drag; content buttons remain independently clickable | Persistent position across app restarts and device-specific touch acceptance are not established |
 | Image import | SAF image picker, bounded RGBA decode, transform preview, transactional Apply | Physical-device file-provider coverage pending |
@@ -633,7 +651,7 @@ This closeout patch restores the fixed quick-colour palette required by the orig
 
 **Source-level gate:** the Stage 3 feature set is complete after this patch is validated by the exact-head workflow. Targeted tests cover layer-order mapping, panel geometry/z-order/hit testing, pointer-origin ownership, HSV conversion/mapping and quick-swatch behavior.
 
-**Still not device-accepted:** physical phone/tablet tests for touch ergonomics, stylus priority/pass-through, safe-area behaviour after rotation, sustained drawing and lifecycle/resume. The current Pure Rust workflow does not run a physical device. Panel geometry/visibility/collapse state is session-local, not a persisted customizable HUD profile. Compact phone drawers are not edge-resizable. Advanced layer features such as thumbnails, Alpha Lock, clipping masks, Merge Down and advanced blend modes are outside Stage 3 and remain unimplemented.
+**Still not device-accepted:** physical phone/tablet tests for touch ergonomics, stylus priority/pass-through, safe-area behaviour after rotation, sustained drawing and lifecycle/resume. The current Pure Rust workflow does not run a physical device. Panel geometry/visibility/collapse state is session-local, not a persisted customizable HUD profile. Compact phone drawers are not edge-resizable. Merge Down was implemented separately after this Stage 3 closeout (PRs #633/#638); advanced features such as thumbnails, Alpha Lock, clipping masks and advanced blend modes remain unimplemented.
 
 The exact-main APK packaging run before this patch is [run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623). It passed Rust formatting/tests/Clippy, Android ARM64 compilation and APK manifest/16 KiB ELF/ZIP alignment checks. This evidence does not substitute for the new patch's exact-head CI or physical-device acceptance.
 
@@ -681,4 +699,4 @@ The main branch now routes native stylus axes through the Android pointer router
 
 **CI evidence:** exact-head workflow [#969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed `cargo fmt`, locked workspace tests, strict Clippy, Android ARM64 compilation, target dependency policy, release APK packaging, native ELF/ZIP 16 KiB alignment and non-debuggable checks.
 
-**Still not accepted:** physical Android device behaviour (digitizer calibration, pressure/tilt accuracy, palm rejection, buttons, hover and perceived latency), and zero-Java retirement. The final Java NativeActivity adapter remains necessary for the current SAF Activity-result bridge; do not delete it until an end-to-end replacement preserves document open/save/export and lifecycle behaviour. See `STAGE4_5_PLAN.md` and `PURE_RUST_MIGRATION.md`.
+**Still not accepted:** physical Android device behaviour (digitizer calibration, pressure/tilt accuracy, palm rejection, buttons, hover and perceived latency), plus lifecycle/resume, IME/cutouts and file-provider acceptance. The zero-Java migration is already implemented: the tracked tree has no Java/Kotlin source, the system NativeActivity launcher is used, and the old Activity-result/SAF picker was replaced by the scoped-storage-aware egui browser and MediaStore export. See `STAGE4_5_PLAN.md` and `PURE_RUST_MIGRATION.md`.
