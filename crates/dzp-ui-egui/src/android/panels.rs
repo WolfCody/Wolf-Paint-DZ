@@ -53,10 +53,8 @@ impl DzpApp {
             settings.color[2],
             settings.color[3],
         );
-        let (preview_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 72.0),
-            egui::Sense::hover(),
-        );
+        let (preview_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::hover());
         paint_brush_stroke_sample(
             ui.painter(),
             preview_rect,
@@ -156,7 +154,10 @@ impl DzpApp {
                 let width = ((ui.available_width() - 8.0) / 3.0).max(64.0);
                 for (index, label) in ["All", "Recent", "Starred"].iter().enumerate() {
                     if ui
-                        .add_sized([width, 42.0], egui::Button::selectable(scope == index, *label))
+                        .add_sized(
+                            [width, 42.0],
+                            egui::Button::selectable(scope == index, *label),
+                        )
                         .clicked()
                     {
                         scope = index;
@@ -325,7 +326,10 @@ impl DzpApp {
                                                     }
                                                 }
                                             });
-                                            ui.small(format!("{} · {:?}", preset.category, preset.tip));
+                                            ui.small(format!(
+                                                "{} · {:?}",
+                                                preset.category, preset.tip
+                                            ));
                                             let (sample_rect, _) = ui.allocate_exact_size(
                                                 egui::vec2(ui.available_width(), 36.0),
                                                 egui::Sense::hover(),
