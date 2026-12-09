@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
@@ -15,11 +16,8 @@ import android.view.View;
 import android.view.WindowInsets;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -28,9 +26,10 @@ import java.util.concurrent.Executors;
 /**
  * NativeActivity adapter for the Pure Rust UI.
  *
- * The Android system owns SAF access and image decoding; Rust owns project parsing,
- * PNG generation, editor state and all file-format validation. Every transfer is
- * streamed through a bounded buffer and no INTERNET permission is used.
+ * This is a platform callback adapter for SAF result delivery, insets and raw MotionEvent data.
+ * It detaches selected ParcelFileDescriptors and hands file transfer to Rust. Android
+ * BitmapFactory image decoding remains here until its separate Rust migration. No INTERNET
+ * permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
     // NativeActivity loads android.app.lib_name for android_main, but that
@@ -53,12 +52,10 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     // Rust maps this negative value to PointerToolType::Palm.
     private static final int NATIVE_TOOL_TYPE_PALM = -1;
     private static final int MAX_DIMENSION = 32768;
-    private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
-    private static final long MAX_PNG_TRANSFER_BYTES = 272L * 1024L * 1024L;
-    private static final long MAX_JPEG_TRANSFER_BYTES = 272L * 1024L * 1024L;
-    private static final long MAX_WEBP_TRANSFER_BYTES = 272L * 1024L * 1024L;
-    private static final int COPY_BUFFER_BYTES = 64 * 1024;
-    private static final String STAGING_DIRECTORY = "saved-projects";
+    private static final int EXPORT_FORMAT_RPX = 0;
+    private static final int EXPORT_FORMAT_PNG = 1;
+    private static final int EXPORT_FORMAT_JPEG = 2;
+    private static final int EXPORT_FORMAT_WEBP = 3;
     private static final String STAGING_RPX_NAME = ".dzp-saf-export.rpx";
     private static final String STAGING_PNG_NAME = ".dzp-saf-export.png";
     private static final String STAGING_JPEG_NAME = ".dzp-saf-export.jpg";
@@ -70,17 +67,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 thread.setDaemon(true);
                 return thread;
             });
-
-    private static final ExecutorService FILE_EXCHANGE =
-            Executors.newSingleThreadExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "wolf-paint-saf-files");
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    // Accessed only on the Android UI thread.
-    private String pendingProjectExportPath;
-    private String pendingPngExportPath;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -180,11 +166,10 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static native void nativeOnPointerFocusLost();
     private static native void nativeOnWindowInsetsChanged();
     private static native void nativeOnImageCancelled();
-    private static native void nativeOnProjectOpened(String localPath, String displayName);
-    private static native void nativeOnProjectSaved(String displayName);
-    private static native void nativeOnPngExported(String displayName);
-    private static native void nativeOnJpegExported(String displayName);
-    private static native void nativeOnWebpExported(String displayName);
+    private static native void nativeOnProjectDescriptor(
+            int detachedFileDescriptor, String stagingPath, String displayName);
+    private static native void nativeOnExportDescriptor(
+            int detachedFileDescriptor, String sourcePath, int format, String displayName);
     private static native void nativeOnFileOperationFailed(String message);
     private static native void nativeOnFileOperationCancelled();
 
@@ -294,16 +279,16 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             BACKGROUND_IO.execute(() -> copyProjectToStaging(selectedUri));
         } else if (requestCode == REQUEST_SAVE_PROJECT) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_RPX_NAME, MAX_RPX_TRANSFER_BYTES, "rpx"));
+                    selectedUri, ".dzp-saf-export.rpx", EXPORT_FORMAT_RPX));
         } else if (requestCode == REQUEST_EXPORT_PNG) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_PNG_NAME, MAX_PNG_TRANSFER_BYTES, "png"));
+                    selectedUri, ".dzp-saf-export.png", EXPORT_FORMAT_PNG));
         } else if (requestCode == REQUEST_EXPORT_JPEG) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_JPEG_NAME, MAX_JPEG_TRANSFER_BYTES, "jpeg"));
+                    selectedUri, ".dzp-saf-export.jpg", EXPORT_FORMAT_JPEG));
         } else {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, STAGING_WEBP_NAME, MAX_WEBP_TRANSFER_BYTES, "webp"));
+                    selectedUri, ".dzp-saf-export.webp", EXPORT_FORMAT_WEBP));
         }
     }
 
@@ -316,18 +301,24 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             }
 
             staged = File.createTempFile("wolf-paint-project-", ".rpx", getCacheDir());
-            try (InputStream input = getContentResolver().openInputStream(uri);
-                 FileOutputStream output = new FileOutputStream(staged, false)) {
-                if (input == null) {
-                    throw new IOException("The selected project could not be opened");
-                }
-                copyBounded(input, output, MAX_RPX_TRANSFER_BYTES);
-                output.flush();
-                output.getFD().sync();
+            String stagingPath = staged.getAbsolutePath();
+            if (!staged.delete()) {
+                throw new IOException("Could not prepare the project staging path");
             }
 
-            // Rust takes ownership of this cache path and removes it after RPX validation.
-            nativeOnProjectOpened(staged.getAbsolutePath(), displayName);
+            try (ParcelFileDescriptor descriptor =
+                    getContentResolver().openFileDescriptor(uri, "r")) {
+                if (descriptor == null) {
+                    throw new IOException("The selected project could not be opened");
+                }
+                int detachedFd = descriptor.detachFd();
+                try {
+                    nativeOnProjectDescriptor(detachedFd, stagingPath, displayName);
+                } catch (UnsatisfiedLinkError error) {
+                    closeDetachedDescriptor(detachedFd);
+                    throw new IOException("Rust SAF transfer bridge is unavailable", error);
+                }
+            }
             staged = null;
         } catch (Exception exception) {
             if (staged != null) {
@@ -335,79 +326,56 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 staged.delete();
             }
             nativeOnFileOperationFailed("RPX import failed: " + safeMessage(exception));
-        } catch (OutOfMemoryError error) {
-            if (staged != null) {
-                //noinspection ResultOfMethodCallIgnored
-                staged.delete();
-            }
-            nativeOnFileOperationFailed("Not enough memory to stage this RPX project");
         }
     }
 
-    private void copyStagingToSaf(
-            Uri destination, String stagingName, long maximumBytes, String format) {
-        File source = new File(new File(getFilesDir(), STAGING_DIRECTORY), stagingName);
+    private void copyStagingToSaf(Uri destination, String stagingName, int format) {
+        File source = new File(new File(getFilesDir(), "saved-projects"), stagingName);
         try {
-            if (!source.isFile()) {
-                throw new IOException("The prepared export file is missing");
-            }
-            long fileLength = source.length();
-            if (fileLength <= 0L || fileLength > maximumBytes) {
-                throw new IOException("The export file is empty or exceeds the transfer limit");
-            }
-
-            try (InputStream input = new FileInputStream(source);
-                 OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
-                if (output == null) {
-                    throw new IOException("The selected destination could not be opened for writing");
-                }
-                copyBounded(input, output, maximumBytes);
-                output.flush();
+            if (!source.isFile() || source.length() <= 0L) {
+                throw new IOException("The prepared export file is missing or empty");
             }
 
             String fallbackName;
-            if ("png".equals(format)) {
+            if (format == EXPORT_FORMAT_PNG) {
                 fallbackName = "DZP-Export.png";
-            } else if ("jpeg".equals(format)) {
+            } else if (format == EXPORT_FORMAT_JPEG) {
                 fallbackName = "DZP-Export.jpg";
-            } else if ("webp".equals(format)) {
+            } else if (format == EXPORT_FORMAT_WEBP) {
                 fallbackName = "DZP-Export.webp";
             } else {
                 fallbackName = "DZP-Project.rpx";
             }
             String displayName = queryDisplayName(destination, fallbackName);
-            //noinspection ResultOfMethodCallIgnored
-            source.delete();
-            if ("png".equals(format)) {
-                nativeOnPngExported(displayName);
-            } else if ("jpeg".equals(format)) {
-                nativeOnJpegExported(displayName);
-            } else if ("webp".equals(format)) {
-                nativeOnWebpExported(displayName);
-            } else {
-                nativeOnProjectSaved(displayName);
+
+            try (ParcelFileDescriptor descriptor =
+                    getContentResolver().openFileDescriptor(destination, "w")) {
+                if (descriptor == null) {
+                    throw new IOException("The selected destination could not be opened for writing");
+                }
+                int detachedFd = descriptor.detachFd();
+                try {
+                    nativeOnExportDescriptor(
+                            detachedFd, source.getAbsolutePath(), format, displayName);
+                } catch (UnsatisfiedLinkError error) {
+                    closeDetachedDescriptor(detachedFd);
+                    throw new IOException("Rust SAF transfer bridge is unavailable", error);
+                }
             }
         } catch (Exception exception) {
             nativeOnFileOperationFailed("Android file export failed: " + safeMessage(exception));
         }
     }
 
-    private static long copyBounded(
-            InputStream input, OutputStream output, long maximumBytes) throws IOException {
-        byte[] buffer = new byte[COPY_BUFFER_BYTES];
-        long total = 0L;
-        int count;
-        while ((count = input.read(buffer)) != -1) {
-            total += count;
-            if (total > maximumBytes) {
-                throw new IOException("File exceeds the transfer size limit");
-            }
-            output.write(buffer, 0, count);
+    private static void closeDetachedDescriptor(int descriptor) {
+        if (descriptor < 0) {
+            return;
         }
-        if (total == 0L) {
-            throw new IOException("The selected file is empty");
+        try (ParcelFileDescriptor ignored = ParcelFileDescriptor.adoptFd(descriptor)) {
+            // Closing the adopted descriptor releases ownership after a failed JNI hand-off.
+        } catch (IOException exception) {
+            Log.w(TAG, "Could not close an unclaimed SAF descriptor", exception);
         }
-        return total;
     }
 
     private void decodeAndSend(Uri uri) {
