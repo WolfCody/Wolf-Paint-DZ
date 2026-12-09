@@ -7,6 +7,7 @@ members = [
   "crates/core-history",
   "crates/core-render",
   "crates/core-session",
+  "crates/core-vector",
   "crates/dzp-ui-egui",
   "crates/xtask",
 ]
@@ -24,6 +25,7 @@ core-brush   = { path = "crates/core-brush" }
 core-history = { path = "crates/core-history" }
 core-render  = { path = "crates/core-render" }
 core-session = { path = "crates/core-session" }
+core-vector  = { path = "crates/core-vector" }
 log          = "0.4"
 android_logger = "0.15"
 image-webp = "=0.2.5"
