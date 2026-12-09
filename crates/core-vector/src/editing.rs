@@ -638,7 +638,13 @@ fn flatten_quadratic(
     points: &mut Vec<Point>,
     total_points: &mut usize,
 ) -> Result<()> {
-    if point_line_distance(control, start, end) <= tolerance {
+    let chord_length = (end.x - start.x).hypot(end.y - start.y);
+    let control_polygon_length = (control.x - start.x)
+        .hypot(control.y - start.y)
+        + (end.x - control.x).hypot(end.y - control.y);
+    let flatness = point_line_distance(control, start, end)
+        .max(((control_polygon_length - chord_length).max(0.0)) * 0.5);
+    if flatness <= tolerance {
         return push_flat_point(points, total_points, end);
     }
     if depth >= MAX_PATH_FLATTEN_DEPTH {
@@ -678,8 +684,14 @@ fn flatten_cubic(
     points: &mut Vec<Point>,
     total_points: &mut usize,
 ) -> Result<()> {
+    let chord_length = (end.x - start.x).hypot(end.y - start.y);
+    let control_polygon_length = (control1.x - start.x)
+        .hypot(control1.y - start.y)
+        + (control2.x - control1.x).hypot(control2.y - control1.y)
+        + (end.x - control2.x).hypot(end.y - control2.y);
     let flatness = point_line_distance(control1, start, end)
-        .max(point_line_distance(control2, start, end));
+        .max(point_line_distance(control2, start, end))
+        .max(((control_polygon_length - chord_length).max(0.0)) / 3.0);
     if flatness <= tolerance {
         return push_flat_point(points, total_points, end);
     }
@@ -1200,6 +1212,24 @@ mod tests {
         assert_eq!(flattened[1].points().last(), Some(&Point::new(50.0, 0.0)));
         assert!(flattened[0].points().len() > 2);
         assert!(flattened[1].points().len() > 2);
+    }
+
+    #[test]
+    fn path_flattening_subdivides_collinear_curves_with_reversing_controls() {
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(0.0, 0.0)),
+                PathCommand::CubicTo {
+                    control1: Point::new(8.0, 0.0),
+                    control2: Point::new(2.0, 0.0),
+                    to: Point::new(10.0, 0.0),
+                },
+            ],
+        };
+        let flattened = path.flatten(0.1).unwrap();
+        assert!(flattened[0].points().len() > 2);
+        assert_eq!(flattened[0].points().first(), Some(&Point::new(0.0, 0.0)));
+        assert_eq!(flattened[0].points().last(), Some(&Point::new(10.0, 0.0)));
     }
 
     #[test]
