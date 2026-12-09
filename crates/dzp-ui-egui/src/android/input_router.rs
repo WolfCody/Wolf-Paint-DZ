@@ -131,7 +131,9 @@ impl DzpApp {
                 let result = self
                     .stroke_filter
                     .filter([canvas_x, canvas_y], dt)
-                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input));
+                    .map_or(Ok(()), |[x, y]| {
+                        self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input)
+                    });
                 if let Err(error) = result {
                     self.last_error = Some(error.to_string());
                     self.cancel_canvas_pointer_stroke();
@@ -164,7 +166,9 @@ impl DzpApp {
                     let finish_sample = self
                         .stroke_filter
                         .filter([canvas_x, canvas_y], dt)
-                        .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
+                        .map_or(Ok(()), |[x, y]| {
+                            self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input)
+                        });
                     finish_sample.and_then(|()| self.runtime.stroke_end())
                 } else {
                     self.runtime.stroke_cancel();
