@@ -383,6 +383,7 @@ impl DzpApp {
             self.floating_windows = Some(windows);
         }
         let phone_layout = ui.available_width() < 600.0;
+        let compact_mobile_layout = ui.available_width() < 720.0;
         if self.touch_style_phone != Some(phone_layout) {
             touch::apply_touch_style(ui.ctx(), ui.available_width());
             self.touch_style_phone = Some(phone_layout);
@@ -440,6 +441,7 @@ impl DzpApp {
                         can_undo: true,
                         can_redo: true,
                         settings_open: self.show_settings,
+                        compact_phone: compact_mobile_layout,
                     },
                 );
 
@@ -599,7 +601,6 @@ impl DzpApp {
             );
         }
 
-        let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
         // Keep phone drawer sizing independent of saved/rendered window geometry.
         // This prevents a short first-frame drawer from shrinking its own content.
         let (phone_drawer_width, rotated_drawer_width, phone_drawer_height) =
@@ -915,6 +916,25 @@ impl DzpApp {
                 }
             }
             rail_preview_size = rail.preview_size;
+        }
+
+        // Draw this after movable floating controls so the Settings shortcut remains
+        // reachable even when a user drags the Size/Opacity shelf near the top edge.
+        if compact_mobile_layout
+            && crate::ui::top_bar::show_compact_settings_button(
+                ui.ctx(),
+                safe_area_rect,
+                self.show_settings,
+            )
+        {
+            self.show_settings = !self.show_settings;
+            if self.show_settings {
+                self.show_brush = false;
+                self.show_layers = false;
+                self.show_color_picker = false;
+                self.quick_eyedropper_press = None;
+                self.canvas_input_gate.finish();
+            }
         }
 
         let mut brush_preview: Option<(f32, egui::Pos2)> = None;

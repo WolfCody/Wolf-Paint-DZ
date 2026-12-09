@@ -767,6 +767,9 @@ impl DzpApp {
             &mut self.show_brush_rail,
             "Show brush size and opacity controls",
         );
+        if ui.button("Reset Size/Opacity control position").clicked() {
+            crate::ui::side_brush_rail::reset_rail_position(ui.ctx());
+        }
         ui.checkbox(&mut self.debug_hud, "Show performance diagnostics");
 
         let mut fullscreen = self.fullscreen;
