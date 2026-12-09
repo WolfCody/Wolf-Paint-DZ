@@ -17,13 +17,14 @@ use jni::vm::JavaVM;
 use jni::{jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
 
+use crate::bounded_stream::{BoundedCopyError, STREAM_CHUNK_BYTES, copy_bounded};
+
 pub(crate) const MAX_IMAGE_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_IMAGE_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_PROJECT_TRANSFER_BYTES: u64 = 640 * 1024 * 1024;
 pub(crate) const MAX_RASTER_EXPORT_BYTES: u64 = 272 * 1024 * 1024;
 
 const MEDIASTORE_API_LEVEL: i32 = 29;
-const JNI_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
 enum StorageError {
@@ -402,28 +403,15 @@ fn stream_file_to_java(
     max_bytes: u64,
 ) -> Result<(), StorageError> {
     let mut file = File::open(source_path)?;
-    let mut buffer = vec![0_u8; JNI_CHUNK_BYTES];
-    let chunk = JByteArray::new(env, JNI_CHUNK_BYTES)?;
-    let mut written = 0_u64;
-
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        written = written
-            .checked_add(count as u64)
-            .ok_or_else(|| StorageError::Message("export byte count overflowed".to_owned()))?;
-        if written > max_bytes {
-            return Err(StorageError::Message(format!(
-                "export exceeds the {max_bytes}-byte limit"
-            )));
-        }
-
-        let signed: Vec<jni::sys::jbyte> = buffer[..count]
-            .iter()
-            .map(|byte| *byte as jni::sys::jbyte)
-            .collect();
+    let chunk = JByteArray::new(env, STREAM_CHUNK_BYTES)?;
+    copy_bounded(&mut file, expected_bytes, max_bytes, |bytes| {
+        let mut signed = Vec::<jni::sys::jbyte>::new();
+        signed
+            .try_reserve_exact(bytes.len())
+            .map_err(|error| {
+                StorageError::Message(format!("unable to reserve JNI export chunk: {error}"))
+            })?;
+        signed.extend(bytes.iter().map(|byte| *byte as jni::sys::jbyte));
         chunk.set_region(env, 0, &signed)?;
         env.call_method(
             stream,
@@ -432,16 +420,12 @@ fn stream_file_to_java(
             &[
                 JValue::Object(chunk.as_ref()),
                 JValue::Int(0),
-                JValue::Int(count as i32),
+                JValue::Int(bytes.len() as i32),
             ],
         )?;
-    }
-
-    if written != expected_bytes {
-        return Err(StorageError::Message(format!(
-            "export staging file changed while streaming: wrote {written} of {expected_bytes} bytes"
-        )));
-    }
+        Ok(())
+    })
+    .map_err(StorageError::from)?;
 
     env.call_method(stream, jni_str!("flush"), jni_sig!("()V"), &[])?;
     Ok(())
