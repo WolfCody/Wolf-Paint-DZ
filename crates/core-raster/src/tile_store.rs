@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::geometry::TileCoord;
-use crate::tile::{Rgba, TILE_BYTES, TRANSPARENT, Tile};
+use crate::tile::{Rgba, TILE_BYTES, TILE_SIZE, TRANSPARENT, Tile};
 
 /// A shared, process/engine-wide budget for unique RGBA tile payloads.
 ///
