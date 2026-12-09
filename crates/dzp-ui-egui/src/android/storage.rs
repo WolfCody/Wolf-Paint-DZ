@@ -4,9 +4,9 @@
 //! fixed-size JNI chunks. It never materializes an entire RPX/image in a Java
 //! byte array. Failed or interrupted writes remove the pending MediaStore row.
 
+use std::fmt;
 use std::fs::File;
 use std::io::Read;
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -152,9 +152,7 @@ pub(crate) fn export_path(
     {
         return Err("invalid MediaStore display name".to_owned());
     }
-    if !relative_path.starts_with("Pictures/")
-        && !relative_path.starts_with("Download/")
-    {
+    if !relative_path.starts_with("Pictures/") && !relative_path.starts_with("Download/") {
         return Err("MediaStore destination must be inside Pictures or Download".to_owned());
     }
 
@@ -352,7 +350,9 @@ fn stream_file_to_java(
             .checked_add(count as u64)
             .ok_or_else(|| StorageError::Message("export byte count overflowed".to_owned()))?;
         if written > max_bytes {
-            return Err(StorageError::Message(format!("export exceeds the {max_bytes}-byte limit")));
+            return Err(StorageError::Message(format!(
+                "export exceeds the {max_bytes}-byte limit"
+            )));
         }
 
         let signed: Vec<jni::sys::jbyte> = buffer[..count]
@@ -421,11 +421,7 @@ fn put_integer(
     Ok(())
 }
 
-fn delete_media_row(
-    env: &mut jni::Env<'_>,
-    resolver: &JObject<'_>,
-    item_uri: &JObject<'_>,
-) {
+fn delete_media_row(env: &mut jni::Env<'_>, resolver: &JObject<'_>, item_uri: &JObject<'_>) {
     let _ = env.call_method(
         resolver,
         jni_str!("delete"),
