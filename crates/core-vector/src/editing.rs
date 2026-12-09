@@ -725,15 +725,15 @@ fn point_in_rings<'a>(
 }
 
 fn coordinate_scale(point: Point, start: Point, end: Point) -> f64 {
-    point
+    let scale = point
         .x
         .abs()
         .max(point.y.abs())
         .max(start.x.abs())
         .max(start.y.abs())
         .max(end.x.abs())
-        .max(end.y.abs())
-        .max(1.0)
+        .max(end.y.abs());
+    if scale > 0.0 { scale } else { 1.0 }
 }
 
 fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
@@ -867,6 +867,62 @@ mod fill_hit_tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    fn add_triangle_path(document: &mut VectorDocument, extent: f64) -> crate::NodeId {
+        let layer = document.layers()[0].id();
+        let id = document.allocate_node_id().expect("node ID");
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(-extent, -extent)),
+                PathCommand::LineTo(Point::new(extent, -extent)),
+                PathCommand::LineTo(Point::new(0.0, extent)),
+            ],
+        };
+        document
+            .add_node(layer, 0, VectorNode::new(id, NodeKind::Path(path)))
+            .expect("insert triangle path");
+        id
+    }
+
+    #[test]
+    fn exact_path_fill_remains_selectable_at_extreme_finite_coordinates() {
+        let mut doc = document();
+        let id = add_triangle_path(&mut doc, f64::MAX / 4.0);
+
+        let fill_hits = doc
+            .hit_test_fills(Point::new(0.0, 0.0), 0.0)
+            .expect("extreme finite path coordinates must be normalized");
+        assert_eq!(fill_hits.len(), 1);
+        assert_eq!(fill_hits[0].node_id(), id);
+
+        let exact_hits = doc
+            .hit_test(
+                Point::new(0.0, 0.0),
+                HitTestOptions::new(0.0, 0.25),
+            )
+            .expect("exact path hit testing must not overflow");
+        assert!(exact_hits.iter().any(|hit| hit.node_id() == id));
+    }
+
+    #[test]
+    fn exact_path_fill_preserves_tiny_non_degenerate_geometry() {
+        let mut doc = document();
+        let id = add_triangle_path(&mut doc, 1.0e-200);
+
+        let fill_hits = doc
+            .hit_test_fills(Point::new(0.0, 0.0), 0.0)
+            .expect("tiny finite path coordinates must be normalized relatively");
+        assert_eq!(fill_hits.len(), 1);
+        assert_eq!(fill_hits[0].node_id(), id);
+
+        let exact_hits = doc
+            .hit_test(
+                Point::new(0.0, 0.0),
+                HitTestOptions::new(0.0, 0.25),
+            )
+            .expect("tiny non-degenerate path must remain selectable");
+        assert!(exact_hits.iter().any(|hit| hit.node_id() == id));
     }
 }
 
