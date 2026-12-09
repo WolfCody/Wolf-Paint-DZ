@@ -132,11 +132,7 @@ fn unique_temporary_path(destination: &Path) -> PathBuf {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("saf-transfer");
-    destination.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        sequence
-    ))
+    destination.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), sequence))
 }
 
 #[cfg(test)]
@@ -232,8 +228,8 @@ mod tests {
         fs::write(&source_path, &payload).unwrap();
         let mut destination = Vec::new();
 
-        let copied = copy_path_to_writer(&source_path, &mut destination, payload.len() as u64)
-            .unwrap();
+        let copied =
+            copy_path_to_writer(&source_path, &mut destination, payload.len() as u64).unwrap();
 
         assert_eq!(copied, payload.len() as u64);
         assert_eq!(destination, payload);
