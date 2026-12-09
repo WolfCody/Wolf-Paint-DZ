@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const COPY_BUFFER_BYTES: usize = 64 * 1024;
+
+#[cfg(target_os = "android")]
+pub(crate) const MAX_IMAGE_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(target_os = "android")]
 pub(crate) const MAX_PROJECT_TRANSFER_BYTES: u64 = 640 * 1024 * 1024;
 #[cfg(target_os = "android")]
