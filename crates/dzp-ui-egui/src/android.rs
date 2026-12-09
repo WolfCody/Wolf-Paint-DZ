@@ -865,6 +865,9 @@ impl DzpApp {
                     self.floating_windows = Some(
                         crate::floating_windows::FloatingWindowManager::new(viewport),
                     );
+                    crate::ui::floating_drawers::reset_floating_drawer_positions(ui.ctx());
+                    self.settings_collapsed = false;
+                    self.settings_rotated = false;
                     self.window_layout_pending = None;
                     self.window_layout_dirty_since = Some(Instant::now());
                     ui.ctx().request_repaint();
