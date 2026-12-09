@@ -585,17 +585,18 @@ impl StrokeBuffer {
             }
             Some(colour)
         };
-        let smudge_source_color = source.filter(|_| brush.tip == BrushTip::Smudge).map(|colour| {
-            let alpha = colour[3] as u32;
-            let unpremultiply = |channel: u8| {
-                ((channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8
-            };
-            [
-                unpremultiply(colour[0]),
-                unpremultiply(colour[1]),
-                unpremultiply(colour[2]),
-            ]
-        });
+        let smudge_source_color = source
+            .filter(|_| brush.tip == BrushTip::Smudge)
+            .map(|colour| {
+                let alpha = colour[3] as u32;
+                let unpremultiply =
+                    |channel: u8| ((channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+                [
+                    unpremultiply(colour[0]),
+                    unpremultiply(colour[1]),
+                    unpremultiply(colour[2]),
+                ]
+            });
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
@@ -1062,9 +1063,11 @@ impl StrokeBuffer {
                     ]
                 } else {
                     let source_color = if brush.tip == BrushTip::Smudge {
-                        coverage
-                            .smudge_color(index)
-                            .unwrap_or([brush.color[0], brush.color[1], brush.color[2]])
+                        coverage.smudge_color(index).unwrap_or([
+                            brush.color[0],
+                            brush.color[1],
+                            brush.color[2],
+                        ])
                     } else {
                         [brush.color[0], brush.color[1], brush.color[2]]
                     };
@@ -1294,22 +1297,15 @@ mod tests {
             size: 4.0,
             ..Brush::default()
         };
-        let base_reservation =
-            COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
-        let mut buffer = StrokeBuffer::with_budget(
-            base_reservation + SMUDGE_COLOR_TILE_RESERVATION_BYTES - 1,
-        );
+        let base_reservation = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let mut buffer =
+            StrokeBuffer::with_budget(base_reservation + SMUDGE_COLOR_TILE_RESERVATION_BYTES - 1);
 
-        let result = buffer.accumulate_dab_and_preview(
-            &mut store,
-            64,
-            64,
-            &brush,
-            32.0,
-            32.0,
-            1.0,
-        );
-        assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
+        let result = buffer.accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0);
+        assert!(matches!(
+            result,
+            Err(StrokeError::MemoryBudgetExceeded { .. })
+        ));
         buffer.cancel(&mut store);
         assert_eq!(store.pixel(32, 32), before);
     }
