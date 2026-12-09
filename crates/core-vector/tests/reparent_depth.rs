@@ -1,6 +1,6 @@
 use core_model::CanvasSize;
 use core_vector::{
-    MAX_GROUP_DEPTH, NodeKind, Point, RectGeometry, VectorDocument, VectorError, VectorNode,
+    MAX_GROUP_DEPTH, NodeKind, RectGeometry, VectorDocument, VectorError, VectorNode,
 };
 
 #[test]
@@ -55,5 +55,4 @@ fn cross_layer_reparent_rejects_a_tree_depth_overflow_transactionally() {
     );
     assert!(document.node_bounds(source_layer, source_id).is_ok());
     assert_eq!(document.validate(), Ok(()));
-    assert!(Point::new(0.0, 0.0).is_finite());
 }
