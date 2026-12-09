@@ -149,7 +149,7 @@ fn decode_with_android_bitmap_factory(
         &bounds_options,
         jni_str!("inJustDecodeBounds"),
         jni_sig!("Z"),
-        JValue::Bool(true),
+        JValue::from(true),
     )?;
     let _ = env.call_static_method(
         jni_str!("android/graphics/BitmapFactory"),
@@ -181,7 +181,7 @@ fn decode_with_android_bitmap_factory(
         &decode_options,
         jni_str!("inJustDecodeBounds"),
         jni_sig!("Z"),
-        JValue::Bool(false),
+        JValue::from(false),
     )?;
     env.set_field(
         &decode_options,
