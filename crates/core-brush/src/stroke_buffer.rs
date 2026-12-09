@@ -13,7 +13,10 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
+use crate::brush::{
+    Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS, MIN_BRUSH_SIZE,
+    StylusInput, TiltDynamics,
+};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -535,6 +538,30 @@ impl StrokeBuffer {
         cy: f32,
         pressure: f32,
     ) -> Result<(), StrokeError> {
+        self.accumulate_dab_and_preview_with_stylus_input(
+            store,
+            canvas_w,
+            canvas_h,
+            brush,
+            cx,
+            cy,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Keep stylus axes explicit without allocating a temporary input bundle.
+    pub(crate) fn accumulate_dab_and_preview_with_stylus_input(
+        &mut self,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        cx: f32,
+        cy: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<(), StrokeError> {
         if !cx.is_finite()
             || !cy.is_finite()
             || !pressure.is_finite()
@@ -601,13 +628,38 @@ impl StrokeBuffer {
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
-        let soft_start_squared = (radius * hardness).powi(2);
-        let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
-            brush.angle_degrees.to_radians().sin_cos()
+        let stylus_input = stylus_input.sanitized();
+        let tilt_settings = if brush.tilt_dynamics.is_valid() {
+            brush.tilt_dynamics
         } else {
-            (0.0, 1.0)
+            TiltDynamics::default()
         };
-        let chisel_minor_radius = (radius * 0.28).max(0.5);
+        let tilt_enabled = tilt_settings.enabled && stylus_input.tilt_radians > f32::EPSILON;
+        let tilt_amount = if tilt_enabled {
+            (stylus_input.tilt_radians / MAX_STYLUS_TILT_RADIANS).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let tilt_minor_ratio =
+            1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
+        let use_ellipse = tilt_enabled || brush.tip == BrushTip::Chisel;
+        let shape_angle = if tilt_enabled {
+            // Android orientation is 0=up and +PI/2=right; convert to
+            // the renderer's 0=right, positive-clockwise screen coordinates.
+            stylus_input.orientation_radians - std::f32::consts::FRAC_PI_2
+        } else if brush.tip == BrushTip::Chisel && brush.angle_degrees.is_finite() {
+            brush.angle_degrees.to_radians()
+        } else {
+            0.0
+        };
+        let (angle_sin, angle_cos) = shape_angle.sin_cos();
+        let minor_radius = if tilt_enabled {
+            radius * tilt_minor_ratio
+        } else if brush.tip == BrushTip::Chisel {
+            (radius * 0.28).max(0.5)
+        } else {
+            radius
+        };
         let Some(tile_range) = TileRange::covering(clip) else {
             return Ok(());
         };
@@ -651,39 +703,20 @@ impl StrokeBuffer {
                         let dx = px as f32 - cx;
                         let dy = py as f32 - cy;
                         let distance_squared = dx * dx + dy * dy;
-                        let normalized_distance = match brush.tip {
-                            BrushTip::Chisel => {
-                                let rotated_x = dx * angle_cos + dy * angle_sin;
-                                let rotated_y = -dx * angle_sin + dy * angle_cos;
-                                let ellipse = rotated_x * rotated_x / radius_squared
-                                    + rotated_y * rotated_y
-                                        / (chisel_minor_radius * chisel_minor_radius);
-                                if ellipse > 1.0 {
-                                    continue;
-                                }
-                                ellipse.sqrt()
+                        let normalized_distance = if use_ellipse {
+                            let rotated_x = dx * angle_cos + dy * angle_sin;
+                            let rotated_y = -dx * angle_sin + dy * angle_cos;
+                            let ellipse = rotated_x * rotated_x / radius_squared
+                                + rotated_y * rotated_y / (minor_radius * minor_radius);
+                            if ellipse > 1.0 {
+                                continue;
                             }
-                            BrushTip::Airbrush
-                            | BrushTip::Pencil
-                            | BrushTip::Watercolor
-                            | BrushTip::Spray
-                            | BrushTip::DryBrush
-                            | BrushTip::Marker => {
-                                if distance_squared > radius_squared {
-                                    continue;
-                                }
-                                distance_squared.sqrt() / radius
+                            ellipse.sqrt()
+                        } else {
+                            if distance_squared > radius_squared {
+                                continue;
                             }
-                            BrushTip::Round | BrushTip::Smudge => {
-                                if distance_squared > radius_squared {
-                                    continue;
-                                }
-                                if distance_squared <= soft_start_squared {
-                                    0.0
-                                } else {
-                                    distance_squared.sqrt() / radius
-                                }
-                            }
+                            distance_squared.sqrt() / radius
                         };
 
                         // Grain is anchored to document pixels, not dab timing, so
