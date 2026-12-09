@@ -63,7 +63,11 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                 } else {
                     VectorIcon::Brush
                 };
-                let tool_label = if state.eraser_active { "Eraser" } else { "Brush" };
+                let tool_label = if state.eraser_active {
+                    "Eraser"
+                } else {
+                    "Brush"
+                };
                 if labeled_icon_button(
                     ui,
                     tool,
@@ -99,12 +103,10 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                         ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
                     if ui.is_rect_visible(color_rect) {
                         let center = color_rect.center();
-                        ui.painter().circle_filled(center, 15.0, state.current_color);
-                        ui.painter().circle_stroke(
-                            center,
-                            15.0,
-                            Stroke::new(2.0, Color32::WHITE),
-                        );
+                        ui.painter()
+                            .circle_filled(center, 15.0, state.current_color);
+                        ui.painter()
+                            .circle_stroke(center, 15.0, Stroke::new(2.0, Color32::WHITE));
                         let previous_center =
                             pos2(color_rect.right() - 7.0, color_rect.bottom() - 7.0);
                         ui.painter()
