@@ -132,7 +132,6 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
     actions
 }
 
-
 /// Displays the phone Settings control independently of the scrollable top toolbar.
 /// The dedicated hit target remains pinned to the safe-area corner on portrait screens.
 pub fn show_compact_settings_button(
@@ -155,15 +154,10 @@ pub fn show_compact_settings_button(
                 .corner_radius(12.0)
                 .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
-                    clicked = icon_button_sized(
-                        ui,
-                        VectorIcon::Settings,
-                        settings_open,
-                        true,
-                        48.0,
-                    )
-                    .on_hover_text("Editor settings")
-                    .clicked();
+                    clicked =
+                        icon_button_sized(ui, VectorIcon::Settings, settings_open, true, 48.0)
+                            .on_hover_text("Editor settings")
+                            .clicked();
                 });
         });
     clicked
