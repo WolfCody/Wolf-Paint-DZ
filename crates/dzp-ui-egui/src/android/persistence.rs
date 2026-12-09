@@ -576,7 +576,7 @@ impl DzpApp {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
-        let destination = self.saf_rpx_staging_path();
+        let destination = self.export_rpx_staging_path();
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
                 let filename = format!(
@@ -609,7 +609,7 @@ impl DzpApp {
                 return;
             }
         };
-        let destination = self.saf_png_staging_path();
+        let destination = self.export_png_staging_path();
         if let Err(error) = write_rgba_png_atomic(&destination, width, height, &pixels) {
             self.last_error = Some(format!("Unable to prepare PNG export: {error}"));
             return;
@@ -639,7 +639,7 @@ impl DzpApp {
                 return;
             }
         };
-        let destination = self.saf_jpeg_staging_path();
+        let destination = self.export_jpeg_staging_path();
         if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
             self.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
@@ -670,7 +670,7 @@ impl DzpApp {
                 return;
             }
         };
-        let destination = self.saf_webp_staging_path();
+        let destination = self.export_webp_staging_path();
         if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
             self.last_error = Some(format!("Unable to prepare WebP export: {error}"));
