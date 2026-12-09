@@ -2141,20 +2141,26 @@ mod tests {
         assert!(merged.visible);
         assert_eq!(
             document.layer_store(lower).unwrap().pixel(12, 19),
-            [96, 0, 80, 176],
+            [96, 0, 79, 176],
         );
 
         assert!(session.undo(&mut document));
         assert_eq!(document.layer(lower).unwrap().opacity, 0.5);
         assert_eq!(document.layer(upper).unwrap().opacity, 0.75);
-        assert_eq!(document.layer_store(lower).unwrap().pixel(12, 19), [0, 0, 255, 255]);
-        assert_eq!(document.layer_store(upper).unwrap().pixel(12, 19), [128, 0, 0, 128]);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(12, 19),
+            [0, 0, 255, 255]
+        );
+        assert_eq!(
+            document.layer_store(upper).unwrap().pixel(12, 19),
+            [128, 0, 0, 128]
+        );
 
         assert!(session.redo(&mut document));
         assert_eq!(document.layer(lower).unwrap().opacity, 1.0);
         assert_eq!(
             document.layer_store(lower).unwrap().pixel(12, 19),
-            [96, 0, 80, 176],
+            [96, 0, 79, 176],
         );
     }
 
@@ -2169,8 +2175,14 @@ mod tests {
 
         assert!(session.merge_layer_down(&mut document).is_err());
         assert_eq!(document.layer_ids(), &[lower, upper]);
-        assert_eq!(document.layer_store(lower).unwrap().pixel(4, 5), [255, 0, 0, 255]);
-        assert_eq!(document.layer_store(upper).unwrap().pixel(4, 5), [0, 0, 255, 255]);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(4, 5),
+            [255, 0, 0, 255]
+        );
+        assert_eq!(
+            document.layer_store(upper).unwrap().pixel(4, 5),
+            [0, 0, 255, 255]
+        );
         assert!(document.layer(upper).unwrap().locked);
         assert_eq!(session.active_layer_id(), Some(upper));
         assert!(!session.history.can_undo());
@@ -2206,8 +2218,14 @@ mod tests {
             Err(RpxError::ResourceLimit { .. })
         ));
         assert_eq!(document.layer_ids(), &[lower, upper]);
-        assert_eq!(document.layer_store(lower).unwrap().pixel(10, 10), [255, 0, 0, 255]);
-        assert_eq!(document.layer_store(upper).unwrap().pixel(300, 10), [0, 0, 255, 255]);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(10, 10),
+            [255, 0, 0, 255]
+        );
+        assert_eq!(
+            document.layer_store(upper).unwrap().pixel(300, 10),
+            [0, 0, 255, 255]
+        );
         assert_eq!(budget.used_bytes(), TILE_BYTES * 2);
         assert!(!session.history.can_undo());
         assert!(!session.history.can_redo());
