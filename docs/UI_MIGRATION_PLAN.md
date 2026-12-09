@@ -1,9 +1,9 @@
 # Wolf Paint DZ — editor UI and feature migration plan
 
-**Current audited source:** `main` at `725361c98e60c7f2ad2669abf600cc35c5650a01` (checked 2026-12-09).  
-**Active Android UI:** `crates/dzp-ui-egui` — Pure Rust egui/eframe NativeActivity application.  
-**Current implementation audit:** [FUNCTION_IMPLEMENTATION_STATUS.md](FUNCTION_IMPLEMENTATION_STATUS.md).  
-**Mobile UI details:** [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) and [FLOATING_EDITOR_WINDOWS.md](FLOATING_EDITOR_WINDOWS.md).
+> **Historical plan:** this document describes the former Kotlin/Compose editor. The active frontend is now the Pure Rust egui/eframe application. Use [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) for its current layout and [STAGE3_UI_ACCEPTANCE_2026-12-09.md](STAGE3_UI_ACCEPTANCE_2026-12-09.md) for the current layers/colour-panel implementation and acceptance status. The “Stage 3” heading below is the old UI-stage label, not the separate vector/SVG Stage 3 in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+
+> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
 
 The original plan was written for the Kotlin/Compose editor. The active editor UI has since moved to egui. The legacy Android app remains a compatibility fallback; the one Java NativeActivity adapter still provides Android framework callbacks. Do not reintroduce a second drawing engine or remove the fallback/platform adapter as part of editor UI work.
 

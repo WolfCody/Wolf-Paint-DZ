@@ -1,8 +1,21 @@
 # Wolf Paint DZ — function implementation status
 
-## Authoritative audit — Pure Rust migration branch, 2026-12-09
+## Verified current-main addendum — 2026-12-09
 
-This section is the current source-of-truth for pure-rust-only-release. All dated matrices and PR notes below it are historical snapshots from earlier stages and must not be used as current implementation claims.
+**Audited source:** `main` at `725361c98e60c7f2ad2669abf600cc35c5650a01`.  
+**Exact-head CI:** [Pure Rust Android APK run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623) completed successfully on that SHA. Formatting, workspace tests, strict Clippy, pinned Android SDK/NDK, ARM64 compilation, dependency policy, release APK creation, manifest checks, 16 KiB ELF/ZIP checks, non-debuggable verification and artifact upload all passed.  
+**Artifact:** `dzp-pure-rust-release-apk`; downloaded `main.apk` size 6,005,318 bytes. It is CI-signed with an ephemeral test key and is not a production-distribution signing identity.
+
+The current Pure Rust UI Stage 3 audit is [STAGE3_UI_ACCEPTANCE_2026-12-09.md](STAGE3_UI_ACCEPTANCE_2026-12-09.md). The layers/colour-panel work is present in the egui frontend; physical Android 15 acceptance remains open. The architecture roadmap's separate Stage 3 (editable vector graph + SVG) is not complete and must not be conflated with the UI milestone.
+
+PR #489 was checked against its actual diff: it modifies only test helpers, not production Smudge drawing. No production cherry-pick is warranted from that patch.
+
+The older migration and implementation matrices below are retained for history; their embedded source SHAs and transient Actions states are not current. Use this addendum and the linked Stage 3 audit for the exact current-main verification. A green CI run is not evidence of physical-device acceptance.
+
+---
+
+## Historical audit — Pure Rust migration branch, 2026-12-09
+
 
 | Area | Current state | Evidence / remaining gate |
 |---|---|---|
