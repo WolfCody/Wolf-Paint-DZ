@@ -1,8 +1,8 @@
 # DZP — Pure Rust Android migration
 
-**Audited source:** `main` at `2b061d1a0703195fde4264ba9215216d075ffbea` (2026-12-09).  
-**Current exact-head Actions:** [Pure Rust Android run #987](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48260629839) is the verification run for this source snapshot; do not call the current `main` APK accepted until that run completes.  
-**Latest completed full APK candidate:** [run #969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed Rust formatting/tests/strict Clippy, ARM64 compilation, dependency policy, release APK packaging, ELF/ZIP 16 KiB alignment and non-debuggable checks on candidate commit `1d562ae8`. That is a different SHA from current `main`, so it is evidence for the candidate code path, not proof for this exact `main` commit.  
+**Audited source:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09).  
+**Exact-head Actions:** [Pure Rust Android run #48263224258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48263224258) is running on this exact SHA. At the last audit, formatting, locked workspace tests, strict Clippy, SDK/NDK setup, ARM64 linker setup and dependency fetch had passed; ARM64 target compilation was in progress. APK packaging and 16 KiB validation had not yet completed.  
+**Previous full APK candidate:** [run #969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed the full release-APK gate on candidate SHA 1d562ae8; that evidence is not a substitute for exact-current-main CI.  
 **Application crate:** `crates/dzp-ui-egui`  
 **Android target:** `aarch64-linux-android`  
 **APK pipeline:** `.github/workflows/pure-rust-android.yml`
@@ -13,15 +13,17 @@ The Pure Rust application is the only Android application build in this branch. 
 
 The workspace contains the shared Rust raster/session crates, `dzp-ui-egui`, and the Rust `xtask` validation tool. The active pipeline builds one ARM64 release APK; it does not build a second x86_64 APK.
 
-**One Java source remains:** `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. It is a narrow Android platform adapter, not a second application or a fallback UI. It currently provides:
-- SAF `ACTION_OPEN_DOCUMENT` and `ACTION_CREATE_DOCUMENT` result callbacks for image/project import and project/PNG/JPEG/WebP export;
-- bounded file streaming and Android bitmap decode into RGBA8;
-- raw MotionEvent samples, including historical samples, tool type, pressure, tilt, orientation and buttons;
-- system-bar, display-cutout and IME insets.
+**One Java source remains:** `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. It is a narrow Android framework adapter, not a second application or fallback UI. It currently provides:
+- SAF ACTION_OPEN_DOCUMENT / ACTION_CREATE_DOCUMENT launch and Activity-result delivery; it opens selected ParcelFileDescriptors and detaches their file descriptors.
+- Android BitmapFactory bounds-first image decoding to bounded straight-alpha RGBA8 (the Rust JNI boundary rechecks dimensions, buffer size and the shared 64 MiB cap).
+- Raw MotionEvent samples, including historical samples, pointer identity, tool type, pressure, tilt, orientation, button state and event time.
+- System-bar, display-cutout and IME insets plus focus-loss notification.
+
+**SAF byte-transfer ownership has moved to Rust:** saf_transfer.rs owns detached descriptor conversion/closure, bounded RPX staging and RPX/PNG/JPEG/WebP streaming. Java no longer copies full project/export files. PRs #604 and #610 implement and centralize this boundary.
 
 Rust owns the editor, raster engine, project format, persistence, image transformation, export encoding, layers, brush state and application UI. The old Kotlin UI and engine JNI bridge are gone.
 
-The remaining Java adapter cannot simply be deleted without losing working SAF result delivery and Android-specific input/inset callbacks. The current NDK NativeActivity callback surface does not provide a direct Rust callback equivalent for `Activity.onActivityResult`. A replacement must be implemented and tested before removing this final source file. The branch therefore does not claim zero Java files yet.
+The remaining Java adapter cannot simply be deleted without losing working SAF result delivery and Android-specific input/inset callbacks. The current NDK NativeActivity callback surface does not provide a direct Rust callback equivalent for Activity.onActivityResult. Removing the source therefore requires either changing Activity integration or accepting a user-visible file-workflow trade-off. Keep the small Activity-result bridge until a tested replacement exists; this repository does not claim zero Java files yet.
 
 ## Active architecture
 
@@ -61,7 +63,7 @@ Do not infer brush file structure from the `.ipcfg` extension or the IPCF header
 
 ## Single Android build and release policy
 
-The only distributable Android build pipeline is `.github/workflows/pure-rust-android.yml`; it produces one ARM64 APK. A legacy branch-scoped `tmp-rustfmt-editor-export.yml` still exists and only formats/uploads source from its named chore branch; it is not part of release validation and should be removed when that branch is retired. The orphaned `tmp-rustfmt-export.yml` whose trigger branch no longer exists is removed in this cleanup.
+The only distributable Android build pipeline is `.github/workflows/pure-rust-android.yml`; it produces one ARM64 APK. The workflow currently does not build an x86_64 APK or launch an Android emulator. Emulator launch is therefore a separate verification gap; a green ARM64 packaging workflow alone does not prove that the application starts on an emulator. Any restored emulator smoke must use a non-distributable x86_64 test APK and must not change the single ARM64 release artifact.
 
 The workflow must enforce:
 
@@ -79,7 +81,8 @@ The Rust `xtask check-project` gate additionally rejects all `.kt`, `.java`, `.p
 
 ## Acceptance gates before calling the migration complete
 
-- [ ] Latest exact branch commit passes the single Pure Rust Android workflow.
+- [ ] Latest exact main commit passes the complete Pure Rust Android workflow, including the ARM64 APK and 16 KiB checks.
+- [ ] Add a non-distributable x86_64 Android 15 emulator launch/input smoke test (the current workflow omits it).
 - [ ] ARM64 APK is produced and uploaded; measured size is at most 48 MiB.
 - [ ] Final APK manifest contains no INTERNET permission and is not debuggable.
 - [ ] Every native ELF load segment and ZIP native-library data offset passes 16 KiB checks.

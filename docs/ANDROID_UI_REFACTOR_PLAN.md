@@ -1,9 +1,8 @@
 # DZP Android UI decomposition and input diagnostics plan
 
-**Status:** design baseline / first implementation slice  
-**Base branch:** main  
-**Reviewed main SHA:** ec07779c9b459a73e09412896a453cd3f2f996a7  
-**Scope:** `crates/dzp-ui-egui`; no legacy retirement in this change.
+**Status:** historical decomposition plan; the initial private-module extractions are integrated.  
+**Current source snapshot:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09).  
+**Scope:** crates/dzp-ui-egui; remaining work is focused on diagnostics, input/device acceptance and feature parity, not redoing completed module extraction.
 
 ## Audit findings
 
@@ -13,7 +12,7 @@ The current Android frontend already has meaningful boundaries:
 - `android/image_picker.rs` and `android/project_file_picker.rs` isolate platform picker bridges.
 - `android.rs` remains a 94,207-byte application shell that also owns gallery/project management, dialogs, import transforms, brush/layer panels, pointer routing, canvas presentation, HUD and NativeActivity startup.
 
-Do not infer implementation from stale historical tables. The latest `FUNCTION_IMPLEMENTATION_STATUS.md` audit records native pointer metadata (ToolType, pressure, tilt, orientation, buttons and historical/current samples) as captured, while tilt-sensitive brush geometry and the R/C/S phase HUD remain incomplete. Physical Android 15 validation is still outstanding. The migration guide and status matrix have historical sections; the verified-current-source addenda take precedence over older rows.
+Do not infer implementation from stale historical tables. Native pointer metadata is routed into the Rust stroke path, and Stage 4.5 has implemented validated editable pressure curves, opt-in tilt geometry, all nine procedural brush tip families and Smudge. Physical Android 15 calibration/palm/button/latency acceptance remains outstanding. Render and texture-copy durations are available; EGL swap-completion timing is unavailable through the current eframe callback. Use FUNCTION_IMPLEMENTATION_STATUS.md and STAGE4_5_PLAN.md as current status sources.
 
 ## Target module layout
 
@@ -124,16 +123,14 @@ These are logical subsystem budgets, not process RSS. Do not sum them and label 
 
 ## Input and tilt follow-up
 
-The NativeActivity adapter already supplies historical/current pointer samples with pointer ID, ToolType, pressure, tilt, orientation, button state and event timestamp. Preserve the bounded queue's overflow contract: if samples are dropped, cancel the live stroke before accepting another path.
+The NativeActivity adapter supplies historical/current pointer samples with pointer ID, ToolType, pressure, tilt, orientation, button state and event timestamp. The bounded queue overflow contract cancels the live stroke before accepting another path. Stage 4.5 has already connected pressure curves and tilt/orientation through the production high-precision stroke pipeline, with opt-in bounded elliptical dabs and deterministic host regression coverage.
 
-Next steps:
-1. Audit Java MotionEvent action-index handling and ensure ACTION_POINTER_DOWN/UP only changes the addressed pointer while ACTION_CANCEL cancels all tracked pointers.
-2. Define explicit active-pen ownership. A finger contact must never steal a live stylus stroke; a second contact must follow one documented policy (cancel/rollback pen stroke, or ignore gesture) and be covered by tests.
-3. Verify hover enter/move/exit and button press/release do not accidentally begin raster strokes.
-4. Normalize pressure, tilt and orientation once at the Android boundary; retain raw values only where diagnostics require them.
-5. Add tilt to a platform-neutral brush dynamics value in `core-brush`. Keep the default round-brush output byte-for-byte unchanged when tilt dynamics are disabled.
-6. Convert tilt/orientation into a bounded ellipse/footprint parameter with finite-value checks and documented angle convention. Do not infer physical azimuth from tilt alone.
-7. Add core-brush deterministic geometry tests for neutral tilt, maximum supported tilt, orientation wraparound, invalid values and pressure interaction; add Android queue/router tests for pointer interleaving and cancellation.
+Remaining input work is acceptance-focused:
+1. Keep ACTION_POINTER_DOWN/UP action-index mapping and ACTION_CANCEL handling covered by regression tests; confirm interleaved pointer ownership on real hardware.
+2. Verify hover enter/move/exit and button press/release on supported physical pens; these events must not accidentally start raster strokes.
+3. Confirm stylus/eraser ToolType mapping, pressure range, tilt/orientation convention and palm classification on supported Android 15 devices.
+4. Preserve neutral/default brush appearance when tilt dynamics are disabled; future changes must retain the existing core pixel-compatibility tests.
+5. Add measured input latency and sustained-stroke observations to the device acceptance record rather than inferring them from host tests.
 
 Do not implement a UI-only ellipse approximation. Geometry must be generated by the shared brush core so previews, committed raster output, Undo/Redo and any future frontends agree.
 
@@ -142,8 +139,9 @@ Do not implement a UI-only ellipse approximation. Geometry must be generated by 
 The current Pure Rust path already has document/gallery lifecycle, RPX/WAL persistence, image import preview and transactional Apply, runtime-backed layer basics, 64 built-in brush recipes across nine procedural tip families, and SAF RPX/PNG/JPEG/WebP exchange. The remaining work should be tracked against the verified-current-source matrix, not copied from the legacy feature table.
 
 High-priority gaps:
-- tilt-sensitive brush geometry and real Android 15 pressure/tilt/button/palm validation;
-- R/C/S diagnostics HUD and measured performance baseline;
+- real Android 15 pressure/tilt/button/palm validation and stylus latency;
+- complete R/C/S diagnostics (render/copy are measured; EGL surface completion remains unavailable) and measured performance baseline;
+- Android SAF provider/error/cancel acceptance after Rust-owned descriptor streaming;
 - input arbitration edge cases and lifecycle/resume/rotation/IME tests;
 - full legacy parity for any feature still marked legacy-only in the current matrix (advanced brush library/texture tips and pressure curves, selection/masks, layer duplicate/merge/clipping/blend modes, shapes/fill/text/filters/materials, customizable HUD/shortcuts/gestures, animation/timelapse, editable vector/SVG).
 Do not present planned or placeholder controls as implemented.
@@ -160,7 +158,7 @@ For each ported feature require:
 1. **Mechanical UI extraction:** move one cohesive group at a time (diagnostics, presentation, input router, panels, gallery/persistence, lifecycle); no visual or raster changes.
 2. **R/C/S instrumentation:** add timing around existing render/composite/submit boundaries, add optional HUD and tests for disabled/default state and stable formatting.
 3. **Input contract:** audit Java and Rust sample mapping, multi-pointer ownership, hover/button semantics and overflow cancellation; add deterministic tests.
-4. **Tilt dynamics:** add platform-neutral core-brush API with disabled-by-default behaviour and geometry tests; wire NativePointerSample through runtime to brush core.
+4. **Tilt dynamics:** implemented by Stage 4.5; retain disabled-by-default pixel-compatibility tests and complete physical-device pressure/tilt/palm acceptance.
 5. **Parity matrix:** turn every current legacy-only row into a tracked issue/PR slice with acceptance tests.
 6. **Device acceptance:** Android 15 physical-device testing for stylus, palm, rotation/resume, IME, sustained drawing and memory pressure.
 7. **Legacy retirement:** separate PR only after feature, exact-head CI, offline, APK size, 16 KiB, emulator and physical-device gates pass.

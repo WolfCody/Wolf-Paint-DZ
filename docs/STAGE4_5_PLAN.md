@@ -1,6 +1,6 @@
 # Stage 4.5 — Native stylus fidelity and production brush dynamics
 
-**Status:** source implementation is present on `main`. Exact-head workflow [#969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed all Rust, Android ARM64 and APK checks on commit `1d562ae8`; the post-merge main workflow is also running. Physical Android acceptance and the zero-Java retirement gate remain open.
+**Status:** Stage 4.5 implementation and host regression matrix are present on main at 264fe5de336a51809a7d5d4d6404727ef157830f. Exact-main workflow [#48263224258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48263224258) has passed formatting, workspace tests, strict Clippy, SDK/NDK setup and ARM64 dependency fetch; Android target compilation was in progress at the last refresh. APK/16 KiB packaging is not yet verified on this exact SHA. Physical Android acceptance and zero-Java retirement remain open.
 
 Stage 4.5 is an owner-requested extension; the existing roadmap does not define a Stage 4.5. It closes the gap between receiving native stylus metadata and using it in the actual raster output, while ensuring the advertised brush types work in the production high-precision stroke path.
 
@@ -22,9 +22,11 @@ Stage 4.5 is an owner-requested extension; the existing roadmap does not define 
 
 ## 4.5.3 Android platform retirement
 
-- [ ] Replace the final Java `NativeActivity` adapter without losing SAF open/save, URI permission persistence, MotionEvent metadata or system inset delivery.
-- [ ] Add exact-head tests for file import/export, lifecycle, pointer cancellation and Android packaging after the replacement.
-- [ ] Remove the final `.java` source only after the replacement is proven end-to-end and the project's zero-Java gate passes.
+- [x] Move bounded RPX import and RPX/PNG/JPEG/WebP byte transfer to Rust through detached ParcelFileDescriptor ownership (PRs #604 and #610).
+- [ ] Move the remaining bounded Android image decode and display-name metadata lookup to Rust/JNI.
+- [ ] Replace or explicitly retain the Activity-result, MotionEvent, focus and inset callbacks; preserve SAF and pen input behaviour with Android instrumentation/device evidence.
+- [ ] Add exact-head tests for file import/export, lifecycle, pointer cancellation and Android packaging after any adapter replacement.
+- [ ] Remove the final .java source only after the replacement is proven end-to-end and the project's zero-Java gate passes.
 
 **Hard platform constraint:** the current NDK `NativeActivity` callback surface does not provide a direct equivalent of `Activity.onActivityResult`. Deleting the Java adapter before replacing SAF result delivery would break working document workflows. The viable engineering choices are to retain a minimal Activity-result bridge, change the document-picker architecture with an explicitly accepted feature trade-off, or adopt a different Android Activity integration. Do not disguise generated Java glue as a Rust replacement or silently remove SAF functionality.
 
