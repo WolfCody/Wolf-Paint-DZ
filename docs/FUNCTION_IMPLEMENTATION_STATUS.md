@@ -1,6 +1,22 @@
 # Wolf Paint DZ — function implementation status
 
-## Verified current-main addendum — 2026-12-09
+## Current-main verification — 2026-12-09
+
+**Audited source:** `main` at `e48fe2d128a757c50eec0c89a54f491162ca0fde`.  
+**Latest exact-head CI:** [Pure Rust Android Run #821](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48240772422) has passed Rust formatting, all workspace tests and strict Clippy. At the last check the workflow was installing/verifying Android SDK packages; ARM64 compilation, APK packaging, 16 KiB ELF/ZIP checks and artifact upload were still pending. Do not call the current vector-enabled build APK-ready until the exact-head run completes.
+
+**Historical artifact:** [Run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623) successfully produced the 6,005,318-byte `main.apk` (artifact archive SHA-256 `69f6d056502b1f4af8eac711c92636322e507cd274db2b6c50705de8ed631cf5`). It targets an earlier source SHA, so use it as a device-test baseline, not as proof that the latest vector-enabled main has a valid APK. The workflow uses an ephemeral CI signing key; this is not a production-distribution signing identity.
+
+**Current Pure Rust UI:** the egui frontend has phone/tablet layers and HSV colour panels. The colour panel includes 16 quick swatches, current/previous previews, alpha and RGBA hex readout. Brush/Layers/Color panel geometry and collapsed state are stored in the versioned app-private `editor-window-layout-v1.txt` file; visibility and z-order reset at startup. Physical Android 15 acceptance remains open. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) and [STAGE3_UI_ACCEPTANCE_2026-12-09.md](STAGE3_UI_ACCEPTANCE_2026-12-09.md).
+
+**Architecture Stage 3:** `core-vector` now has a bounded Rust-owned scene graph, initial editing/bounds/selection operations and a deterministic bounded path flattener. It is not complete: exact hit testing, vector undo/redo, allocation-failure transactional tests, styling/rasterization, SVG parser/exporter, boolean/tracing, RPX and editor integration remain open. Use [STAGE3_VECTOR_PLAN.md](STAGE3_VECTOR_PLAN.md) as the authoritative implementation checklist.
+
+The earlier audit below is retained as a historical snapshot from the raster/UI-only source SHA. Do not treat its embedded commit hashes or run statuses as current.
+
+---
+
+## Historical verified addendum — 2026-12-09
+
 
 **Audited source:** `main` at `725361c98e60c7f2ad2669abf600cc35c5650a01`.  
 **Exact-head CI:** [Pure Rust Android APK run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623) completed successfully on that SHA. Formatting, workspace tests, strict Clippy, pinned Android SDK/NDK, ARM64 compilation, dependency policy, release APK creation, manifest checks, 16 KiB ELF/ZIP checks, non-debuggable verification and artifact upload all passed.  
