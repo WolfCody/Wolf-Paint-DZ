@@ -423,7 +423,10 @@ fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
 fn is_non_rust_source_file(relative: &str) -> bool {
     let lower = relative.to_ascii_lowercase();
     let path = Path::new(&lower);
-    let file_name = path.file_name().and_then(|value| value.to_str()).unwrap_or_default();
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
 
     if path.extension().is_some_and(|extension| extension == "rs") {
         return false;
@@ -591,10 +594,7 @@ mod tests {
             "Makefile",
             "Dockerfile",
         ] {
-            assert!(
-                is_non_rust_source_file(path),
-                "policy must reject {path}"
-            );
+            assert!(is_non_rust_source_file(path), "policy must reject {path}");
         }
     }
 
