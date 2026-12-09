@@ -21,12 +21,16 @@ pub struct Bounds {
 
 impl Bounds {
     pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<Self> {
-        if [min_x, min_y, max_x, max_y].iter().any(|v| !v.is_finite())
+        let width = max_x - min_x;
+        let height = max_y - min_y;
+        if [min_x, min_y, max_x, max_y, width, height]
+            .iter()
+            .any(|value| !value.is_finite())
             || min_x > max_x
             || min_y > max_y
         {
             return Err(VectorError::InvalidGeometry(
-                "bounds are non-finite or inverted",
+                "bounds are non-finite, overflowing or inverted",
             ));
         }
         Ok(Self {
@@ -595,12 +599,12 @@ fn local_fill_contains(
             let y = (point.y - ellipse.center.y) / ry;
             Ok(x * x + y * y <= 1.0)
         }
-        NodeKind::Polygon { points } => Ok(point_in_rings(
+        NodeKind::Polygon { points } => point_in_rings(
             std::iter::once(points.as_slice()),
             point,
             tolerance,
             node.style.fill_rule,
-        )),
+        ),
         NodeKind::Path(path) => {
             let local_scale = world_transform.a.abs()
                 + world_transform.b.abs()
@@ -613,12 +617,12 @@ fn local_fill_contains(
                 max_segments: 16_384,
             };
             let flattened = flatten_path(path, options)?;
-            Ok(point_in_rings(
+            point_in_rings(
                 flattened.iter().map(|subpath| subpath.points.as_slice()),
                 point,
                 tolerance,
                 node.style.fill_rule,
-            ))
+            )
         }
         NodeKind::Group { .. }
         | NodeKind::Line(_)
@@ -666,7 +670,7 @@ fn point_in_rings<'a>(
     point: Point,
     tolerance: f64,
     fill_rule: FillRule,
-) -> bool {
+) -> Result<bool> {
     let mut winding_number = 0_i64;
     let mut crossings = false;
 
@@ -709,15 +713,20 @@ fn point_in_rings<'a>(
                     + (point_y - start_y) * (end_x - start_x) / (end_y - start_y);
                 if intersection_x > point_x {
                     crossings = !crossings;
+                    if end.y > start.y {
+                        winding_number += 1;
+                    } else {
+                        winding_number -= 1;
+                    }
                 }
             }
         }
     }
 
-    match fill_rule {
+    Ok(match fill_rule {
         FillRule::NonZero => winding_number != 0,
         FillRule::EvenOdd => crossings,
-    }
+    })
 }
 
 fn coordinate_scale(point: Point, start: Point, end: Point) -> f64 {
