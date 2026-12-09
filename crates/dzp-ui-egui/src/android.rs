@@ -514,36 +514,55 @@ impl DzpApp {
             .unwrap_or_else(|| "—".to_owned());
         let dock_brush = self.runtime.brush_settings();
         let mut dock_actions = Vec::new();
-        egui::Panel::bottom("dzp-bottom-dock")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
-            .show(ui, |ui| {
-                ui.set_min_height(72.0);
-                dock_actions = crate::ui::bottom_dock::show_bottom_dock(
-                    ui,
-                    crate::ui::bottom_dock::BottomDockState {
-                        brush_active: !dock_brush.eraser
-                            && dock_brush.tip != core_brush::BrushTip::Smudge,
-                        smudge_active: !dock_brush.eraser
-                            && dock_brush.tip == core_brush::BrushTip::Smudge,
-                        eraser_active: dock_brush.eraser,
-                        current_color: Color32::from_rgba_unmultiplied(
-                            dock_brush.color[0],
-                            dock_brush.color[1],
-                            dock_brush.color[2],
-                            dock_brush.color[3],
-                        ),
-                        previous_color: Color32::from_rgba_unmultiplied(
-                            self.previous_color[0],
-                            self.previous_color[1],
-                            self.previous_color[2],
-                            self.previous_color[3],
-                        ),
-                        active_layer_label: &active_layer_label,
-                        brush_panel_open: self.show_brush,
-                        color_panel_open: self.show_color_picker,
-                        layers_panel_open: self.show_layers,
-                    },
-                );
+
+        // Keep the painting tools at the top-right edge, matching the one-hand
+        // toolbar pattern used by mobile drawing applications. The old bottom
+        // strip consumed valuable canvas height; the left Size/Opacity rail stays
+        // independently edge-anchored for the non-dominant hand.
+        let tool_strip_width = (safe_area_rect.width() - 8.0).clamp(160.0, 332.0);
+        let tool_strip_position = egui::pos2(
+            (safe_area_rect.right() - tool_strip_width - 4.0).max(safe_area_rect.left() + 4.0),
+            safe_area_rect.top() + 56.0,
+        );
+        egui::Area::new(egui::Id::new("dzp-top-right-paint-tools"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(tool_strip_position)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::default()
+                    .fill(Color32::from_rgb(19, 24, 31))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(40)))
+                    .corner_radius(12.0)
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.set_min_width(tool_strip_width);
+                        ui.set_max_width(tool_strip_width);
+                        dock_actions = crate::ui::bottom_dock::show_bottom_dock(
+                            ui,
+                            crate::ui::bottom_dock::BottomDockState {
+                                brush_active: !dock_brush.eraser
+                                    && dock_brush.tip != core_brush::BrushTip::Smudge,
+                                smudge_active: !dock_brush.eraser
+                                    && dock_brush.tip == core_brush::BrushTip::Smudge,
+                                eraser_active: dock_brush.eraser,
+                                current_color: Color32::from_rgba_unmultiplied(
+                                    dock_brush.color[0],
+                                    dock_brush.color[1],
+                                    dock_brush.color[2],
+                                    dock_brush.color[3],
+                                ),
+                                previous_color: Color32::from_rgba_unmultiplied(
+                                    self.previous_color[0],
+                                    self.previous_color[1],
+                                    self.previous_color[2],
+                                    self.previous_color[3],
+                                ),
+                                active_layer_label: &active_layer_label,
+                                brush_panel_open: self.show_brush,
+                                color_panel_open: self.show_color_picker,
+                                layers_panel_open: self.show_layers,
+                            },
+                        );
+                    });
             });
         use crate::ui::bottom_dock::BottomDockAction as DockAction;
         for action in dock_actions {
