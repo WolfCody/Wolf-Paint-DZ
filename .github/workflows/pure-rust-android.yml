@@ -281,22 +281,8 @@ jobs:
           echo "- Size limit: 48 MiB; ABI: arm64-v8a only" >> "$GITHUB_STEP_SUMMARY"
           echo "- Signing: ephemeral CI-only key (not for production distribution)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manifest: no INTERNET permission" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Debuggable: false (checked by cargo xtask check-manifest)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Native libraries: every PT_LOAD segment checked for 16 KiB alignment" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Verify release APK is not debuggable
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="target/release/apk/main.apk"
-          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
-          MANIFEST_DUMP="$("$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml)"
-          if printf '%s\n' "$MANIFEST_DUMP" | grep -Eiq 'android:debuggable.*(true|0xffffffff)'; then
-            echo "::error::Release APK manifest explicitly enables android:debuggable"
-            printf '%s\n' "$MANIFEST_DUMP" | grep -Ei 'android:debuggable'
-            exit 1
-          fi
-          echo "OK: release APK does not set android:debuggable=true"
-          echo "- Android manifest: debuggable flag is not enabled" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
