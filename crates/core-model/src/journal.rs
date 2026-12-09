@@ -851,7 +851,6 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-
     #[test]
     fn every_truncated_record_section_preserves_the_last_committed_transaction() {
         let (directory, base, wal) = paths("torn-record-sections");
@@ -862,10 +861,7 @@ mod tests {
         let initial = RecoverySnapshot::capture(&document).unwrap();
         document.set_pixel(layer.0, 10, 12, 0xffff_0000).unwrap();
         let committed_snapshot = RecoverySnapshot::capture(&document).unwrap();
-        let committed_delta = initial
-            .encode_delta(&committed_snapshot)
-            .unwrap()
-            .unwrap();
+        let committed_delta = initial.encode_delta(&committed_snapshot).unwrap().unwrap();
 
         document.set_pixel(layer.0, 300, 12, 0xff00_ff00).unwrap();
         let uncommitted_snapshot = RecoverySnapshot::capture(&document).unwrap();
@@ -906,11 +902,9 @@ mod tests {
             journal_bytes.extend_from_slice(&uncommitted_record[..truncated_length]);
             fs::write(&wal, journal_bytes).unwrap();
 
-            let mut restored = crate::rpx::load_document(
-                &base,
-                Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)),
-            )
-            .unwrap();
+            let mut restored =
+                crate::rpx::load_document(&base, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)))
+                    .unwrap();
             assert_eq!(
                 RecoveryJournal::replay(&wal, &base, 45, &mut restored).unwrap(),
                 1
