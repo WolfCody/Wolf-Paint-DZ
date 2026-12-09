@@ -23,11 +23,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * NativeActivity adapter for the Pure Rust UI.
+ * Minimal Android framework adapter for the Pure Rust UI.
  *
- * The Android system owns SAF access and image decoding; Rust owns project parsing,
- * PNG generation, editor state and all file-format validation. Every transfer is
- * streamed through a bounded buffer and no INTERNET permission is used.
+ * This class launches SAF intents and forwards Activity results, system insets and
+ * raw MotionEvent metadata. It detaches selected ParcelFileDescriptors and transfers
+ * ownership to Rust, where bounded project import and RPX/PNG/JPEG/WebP export run.
+ * BitmapFactory image decoding remains here until its separate Rust port is verified.
+ * No INTERNET permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
     // NativeActivity loads android.app.lib_name for android_main, but that
