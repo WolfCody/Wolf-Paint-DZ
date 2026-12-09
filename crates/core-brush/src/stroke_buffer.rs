@@ -15,7 +15,7 @@ use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
 use crate::brush::{
     Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS, MIN_BRUSH_SIZE,
-    StylusInput,
+    StylusInput, TiltDynamics,
 };
 use crate::{StrokeError, StrokeTileSnapshot};
 
