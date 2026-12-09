@@ -3,7 +3,13 @@
 //! The Java NativeActivity shim only launches platform document intents and streams
 //! files to/from app-private staging paths. RPX parsing and PNG generation remain Rust-owned.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::fs;
+
+use crate::saf_transfer::{
+    copy_path_to_owned_fd, stage_from_owned_fd, MAX_PROJECT_TRANSFER_BYTES,
+    MAX_RASTER_EXPORT_BYTES,
+};
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
@@ -168,94 +174,123 @@ pub(crate) fn launch_webp_export(app: &AndroidApp) {
     launch(app, Request::ExportWebp);
 }
 
+#[cfg(unix)]
+fn close_unclaimed_descriptor(fd: i32) {
+    if fd >= 0 {
+        use std::os::fd::FromRawFd;
+        // SAFETY: this helper is called only for a detached descriptor whose ownership
+        // has not yet been transferred into the SAF helper.
+        drop(unsafe { std::fs::File::from_raw_fd(fd) });
+    }
+}
+
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectOpened<
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectDescriptor<
     'local,
 >(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    local_path: JString<'local>,
+    descriptor: i32,
+    staging_path: JString<'local>,
     display_name: JString<'local>,
 ) {
+    let mut unclaimed_descriptor = Some(descriptor);
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let local_path = local_path.try_to_string(env)?;
+        let staging_path = staging_path.try_to_string(env)?;
         let display_name = display_name.try_to_string(env)?;
-        if local_path.is_empty() {
+        if staging_path.is_empty() {
             set_event(ProjectFileEvent::Failed(
-                "Android returned an empty staged project path".to_owned(),
+                "Android returned an empty project staging path".to_owned(),
             ));
-        } else {
-            set_event(ProjectFileEvent::Opened {
-                local_path: PathBuf::from(local_path),
+            return Ok(());
+        }
+
+        let Some(descriptor) = unclaimed_descriptor.take() else {
+            set_event(ProjectFileEvent::Failed(
+                "Android project descriptor ownership was already consumed".to_owned(),
+            ));
+            return Ok(());
+        };
+        match stage_from_owned_fd(
+            descriptor,
+            Path::new(&staging_path),
+            MAX_PROJECT_TRANSFER_BYTES,
+        ) {
+            Ok(_) => set_event(ProjectFileEvent::Opened {
+                local_path: PathBuf::from(staging_path),
                 display_name,
-            });
+            }),
+            Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                "RPX import failed: {error}"
+            ))),
         }
         Ok(())
     });
+    if let Some(descriptor) = unclaimed_descriptor.take() {
+        close_unclaimed_descriptor(descriptor);
+    }
     outcome.resolve::<ThrowRuntimeExAndDefault>();
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectSaved<
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnExportDescriptor<
     'local,
 >(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
+    descriptor: i32,
+    source_path: JString<'local>,
+    format: i32,
     display_name: JString<'local>,
 ) {
+    let mut unclaimed_descriptor = Some(descriptor);
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        let source_path = source_path.try_to_string(env)?;
         let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::RpxSaved { display_name });
-        Ok(())
-    });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
+        let (maximum_bytes, event) = match format {
+            0 => (MAX_PROJECT_TRANSFER_BYTES, 0),
+            1 => (MAX_RASTER_EXPORT_BYTES, 1),
+            2 => (MAX_RASTER_EXPORT_BYTES, 2),
+            3 => (MAX_RASTER_EXPORT_BYTES, 3),
+            _ => {
+                set_event(ProjectFileEvent::Failed(
+                    "Android requested an unknown export format".to_owned(),
+                ));
+                return Ok(());
+            }
+        };
+        if source_path.is_empty() {
+            set_event(ProjectFileEvent::Failed(
+                "Android returned an empty export staging path".to_owned(),
+            ));
+            return Ok(());
+        }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnPngExported<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    display_name: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::PngExported { display_name });
+        let Some(descriptor) = unclaimed_descriptor.take() else {
+            set_event(ProjectFileEvent::Failed(
+                "Android export descriptor ownership was already consumed".to_owned(),
+            ));
+            return Ok(());
+        };
+        match copy_path_to_owned_fd(Path::new(&source_path), descriptor, maximum_bytes) {
+            Ok(_) => {
+                let _ = fs::remove_file(&source_path);
+                set_event(match event {
+                    0 => ProjectFileEvent::RpxSaved { display_name },
+                    1 => ProjectFileEvent::PngExported { display_name },
+                    2 => ProjectFileEvent::JpegExported { display_name },
+                    _ => ProjectFileEvent::WebpExported { display_name },
+                });
+            }
+            Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                "Android file export failed: {error}"
+            ))),
+        }
         Ok(())
     });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnJpegExported<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    display_name: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::JpegExported { display_name });
-        Ok(())
-    });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWebpExported<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    display_name: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::WebpExported { display_name });
-        Ok(())
-    });
+    if let Some(descriptor) = unclaimed_descriptor.take() {
+        close_unclaimed_descriptor(descriptor);
+    }
     outcome.resolve::<ThrowRuntimeExAndDefault>();
 }
 
