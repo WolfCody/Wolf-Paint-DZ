@@ -1046,6 +1046,94 @@ mod tests {
         assert!(store.is_empty());
     }
 
+    fn render_tip_preview(tip: BrushTip) -> TileStore {
+        let mut store = TileStore::new();
+        if tip == BrushTip::Smudge {
+            store.set_pixel(32, 32, [128, 0, 0, 128]);
+        }
+        let brush = Brush {
+            tip,
+            size: 20.0,
+            hardness: 0.75,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0)
+            .expect("procedural tip should render");
+        store
+    }
+
+    #[test]
+    fn every_procedural_tip_is_used_by_the_high_precision_stroke_buffer() {
+        let tips = [
+            BrushTip::Round,
+            BrushTip::Chisel,
+            BrushTip::Pencil,
+            BrushTip::Airbrush,
+            BrushTip::Watercolor,
+            BrushTip::Smudge,
+            BrushTip::Spray,
+            BrushTip::DryBrush,
+            BrushTip::Marker,
+        ];
+
+        for tip in tips {
+            let first = render_tip_preview(tip);
+            let second = render_tip_preview(tip);
+            let first_center = first.pixel(32, 32);
+            assert!(
+                first_center[3] > 0,
+                "{tip:?} should produce visible coverage at the dab center"
+            );
+            assert_eq!(
+                first_center,
+                second.pixel(32, 32),
+                "{tip:?} must be deterministic for identical canvas input"
+            );
+            if tip == BrushTip::Smudge {
+                assert_eq!(first_center[2], 0, "smudge must sample canvas colour");
+                assert!(first_center[0] > 0, "smudge must retain sampled red");
+            }
+        }
+    }
+
+    #[test]
+    fn chisel_tip_uses_its_rotated_elliptical_footprint_in_strokes() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Chisel,
+            angle_degrees: 0.0,
+            size: 20.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0)
+            .expect("chisel dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0, "major axis should be covered");
+        assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should stay narrow");
+    }
+
+    #[test]
+    fn spray_tip_uses_stable_canvas_anchored_sparse_particles() {
+        let first = render_tip_preview(BrushTip::Spray);
+        let second = render_tip_preview(BrushTip::Spray);
+        assert!(first.pixel(32, 32)[3] > 0);
+        assert_eq!(first.pixel(35, 32)[3], 0, "the deterministic grain should leave a hole");
+        for y in 22..=42 {
+            for x in 22..=42 {
+                assert_eq!(
+                    first.pixel(x, y),
+                    second.pixel(x, y),
+                    "spray output changed at ({x}, {y})"
+                );
+            }
+        }
+    }
+
     #[test]
     fn sparse_coverage_tiles_store_only_touched_pixels() {
         let mut tile = CoverageTile::default();
