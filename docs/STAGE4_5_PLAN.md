@@ -18,7 +18,7 @@ Stage 4.5 is an owner-requested extension; the existing roadmap does not define 
 - [x] Route all nine procedural tip families through the high-precision stroke buffer.
 - [x] Implement Smudge source-colour accumulation per covered pixel, with source-over weighting, preview/commit consistency and memory-budget rollback.
 - [x] Validate opt-in tilt geometry, neutral-input compatibility, settings round-trip and invalid-setting fallback.
-- [ ] Complete a combined regression matrix for brush preset, eraser, pressure, tilt, orientation, undo, redo and cancellation.
+- [x] Complete a combined regression matrix for brush preset, eraser, pressure, tilt, orientation, undo, redo and cancellation (workspace tests passed on main run #987; matrix landed via PRs #595/#599).
 
 ## 4.5.3 Android platform retirement
 
