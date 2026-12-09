@@ -7,8 +7,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::thread;
 use std::sync::{Mutex, OnceLock};
+use std::thread;
 
 use eframe::egui::Context;
 use jni::vm::JavaVM;
@@ -133,7 +133,6 @@ pub(crate) fn launch(app: &AndroidApp) {
     }));
 }
 
-
 /// Decodes a file selected inside the Rust file browser. Source bytes are staged
 /// atomically into the app-private directory before JNI decoding, so the decoder
 /// never relies on a shared-storage path staying mounted during the operation.
@@ -181,8 +180,8 @@ pub(crate) fn launch_local_file(
 }
 
 fn stage_local_image_source(source: &Path, destination: &Path) -> Result<(), String> {
-    let metadata = fs::metadata(source)
-        .map_err(|error| format!("cannot inspect selected image: {error}"))?;
+    let metadata =
+        fs::metadata(source).map_err(|error| format!("cannot inspect selected image: {error}"))?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_SOURCE_BYTES {
         return Err(format!(
             "selected image size {} is outside the allowed range (1..={MAX_IMAGE_SOURCE_BYTES} bytes)",
@@ -193,8 +192,8 @@ fn stage_local_image_source(source: &Path, destination: &Path) -> Result<(), Str
     let temporary = destination.with_extension("staging");
     let _ = fs::remove_file(&temporary);
     let result = (|| -> Result<(), String> {
-        let mut input = File::open(source)
-            .map_err(|error| format!("cannot open selected image: {error}"))?;
+        let mut input =
+            File::open(source).map_err(|error| format!("cannot open selected image: {error}"))?;
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -239,7 +238,6 @@ fn stage_local_image_source(source: &Path, destination: &Path) -> Result<(), Str
     }
     result
 }
-
 
 /// Uses Android's platform codecs from Rust through JNI. The first decode pass
 /// asks BitmapFactory for dimensions only; pixel allocation happens after limits pass.

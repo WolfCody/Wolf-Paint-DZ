@@ -315,7 +315,8 @@ impl DzpApp {
                     let entry = match entry {
                         Ok(entry) => entry,
                         Err(error) => {
-                            directory_error = Some(format!("Unable to read directory entry: {error}"));
+                            directory_error =
+                                Some(format!("Unable to read directory entry: {error}"));
                             continue;
                         }
                     };
@@ -361,16 +362,15 @@ impl DzpApp {
                 }
             }
             Err(error) => {
-                directory_error = Some(format!(
-                    "This folder is not accessible to DZP: {error}"
-                ));
+                directory_error = Some(format!("This folder is not accessible to DZP: {error}"));
             }
         }
         entries.sort_by(|left, right| {
-            right
-                .0
-                .cmp(&left.0)
-                .then_with(|| left.1.to_ascii_lowercase().cmp(&right.1.to_ascii_lowercase()))
+            right.0.cmp(&left.0).then_with(|| {
+                left.1
+                    .to_ascii_lowercase()
+                    .cmp(&right.1.to_ascii_lowercase())
+            })
         });
 
         let mut window_open = true;
@@ -503,7 +503,8 @@ impl DzpApp {
         if request_permission {
             storage::request_image_permission(&self.android_app);
             self.last_status = Some(
-                "Android photo permission requested. Return to Pictures and reopen the folder.".to_owned(),
+                "Android photo permission requested. Return to Pictures and reopen the folder."
+                    .to_owned(),
             );
         }
         if let Some(path) = selected_file {
@@ -513,21 +514,19 @@ impl DzpApp {
                 .unwrap_or("Selected file")
                 .to_owned();
             match browser_snapshot.mode {
-                FileBrowserMode::Project => {
-                    match self.runtime.open_document_rpx(&path) {
-                        Ok(handle) => {
-                            self.project_paths.insert(handle.raw(), path);
-                            self.thumbnail_cache.clear();
-                            self.last_error = None;
-                            self.last_status = Some(format!("Opened {display_name}"));
-                            self.screen = AppScreen::Editor;
-                            self.file_browser = None;
-                        }
-                        Err(error) => {
-                            self.last_error = Some(format!("Unable to open RPX project: {error}"));
-                        }
+                FileBrowserMode::Project => match self.runtime.open_document_rpx(&path) {
+                    Ok(handle) => {
+                        self.project_paths.insert(handle.raw(), path);
+                        self.thumbnail_cache.clear();
+                        self.last_error = None;
+                        self.last_status = Some(format!("Opened {display_name}"));
+                        self.screen = AppScreen::Editor;
+                        self.file_browser = None;
                     }
-                }
+                    Err(error) => {
+                        self.last_error = Some(format!("Unable to open RPX project: {error}"));
+                    }
+                },
                 FileBrowserMode::Image => {
                     match image_picker::launch_local_file(
                         &self.android_app,
