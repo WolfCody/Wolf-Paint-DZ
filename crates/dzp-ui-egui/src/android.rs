@@ -58,6 +58,9 @@ struct QuickEyedropperPress {
     last_position: egui::Pos2,
     pressure: f32,
     activated: bool,
+    native_pointer_id: Option<i32>,
+    native_tool: Option<PointerToolType>,
+    stylus_input: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
