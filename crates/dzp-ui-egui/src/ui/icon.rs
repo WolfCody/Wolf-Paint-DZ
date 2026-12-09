@@ -10,6 +10,7 @@ pub enum VectorIcon {
     Eraser,
     Layers,
     Settings,
+    Adjustments,
     Eyedropper,
     Finger,
     Duplicate,
@@ -187,6 +188,24 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             }
         }
         VectorIcon::Settings => {
+            // Classic cog silhouette for app-wide preferences.
+            let root_radius = width.min(height) * 0.28;
+            let tip_radius = width.min(height) * 0.42;
+            for tooth in 0..8 {
+                let angle = std::f32::consts::TAU * tooth as f32 / 8.0;
+                let (sin, cos) = angle.sin_cos();
+                painter.line_segment(
+                    [
+                        pos2(center.x + cos * root_radius, center.y + sin * root_radius),
+                        pos2(center.x + cos * tip_radius, center.y + sin * tip_radius),
+                    ],
+                    Stroke::new(3.0, color),
+                );
+            }
+            painter.circle_stroke(center, root_radius, stroke);
+            painter.circle_stroke(center, root_radius * 0.34, stroke);
+        }
+        VectorIcon::Adjustments => {
             for row in 0..3 {
                 let y = rect.top() + height * (0.22 + row as f32 * 0.28);
                 painter.line_segment(
