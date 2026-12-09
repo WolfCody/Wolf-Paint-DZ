@@ -206,9 +206,10 @@ impl DzpApp {
                                 (pending.origin.x - response.rect.min.x) * pixels_per_point;
                             let origin_y =
                                 (pending.origin.y - response.rect.min.y) * pixels_per_point;
-                            let geometry = pending
-                                .stylus_input
-                                .unwrap_or([sample.tilt, sample.orientation]);
+                            let geometry = pending.stylus_input.unwrap_or([
+                                sample.tilt,
+                                sample.orientation,
+                            ]);
                             if let Err(error) = self
                                 .runtime
                                 .stroke_begin_with_stylus_input(
@@ -716,10 +717,9 @@ impl DzpApp {
                     native_tool: None,
                     stylus_input: None,
                 });
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(u64::from(
-                        self.quick_eyedropper_delay_ms,
-                    )));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(
+                    u64::from(self.quick_eyedropper_delay_ms),
+                ));
                 continue;
             }
 
