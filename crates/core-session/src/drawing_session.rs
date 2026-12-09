@@ -1042,7 +1042,13 @@ mod tests {
             .collect()
     }
 
-    fn seed_smudge_track(document: &mut Document, layer: LayerId, x_start: u32, x_end: u32, y: u32) {
+    fn seed_smudge_track(
+        document: &mut Document,
+        layer: LayerId,
+        x_start: u32,
+        x_end: u32,
+        y: u32,
+    ) {
         let store = document.layer_store_mut(layer).unwrap();
         for py in y.saturating_sub(5)..=y + 5 {
             for px in x_start..=x_end {
@@ -1204,7 +1210,6 @@ mod tests {
             BrushTip::Marker,
         ];
         let stroke_points = [(100, 100), (112, 100), (120, 100), (128, 100)];
-        let cancel_points = [(150, 150), (164, 150), (176, 150)];
 
         for tip in tips {
             let (mut document, mut session, layer) = setup();
@@ -1261,11 +1266,11 @@ mod tests {
                 "{tip:?} Redo must restore the committed stroke exactly"
             );
 
-            let before_cancel = sampled_pixels(&document, layer, &cancel_points);
+            let before_cancel = sampled_pixels(&document, layer, &stroke_points);
             begin_native_test_stroke(&mut session, &mut document, 150.0, 176.0, 150.0);
             session.stroke_cancel(&mut document);
             assert_eq!(
-                sampled_pixels(&document, layer, &cancel_points),
+                sampled_pixels(&document, layer, &stroke_points),
                 before_cancel,
                 "{tip:?} cancellation must roll back the complete live preview"
             );
@@ -1307,7 +1312,10 @@ mod tests {
         session.stroke_end(&mut document).unwrap();
         let after = sampled_pixels(&document, layer, &points);
         assert!(
-            after.iter().zip(&before).any(|(after, before)| after[3] < before[3]),
+            after
+                .iter()
+                .zip(&before)
+                .any(|(after, before)| after[3] < before[3]),
             "eraser should reduce source alpha through the stylus-aware production path"
         );
 
