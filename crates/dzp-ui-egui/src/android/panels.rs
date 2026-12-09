@@ -273,7 +273,10 @@ impl DzpApp {
         ui.separator();
         ui.label("Stylus tilt shaping");
         changed |= ui
-            .checkbox(&mut settings.tilt_dynamics.enabled, "Enable tilt-sensitive footprint")
+            .checkbox(
+                &mut settings.tilt_dynamics.enabled,
+                "Enable tilt-sensitive footprint",
+            )
             .changed();
         if settings.tilt_dynamics.enabled {
             changed |= ui
