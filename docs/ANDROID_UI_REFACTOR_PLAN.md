@@ -1,8 +1,8 @@
 # DZP Android UI decomposition and input diagnostics plan
 
-**Status:** historical decomposition plan; the initial private-module extractions are integrated.  
-**Current source snapshot:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09).  
-**Scope:** crates/dzp-ui-egui; remaining work is focused on diagnostics, input/device acceptance and feature parity, not redoing completed module extraction.
+**Status:** historical UI decomposition plan; the initial private-module extractions and zero-Java NativeActivity retirement are integrated.  
+**Current source snapshot:** main at the 2026-12-09 zero-Java NativeActivity migration.  
+**Scope:** retain this document for the UI decomposition history and diagnostics/device-acceptance checklist. It is not the source of truth for current Android storage/input architecture; see `docs/PURE_RUST_MIGRATION.md` and `docs/ARCHITECTURE.md`.
 
 ## Audit findings
 
