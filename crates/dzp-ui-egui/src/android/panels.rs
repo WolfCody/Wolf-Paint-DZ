@@ -145,8 +145,7 @@ impl DzpApp {
                 }
             }
         });
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(scope_id, scope));
+        ui.ctx().data_mut(|data| data.insert_temp(scope_id, scope));
 
         if scope == 0 {
             egui::ScrollArea::horizontal()
