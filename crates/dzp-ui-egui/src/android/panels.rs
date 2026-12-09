@@ -752,3 +752,62 @@ mod layer_reorder_tests {
         assert_eq!(adjacent_layer_document_index(2, 2, 0), None);
     }
 }
+
+impl DzpApp {
+    /// App-wide preferences, separate from the current brush's parameters.
+    /// Returns true when the user requests a reset of floating panel geometry.
+    pub(super) fn show_editor_settings_panel(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut reset_panel_layout = false;
+
+        ui.heading("Editor settings");
+        ui.label("Interface and input");
+
+        ui.checkbox(&mut self.left_handed, "Left-handed interface");
+        ui.checkbox(&mut self.finger_drawing, "Draw with finger");
+        ui.checkbox(&mut self.show_brush_rail, "Show brush size and opacity controls");
+        ui.checkbox(&mut self.debug_hud, "Show performance diagnostics");
+
+        let mut fullscreen = self.fullscreen;
+        if ui.checkbox(&mut fullscreen, "Fullscreen canvas").changed() {
+            self.fullscreen = fullscreen;
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
+        }
+
+        ui.add(
+            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0)
+                .text("Floating panel opacity"),
+        );
+
+        ui.separator();
+        ui.label("Drawing feel");
+        let mut stabilizer = self.stabilizer_level;
+        if ui
+            .add(egui::Slider::new(&mut stabilizer, 0..=10).text("Stroke stabilizer"))
+            .changed()
+        {
+            self.stabilizer_level = stabilizer;
+            self.stroke_filter =
+                OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
+            self.stroke_filter.reset();
+        }
+        ui.small(if stabilizer == 0 {
+            "No additional smoothing."
+        } else {
+            "Adaptive smoothing: slow movement is steadier while fast strokes stay responsive."
+        });
+
+        ui.separator();
+        ui.label("Workspace");
+        if ui.button("Reset brush, color and layer panel positions").clicked() {
+            reset_panel_layout = true;
+        }
+        ui.small("Use the panel handle to move a panel. Its menu contains rotation and collapse options.");
+
+        ui.separator();
+        ui.label("Project files and image export");
+        ui.small("Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.");
+
+        reset_panel_layout
+    }
+}
