@@ -447,13 +447,14 @@ fn check_project(root: &Path) -> Result<(), String> {
     }
 
     let android_manifest = root.join("crates/dzp-ui-egui/Cargo.toml");
-    let android_manifest_text = fs::read_to_string(&android_manifest).map_err(|error| {
-        format!("cannot read {}: {error}", android_manifest.display())
-    })?;
+    let android_manifest_text = fs::read_to_string(&android_manifest)
+        .map_err(|error| format!("cannot read {}: {error}", android_manifest.display()))?;
     if android_manifest_text.contains("java_sources")
         || android_manifest_text.contains("WolfPaintNativeActivity")
     {
-        errors.push("Android package metadata still references custom Java source or Activity".into());
+        errors.push(
+            "Android package metadata still references custom Java source or Activity".into(),
+        );
     }
     if !android_manifest_text.contains("name = \"android.app.NativeActivity\"") {
         errors.push("Android launcher must use android.app.NativeActivity".into());
