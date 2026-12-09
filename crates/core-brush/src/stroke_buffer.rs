@@ -575,12 +575,29 @@ impl StrokeBuffer {
         let source = if erase {
             None
         } else {
-            let colour = core_raster::premultiply(brush.color);
+            let colour = if brush.tip == BrushTip::Smudge {
+                let sample_x = cx.floor().clamp(0.0, canvas_w.saturating_sub(1) as f32) as u32;
+                let sample_y = cy.floor().clamp(0.0, canvas_h.saturating_sub(1) as f32) as u32;
+                store.pixel(sample_x, sample_y)
+            } else {
+                core_raster::premultiply(brush.color)
+            };
             if colour[3] == 0 {
                 return Ok(());
             }
             Some(colour)
         };
+        let smudge_source_color = source.filter(|_| brush.tip == BrushTip::Smudge).map(|colour| {
+            let alpha = colour[3] as u32;
+            let unpremultiply = |channel: u8| {
+                ((channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8
+            };
+            [
+                unpremultiply(colour[0]),
+                unpremultiply(colour[1]),
+                unpremultiply(colour[2]),
+            ]
+        });
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
@@ -597,11 +614,11 @@ impl StrokeBuffer {
 
         let clip_end_x = clip.x + clip.width;
         let clip_end_y = clip.y + clip.height;
-        // Color alpha and eraser mode are constant for the entire dab.
+        // Smudge uses the sampled canvas alpha; other tips use brush colour alpha.
         let source_alpha = if erase {
             1.0
         } else {
-            brush.color[3] as f32 / 255.0
+            source.map_or(0.0, |colour| colour[3] as f32 / 255.0)
         };
 
         for tile_y in tile_range.y0..tile_range.y1 {
@@ -622,6 +639,10 @@ impl StrokeBuffer {
                 // coverage that rounds to zero in the high-precision buffer.
                 let mut tile_reserved =
                     self.tiles.contains_key(&coord) || self.preview_before.contains_key(&coord);
+                let mut smudge_colors_ready = self
+                    .tiles
+                    .get(&coord)
+                    .is_some_and(CoverageTile::has_smudge_colors);
                 let mut coverage_tile: Option<&mut CoverageTile> = None;
                 let mut preview_pixels: Option<&mut [u8]> = None;
 
@@ -770,6 +791,28 @@ impl StrokeBuffer {
                         }
 
                         if sample_u16 > 0 {
+                            if brush.tip == BrushTip::Smudge && !erase && !smudge_colors_ready {
+                                Self::reserve_bytes(
+                                    &mut self.reserved_bytes,
+                                    self.budget_bytes,
+                                    self.shared_budget.as_ref(),
+                                    &mut self.shared_reservations,
+                                    SMUDGE_COLOR_TILE_RESERVATION_BYTES,
+                                )?;
+                                if coverage_tile.is_none() {
+                                    if !self.tiles.contains_key(&coord) {
+                                        self.tiles
+                                            .try_reserve(1)
+                                            .map_err(|_| StrokeError::AllocationFailed)?;
+                                    }
+                                    coverage_tile = Some(self.tiles.entry(coord).or_default());
+                                }
+                                coverage_tile
+                                    .as_deref_mut()
+                                    .ok_or(StrokeError::TileStoreInvariantViolation)?
+                                    .ensure_smudge_colors()?;
+                                smudge_colors_ready = true;
+                            }
                             if coverage_tile.is_none() {
                                 if !self.tiles.contains_key(&coord) {
                                     self.tiles
@@ -778,10 +821,20 @@ impl StrokeBuffer {
                                 }
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
                             }
-                            coverage_tile
+                            let tile = coverage_tile
                                 .as_deref_mut()
-                                .ok_or(StrokeError::TileStoreInvariantViolation)?
-                                .accumulate(index as u16, sample_u16)?;
+                                .ok_or(StrokeError::TileStoreInvariantViolation)?;
+                            let previous_coverage = tile.coverage(index as u16);
+                            tile.accumulate(index as u16, sample_u16)?;
+                            let current_coverage = tile.coverage(index as u16);
+                            if let Some(source_color) = smudge_source_color {
+                                tile.accumulate_smudge_color(
+                                    index as u16,
+                                    previous_coverage,
+                                    current_coverage,
+                                    source_color,
+                                );
+                            }
                         }
 
                         // Keep the live preview responsive using the existing
@@ -1009,14 +1062,21 @@ impl StrokeBuffer {
                         (destination[3] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
                     ]
                 } else {
+                    let source_color = if brush.tip == BrushTip::Smudge {
+                        coverage
+                            .smudge_color(index)
+                            .unwrap_or([brush.color[0], brush.color[1], brush.color[2]])
+                    } else {
+                        [brush.color[0], brush.color[1], brush.color[2]]
+                    };
                     [
-                        (brush.color[0] as f32 * factor + destination[0] as f32 * inverse)
+                        (source_color[0] as f32 * factor + destination[0] as f32 * inverse)
                             .round()
                             .clamp(0.0, 255.0) as u8,
-                        (brush.color[1] as f32 * factor + destination[1] as f32 * inverse)
+                        (source_color[1] as f32 * factor + destination[1] as f32 * inverse)
                             .round()
                             .clamp(0.0, 255.0) as u8,
-                        (brush.color[2] as f32 * factor + destination[2] as f32 * inverse)
+                        (source_color[2] as f32 * factor + destination[2] as f32 * inverse)
                             .round()
                             .clamp(0.0, 255.0) as u8,
                         (factor * 255.0 + destination[3] as f32 * inverse)
