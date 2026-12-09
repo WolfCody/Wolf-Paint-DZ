@@ -17,8 +17,12 @@ pub const MAX_VECTOR_LAYERS: usize = 4_096;
 pub const MAX_VECTOR_NODES: usize = 100_000;
 pub const MAX_GROUP_DEPTH: usize = 64;
 pub const MAX_PATH_COMMANDS: usize = 1_000_000;
+pub const MAX_VECTOR_POINTS: usize = 1_000_000;
+pub const MAX_STROKE_DASH_SEGMENTS: usize = 4_096;
 pub const MAX_TEXT_BYTES: usize = 1_048_576;
+pub const MAX_FONT_FAMILY_BYTES: usize = 1_024;
 pub const MAX_OPAQUE_SVG_BYTES: usize = 1_048_576;
+pub const MAX_OPAQUE_SVG_NAME_BYTES: usize = 1_024;
 pub const MAX_VECTOR_NAME_CHARS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,8 +45,12 @@ pub enum VectorError {
     TooManyLayers,
     TooManyNodes,
     TooManyPathCommands,
+    TooManyVectorPoints,
+    TooManyDashSegments,
     TextTooLarge,
+    FontFamilyTooLarge,
     OpaqueElementTooLarge,
+    OpaqueElementNameTooLarge,
     IdExhausted,
     AllocationFailed,
 }
@@ -72,9 +80,21 @@ impl fmt::Display for VectorError {
             Self::TooManyPathCommands => {
                 f.write_str("vector path command count exceeds the configured limit")
             }
+            Self::TooManyVectorPoints => {
+                f.write_str("vector point count exceeds the configured limit")
+            }
+            Self::TooManyDashSegments => {
+                f.write_str("stroke dash segment count exceeds the configured limit")
+            }
             Self::TextTooLarge => f.write_str("vector text exceeds the configured byte limit"),
+            Self::FontFamilyTooLarge => {
+                f.write_str("vector font family exceeds the configured byte limit")
+            }
             Self::OpaqueElementTooLarge => {
                 f.write_str("preserved SVG element exceeds the configured byte limit")
+            }
+            Self::OpaqueElementNameTooLarge => {
+                f.write_str("preserved SVG element name exceeds the configured byte limit")
             }
             Self::IdExhausted => f.write_str("vector stable ID space is exhausted"),
             Self::AllocationFailed => {
@@ -250,6 +270,9 @@ pub struct StrokeStyle {
 
 impl StrokeStyle {
     pub fn validate(&self) -> Result<()> {
+        if self.dash_array.len() > MAX_STROKE_DASH_SEGMENTS {
+            return Err(VectorError::TooManyDashSegments);
+        }
         if !self.width.is_finite() || self.width <= 0.0 {
             return Err(VectorError::InvalidStyle(
                 "stroke width must be finite and positive",
@@ -1140,6 +1163,9 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
             validate_point(line.end)?;
         }
         NodeKind::Polyline { points } => {
+            if points.len() > MAX_VECTOR_POINTS {
+                return Err(VectorError::TooManyVectorPoints);
+            }
             if points.len() < 2 {
                 return Err(VectorError::InvalidGeometry(
                     "polyline requires at least two points",
@@ -1152,6 +1178,9 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
             }
         }
         NodeKind::Polygon { points } => {
+            if points.len() > MAX_VECTOR_POINTS {
+                return Err(VectorError::TooManyVectorPoints);
+            }
             if points.len() < 3 {
                 return Err(VectorError::InvalidGeometry(
                     "polygon requires at least three points",
@@ -1168,6 +1197,9 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
             if text.content.len() > MAX_TEXT_BYTES {
                 return Err(VectorError::TextTooLarge);
             }
+            if text.font_family.len() > MAX_FONT_FAMILY_BYTES {
+                return Err(VectorError::FontFamilyTooLarge);
+            }
             if text.font_family.trim().is_empty() || text.font_family.chars().any(char::is_control)
             {
                 return Err(VectorError::InvalidGeometry("text font family is invalid"));
@@ -1183,6 +1215,9 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
                 return Err(VectorError::InvalidGeometry(
                     "opaque SVG element must retain its name and source",
                 ));
+            }
+            if element.qualified_name.len() > MAX_OPAQUE_SVG_NAME_BYTES {
+                return Err(VectorError::OpaqueElementNameTooLarge);
             }
             if element.source_xml.len() > MAX_OPAQUE_SVG_BYTES {
                 return Err(VectorError::OpaqueElementTooLarge);
@@ -1946,6 +1981,74 @@ mod tests {
             panic!("opaque SVG node expected");
         };
         assert_eq!(element.source_xml, source);
+    }
+
+
+    #[test]
+    fn vector_point_lists_are_bounded_before_document_mutation() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let id = document.allocate_node_id().expect("node id");
+        let points = vec![Point::new(1.0, 2.0); MAX_VECTOR_POINTS + 1];
+        let node = VectorNode::new(id, NodeKind::Polyline { points });
+
+        assert_eq!(
+            document.add_node(layer, 0, node),
+            Err(VectorError::TooManyVectorPoints)
+        );
+        assert_eq!(document.node_count(), 0);
+        assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn oversized_stroke_dash_arrays_are_rejected() {
+        let style = StrokeStyle {
+            color: Color::BLACK,
+            width: 2.0,
+            cap: StrokeCap::Butt,
+            join: StrokeJoin::Miter,
+            miter_limit: 4.0,
+            dash_array: vec![1.0; MAX_STROKE_DASH_SEGMENTS + 1],
+        };
+
+        assert_eq!(style.validate(), Err(VectorError::TooManyDashSegments));
+    }
+
+    #[test]
+    fn font_family_and_opaque_element_names_are_bounded() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+
+        let text_id = document.allocate_node_id().expect("text node id");
+        let text = VectorNode::new(
+            text_id,
+            NodeKind::Text(TextGeometry {
+                position: Point::new(0.0, 0.0),
+                content: String::from("Hello"),
+                font_family: "f".repeat(MAX_FONT_FAMILY_BYTES + 1),
+                font_size: 12.0,
+            }),
+        );
+        assert_eq!(
+            document.add_node(layer, 0, text),
+            Err(VectorError::FontFamilyTooLarge)
+        );
+
+        let opaque_id = document.allocate_node_id().expect("opaque node id");
+        let opaque = VectorNode::new(
+            opaque_id,
+            NodeKind::OpaqueSvg(OpaqueSvgElement {
+                qualified_name: "x".repeat(MAX_OPAQUE_SVG_NAME_BYTES + 1),
+                source_xml: String::from("<x/>"),
+            }),
+        );
+        assert_eq!(
+            document.add_node(layer, 0, opaque),
+            Err(VectorError::OpaqueElementNameTooLarge)
+        );
+
+        assert_eq!(document.node_count(), 0);
+        assert_eq!(document.validate(), Ok(()));
     }
 
     #[test]
