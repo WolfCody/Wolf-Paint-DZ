@@ -33,7 +33,7 @@ struct RailDragState {
     start_pointer: egui::Pos2,
 }
 
-const PHONE_SHELF_HEIGHT: f32 = 164.0;
+const PHONE_SHELF_HEIGHT: f32 = 184.0;
 const PHONE_SHELF_GAP: f32 = 8.0;
 
 fn default_phone_shelf_position(safe_rect: Rect, width: f32, left_side: bool) -> egui::Pos2 {
