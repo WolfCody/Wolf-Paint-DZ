@@ -90,7 +90,7 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
 
         if labeled_icon_button(
             ui,
-            VectorIcon::Settings,
+            VectorIcon::Adjustments,
             state.brush_panel_open,
             "Brushes",
             "Open brush library and brush settings",
