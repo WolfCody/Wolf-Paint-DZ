@@ -571,7 +571,6 @@ impl StrokeBuffer {
             || !brush.opacity.is_finite()
             || !brush.flow.is_finite()
             || !brush.angle_degrees.is_finite()
-            || !brush.tilt_dynamics.is_valid()
         {
             return Ok(());
         }
@@ -631,7 +630,6 @@ impl StrokeBuffer {
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
-        let stylus_input = stylus_input.sanitized();
         let tilt_settings = if brush.tilt_dynamics.is_valid() {
             brush.tilt_dynamics
         } else {
