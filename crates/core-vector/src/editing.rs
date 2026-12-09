@@ -4,9 +4,10 @@
 //! evaluation is a renderer-owned narrow phase and is kept out of this model crate.
 
 use crate::{
-    AffineTransform, MAX_GROUP_DEPTH, NodeId, NodeKind, NodeStyle, Point, Result, VectorDocument,
-    VectorError, VectorLayerId, VectorNode, find_node_mut, remove_node_from, validate_node_shallow,
-    validate_point,
+    AffineTransform, FillRule, FlattenOptions, MAX_FLATTENED_SEGMENTS, MAX_GROUP_DEPTH, NodeId,
+    NodeKind, NodeStyle, PathCommand, PathGeometry, Point, Result, StrokeStyle, VectorDocument,
+    VectorError, VectorLayerId, VectorNode, find_node_mut, flatten_path, remove_node_from,
+    validate_node_shallow, validate_point,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,6 +192,47 @@ impl VectorSelection {
     }
 }
 
+/// Tolerances for vector picking. Both values are measured in document/world units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitTestOptions {
+    /// Additional world-space distance around the visible stroke/fill boundary.
+    pub tolerance: f64,
+    /// Maximum world-space curve-flattening error before hit testing.
+    pub curve_tolerance: f64,
+}
+
+impl HitTestOptions {
+    pub const fn new(tolerance: f64, curve_tolerance: f64) -> Self {
+        Self {
+            tolerance,
+            curve_tolerance,
+        }
+    }
+
+    fn validate(self) -> Result<Self> {
+        if !self.tolerance.is_finite()
+            || self.tolerance < 0.0
+            || !self.curve_tolerance.is_finite()
+            || self.curve_tolerance <= 0.0
+        {
+            return Err(VectorError::InvalidGeometry(
+                "hit tolerances must be finite; curve tolerance must be positive",
+            ));
+        }
+        Ok(self)
+    }
+}
+
+impl Default for HitTestOptions {
+    fn default() -> Self {
+        Self {
+            tolerance: 3.0,
+            curve_tolerance: 0.25,
+        }
+    }
+}
+
+
 impl VectorDocument {
     /// Replace a node's style after validating it, without changing its stable ID.
     pub fn set_node_style(
@@ -371,6 +413,39 @@ impl VectorDocument {
                 AffineTransform::IDENTITY,
                 point,
                 tolerance,
+                &mut hits,
+            )?;
+        }
+        Ok(hits)
+    }
+
+    /// Exact fill and centerline-stroke hit testing in topmost-first paint order.
+    ///
+    /// Curves are flattened under an explicit error/segment budget. Fill obeys the
+    /// node's EvenOdd or NonZero rule, including SVG's implicit closing of open
+    /// subpaths. Stroke width, dash intervals and the caller's world-space tolerance
+    /// are evaluated in each node's local coordinate system after inverting transforms.
+    ///
+    /// Text uses its conservative font-metric bounds until text shaping/outlines are
+    /// provided by the renderer. Opaque SVG fragments are intentionally not pickable.
+    pub fn hit_test(
+        &self,
+        point: Point,
+        options: HitTestOptions,
+    ) -> Result<Vec<VectorHit>> {
+        validate_point(point)?;
+        let options = options.validate()?;
+        let mut hits = Vec::new();
+        for layer in self.layers.iter().rev() {
+            if !layer.visible || layer.opacity == 0 {
+                continue;
+            }
+            collect_exact_hits(
+                &layer.nodes,
+                layer.id,
+                AffineTransform::IDENTITY,
+                point,
+                options,
                 &mut hits,
             )?;
         }
@@ -569,6 +644,437 @@ fn find_world_bounds(
     None
 }
 
+fn collect_exact_hits(
+    nodes: &[VectorNode],
+    layer_id: VectorLayerId,
+    parent: AffineTransform,
+    world_point: Point,
+    options: HitTestOptions,
+    hits: &mut Vec<VectorHit>,
+) -> Result<()> {
+    for node in nodes.iter().rev() {
+        let bounds = world_bounds(node, parent)?;
+        if !bounds.is_some_and(|value| value.contains(world_point, options.tolerance)) {
+            continue;
+        }
+        let combined = node.transform.then(parent);
+        match &node.kind {
+            NodeKind::Group { children } => {
+                collect_exact_hits(
+                    children,
+                    layer_id,
+                    combined,
+                    world_point,
+                    options,
+                    hits,
+                )?;
+            }
+            NodeKind::OpaqueSvg(_) => {}
+            _ => {
+                if node_contains_point(node, combined, world_point, options)? {
+                    hits.try_reserve(1)
+                        .map_err(|_| VectorError::AllocationFailed)?;
+                    hits.push(VectorHit {
+                        layer_id,
+                        node_id: node.id,
+                        bounds: bounds.expect("checked above"),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn node_contains_point(
+    node: &VectorNode,
+    transform: AffineTransform,
+    world_point: Point,
+    options: HitTestOptions,
+) -> Result<bool> {
+    let has_fill = node.style.fill.is_some_and(|color| color.alpha != 0);
+    let has_stroke = node
+        .style
+        .stroke
+        .as_ref()
+        .is_some_and(|stroke| stroke.color.alpha != 0);
+    if !has_fill && !has_stroke {
+        return Ok(false);
+    }
+
+    if let NodeKind::Text(_) = &node.kind {
+        let Some(bounds) = local_bounds(node)? else {
+            return Ok(false);
+        };
+        let Some((local_point, local_tolerance, _)) =
+            inverse_point_and_scales(transform, world_point, options.tolerance)?
+        else {
+            return Ok(false);
+        };
+        return Ok(bounds.contains(local_point, local_tolerance));
+    }
+
+    let Some(path) = path_for_node(node)? else {
+        return Ok(false);
+    };
+    let Some((local_point, local_tolerance, max_scale)) =
+        inverse_point_and_scales(transform, world_point, options.tolerance)?
+    else {
+        return Ok(false);
+    };
+    let local_curve_tolerance = options.curve_tolerance / max_scale;
+    if !local_curve_tolerance.is_finite() || local_curve_tolerance <= 0.0 {
+        return Err(VectorError::InvalidGeometry(
+            "transformed curve tolerance is invalid",
+        ));
+    }
+
+    let subpaths = flatten_path(
+        &path,
+        FlattenOptions::new(local_curve_tolerance, MAX_FLATTENED_SEGMENTS),
+    )?;
+
+    if has_fill
+        && path_contains_fill(
+            &subpaths,
+            local_point,
+            node.style.fill_rule,
+            local_tolerance,
+        )?
+    {
+        return Ok(true);
+    }
+
+    if let Some(stroke) = node
+        .style
+        .stroke
+        .as_ref()
+        .filter(|stroke| stroke.color.alpha != 0)
+        && stroke_contains_point(&subpaths, local_point, stroke, local_tolerance)?
+    {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn inverse_point_and_scales(
+    transform: AffineTransform,
+    point: Point,
+    world_tolerance: f64,
+) -> Result<Option<(Point, f64, f64)>> {
+    let determinant = transform.a * transform.d - transform.b * transform.c;
+    if !determinant.is_finite() {
+        return Err(VectorError::InvalidGeometry(
+            "hit-test transform determinant is non-finite",
+        ));
+    }
+    if determinant.abs() <= f64::EPSILON {
+        // Singular transforms have no well-defined inverse. They remain visible in
+        // conservative bounds but are not considered an exact geometric hit.
+        return Ok(None);
+    }
+
+    let inverse_a = transform.d / determinant;
+    let inverse_b = -transform.b / determinant;
+    let inverse_c = -transform.c / determinant;
+    let inverse_d = transform.a / determinant;
+    let relative_x = point.x - transform.e;
+    let relative_y = point.y - transform.f;
+    let local = Point::new(
+        inverse_a * relative_x + inverse_c * relative_y,
+        inverse_b * relative_x + inverse_d * relative_y,
+    );
+    let inverse_scale = (inverse_a * inverse_a
+        + inverse_b * inverse_b
+        + inverse_c * inverse_c
+        + inverse_d * inverse_d)
+        .sqrt();
+    let max_scale =
+        (transform.a * transform.a + transform.b * transform.b + transform.c * transform.c
+            + transform.d * transform.d)
+            .sqrt();
+    let local_tolerance = world_tolerance * inverse_scale;
+    if !local.is_finite()
+        || !inverse_scale.is_finite()
+        || !max_scale.is_finite()
+        || max_scale <= f64::EPSILON
+        || !local_tolerance.is_finite()
+    {
+        return Err(VectorError::InvalidGeometry(
+            "hit-test transform produced non-finite local coordinates",
+        ));
+    }
+    Ok(Some((local, local_tolerance, max_scale)))
+}
+
+fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
+    match &node.kind {
+        NodeKind::Path(path) => {
+            let mut commands = Vec::new();
+            commands
+                .try_reserve(path.commands.len())
+                .map_err(|_| VectorError::AllocationFailed)?;
+            commands.extend(path.commands.iter().cloned());
+            Ok(Some(PathGeometry { commands }))
+        }
+        NodeKind::Rect(rect) => rectangle_path(*rect).map(Some),
+        NodeKind::Circle(circle) => ellipse_path(circle.center, circle.radius, circle.radius),
+        NodeKind::Ellipse(ellipse) => {
+            ellipse_path(ellipse.center, ellipse.radius_x, ellipse.radius_y)
+        }
+        NodeKind::Line(line) => path_from_points(&[line.start, line.end], false),
+        NodeKind::Polyline { points } => path_from_points(points, false),
+        NodeKind::Polygon { points } => path_from_points(points, true),
+        NodeKind::Text(_) | NodeKind::Group { .. } | NodeKind::OpaqueSvg(_) => Ok(None),
+    }
+}
+
+fn path_from_points(points: &[Point], closed: bool) -> Result<Option<PathGeometry>> {
+    let Some(first) = points.first().copied() else {
+        return Ok(None);
+    };
+    let command_count = points
+        .len()
+        .checked_add(usize::from(closed))
+        .ok_or(VectorError::TooManyPathCommands)?;
+    if command_count > crate::MAX_PATH_COMMANDS {
+        return Err(VectorError::TooManyPathCommands);
+    }
+    let mut commands = Vec::new();
+    commands
+        .try_reserve(command_count)
+        .map_err(|_| VectorError::AllocationFailed)?;
+    commands.push(PathCommand::MoveTo(first));
+    for point in points.iter().skip(1) {
+        commands.push(PathCommand::LineTo(*point));
+    }
+    if closed {
+        commands.push(PathCommand::Close);
+    }
+    Ok(Some(PathGeometry { commands }))
+}
+
+fn rectangle_path(rect: crate::RectGeometry) -> Result<PathGeometry> {
+    let left = rect.x;
+    let top = rect.y;
+    let right = rect.x + rect.width;
+    let bottom = rect.y + rect.height;
+    let radius_x = rect.radius_x.min(rect.width * 0.5);
+    let radius_y = rect.radius_y.min(rect.height * 0.5);
+    let rounded = radius_x > 0.0 && radius_y > 0.0;
+    let mut commands = Vec::new();
+    commands
+        .try_reserve(if rounded { 9 } else { 5 })
+        .map_err(|_| VectorError::AllocationFailed)?;
+    if !rounded {
+        commands.push(PathCommand::MoveTo(Point::new(left, top)));
+        commands.push(PathCommand::LineTo(Point::new(right, top)));
+        commands.push(PathCommand::LineTo(Point::new(right, bottom)));
+        commands.push(PathCommand::LineTo(Point::new(left, bottom)));
+        commands.push(PathCommand::Close);
+    } else {
+        commands.push(PathCommand::MoveTo(Point::new(left + radius_x, top)));
+        commands.push(PathCommand::LineTo(Point::new(right - radius_x, top)));
+        commands.push(PathCommand::ArcTo {
+            radius_x,
+            radius_y,
+            rotation_degrees: 0.0,
+            large_arc: false,
+            sweep: true,
+            to: Point::new(right, top + radius_y),
+        });
+        commands.push(PathCommand::LineTo(Point::new(right, bottom - radius_y)));
+        commands.push(PathCommand::ArcTo {
+            radius_x,
+            radius_y,
+            rotation_degrees: 0.0,
+            large_arc: false,
+            sweep: true,
+            to: Point::new(right - radius_x, bottom),
+        });
+        commands.push(PathCommand::LineTo(Point::new(left + radius_x, bottom)));
+        commands.push(PathCommand::ArcTo {
+            radius_x,
+            radius_y,
+            rotation_degrees: 0.0,
+            large_arc: false,
+            sweep: true,
+            to: Point::new(left, bottom - radius_y),
+        });
+        commands.push(PathCommand::LineTo(Point::new(left, top + radius_y)));
+        commands.push(PathCommand::ArcTo {
+            radius_x,
+            radius_y,
+            rotation_degrees: 0.0,
+            large_arc: false,
+            sweep: true,
+            to: Point::new(left + radius_x, top),
+        });
+        commands.push(PathCommand::Close);
+    }
+    Ok(PathGeometry { commands })
+}
+
+fn ellipse_path(center: Point, radius_x: f64, radius_y: f64) -> Result<Option<PathGeometry>> {
+    let mut commands = Vec::new();
+    commands
+        .try_reserve(4)
+        .map_err(|_| VectorError::AllocationFailed)?;
+    if radius_x == 0.0 || radius_y == 0.0 {
+        let start = Point::new(center.x - radius_x, center.y - radius_y);
+        let end = Point::new(center.x + radius_x, center.y + radius_y);
+        commands.push(PathCommand::MoveTo(start));
+        commands.push(PathCommand::LineTo(end));
+    } else {
+        let right = Point::new(center.x + radius_x, center.y);
+        let left = Point::new(center.x - radius_x, center.y);
+        commands.push(PathCommand::MoveTo(right));
+        commands.push(PathCommand::ArcTo {
+            radius_x,
+            radius_y,
+            rotation_degrees: 0.0,
+            large_arc: false,
+            sweep: true,
+            to: left,
+        });
+        commands.push(PathCommand::ArcTo {
+            radius_x,
+            radius_y,
+            rotation_degrees: 0.0,
+            large_arc: false,
+            sweep: true,
+            to: right,
+        });
+        commands.push(PathCommand::Close);
+    }
+    Ok(Some(PathGeometry { commands }))
+}
+
+fn path_contains_fill(
+    subpaths: &[crate::FlattenedSubpath],
+    point: Point,
+    fill_rule: FillRule,
+    tolerance: f64,
+) -> Result<bool> {
+    let mut even_odd_inside = false;
+    let mut winding_number = 0i64;
+    for subpath in subpaths {
+        let points = &subpath.points;
+        if points.len() < 2 {
+            continue;
+        }
+        // Fill closes every subpath implicitly, including subpaths without Close.
+        for index in 0..points.len() {
+            let start = points[index];
+            let end = points[(index + 1) % points.len()];
+            let (distance, _) = segment_distance(point, start, end)?;
+            if distance <= tolerance {
+                return Ok(true);
+            }
+            let crosses = (start.y > point.y) != (end.y > point.y);
+            if crosses {
+                let x_intersection = start.x
+                    + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
+                if x_intersection > point.x {
+                    even_odd_inside = !even_odd_inside;
+                }
+            }
+            let is_left = (end.x - start.x) * (point.y - start.y)
+                - (point.x - start.x) * (end.y - start.y);
+            if start.y <= point.y && end.y > point.y && is_left > 0.0 {
+                winding_number += 1;
+            } else if start.y > point.y && end.y <= point.y && is_left < 0.0 {
+                winding_number -= 1;
+            }
+        }
+    }
+    Ok(match fill_rule {
+        FillRule::EvenOdd => even_odd_inside,
+        FillRule::NonZero => winding_number != 0,
+    })
+}
+
+fn stroke_contains_point(
+    subpaths: &[crate::FlattenedSubpath],
+    point: Point,
+    stroke: &StrokeStyle,
+    tolerance: f64,
+) -> Result<bool> {
+    let radius = stroke.width * 0.5 + tolerance;
+    if !radius.is_finite() {
+        return Err(VectorError::InvalidStyle("stroke hit radius overflowed"));
+    }
+    for subpath in subpaths {
+        let mut path_distance = 0.0;
+        for segment in subpath.points.windows(2) {
+            let (distance, projection) = segment_distance(point, segment[0], segment[1])?;
+            let length = (segment[1].x - segment[0].x).hypot(segment[1].y - segment[0].y);
+            if distance <= radius && dash_is_on(path_distance + projection * length, &stroke.dash_array)? {
+                return Ok(true);
+            }
+            path_distance += length;
+        }
+    }
+    Ok(false)
+}
+
+fn dash_is_on(distance: f64, dash_array: &[f64]) -> Result<bool> {
+    if dash_array.is_empty() {
+        return Ok(true);
+    }
+    let repeats = if dash_array.len() % 2 == 0 { 1 } else { 2 };
+    let mut total = 0.0;
+    for value in dash_array {
+        total += *value;
+    }
+    if repeats == 2 {
+        total *= 2.0;
+    }
+    if !total.is_finite() || total <= 0.0 {
+        return Err(VectorError::InvalidStyle("stroke dash period overflowed"));
+    }
+    let mut position = distance.rem_euclid(total);
+    for index in 0..dash_array.len() * repeats {
+        let length = dash_array[index % dash_array.len()];
+        if position < length {
+            return Ok(index % 2 == 0);
+        }
+        position -= length;
+    }
+    Ok(true)
+}
+
+fn segment_distance(point: Point, start: Point, end: Point) -> Result<(f64, f64)> {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let length = dx.hypot(dy);
+    if !length.is_finite() {
+        return Err(VectorError::InvalidGeometry("hit-test segment length overflowed"));
+    }
+    if length <= f64::EPSILON {
+        let distance = (point.x - start.x).hypot(point.y - start.y);
+        if !distance.is_finite() {
+            return Err(VectorError::InvalidGeometry("hit-test distance overflowed"));
+        }
+        return Ok((distance, 0.0));
+    }
+    let unit_x = dx / length;
+    let unit_y = dy / length;
+    let relative_x = point.x - start.x;
+    let relative_y = point.y - start.y;
+    let projection = (relative_x * unit_x + relative_y * unit_y) / length;
+    if !projection.is_finite() {
+        return Err(VectorError::InvalidGeometry("hit-test projection overflowed"));
+    }
+    let projection = projection.clamp(0.0, 1.0);
+    let closest = Point::new(start.x + dx * projection, start.y + dy * projection);
+    let distance = (point.x - closest.x).hypot(point.y - closest.y);
+    if !distance.is_finite() {
+        return Err(VectorError::InvalidGeometry("hit-test distance overflowed"));
+    }
+    Ok((distance, projection))
+}
+
 fn collect_hits(
     nodes: &[VectorNode],
     layer_id: VectorLayerId,
@@ -740,6 +1246,102 @@ mod tests {
         let bounds = document.node_bounds(layer, child_id).unwrap().unwrap();
         assert_eq!(bounds.min(), Point::new(20.0, 26.0));
         assert_eq!(bounds.max(), Point::new(80.0, 66.0));
+    }
+
+    #[test]
+    fn exact_hit_test_obeys_even_odd_and_nonzero_fill_rules() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let id = document.allocate_node_id().unwrap();
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(0.0, 0.0)),
+                PathCommand::LineTo(Point::new(100.0, 0.0)),
+                PathCommand::LineTo(Point::new(100.0, 100.0)),
+                PathCommand::LineTo(Point::new(0.0, 100.0)),
+                PathCommand::Close,
+                PathCommand::MoveTo(Point::new(25.0, 25.0)),
+                PathCommand::LineTo(Point::new(75.0, 25.0)),
+                PathCommand::LineTo(Point::new(75.0, 75.0)),
+                PathCommand::LineTo(Point::new(25.0, 75.0)),
+                PathCommand::Close,
+            ],
+        };
+        let mut node = VectorNode::new(id, NodeKind::Path(path));
+        node.style.fill_rule = FillRule::EvenOdd;
+        document.add_node(layer, 0, node).unwrap();
+
+        let options = HitTestOptions::new(0.0, 0.1);
+        assert_eq!(document.hit_test(Point::new(10.0, 10.0), options).unwrap().len(), 1);
+        assert!(document.hit_test(Point::new(50.0, 50.0), options).unwrap().is_empty());
+
+        let mut style = find_node(&document.layers[0].nodes, id).unwrap().style.clone();
+        style.fill_rule = FillRule::NonZero;
+        document.set_node_style(layer, id, style).unwrap();
+        assert_eq!(document.hit_test(Point::new(50.0, 50.0), options).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn exact_hit_test_uses_stroke_width_tolerance_and_dash_intervals() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let id = document.allocate_node_id().unwrap();
+        let node = VectorNode::new(
+            id,
+            NodeKind::Line(crate::LineGeometry {
+                start: Point::new(10.0, 10.0),
+                end: Point::new(50.0, 10.0),
+            }),
+        );
+        document.add_node(layer, 0, node).unwrap();
+        document
+            .set_node_style(
+                layer,
+                id,
+                NodeStyle {
+                    fill: None,
+                    stroke: Some(StrokeStyle {
+                        color: Color::BLACK,
+                        width: 4.0,
+                        cap: crate::StrokeCap::Butt,
+                        join: crate::StrokeJoin::Bevel,
+                        miter_limit: 4.0,
+                        dash_array: vec![5.0, 5.0],
+                    }),
+                    fill_rule: FillRule::NonZero,
+                },
+            )
+            .unwrap();
+        let options = HitTestOptions::new(0.6, 0.1);
+        assert_eq!(document.hit_test(Point::new(12.0, 12.5), options).unwrap().len(), 1);
+        assert!(document.hit_test(Point::new(17.0, 10.0), options).unwrap().is_empty());
+        assert!(document.hit_test(Point::new(12.0, 13.0), options).unwrap().is_empty());
+    }
+
+    #[test]
+    fn exact_hit_test_composes_group_transforms_and_rejects_bad_tolerances() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let child = rectangle(&mut document, 0.0, 0.0)
+            .with_transform(AffineTransform::new(2.0, 0.0, 0.0, 2.0, 5.0, 7.0))
+            .unwrap();
+        let child_id = child.id;
+        let parent = group(&mut document, vec![child])
+            .with_transform(AffineTransform::new(1.0, 0.0, 0.0, 1.0, 11.0, 13.0))
+            .unwrap();
+        document.add_node(layer, 0, parent).unwrap();
+
+        assert_eq!(
+            document
+                .hit_test(Point::new(30.0, 30.0), HitTestOptions::default())
+                .unwrap()
+                .first()
+                .map(VectorHit::node_id),
+            Some(child_id)
+        );
+        assert!(document
+            .hit_test(Point::new(30.0, 30.0), HitTestOptions::new(-1.0, 0.1))
+            .is_err());
     }
 
     #[test]
