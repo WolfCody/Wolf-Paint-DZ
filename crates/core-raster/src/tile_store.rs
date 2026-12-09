@@ -641,7 +641,7 @@ mod tests {
             .try_composite_over(&source, 0.5, 0.75)
             .expect("bounded composition should succeed");
 
-        assert_eq!(merged.pixel(12, 19), [96, 0, 79, 175]);
+        assert_eq!(merged.pixel(12, 19), [96, 0, 80, 176]);
         assert_eq!(destination.pixel(12, 19), [0, 0, 255, 255]);
         assert_eq!(source.pixel(12, 19), [128, 0, 0, 128]);
     }

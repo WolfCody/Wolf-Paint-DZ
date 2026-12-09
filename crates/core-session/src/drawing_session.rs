@@ -2067,6 +2067,153 @@ mod tests {
     }
 
     #[test]
+    fn merge_down_keeps_composited_pixels_and_is_one_atomic_undo_redo_action() {
+        let (mut document, mut session, lower) = setup();
+        let upper = document.add_layer("Top").unwrap();
+        document.set_pixel(lower.0, 7, 9, 0xFF00_00FF).unwrap();
+        document.set_pixel(upper.0, 7, 9, 0x80_FF0000).unwrap();
+        document.set_pixel(upper.0, 31, 42, 0xFF00_FF00).unwrap();
+        session.set_active_layer(&document, upper).unwrap();
+
+        let merged = session.merge_layer_down(&mut document).unwrap();
+        assert_eq!(merged, lower);
+        assert_eq!(document.layer_ids(), &[lower]);
+        assert_eq!(session.active_layer_id(), Some(lower));
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(7, 9),
+            [128, 0, 127, 255],
+            "the upper half-transparent red pixel must be composited over opaque blue",
+        );
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(31, 42),
+            [0, 255, 0, 255],
+            "pixels that existed only in the upper layer must survive",
+        );
+        assert!(session.history.can_undo());
+        assert!(!session.history.can_redo());
+
+        assert!(session.undo(&mut document));
+        assert_eq!(document.layer_ids(), &[lower, upper]);
+        assert_eq!(session.active_layer_id(), Some(upper));
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(7, 9),
+            [0, 0, 255, 255],
+        );
+        assert_eq!(
+            document.layer_store(upper).unwrap().pixel(7, 9),
+            [128, 0, 0, 128],
+        );
+        assert_eq!(
+            document.layer_store(upper).unwrap().pixel(31, 42),
+            [0, 255, 0, 255],
+        );
+        assert!(!session.history.can_undo());
+        assert!(session.history.can_redo());
+
+        assert!(session.redo(&mut document));
+        assert_eq!(document.layer_ids(), &[lower]);
+        assert_eq!(session.active_layer_id(), Some(lower));
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(7, 9),
+            [128, 0, 127, 255],
+        );
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(31, 42),
+            [0, 255, 0, 255],
+        );
+        assert!(session.history.can_undo());
+        assert!(!session.history.can_redo());
+    }
+
+    #[test]
+    fn merge_down_bakes_layer_visibility_and_opacity_into_pixels() {
+        let (mut document, mut session, lower) = setup();
+        let upper = document.add_layer("Top").unwrap();
+        document.set_pixel(lower.0, 12, 19, 0xFF00_00FF).unwrap();
+        document.set_pixel(upper.0, 12, 19, 0x80_FF0000).unwrap();
+        document.set_layer_opacity(lower, 0.5).unwrap();
+        document.set_layer_opacity(upper, 0.75).unwrap();
+        session.set_active_layer(&document, upper).unwrap();
+
+        session.merge_layer_down(&mut document).unwrap();
+        let merged = document.layer(lower).unwrap();
+        assert_eq!(merged.opacity, 1.0);
+        assert!(merged.visible);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(12, 19),
+            [96, 0, 80, 176],
+        );
+
+        assert!(session.undo(&mut document));
+        assert_eq!(document.layer(lower).unwrap().opacity, 0.5);
+        assert_eq!(document.layer(upper).unwrap().opacity, 0.75);
+        assert_eq!(document.layer_store(lower).unwrap().pixel(12, 19), [0, 0, 255, 255]);
+        assert_eq!(document.layer_store(upper).unwrap().pixel(12, 19), [128, 0, 0, 128]);
+
+        assert!(session.redo(&mut document));
+        assert_eq!(document.layer(lower).unwrap().opacity, 1.0);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(12, 19),
+            [96, 0, 80, 176],
+        );
+    }
+
+    #[test]
+    fn merge_down_rejects_locked_layers_without_mutating_the_document() {
+        let (mut document, mut session, lower) = setup();
+        let upper = document.add_layer("Locked top").unwrap();
+        document.set_pixel(lower.0, 4, 5, 0xFFFF_0000).unwrap();
+        document.set_pixel(upper.0, 4, 5, 0xFF00_00FF).unwrap();
+        document.set_layer_locked(upper, true).unwrap();
+        session.set_active_layer(&document, upper).unwrap();
+
+        assert!(session.merge_layer_down(&mut document).is_err());
+        assert_eq!(document.layer_ids(), &[lower, upper]);
+        assert_eq!(document.layer_store(lower).unwrap().pixel(4, 5), [255, 0, 0, 255]);
+        assert_eq!(document.layer_store(upper).unwrap().pixel(4, 5), [0, 0, 255, 255]);
+        assert!(document.layer(upper).unwrap().locked);
+        assert_eq!(session.active_layer_id(), Some(upper));
+        assert!(!session.history.can_undo());
+        assert!(!session.history.can_redo());
+    }
+
+    #[test]
+    fn merge_down_tile_budget_failure_is_transactional() {
+        use core_model::TileMemoryBudget;
+
+        const TILE_BYTES: usize = 256 * 256 * 4;
+        let canvas = CanvasSize::new(512, 256).unwrap();
+        let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES * 2));
+        let mut document = Document::new_with_tile_memory_budget(
+            "merge-down-budget",
+            DocumentMode::Raster,
+            canvas,
+            Arc::clone(&budget),
+        )
+        .unwrap();
+        let lower = document.add_layer("Bottom").unwrap();
+        let upper = document.add_layer("Top").unwrap();
+        document.set_pixel(lower.0, 10, 10, 0xFFFF_0000).unwrap();
+        document.set_pixel(upper.0, 300, 10, 0xFF00_00FF).unwrap();
+
+        let mut session = DrawingSession::new(512, 256);
+        session.add_layer(lower);
+        session.set_active_layer(&document, upper).unwrap();
+        assert_eq!(budget.used_bytes(), TILE_BYTES * 2);
+
+        assert!(matches!(
+            session.merge_layer_down(&mut document),
+            Err(RpxError::ResourceLimit { .. })
+        ));
+        assert_eq!(document.layer_ids(), &[lower, upper]);
+        assert_eq!(document.layer_store(lower).unwrap().pixel(10, 10), [255, 0, 0, 255]);
+        assert_eq!(document.layer_store(upper).unwrap().pixel(300, 10), [0, 0, 255, 255]);
+        assert_eq!(budget.used_bytes(), TILE_BYTES * 2);
+        assert!(!session.history.can_undo());
+        assert!(!session.history.can_redo());
+    }
+
+    #[test]
     fn applying_import_creates_one_layer_and_one_atomic_undo_redo_action() {
         let (mut document, mut session, base_layer) = setup();
         let source = [

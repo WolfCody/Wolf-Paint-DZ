@@ -2,7 +2,9 @@
 
 use crate::error::{Result, RpxError};
 use crate::raster_layer::{LayerId, LayerMeta};
-use core_raster::{TileCoord, TileMemoryBudget, TileStore, TileStoreInsertError};
+use core_raster::{
+    TileCoord, TileMemoryBudget, TileStore, TileStoreInsertError, TileStoreMutationError,
+};
 use std::sync::Arc;
 
 pub const TILE_SIZE: u32 = 256;
