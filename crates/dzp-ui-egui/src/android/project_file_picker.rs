@@ -4,14 +4,14 @@
 //! ParcelFileDescriptors. Rust owns bounded transfer to/from app-private staging,
 //! RPX parsing, raster encoding and editor state.
 
-use std::path::{Path, PathBuf};
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use crate::saf_transfer::{
     copy_path_to_owned_fd, stage_from_owned_fd, MAX_PROJECT_TRANSFER_BYTES,
     MAX_RASTER_EXPORT_BYTES,
 };
-use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
 use jni::vm::JavaVM;
@@ -22,6 +22,19 @@ use jni::{
     objects::{JClass, JString},
 };
 use winit::platform::android::activity::AndroidApp;
+
+const EXPORT_FORMAT_RPX: i32 = 0;
+const EXPORT_FORMAT_PNG: i32 = 1;
+const EXPORT_FORMAT_JPEG: i32 = 2;
+const EXPORT_FORMAT_WEBP: i32 = 3;
+
+#[derive(Clone, Copy)]
+enum ExportFormat {
+    Rpx,
+    Png,
+    Jpeg,
+    Webp,
+}
 
 #[derive(Debug)]
 pub(crate) enum ProjectFileEvent {
@@ -248,11 +261,11 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
         let source_path = source_path.try_to_string(env)?;
         let display_name = display_name.try_to_string(env)?;
-        let (maximum_bytes, event) = match format {
-            0 => (MAX_PROJECT_TRANSFER_BYTES, 0),
-            1 => (MAX_RASTER_EXPORT_BYTES, 1),
-            2 => (MAX_RASTER_EXPORT_BYTES, 2),
-            3 => (MAX_RASTER_EXPORT_BYTES, 3),
+        let (maximum_bytes, export_format) = match format {
+            EXPORT_FORMAT_RPX => (MAX_PROJECT_TRANSFER_BYTES, ExportFormat::Rpx),
+            EXPORT_FORMAT_PNG => (MAX_RASTER_EXPORT_BYTES, ExportFormat::Png),
+            EXPORT_FORMAT_JPEG => (MAX_RASTER_EXPORT_BYTES, ExportFormat::Jpeg),
+            EXPORT_FORMAT_WEBP => (MAX_RASTER_EXPORT_BYTES, ExportFormat::Webp),
             _ => {
                 set_event(ProjectFileEvent::Failed(
                     "Android requested an unknown export format".to_owned(),
@@ -273,14 +286,18 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
             ));
             return Ok(());
         };
-        match copy_path_to_owned_fd(Path::new(&source_path), descriptor, maximum_bytes) {
+        match copy_path_to_owned_fd(
+            Path::new(&source_path),
+            descriptor,
+            maximum_bytes,
+        ) {
             Ok(_) => {
                 let _ = fs::remove_file(&source_path);
-                set_event(match event {
-                    0 => ProjectFileEvent::RpxSaved { display_name },
-                    1 => ProjectFileEvent::PngExported { display_name },
-                    2 => ProjectFileEvent::JpegExported { display_name },
-                    _ => ProjectFileEvent::WebpExported { display_name },
+                set_event(match export_format {
+                    ExportFormat::Rpx => ProjectFileEvent::RpxSaved { display_name },
+                    ExportFormat::Png => ProjectFileEvent::PngExported { display_name },
+                    ExportFormat::Jpeg => ProjectFileEvent::JpegExported { display_name },
+                    ExportFormat::Webp => ProjectFileEvent::WebpExported { display_name },
                 });
             }
             Err(error) => set_event(ProjectFileEvent::Failed(format!(
