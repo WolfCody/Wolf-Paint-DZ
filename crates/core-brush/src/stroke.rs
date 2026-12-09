@@ -1,4 +1,4 @@
-use crate::brush::Brush;
+use crate::brush::{Brush, StylusInput};
 use crate::stroke_buffer::{DEFAULT_ACTIVE_STROKE_BUDGET_BYTES, StrokeBuffer, StrokeMemoryBudget};
 use crate::{StrokeError, StrokeTileSnapshot};
 use core_raster::tile_store::TileStore;
@@ -30,6 +30,7 @@ pub struct StrokeState {
     last_x: f32,
     last_y: f32,
     last_pressure: f32,
+    last_stylus_input: StylusInput,
     distance_acc: f32,
     last_spacing: f32,
     brush: Brush,
@@ -75,6 +76,33 @@ impl StrokeState {
             x,
             y,
             pressure,
+            StylusInput::default(),
+            store,
+            canvas_w,
+            canvas_h,
+            brush,
+            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
+            None,
+        )
+    }
+
+    /// Starts a stroke with an initial native stylus orientation sample.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_with_stylus_input(
+        x: f32,
+        y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+    ) -> Result<Self, StrokeError> {
+        Self::begin_internal(
+            x,
+            y,
+            pressure,
+            stylus_input,
             store,
             canvas_w,
             canvas_h,
@@ -101,6 +129,34 @@ impl StrokeState {
             x,
             y,
             pressure,
+            StylusInput::default(),
+            store,
+            canvas_w,
+            canvas_h,
+            brush,
+            DEFAULT_ACTIVE_STROKE_BUDGET_BYTES,
+            Some(shared_budget),
+        )
+    }
+
+    /// Starts a stylus stroke while reserving from the engine-wide active-stroke budget.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_with_shared_budget_and_stylus_input(
+        x: f32,
+        y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        shared_budget: Arc<StrokeMemoryBudget>,
+    ) -> Result<Self, StrokeError> {
+        Self::begin_internal(
+            x,
+            y,
+            pressure,
+            stylus_input,
             store,
             canvas_w,
             canvas_h,
@@ -127,6 +183,7 @@ impl StrokeState {
             x,
             y,
             pressure,
+            StylusInput::default(),
             store,
             canvas_w,
             canvas_h,
@@ -141,6 +198,7 @@ impl StrokeState {
         x: f32,
         y: f32,
         pressure: f32,
+        stylus_input: StylusInput,
         store: &mut TileStore,
         canvas_w: u32,
         canvas_h: u32,
@@ -150,13 +208,21 @@ impl StrokeState {
     ) -> Result<Self, StrokeError> {
         let brush = brush.clone();
         let pressure = pressure.clamp(0.01, 1.0);
+        let stylus_input = stylus_input.sanitized();
         let mut buffer = match shared_budget {
             Some(shared_budget) => StrokeBuffer::with_shared_budget(budget_bytes, shared_budget),
             None => StrokeBuffer::with_budget(budget_bytes),
         };
-        if let Err(error) =
-            buffer.accumulate_dab_and_preview(store, canvas_w, canvas_h, &brush, x, y, pressure)
-        {
+        if let Err(error) = buffer.accumulate_dab_and_preview_with_stylus_input(
+            store,
+            canvas_w,
+            canvas_h,
+            &brush,
+            x,
+            y,
+            pressure,
+            stylus_input,
+        ) {
             buffer.cancel(store);
             return Err(error);
         }
@@ -165,6 +231,7 @@ impl StrokeState {
             last_x: x,
             last_y: y,
             last_pressure: pressure,
+            last_stylus_input: stylus_input,
             distance_acc: 0.0,
             last_spacing: effective_dab_spacing(&brush, 1.0, 0.0, 0.0),
             brush,
@@ -206,6 +273,27 @@ impl StrokeState {
         canvas_size: [u32; 2],
         zoom: f32,
     ) -> Result<(), StrokeError> {
+        self.move_to_with_zoom_and_stylus_input(
+            position,
+            pressure,
+            StylusInput::default(),
+            store,
+            canvas_size,
+            zoom,
+        )
+    }
+
+    /// Resamples pointer geometry and tilt axes together so every generated dab
+    /// reflects the interpolated physical stylus orientation.
+    pub fn move_to_with_zoom_and_stylus_input(
+        &mut self,
+        position: [f32; 2],
+        pressure: f32,
+        stylus_input: StylusInput,
+        store: &mut TileStore,
+        canvas_size: [u32; 2],
+        zoom: f32,
+    ) -> Result<(), StrokeError> {
         let [x, y] = position;
         let [canvas_w, canvas_h] = canvas_size;
         if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
@@ -213,6 +301,7 @@ impl StrokeState {
         }
 
         let pressure = pressure.clamp(0.01, 1.0);
+        let stylus_input = stylus_input.sanitized();
         let dx = x - self.last_x;
         let dy = y - self.last_y;
         let distance = dx.hypot(dy);
@@ -224,14 +313,16 @@ impl StrokeState {
             self.last_x = x;
             self.last_y = y;
             self.last_pressure = pressure;
+            self.last_stylus_input = stylus_input;
             self.distance_acc = 0.0;
             self.last_spacing = effective_dab_spacing(&self.brush, zoom, 0.0, 0.0);
             return Ok(());
         }
 
         if distance <= f32::EPSILON {
-            if (pressure - self.last_pressure).abs() >= 0.02
-                && let Err(error) = self.buffer.accumulate_dab_and_preview(
+            if ((pressure - self.last_pressure).abs() >= 0.02
+                || stylus_input != self.last_stylus_input)
+                && let Err(error) = self.buffer.accumulate_dab_and_preview_with_stylus_input(
                     store,
                     canvas_w,
                     canvas_h,
@@ -239,12 +330,14 @@ impl StrokeState {
                     x,
                     y,
                     pressure,
+                    stylus_input,
                 )
             {
                 self.rollback_after_error(store);
                 return Err(error);
             }
             self.last_pressure = pressure;
+            self.last_stylus_input = stylus_input;
             return Ok(());
         }
 
@@ -266,7 +359,8 @@ impl StrokeState {
             let dab_x = self.last_x + dx * t;
             let dab_y = self.last_y + dy * t;
             let dab_pressure = self.last_pressure + (pressure - self.last_pressure) * t;
-            if let Err(error) = self.buffer.accumulate_dab_and_preview(
+            let dab_stylus_input = self.last_stylus_input.interpolate(stylus_input, t);
+            if let Err(error) = self.buffer.accumulate_dab_and_preview_with_stylus_input(
                 store,
                 canvas_w,
                 canvas_h,
@@ -274,6 +368,7 @@ impl StrokeState {
                 dab_x,
                 dab_y,
                 dab_pressure.clamp(0.01, 1.0),
+                dab_stylus_input,
             ) {
                 self.rollback_after_error(store);
                 return Err(error);
@@ -285,6 +380,7 @@ impl StrokeState {
         self.last_x = x;
         self.last_y = y;
         self.last_pressure = pressure;
+        self.last_stylus_input = stylus_input;
         Ok(())
     }
 
@@ -297,7 +393,7 @@ impl StrokeState {
         canvas_h: u32,
     ) -> Result<Vec<StrokeTileSnapshot>, StrokeError> {
         if self.distance_acc > 0.001
-            && let Err(error) = self.buffer.accumulate_dab_and_preview(
+            && let Err(error) = self.buffer.accumulate_dab_and_preview_with_stylus_input(
                 store,
                 canvas_w,
                 canvas_h,
@@ -305,6 +401,7 @@ impl StrokeState {
                 self.last_x,
                 self.last_y,
                 self.last_pressure,
+                self.last_stylus_input,
             )
         {
             self.buffer.cancel(store);
