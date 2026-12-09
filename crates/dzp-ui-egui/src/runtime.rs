@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve, StylusInput, TiltDynamics};
+use core_brush::{
+    BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve, StylusInput, TiltDynamics,
+};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
@@ -1054,13 +1056,9 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = self.session.stroke_move_with_stylus_input(
-            &mut document,
-            x,
-            y,
-            pressure,
-            stylus_input,
-        );
+        let result =
+            self.session
+                .stroke_move_with_stylus_input(&mut document, x, y, pressure, stylus_input);
         drop(document);
         if result.is_err() {
             if let Some(rect) = self.active_stroke_rect.take() {
