@@ -173,12 +173,12 @@ impl FloatingWindowManager {
     /// Sets the stored orientation without changing the saved rectangle.
     /// Used when restoring a layout snapshot that already contains rotated geometry.
     pub fn set_rotated(&mut self, kind: FloatingWindowKind, rotated: bool) {
-        if let Some(window) = self.windows.get_mut(&kind) {
-            if window.rotated != rotated {
-                window.min_size.swap(0, 1);
-                window.max_size.swap(0, 1);
-                window.rotated = rotated;
-            }
+        if let Some(window) = self.windows.get_mut(&kind)
+            && window.rotated != rotated
+        {
+            window.min_size.swap(0, 1);
+            window.max_size.swap(0, 1);
+            window.rotated = rotated;
         }
     }
 
