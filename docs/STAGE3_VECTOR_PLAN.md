@@ -27,6 +27,18 @@
 
 ### 3.2 Vector editing operations
 
+- [x] Implement leaf geometry and style replacement with stable-ID preservation and validation-before-mutation.
+- [x] Implement same-layer z-order changes and group reparenting with cycle, depth and allocation guards.
+- [x] Add conservative world-space bounds for primitives, paths, text and nested groups.
+- [x] Add topmost-first broad-phase AABB hit candidates and an ephemeral stable-ID selection holder.
+- [ ] Add exact fill/stroke narrow-phase hit testing with fill-rule and tolerance semantics.
+- [ ] Add deterministic path flattening and curve subdivision with depth/segment limits.
+- [ ] Define undo/redo snapshots or deltas without duplicating unbounded scene payloads.
+- [ ] Add allocation-failure injection and transactional mutation tests for every tree operation.
+
+**Current scope note:** text bounds are font-metric estimates; path bounds use the control hull and a conservative arc envelope. Hit testing returns AABB candidates, not exact geometric hits. Selection is an ID holder and is not yet wired to the editor or history.
+
+
 - Implement nested group insertion, removal/reparenting, z-order changes, selection/hit-testing and geometry editing without invalidating stable IDs.
 - Add deterministic bounds and transform composition tests, including singular and extreme transforms.
 - Define undo/redo snapshots or deltas without duplicating unbounded scene payloads.
