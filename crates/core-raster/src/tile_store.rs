@@ -293,6 +293,105 @@ impl TileStore {
             .map(|(coord, allocation)| (*coord, allocation))
     }
 
+    /// Returns a deterministic union of the occupied tile coordinates from two stores.
+    pub fn try_union_coords(
+        &self,
+        other: &TileStore,
+    ) -> Result<Vec<TileCoord>, std::collections::TryReserveError> {
+        let capacity = self.tiles.len().saturating_add(other.tiles.len());
+        let mut coordinates = Vec::new();
+        coordinates.try_reserve(capacity)?;
+        coordinates.extend(self.tiles.keys().copied());
+        coordinates.extend(other.tiles.keys().copied());
+        coordinates.sort_unstable_by_key(|coord| (coord.y, coord.x));
+        coordinates.dedup();
+        Ok(coordinates)
+    }
+
+    /// Creates an empty store using the same shared payload budget as this store.
+    pub fn empty_like(&self) -> TileStore {
+        TileStore {
+            tiles: HashMap::new(),
+            memory_budget: self.memory_budget.clone(),
+        }
+    }
+
+    /// Composites another store above this store and returns a new sparse store.
+    ///
+    /// Source and destination are premultiplied RGBA8. Their opacities are applied
+    /// before source-over composition, matching the editor compositor. All output
+    /// allocation goes through the same shared tile-memory budget; on any failure
+    /// the two input stores remain unchanged and the partial output is dropped.
+    pub fn try_composite_over(
+        &self,
+        over: &TileStore,
+        destination_opacity: f32,
+        source_opacity: f32,
+    ) -> Result<TileStore, TileStoreMutationError> {
+        let destination_opacity = if destination_opacity.is_finite() {
+            destination_opacity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let source_opacity = if source_opacity.is_finite() {
+            source_opacity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let coordinates = self
+            .try_union_coords(over)
+            .map_err(TileStoreMutationError::Allocation)?;
+        let mut output = self.empty_like();
+
+        for coord in coordinates {
+            let Some((origin_x, origin_y)) = coord.origin() else {
+                continue;
+            };
+            let tile = output.try_tile_mut(coord)?;
+            for local_y in 0..TILE_SIZE {
+                let Some(y) = origin_y.checked_add(local_y) else {
+                    continue;
+                };
+                for local_x in 0..TILE_SIZE {
+                    let Some(x) = origin_x.checked_add(local_x) else {
+                        continue;
+                    };
+                    let destination = self.pixel(x, y);
+                    let source = over.pixel(x, y);
+                    let source_alpha = f32::from(source[3]) / 255.0 * source_opacity;
+                    let destination_alpha = f32::from(destination[3]) / 255.0
+                        * destination_opacity;
+                    let inverse_source = 1.0 - source_alpha;
+                    let alpha = source_alpha + destination_alpha * inverse_source;
+
+                    let pixel = if alpha <= f32::EPSILON {
+                        [0, 0, 0, 0]
+                    } else {
+                        let channel = |index: usize| {
+                            ((f32::from(source[index]) / 255.0 * source_opacity
+                                + f32::from(destination[index]) / 255.0
+                                    * destination_opacity
+                                    * inverse_source)
+                                * 255.0)
+                                .round()
+                                .clamp(0.0, 255.0) as u8
+                        };
+                        [
+                            channel(0),
+                            channel(1),
+                            channel(2),
+                            (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+                        ]
+                    };
+                    tile.set(local_x, local_y, pixel);
+                }
+            }
+            output.prune_transparent(coord);
+        }
+
+        Ok(output)
+    }
+
     /// Mutable access that reports a budget error instead of allocating past the cap.
     ///
     /// A missing tile reserves one payload. A shared tile reserves a second payload
@@ -530,6 +629,51 @@ mod tests {
         assert_eq!(store.pixel(0, 0), TRANSPARENT);
         assert_eq!(store.pixel(7999, 7999), TRANSPARENT);
         assert!(store.tile(TileCoord::new(0, 0)).is_none());
+    }
+
+    #[test]
+    fn source_over_composition_matches_layer_opacity_and_premultiplied_alpha() {
+        let mut destination = TileStore::new();
+        let mut source = TileStore::new();
+        destination.set_pixel(12, 19, [0, 0, 255, 255]);
+        source.set_pixel(12, 19, [128, 0, 0, 128]);
+
+        let merged = destination
+            .try_composite_over(&source, 0.5, 0.75)
+            .expect("bounded composition should succeed");
+
+        assert_eq!(merged.pixel(12, 19), [96, 0, 79, 175]);
+        assert_eq!(destination.pixel(12, 19), [0, 0, 255, 255]);
+        assert_eq!(source.pixel(12, 19), [128, 0, 0, 128]);
+    }
+
+    #[test]
+    fn source_over_composition_prunes_fully_transparent_tiles() {
+        let destination = TileStore::new();
+        let source = TileStore::new();
+        let merged = destination
+            .try_composite_over(&source, 1.0, 1.0)
+            .expect("empty stores should compose");
+
+        assert!(merged.is_empty());
+        assert_eq!(merged.resident_bytes(), 0);
+    }
+
+    #[test]
+    fn source_over_budget_failure_preserves_both_input_stores() {
+        let budget = Arc::new(TileMemoryBudget::new(TILE_BYTES * 2));
+        let mut destination = TileStore::with_budget(Arc::clone(&budget));
+        let mut source = TileStore::with_budget(Arc::clone(&budget));
+        destination.set_pixel(0, 0, RED);
+        source.set_pixel(TILE_SIZE, 0, BLUE);
+        let before_destination = destination.pixel(0, 0);
+        let before_source = source.pixel(TILE_SIZE, 0);
+
+        let result = destination.try_composite_over(&source, 1.0, 1.0);
+        assert!(matches!(result, Err(TileStoreMutationError::BudgetExceeded(_))));
+        assert_eq!(destination.pixel(0, 0), before_destination);
+        assert_eq!(source.pixel(TILE_SIZE, 0), before_source);
+        assert_eq!(budget.used_bytes(), TILE_BYTES * 2);
     }
 
     #[test]

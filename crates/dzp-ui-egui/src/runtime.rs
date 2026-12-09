@@ -1228,6 +1228,25 @@ impl EditorRuntime {
         Ok(duplicate.0)
     }
 
+    /// Merges the selected layer into the layer directly below and records one Undo action.
+    pub fn merge_layer_down(&mut self, id: u64) -> Result<u64> {
+        if self.session.active_layer_id() != Some(LayerId(id)) {
+            return Err(RpxError::InvalidArgument(
+                "select the layer before using Merge Down".into(),
+            ));
+        }
+        self.stroke_cancel();
+        let mut document = self
+            .document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let merged = self.session.merge_layer_down(&mut document)?;
+        drop(document);
+        self.mark_full_frame_dirty();
+        self.mark_document_dirty(self.document_handle);
+        Ok(merged.0)
+    }
+
     pub fn remove_layer(&mut self, id: u64) -> Result<()> {
         self.stroke_cancel();
         let mut document = self

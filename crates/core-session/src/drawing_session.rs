@@ -241,6 +241,86 @@ impl DrawingSession {
         Ok(duplicate)
     }
 
+    /// Merges the active raster layer into the immediately lower layer.
+    ///
+    /// The output is prepared under the shared tile budget before history or document
+    /// state changes. One Undo restores the two original layers and their exact pixels.
+    pub fn merge_layer_down(&mut self, document: &mut Document) -> Result<LayerId> {
+        if self.image_import_preview.is_some() {
+            return Err(RpxError::InvalidArgument(
+                "apply or cancel the image-import preview before merging layers".into(),
+            ));
+        }
+        if self.stroke.is_some() {
+            self.stroke_cancel(document);
+        }
+        let upper_layer = self.active_layer.ok_or_else(|| {
+            RpxError::InvalidArgument("select the upper layer before Merge Down".into())
+        })?;
+        let upper_index = document
+            .layer_index(upper_layer)
+            .ok_or_else(|| RpxError::InvalidArgument("active layer no longer exists".into()))?;
+        if upper_index == 0 {
+            return Err(RpxError::InvalidArgument(
+                "the active layer has no layer below it".into(),
+            ));
+        }
+        let lower_layer = document.layer_ids()[upper_index - 1];
+        let prepared = document.prepare_layer_merge(lower_layer, upper_layer)?;
+
+        let lower_store = document.layer_store(lower_layer).ok_or_else(|| {
+            RpxError::Internal("Merge Down destination tile store is missing".into())
+        })?;
+        let upper_store = document.layer_store(upper_layer).ok_or_else(|| {
+            RpxError::Internal("Merge Down source tile store is missing".into())
+        })?;
+        let coordinates = lower_store
+            .try_union_coords(upper_store)
+            .map_err(|error| {
+                RpxError::Internal(format!(
+                    "unable to reserve Merge Down tile coordinate list: {error}"
+                ))
+            })?;
+        let mut tile_snapshots = Vec::new();
+        tile_snapshots
+            .try_reserve_exact(coordinates.len())
+            .map_err(|error| {
+                RpxError::Internal(format!(
+                    "unable to reserve Merge Down Undo snapshots: {error}"
+                ))
+            })?;
+        for coord in coordinates {
+            tile_snapshots.push(TileSnapshot {
+                layer: lower_layer,
+                coord,
+                before: lower_store.shared_tile(coord).cloned(),
+            });
+        }
+
+        let upper_snapshot = document.snapshot_layer(upper_layer)?;
+        if let Err(error) = self.history.push_merged_layer(
+            lower_layer,
+            upper_layer,
+            StrokeEntry {
+                tiles: tile_snapshots,
+            },
+            upper_snapshot,
+        ) {
+            return Err(RpxError::ResourceLimit {
+                requested_bytes: error.requested_bytes,
+                budget_bytes: error.budget_bytes,
+            });
+        }
+
+        if let Err(error) = document.commit_layer_merge(prepared) {
+            self.history
+                .discard_last_merged_layer(lower_layer, upper_layer);
+            return Err(error);
+        }
+        self.active_layer = Some(lower_layer);
+        Ok(lower_layer)
+    }
+
     /// Updates the output surface size and fits the canvas exactly once when the editor opens.
     /// Further resizes keep the user's current zoom, rotation and pan.
     pub fn prepare_viewport(&mut self, document: &Document, screen_w: u32, screen_h: u32) {
@@ -849,10 +929,15 @@ impl DrawingSession {
         if self.stroke.is_some() {
             self.stroke_cancel(document);
         }
+        let merged_upper = self.history.undo_merged_upper_layer_id();
         let created_layer = self.history.undo_created_layer_id();
         let changed = self.history.undo(document);
-        if changed && created_layer == self.active_layer {
-            self.active_layer = document.layer_ids().last().copied();
+        if changed {
+            if let Some(layer) = merged_upper {
+                self.active_layer = Some(layer);
+            } else if created_layer == self.active_layer {
+                self.active_layer = document.layer_ids().last().copied();
+            }
         }
         changed
     }
@@ -865,10 +950,15 @@ impl DrawingSession {
         if self.stroke.is_some() {
             self.stroke_cancel(document);
         }
+        let merged_lower = self.history.redo_merged_lower_layer_id();
         let created_layer = self.history.redo_created_layer_id();
         let changed = self.history.redo(document);
-        if changed && let Some(layer) = created_layer {
-            self.active_layer = Some(layer);
+        if changed {
+            if let Some(layer) = merged_lower {
+                self.active_layer = Some(layer);
+            } else if let Some(layer) = created_layer {
+                self.active_layer = Some(layer);
+            }
         }
         changed
     }

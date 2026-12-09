@@ -18,7 +18,8 @@ pub use core_raster::{
 };
 pub use document::{
     BYTES_PER_PIXEL, CanvasSize, Document, DocumentInfo, DocumentLayerSnapshot, DocumentMode,
-    MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_NAME_CHARS, TILE_SIZE, TileGrid,
+    MAX_CANVAS_DIMENSION, MAX_CANVAS_PIXELS, MAX_NAME_CHARS, PreparedLayerMerge, TILE_SIZE,
+    TileGrid,
 };
 pub use engine::{DEFAULT_TILE_MEMORY_BUDGET_BYTES, Engine, EngineConfig};
 pub use error::{ErrorKind, Result, RpxError};

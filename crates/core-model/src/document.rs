@@ -144,6 +144,15 @@ pub struct DocumentLayerSnapshot {
     pub store: TileStore,
 }
 
+/// Prepared, allocation-complete state for a Merge Down operation.
+/// The fields are private so a prepared merge cannot be modified by the UI.
+pub struct PreparedLayerMerge {
+    lower_layer: LayerId,
+    upper_layer: LayerId,
+    merged_store: TileStore,
+    merged_visible: bool,
+}
+
 /// The document is the single source of truth for layer metadata and raster pixels.
 #[derive(Debug)]
 pub struct Document {
@@ -423,6 +432,167 @@ impl Document {
             index,
             store,
         })
+    }
+
+    /// Builds a budgeted, transactional Merge Down candidate for adjacent raster layers.
+    /// The lower layer is the destination and the upper layer is composited over it.
+    pub fn prepare_layer_merge(
+        &self,
+        lower_id: LayerId,
+        upper_id: LayerId,
+    ) -> Result<PreparedLayerMerge> {
+        if self.mode != DocumentMode::Raster {
+            return Err(RpxError::InvalidArgument(
+                "Merge Down is available only for raster documents".into(),
+            ));
+        }
+        let lower_index = self
+            .layer_index(lower_id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", lower_id.0)))?;
+        let upper_index = self
+            .layer_index(upper_id)
+            .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", upper_id.0)))?;
+        if upper_index != lower_index + 1 {
+            return Err(RpxError::InvalidArgument(
+                "Merge Down requires the active layer to sit directly above its destination"
+                    .into(),
+            ));
+        }
+
+        let lower = self.layers.get(&lower_id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} metadata is missing", lower_id.0))
+        })?;
+        let upper = self.layers.get(&upper_id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} metadata is missing", upper_id.0))
+        })?;
+        if lower.locked || upper.locked {
+            return Err(RpxError::InvalidArgument(
+                "unlock both layers before merging them".into(),
+            ));
+        }
+        if !lower.opacity.is_finite()
+            || !(0.0..=1.0).contains(&lower.opacity)
+            || !upper.opacity.is_finite()
+            || !(0.0..=1.0).contains(&upper.opacity)
+        {
+            return Err(RpxError::InvalidArgument(
+                "layer opacity is invalid; refusing to merge".into(),
+            ));
+        }
+
+        let lower_store = self.stores.get(&lower_id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} tile store is missing", lower_id.0))
+        })?;
+        let upper_store = self.stores.get(&upper_id).ok_or_else(|| {
+            RpxError::Internal(format!("layer {} tile store is missing", upper_id.0))
+        })?;
+        let destination_opacity = if lower.visible { lower.opacity } else { 0.0 };
+        let source_opacity = if upper.visible { upper.opacity } else { 0.0 };
+        let merged_store = lower_store
+            .try_composite_over(upper_store, destination_opacity, source_opacity)
+            .map_err(|error| match error {
+                TileStoreMutationError::BudgetExceeded(error) => RpxError::ResourceLimit {
+                    requested_bytes: error.requested_bytes,
+                    budget_bytes: error.budget_bytes,
+                },
+                TileStoreMutationError::Allocation(error) => RpxError::Internal(format!(
+                    "unable to allocate merged raster tile storage: {error}"
+                )),
+                TileStoreMutationError::InvariantViolation => RpxError::Internal(
+                    "merged raster tile store violated its mutable-access invariant".into(),
+                ),
+            })?;
+
+        Ok(PreparedLayerMerge {
+            lower_layer: lower_id,
+            upper_layer: upper_id,
+            merged_store,
+            merged_visible: lower.visible || upper.visible,
+        })
+    }
+
+    /// Commits a previously prepared merge. All validation is completed before
+    /// the document is changed; the remaining operations only move existing state.
+    pub fn commit_layer_merge(&mut self, prepared: PreparedLayerMerge) -> Result<()> {
+        let lower_index = self
+            .layer_index(prepared.lower_layer)
+            .ok_or_else(|| RpxError::InvalidArgument("merge destination layer disappeared".into()))?;
+        let upper_index = self
+            .layer_index(prepared.upper_layer)
+            .ok_or_else(|| RpxError::InvalidArgument("merge source layer disappeared".into()))?;
+        if upper_index != lower_index + 1
+            || !self.layers.contains_key(&prepared.lower_layer)
+            || !self.layers.contains_key(&prepared.upper_layer)
+            || !self.stores.contains_key(&prepared.lower_layer)
+            || !self.stores.contains_key(&prepared.upper_layer)
+        {
+            return Err(RpxError::InvalidArgument(
+                "the layer stack changed before Merge Down could commit".into(),
+            ));
+        }
+
+        self.layers.remove(&prepared.upper_layer);
+        self.stores.remove(&prepared.upper_layer);
+        self.layer_order.remove(upper_index);
+        self.stores
+            .insert(prepared.lower_layer, prepared.merged_store);
+        if let Some(lower) = self.layers.get_mut(&prepared.lower_layer) {
+            lower.visible = prepared.merged_visible;
+            lower.opacity = 1.0;
+        }
+        Ok(())
+    }
+
+    /// Exchanges a live layer with an optional snapshot.
+    ///
+    /// Some(snapshot) restores or replaces a layer; None removes the live layer.
+    /// The snapshot slot receives the previous live state, making the operation
+    /// reversible without cloning tile payloads.
+    pub fn exchange_layer_snapshot(
+        &mut self,
+        id: LayerId,
+        snapshot: &mut Option<DocumentLayerSnapshot>,
+    ) -> Result<()> {
+        if snapshot
+            .as_ref()
+            .is_some_and(|candidate| candidate.metadata.id != id)
+        {
+            return Err(RpxError::InvalidArgument(
+                "layer snapshot ID does not match the exchange target".into(),
+            ));
+        }
+        let current_exists = self.layer_index(id).is_some();
+        if snapshot.is_none() && !current_exists {
+            return Err(RpxError::InvalidArgument(format!(
+                "layer {} is absent from both the document and its history snapshot",
+                id.0
+            )));
+        }
+        if snapshot.is_some() && !current_exists {
+            self.layers.try_reserve(1).map_err(|error| {
+                RpxError::Internal(format!("unable to reserve exchanged layer metadata: {error}"))
+            })?;
+            self.stores.try_reserve(1).map_err(|error| {
+                RpxError::Internal(format!("unable to reserve exchanged layer storage: {error}"))
+            })?;
+            self.layer_order.try_reserve(1).map_err(|error| {
+                RpxError::Internal(format!("unable to reserve exchanged layer order: {error}"))
+            })?;
+        }
+
+        let previous = if current_exists {
+            Some(self.take_layer_snapshot(id)?)
+        } else {
+            None
+        };
+        if let Some(target) = snapshot.take() {
+            let index = target.index.min(self.layer_order.len());
+            self.layers.insert(id, target.metadata);
+            self.stores.insert(id, target.store);
+            self.layer_order.insert(index, id);
+        }
+        *snapshot = previous;
+        Ok(())
     }
 
     /// Restores a layer snapshot at its original document order without reusing IDs.

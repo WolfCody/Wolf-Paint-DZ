@@ -102,6 +102,13 @@ pub struct HistoryPushError {
 enum HistoryEntry {
     Tiles(StrokeEntry),
     CreatedLayer(DocumentLayerSnapshot),
+    MergedLayer {
+        lower_layer: LayerId,
+        upper_layer: LayerId,
+        tiles: StrokeEntry,
+        upper_snapshot: Option<DocumentLayerSnapshot>,
+        valid: bool,
+    },
 }
 
 impl HistoryEntry {
@@ -109,6 +116,15 @@ impl HistoryEntry {
         match self {
             Self::Tiles(entry) => entry.cost_bytes(),
             Self::CreatedLayer(layer) => layer.store.len().saturating_mul(TILE_BYTES),
+            Self::MergedLayer {
+                tiles,
+                upper_snapshot,
+                ..
+            } => tiles.cost_bytes().saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            ),
         }
     }
 
@@ -120,6 +136,24 @@ impl HistoryEntry {
                 snapshot.metadata.id = LayerId(0);
             }
             Self::CreatedLayer(_) => {}
+            Self::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            } => {
+                tiles.remove_layer(layer);
+                if *lower_layer == layer || *upper_layer == layer {
+                    *valid = false;
+                }
+                if let Some(snapshot) = upper_snapshot
+                    && snapshot.metadata.id == layer
+                {
+                    snapshot.metadata.id = LayerId(0);
+                    *valid = false;
+                }
+            }
         }
     }
 
@@ -127,6 +161,7 @@ impl HistoryEntry {
         match self {
             Self::Tiles(entry) => entry.tiles.is_empty(),
             Self::CreatedLayer(snapshot) => snapshot.metadata.id.0 == 0,
+            Self::MergedLayer { valid, .. } => !valid,
         }
     }
 }
@@ -365,6 +400,151 @@ impl History {
         Ok(())
     }
 
+    /// Retains the lower-layer tile delta and removed upper-layer snapshot as one action.
+    /// A failed reservation leaves the existing Undo/Redo stacks unchanged.
+    pub fn push_merged_layer(
+        &mut self,
+        lower_layer: LayerId,
+        upper_layer: LayerId,
+        tiles: StrokeEntry,
+        upper_snapshot: DocumentLayerSnapshot,
+    ) -> Result<(), HistoryPushError> {
+        if upper_snapshot.metadata.id != upper_layer {
+            return Err(HistoryPushError {
+                requested_bytes: usize::MAX,
+                budget_bytes: self.budget,
+            });
+        }
+        let entry = HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            tiles,
+            upper_snapshot: Some(upper_snapshot),
+            valid: true,
+        };
+        let cost = entry.cost_bytes();
+        if cost > self.budget {
+            return Err(HistoryPushError {
+                requested_bytes: cost,
+                budget_bytes: self.budget,
+            });
+        }
+
+        let future_release = self.future_used;
+        let mut past_release = 0usize;
+        let mut evict_count = 0usize;
+        while self
+            .past_used
+            .saturating_sub(past_release)
+            .saturating_add(cost)
+            > self.budget
+        {
+            let Some(candidate) = self.past.get(evict_count) else {
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: self.budget,
+                });
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        }
+
+        self.past.try_reserve(1).map_err(|_| HistoryPushError {
+            requested_bytes: cost,
+            budget_bytes: self.budget,
+        })?;
+
+        let shared_limit = self.shared_budget.budget_bytes();
+        let total_release = loop {
+            let Some(release) = future_release.checked_add(past_release) else {
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
+            };
+            let used = self.shared_budget.used_bytes();
+            let projected = used
+                .checked_sub(release)
+                .and_then(|base| base.checked_add(cost));
+            if projected.is_some_and(|next| next <= shared_limit) {
+                if self.shared_budget.try_replace(release, cost) {
+                    break release;
+                }
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
+            }
+            let Some(candidate) = self.past.get(evict_count) else {
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        };
+
+        debug_assert_eq!(total_release, future_release.saturating_add(past_release));
+        self.future.clear();
+        self.future_used = 0;
+        for _ in 0..evict_count {
+            let _ = self.past.pop_front();
+        }
+        self.past_used = self.past_used.saturating_sub(past_release);
+        self.past_used = self.past_used.saturating_add(cost);
+        self.past.push_back(entry);
+        Ok(())
+    }
+
+    /// Discards the uncommitted tail entry if the model commit unexpectedly fails.
+    pub fn discard_last_merged_layer(
+        &mut self,
+        lower_layer: LayerId,
+        upper_layer: LayerId,
+    ) -> bool {
+        let matches = matches!(
+            self.past.back(),
+            Some(HistoryEntry::MergedLayer {
+                lower_layer: stored_lower,
+                upper_layer: stored_upper,
+                ..
+            }) if *stored_lower == lower_layer && *stored_upper == upper_layer
+        );
+        if !matches {
+            return false;
+        }
+        let Some(entry) = self.past.pop_back() else {
+            return false;
+        };
+        let cost = entry.cost_bytes();
+        self.past_used = self.past_used.saturating_sub(cost);
+        self.shared_budget.release(cost);
+        true
+    }
+
+    pub fn undo_merged_upper_layer_id(&self) -> Option<LayerId> {
+        match self.past.back()? {
+            HistoryEntry::MergedLayer {
+                upper_layer,
+                valid: true,
+                ..
+            } => Some(*upper_layer),
+            _ => None,
+        }
+    }
+
+    pub fn redo_merged_lower_layer_id(&self) -> Option<LayerId> {
+        match self.future.last()? {
+            HistoryEntry::MergedLayer {
+                lower_layer,
+                valid: true,
+                ..
+            } => Some(*lower_layer),
+            _ => None,
+        }
+    }
+
     pub fn undo_created_layer_id(&self) -> Option<LayerId> {
         match self.past.back()? {
             HistoryEntry::CreatedLayer(snapshot) if snapshot.metadata.id.0 != 0 => {
@@ -405,7 +585,197 @@ impl History {
             .release(previous_used.saturating_sub(self.resident_bytes()));
     }
 
+    fn undo_merged_layer(&mut self, document: &mut Document) -> bool {
+        if self.future.try_reserve(1).is_err() {
+            return false;
+        }
+        let Some(entry) = self.past.pop_back() else {
+            return false;
+        };
+        let HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            mut tiles,
+            mut upper_snapshot,
+            valid,
+        } = entry
+        else {
+            self.past.push_back(entry);
+            return false;
+        };
+        if !valid || upper_snapshot.is_none() {
+            let cost = tiles.cost_bytes().saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            );
+            self.past_used = self.past_used.saturating_sub(cost);
+            self.shared_budget.release(cost);
+            return false;
+        }
+
+        let previous_cost = tiles.cost_bytes().saturating_add(
+            upper_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+        );
+        if document
+            .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
+            .is_err()
+        {
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+        let Some(inverse) = swap_tiles(&tiles, document) else {
+            let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
+            debug_assert!(rollback.is_ok(), "merge Undo rollback must be allocation-free");
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+
+        tiles = inverse;
+        let next_cost = tiles.cost_bytes().saturating_add(
+            upper_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+        );
+        debug_assert!(
+            next_cost <= previous_cost,
+            "Undo of Merge Down must not increase retained snapshot cost"
+        );
+        self.past_used = self.past_used.saturating_sub(previous_cost);
+        self.future_used = self.future_used.saturating_add(next_cost);
+        self.shared_budget
+            .release(previous_cost.saturating_sub(next_cost));
+        self.future.push(HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            tiles,
+            upper_snapshot,
+            valid,
+        });
+        true
+    }
+
+    fn redo_merged_layer(&mut self, document: &mut Document) -> bool {
+        if self.past.try_reserve(1).is_err() {
+            return false;
+        }
+        let Some(entry) = self.future.pop() else {
+            return false;
+        };
+        let HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            mut tiles,
+            mut upper_snapshot,
+            valid,
+        } = entry
+        else {
+            self.future.push(entry);
+            return false;
+        };
+        if !valid || upper_snapshot.is_some() {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+
+        let previous_cost = tiles.cost_bytes();
+        let Some(upper_store) = document.layer_store(upper_layer) else {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+        let upper_snapshot_cost = upper_store.len().saturating_mul(TILE_BYTES);
+        let next_cost = previous_cost.saturating_add(upper_snapshot_cost);
+        if next_cost > self.budget
+            || self.past_used.saturating_add(next_cost) > self.budget
+            || !self.shared_budget.try_replace(previous_cost, next_cost)
+        {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+
+        if document
+            .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
+            .is_err()
+        {
+            let _ = self.shared_budget.try_replace(next_cost, previous_cost);
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+        let Some(inverse) = swap_tiles(&tiles, document) else {
+            let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
+            debug_assert!(rollback.is_ok(), "merge Redo rollback must restore the layer");
+            let _ = self.shared_budget.try_replace(next_cost, previous_cost);
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+
+        tiles = inverse;
+        let committed_cost = tiles.cost_bytes().saturating_add(
+            upper_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+        );
+        self.future_used = self.future_used.saturating_sub(previous_cost);
+        self.past_used = self.past_used.saturating_add(committed_cost);
+        debug_assert_eq!(committed_cost, next_cost);
+        self.past.push_back(HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            tiles,
+            upper_snapshot,
+            valid,
+        });
+        true
+    }
+
     pub fn undo(&mut self, document: &mut Document) -> bool {
+        if matches!(self.past.back(), Some(HistoryEntry::MergedLayer { .. })) {
+            return self.undo_merged_layer(document);
+        }
         if let Some(layer_id) = self.undo_created_layer_id() {
             // Reserve the destination stack before mutating the document.
             if self.future.try_reserve(1).is_err() {
@@ -458,6 +828,9 @@ impl History {
     }
 
     pub fn redo(&mut self, document: &mut Document) -> bool {
+        if matches!(self.future.last(), Some(HistoryEntry::MergedLayer { .. })) {
+            return self.redo_merged_layer(document);
+        }
         if let Some(layer_id) = self.redo_created_layer_id() {
             // Reserve the destination stack before restoring the layer.
             if self.past.try_reserve(1).is_err() {

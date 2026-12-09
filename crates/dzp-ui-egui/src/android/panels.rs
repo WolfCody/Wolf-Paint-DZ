@@ -462,6 +462,7 @@ impl DzpApp {
         let mut finish_rename = false;
         let mut reorder = None;
         let mut duplicate_layer = None;
+        let mut merge_down = None;
 
         ui.horizontal(|ui| {
             ui.heading("Layers");
@@ -569,6 +570,18 @@ impl DzpApp {
                                 duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
                                 ui.close();
                             }
+                            let can_merge_down = layer.active
+                                && display_index + 1 < layers.len()
+                                && !layer.locked
+                                && !layers[display_index + 1].locked;
+                            if ui
+                                .add_enabled(can_merge_down, egui::Button::new("Merge down"))
+                                .on_hover_text("Merge this layer into the layer below")
+                                .clicked()
+                            {
+                                merge_down = Some(layer.id);
+                                ui.close();
+                            }
                             if ui.button("Rename layer").clicked() {
                                 rename_start = Some((layer.id, layer.name.clone()));
                                 ui.close();
@@ -628,6 +641,12 @@ impl DzpApp {
         }
         if let Some((id, name)) = duplicate_layer {
             match self.runtime.duplicate_layer(id, &name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+        if let Some(id) = merge_down {
+            match self.runtime.merge_layer_down(id) {
                 Ok(_) => self.last_error = None,
                 Err(error) => self.last_error = Some(error.to_string()),
             }
