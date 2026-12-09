@@ -7,7 +7,12 @@
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod android_image_io;
 
+#[cfg(target_os = "android")]
 pub(crate) mod bounded_stream;
+
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "bounded_stream.rs"]
+mod bounded_stream;
 
 pub mod floating_windows;
 pub mod runtime;
