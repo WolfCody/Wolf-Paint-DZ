@@ -102,6 +102,13 @@ pub struct HistoryPushError {
 enum HistoryEntry {
     Tiles(StrokeEntry),
     CreatedLayer(DocumentLayerSnapshot),
+    MergedLayer {
+        lower_layer: LayerId,
+        upper_layer: LayerId,
+        tiles: StrokeEntry,
+        upper_snapshot: Option<DocumentLayerSnapshot>,
+        valid: bool,
+    },
 }
 
 impl HistoryEntry {
@@ -109,6 +116,15 @@ impl HistoryEntry {
         match self {
             Self::Tiles(entry) => entry.cost_bytes(),
             Self::CreatedLayer(layer) => layer.store.len().saturating_mul(TILE_BYTES),
+            Self::MergedLayer {
+                tiles,
+                upper_snapshot,
+                ..
+            } => tiles.cost_bytes().saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            ),
         }
     }
 
@@ -120,6 +136,24 @@ impl HistoryEntry {
                 snapshot.metadata.id = LayerId(0);
             }
             Self::CreatedLayer(_) => {}
+            Self::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            } => {
+                tiles.remove_layer(layer);
+                if *lower_layer == layer || *upper_layer == layer {
+                    *valid = false;
+                }
+                if let Some(snapshot) = upper_snapshot
+                    && snapshot.metadata.id == layer
+                {
+                    snapshot.metadata.id = LayerId(0);
+                    *valid = false;
+                }
+            }
         }
     }
 
@@ -127,6 +161,7 @@ impl HistoryEntry {
         match self {
             Self::Tiles(entry) => entry.tiles.is_empty(),
             Self::CreatedLayer(snapshot) => snapshot.metadata.id.0 == 0,
+            Self::MergedLayer { valid, .. } => !valid,
         }
     }
 }
