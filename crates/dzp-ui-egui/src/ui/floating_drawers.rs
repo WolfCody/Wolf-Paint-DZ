@@ -321,5 +321,9 @@ pub fn show_settings_sheet(
                 });
         });
 
+    if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        close_requested = true;
+    }
+
     close_requested
 }
