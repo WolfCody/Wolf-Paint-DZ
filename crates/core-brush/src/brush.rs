@@ -705,7 +705,6 @@ mod preset_tests {
     }
 }
 
-
 #[cfg(test)]
 mod pressure_curve_tests {
     use super::PressureCurve;
