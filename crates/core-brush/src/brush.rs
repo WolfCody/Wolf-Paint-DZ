@@ -704,3 +704,47 @@ mod preset_tests {
         }
     }
 }
+
+
+#[cfg(test)]
+mod pressure_curve_tests {
+    use super::PressureCurve;
+
+    #[test]
+    fn default_curve_is_exactly_linear() {
+        let curve = PressureCurve::default();
+        for step in 0..=100 {
+            let pressure = step as f32 / 100.0;
+            assert!((curve.apply(pressure) - pressure).abs() <= f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn custom_curve_maps_light_medium_and_firm_pressure_anchors() {
+        let curve = PressureCurve {
+            low: 0.08,
+            mid: 0.42,
+            high: 1.0,
+        };
+        assert!(curve.is_valid());
+        assert!((curve.apply(0.0) - 0.08).abs() < 0.0001);
+        assert!((curve.apply(0.5) - 0.42).abs() < 0.0001);
+        assert!((curve.apply(1.0) - 1.0).abs() < 0.0001);
+        assert!(curve.apply(0.25) < curve.apply(0.5));
+        assert!(curve.apply(0.75) < curve.apply(1.0));
+    }
+
+    #[test]
+    fn invalid_curve_falls_back_to_sanitized_identity_input() {
+        let invalid = PressureCurve {
+            low: 0.8,
+            mid: 0.2,
+            high: 1.2,
+        };
+        assert!(!invalid.is_valid());
+        assert_eq!(invalid.apply(0.35), 0.35);
+        assert_eq!(invalid.apply(f32::NAN), 0.0);
+        assert_eq!(PressureCurve::default().apply(-1.0), 0.0);
+        assert_eq!(PressureCurve::default().apply(2.0), 1.0);
+    }
+}
