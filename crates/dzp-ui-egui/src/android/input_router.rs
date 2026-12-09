@@ -1,555 +1,640 @@
-//! Native stylus arbitration and canvas pointer routing.
+//! Brush and layer editor panels.
 
 use super::*;
+use crate::ui::brush_preview::paint_brush_stroke_sample;
+use crate::ui::icon::{VectorIcon, icon_button_sized};
+use core_brush::BUILTIN_BRUSH_PRESETS;
+
+fn layer_document_index(layer_count: usize, display_index: usize) -> Option<usize> {
+    (display_index < layer_count).then(|| layer_count - display_index - 1)
+}
+
+fn adjacent_layer_document_index(
+    layer_count: usize,
+    display_index: usize,
+    display_delta: isize,
+) -> Option<usize> {
+    if display_index >= layer_count {
+        return None;
+    }
+    let target_display_index = display_index.checked_add_signed(display_delta)?;
+    layer_document_index(layer_count, target_display_index)
+}
 
 impl DzpApp {
-    pub(super) fn restore_hardware_eraser(&mut self) {
-        if let Some(settings) = self.hardware_eraser_restore.take() {
-            let _ = self.runtime.set_brush_settings(settings);
-        }
-    }
+    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
+        const CATEGORIES: [&str; 9] = [
+            "All",
+            "Pen",
+            "Pencil",
+            "Airbrush",
+            "Paint & Mix",
+            "Marker",
+            "Ink",
+            "Texture",
+            "Special",
+        ];
 
-    pub(super) fn enter_canvas_focus(&mut self) {
-        if self.focus_restore.is_none() {
-            self.focus_restore = Some((self.show_layers, self.show_brush, self.show_color_picker));
-            self.show_layers = false;
-            self.show_brush = false;
-            self.show_color_picker = false;
-        }
-    }
+        ui.heading("Brush library");
+        ui.label("64 built-in brushes · tap a brush to preview and select");
 
-    pub(super) fn leave_canvas_focus(&mut self) {
-        if let Some((show_layers, show_brush, show_color_picker)) = self.focus_restore.take() {
-            self.show_layers = show_layers;
-            self.show_brush = show_brush;
-            self.show_color_picker = show_color_picker;
-        }
-    }
+        let preview_settings = self.runtime.brush_settings();
+        let preview_color = Color32::from_rgba_unmultiplied(
+            preview_settings.color[0],
+            preview_settings.color[1],
+            preview_settings.color[2],
+            preview_settings.color[3],
+        );
+        let (preview_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 66.0), egui::Sense::hover());
+        paint_brush_stroke_sample(
+            ui.painter(),
+            preview_rect,
+            preview_settings.tip,
+            preview_settings.size,
+            preview_settings.hardness,
+            preview_settings.opacity,
+            preview_settings.flow,
+            preview_settings.angle_degrees,
+            preview_color,
+        );
+        ui.add_space(4.0);
 
-    pub(super) fn cancel_canvas_pointer_stroke(&mut self) {
-        if self.runtime.has_active_stroke() {
-            self.runtime.stroke_cancel();
-        }
-        self.active_pointer_tool = None;
-        self.active_native_pointer_id = None;
-        self.last_native_pointer_time_ns = None;
-        self.stroke_filter.reset();
-        self.restore_hardware_eraser();
-        self.canvas_input_gate.finish();
-        self.leave_canvas_focus();
-    }
-
-    pub(super) fn native_pointer_dt(&mut self, event_time_nanos: i64) -> f32 {
-        let dt = self
-            .last_native_pointer_time_ns
-            .map_or(1.0 / 120.0, |previous| {
-                (event_time_nanos.saturating_sub(previous) as f32) / 1_000_000_000.0
-            });
-        self.last_native_pointer_time_ns = Some(event_time_nanos);
-        dt
-    }
-
-    pub(super) fn route_native_stylus_sample(
-        &mut self,
-        ui: &egui::Ui,
-        response: &egui::Response,
-        sample: NativePointerSample,
-        pixels_per_point: f32,
-    ) {
-        if !sample.tool.is_stylus() {
-            return;
-        }
-
-        let pointer_position = egui::pos2(sample.x / pixels_per_point, sample.y / pixels_per_point);
-        let inside_canvas = response.rect.contains(pointer_position);
-        let canvas_x = sample.x - response.rect.min.x * pixels_per_point;
-        let canvas_y = sample.y - response.rect.min.y * pixels_per_point;
-        let pressure = sample.pressure.clamp(0.05, 1.0);
-
-        match sample.action {
-            PointerAction::Down => {
-                if self.runtime.has_active_stroke() {
-                    self.cancel_canvas_pointer_stroke();
-                }
-                let started_on_canvas = inside_canvas
-                    && self.floating_windows.as_ref().is_none_or(|windows| {
-                        windows.canvas_input_allowed(pointer_position.x, pointer_position.y)
-                    })
-                    && !touch::started_over_widget(
-                        ui.ctx(),
-                        pointer_position,
-                        response.layer_id,
-                        response.rect,
-                    );
-                if !self.canvas_input_gate.begin(started_on_canvas) {
-                    return;
-                }
-                if self.import_preview_active {
-                    self.canvas_input_gate.finish();
-                    return;
-                }
-
-                if sample.tool == PointerToolType::Eraser {
-                    self.hardware_eraser_restore = Some(self.runtime.brush_settings().clone());
-                    let _ = self.runtime.set_eraser_enabled(true);
-                }
-
-                self.stroke_filter.reset();
-                let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let _ = self.stroke_filter.filter([canvas_x, canvas_y], dt);
-                match self.runtime.stroke_begin(canvas_x, canvas_y, pressure) {
-                    Ok(()) => {
-                        self.active_pointer_tool = Some(sample.tool);
-                        self.active_native_pointer_id = Some(sample.pointer_id);
-                        self.enter_canvas_focus();
-                        ui.ctx().request_repaint();
-                    }
-                    Err(error) => {
-                        self.last_error = Some(error.to_string());
-                        self.restore_hardware_eraser();
-                        self.stroke_filter.reset();
-                    }
-                }
-            }
-            PointerAction::Move => {
-                if !self.canvas_input_gate.owns_canvas()
-                    || self.active_native_pointer_id != Some(sample.pointer_id)
-                {
-                    return;
-                }
-                if !inside_canvas {
-                    self.cancel_canvas_pointer_stroke();
-                    ui.ctx().request_repaint();
-                    return;
-                }
-                let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let result = self
-                    .stroke_filter
-                    .filter([canvas_x, canvas_y], dt)
-                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
-                if let Err(error) = result {
-                    self.last_error = Some(error.to_string());
-                    self.cancel_canvas_pointer_stroke();
-                } else {
-                    ui.ctx().request_repaint();
-                }
-            }
-            PointerAction::Up => {
-                if !self.canvas_input_gate.owns_canvas() {
-                    self.canvas_input_gate.finish();
-                    return;
-                }
-                match pointer_release_disposition(self.active_native_pointer_id, sample.pointer_id)
-                {
-                    PointerReleaseDisposition::NoActivePointer => {
-                        // A Down was latched to the canvas, but stroke creation
-                        // failed before assigning a native pointer owner.
-                        self.canvas_input_gate.finish();
-                        return;
-                    }
-                    PointerReleaseDisposition::UnrelatedPointer => {
-                        // Do not release another stylus's capture when a secondary
-                        // pointer sends Up.
-                        return;
-                    }
-                    PointerReleaseDisposition::CapturedPointer => {}
-                }
-                let result = if inside_canvas {
-                    let dt = self.native_pointer_dt(sample.event_time_nanos);
-                    let finish_sample = self
-                        .stroke_filter
-                        .filter([canvas_x, canvas_y], dt)
-                        .map_or(Ok(()), |[x, y]| self.runtime.stroke_move(x, y, pressure));
-                    finish_sample.and_then(|()| self.runtime.stroke_end())
-                } else {
-                    self.runtime.stroke_cancel();
-                    Ok(())
-                };
-                self.active_pointer_tool = None;
-                self.active_native_pointer_id = None;
-                self.last_native_pointer_time_ns = None;
-                self.stroke_filter.reset();
-                self.restore_hardware_eraser();
-                self.canvas_input_gate.finish();
-                self.leave_canvas_focus();
-                if let Err(error) = result {
-                    self.last_error = Some(error.to_string());
-                }
-                ui.ctx().request_repaint();
-            }
-            PointerAction::Cancel | PointerAction::HoverExit => {
-                if sample.action == PointerAction::Cancel
-                    || self.active_native_pointer_id == Some(sample.pointer_id)
-                {
-                    self.cancel_canvas_pointer_stroke();
-                    ui.ctx().request_repaint();
-                }
-            }
-            PointerAction::HoverEnter
-            | PointerAction::HoverMove
-            | PointerAction::ButtonPress
-            | PointerAction::ButtonRelease => {}
-        }
-    }
-
-    pub(super) fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
-        let (overflowed, native_samples) = android_input::take_samples();
-        let now = Instant::now();
-        let mut palm_seen = false;
-
-        for sample in native_samples {
-            self.stylus_guard
-                .observe(sample.pointer_id, sample.tool, sample.action, now);
-            if sample.tool.is_palm() {
-                palm_seen = true;
-                if self.active_pointer_tool == Some(PointerToolType::Finger) {
-                    self.cancel_canvas_pointer_stroke();
-                }
-            }
-            if sample.tool.is_stylus() && !self.import_preview_active {
-                self.route_native_stylus_sample(ui, response, sample, pixels_per_point);
-            } else if sample.action == PointerAction::Cancel
-                && self.active_native_pointer_id.is_some()
-            {
-                self.cancel_canvas_pointer_stroke();
-            }
-        }
-
-        if overflowed {
-            self.cancel_canvas_pointer_stroke();
-            self.stylus_guard.cancel_all();
-            self.last_error = Some(
-                "Native pointer queue overflowed; the active stroke was safely cancelled"
-                    .to_owned(),
+        // Keep the search query in egui's temporary UI memory so it survives
+        // immediate-mode redraws without adding application-global state.
+        let search_id = egui::Id::new("dzp-brush-library-search");
+        let mut search = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(search_id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            let search_width = (ui.available_width() - 58.0).max(80.0);
+            ui.add_sized(
+                [search_width, 44.0],
+                egui::TextEdit::singleline(&mut search).hint_text("Search all brushes"),
             );
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        let finger_blocked = palm_seen || self.stylus_guard.blocks_finger_drawing(Instant::now());
-        if finger_blocked && self.active_pointer_tool == Some(PointerToolType::Finger) {
-            self.cancel_canvas_pointer_stroke();
-        }
-
-        let import_active = self.import_preview_active;
-        if let Some(gesture) = ui.input(|input| input.multi_touch()) {
-            self.multi_touch_active = true;
-            self.last_gesture_pivot = None;
-
-            // A second contact takes ownership from the brush before navigation
-            // or image-preview transforms are applied.
-            if self.runtime.has_active_stroke() {
-                self.cancel_canvas_pointer_stroke();
-            }
-            if response.rect.contains(gesture.center_pos)
-                && self.floating_windows.as_ref().is_none_or(|windows| {
-                    windows.canvas_input_allowed(gesture.center_pos.x, gesture.center_pos.y)
-                })
+            if !search.is_empty()
+                && ui
+                    .add_sized([54.0, 44.0], egui::Button::new("Clear"))
+                    .clicked()
             {
-                let pivot = (gesture.center_pos - response.rect.min) * pixels_per_point;
-                let pan = gesture.translation_delta * pixels_per_point;
-                let zoom = if gesture.zoom_delta.is_finite() {
-                    gesture.zoom_delta.clamp(0.1, 16.0)
-                } else {
-                    1.0
-                };
-                let rotation = if gesture.rotation_delta.is_finite() {
-                    gesture.rotation_delta
-                } else {
-                    0.0
-                };
-
-                if import_active {
-                    match self.runtime.image_import_quad_screen() {
-                        Ok(mut points) => {
-                            let (sin, cos) = rotation.sin_cos();
-                            for corner in 0..4 {
-                                let offset = corner * 2;
-                                let relative_x = (points[offset] - pivot.x) * zoom;
-                                let relative_y = (points[offset + 1] - pivot.y) * zoom;
-                                points[offset] =
-                                    pivot.x + relative_x * cos - relative_y * sin + pan.x;
-                                points[offset + 1] =
-                                    pivot.y + relative_x * sin + relative_y * cos + pan.y;
-                            }
-                            self.update_import_quad(points);
-                        }
-                        Err(error) => self.last_error = Some(error.to_string()),
-                    }
-                } else {
-                    self.last_gesture_pivot = Some([pivot.x, pivot.y]);
-                    self.runtime
-                        .apply_viewport_gesture(pan.x, pan.y, zoom, rotation, pivot.x, pivot.y);
-                }
-                ui.ctx().request_repaint();
+                search.clear();
             }
-            return;
-        }
+        });
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(search_id, search.clone()));
+        let search_query = search.trim().to_lowercase();
 
-        // Snap once when all multi-touch contacts have been released. Applying
-        // a snap to every incremental delta would make cardinal angles sticky.
-        if self.multi_touch_active {
-            self.multi_touch_active = false;
-            if let Some([pivot_x, pivot_y]) = self.last_gesture_pivot.take() {
-                self.runtime.snap_viewport_rotation(pivot_x, pivot_y);
-                ui.ctx().request_repaint();
-            }
+        let mut stabilizer = self.stabilizer_level;
+        if ui
+            .add(egui::Slider::new(&mut stabilizer, 0..=10).text("Stabilizer"))
+            .changed()
+        {
+            self.stabilizer_level = stabilizer;
+            self.stroke_filter =
+                OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
+            self.stroke_filter.reset();
         }
+        ui.label(if stabilizer == 0 {
+            "Smoothing off"
+        } else {
+            "Adaptive smoothing · fast strokes retain low latency"
+        });
 
-        // Native pen samples already own the active stroke. Do not feed the same
-        // physical input through egui's reduced pointer representation a second time.
-        if self.active_native_pointer_id.is_some() || finger_blocked {
-            return;
-        }
-
-        // Winit can deliver several Android Touch events before one egui frame.
-        // Preserve every phase in order: taking only the last event drops Start/End
-        // when a short stroke is fully queued between redraws.
-        let samples = ui.input(|input| {
-            let touch_samples = input
-                .events
+        ui.separator();
+        let original_category = if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
+            CATEGORIES
                 .iter()
-                .filter_map(|event| match event {
-                    egui::Event::Touch {
-                        phase, pos, force, ..
-                    } => Some((*phase, *pos, *force)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-
-            if touch_samples.is_empty() {
-                vec![(
-                    input.pointer.interact_pos(),
-                    input.pointer.button_pressed(egui::PointerButton::Primary),
-                    input.pointer.button_down(egui::PointerButton::Primary),
-                    input.pointer.button_released(egui::PointerButton::Primary),
-                    false,
-                    1.0,
-                )]
-            } else {
-                touch_samples
-                    .into_iter()
-                    .map(|(phase, position, force)| {
-                        let pressure = force.unwrap_or(1.0).clamp(0.05, 1.0);
-                        match phase {
-                            egui::TouchPhase::Start => {
-                                (Some(position), true, true, false, false, pressure)
-                            }
-                            egui::TouchPhase::Move => {
-                                (Some(position), false, true, false, false, pressure)
-                            }
-                            egui::TouchPhase::End => {
-                                (Some(position), false, false, true, false, pressure)
-                            }
-                            egui::TouchPhase::Cancel => {
-                                (Some(position), false, false, true, true, pressure)
-                            }
+                .position(|name| *name == BUILTIN_BRUSH_PRESETS[self.brush_profile].category)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let mut category = original_category;
+        egui::ScrollArea::horizontal()
+            .id_salt("dzp-brush-categories")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (index, name) in CATEGORIES.iter().enumerate() {
+                        let width = (name.len() as f32 * 8.0 + 28.0).max(58.0);
+                        if ui
+                            .add_sized(
+                                [width, 44.0],
+                                egui::Button::selectable(category == index, *name),
+                            )
+                            .clicked()
+                        {
+                            category = index;
                         }
-                    })
-                    .collect()
+                    }
+                });
+            });
+
+        let first_in_category = BUILTIN_BRUSH_PRESETS
+            .iter()
+            .position(|preset| {
+                (category == 0 || preset.category == CATEGORIES[category])
+                    && preset.name.to_lowercase().contains(&search_query)
+            })
+            .unwrap_or(usize::MAX);
+        let mut selected = if category != original_category && category != 0 {
+            first_in_category
+        } else if self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
+            self.brush_profile
+        } else {
+            usize::MAX
+        };
+        // Opening the All view is a filter change, not a brush-selection action.
+        let mut profile_changed = category != original_category && category != 0;
+        egui::ScrollArea::vertical()
+            .id_salt("dzp-brush-presets")
+            .max_height(220.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut visible_count = 0usize;
+                ui.columns(2, |columns| {
+                    for (index, preset) in BUILTIN_BRUSH_PRESETS.iter().enumerate() {
+                        if (category != 0 && preset.category != CATEGORIES[category])
+                            || !preset.name.to_lowercase().contains(&search_query)
+                        {
+                            continue;
+                        }
+                        visible_count += 1;
+                        let column = index % 2;
+                        let width = columns[column].available_width();
+                        let response = columns[column].add_sized(
+                            [width, 68.0],
+                            egui::Button::selectable(selected == index, preset.name),
+                        );
+                        let sample_rect = egui::Rect::from_min_max(
+                            response.rect.left_bottom() - egui::vec2(0.0, 25.0),
+                            response.rect.right_bottom() - egui::vec2(0.0, 3.0),
+                        );
+                        // The ScrollArea still lays out every preset so scrolling
+                        // remains stable, but preview geometry is only generated for
+                        // cards intersecting the visible clip rectangle.
+                        if columns[column].is_rect_visible(sample_rect) {
+                            paint_brush_stroke_sample(
+                                columns[column].painter(),
+                                sample_rect,
+                                preset.tip,
+                                32.0,
+                                preset.hardness,
+                                preset.opacity,
+                                preset.flow,
+                                preset.angle_degrees,
+                                Color32::from_rgb(225, 230, 240),
+                            );
+                        }
+                        if response.clicked() {
+                            selected = index;
+                            profile_changed = true;
+                        }
+                    }
+                });
+                if visible_count == 0 {
+                    ui.label("No brushes found in this category");
+                }
+            });
+
+        if profile_changed && selected < BUILTIN_BRUSH_PRESETS.len() {
+            self.brush_profile = selected;
+            let preset = BUILTIN_BRUSH_PRESETS[selected];
+            let mut settings = self.runtime.brush_settings();
+            settings.tip = preset.tip;
+            settings.hardness = preset.hardness;
+            settings.flow = preset.flow;
+            settings.opacity = preset.opacity;
+            settings.angle_degrees = preset.angle_degrees;
+            settings.eraser = false;
+            let result = self.runtime.set_brush_settings(settings);
+            self.record_result(result);
+        } else if self.brush_profile == BUILTIN_BRUSH_PRESETS.len() {
+            ui.label("Custom settings");
+        }
+
+        let mut settings = self.runtime.brush_settings();
+        ui.separator();
+        ui.label(if settings.eraser {
+            "Eraser mode"
+        } else {
+            "Brush mode"
+        });
+        let mut changed = false;
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.size, 1.0..=1000.0).text("Size"))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.hardness, 0.0..=1.0).text("Hardness"))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.opacity, 0.0..=1.0).text("Opacity"))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut settings.flow, 0.0..=1.0).text("Flow"))
+            .changed();
+        ui.label("Stylus pressure response");
+        let mut pressure_curve = settings.pressure_curve;
+        let mut pressure_curve_changed = false;
+        pressure_curve_changed |= ui
+            .add(
+                egui::Slider::new(&mut pressure_curve.low, 0.0..=pressure_curve.mid)
+                    .text("Light pressure"),
+            )
+            .changed();
+        pressure_curve_changed |= ui
+            .add(
+                egui::Slider::new(
+                    &mut pressure_curve.mid,
+                    pressure_curve.low..=pressure_curve.high,
+                )
+                .text("Medium pressure"),
+            )
+            .changed();
+        pressure_curve_changed |= ui
+            .add(
+                egui::Slider::new(&mut pressure_curve.high, pressure_curve.mid..=1.0)
+                    .text("Firm pressure"),
+            )
+            .changed();
+        if pressure_curve_changed {
+            settings.pressure_curve = pressure_curve;
+            changed = true;
+        }
+        changed |= ui
+            .checkbox(
+                &mut settings.tilt_dynamics.enabled,
+                "Use stylus tilt shaping",
+            )
+            .changed();
+        if settings.tilt_dynamics.enabled {
+            changed |= ui
+                .add(
+                    egui::Slider::new(
+                        &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
+                        core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
+                    )
+                    .text("Tilt footprint width"),
+                )
+                .changed();
+        }
+        if settings.tip == core_brush::BrushTip::Chisel {
+            changed |= ui
+                .add(
+                    egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0)
+                        .text("Tip angle"),
+                )
+                .changed();
+        }
+
+        let mut color = Color32::from_rgba_unmultiplied(
+            settings.color[0],
+            settings.color[1],
+            settings.color[2],
+            settings.color[3],
+        );
+        ui.horizontal(|ui| {
+            ui.label("Color");
+            if ui.color_edit_button_srgba(&mut color).changed() {
+                let next_color = color.to_array();
+                if next_color != settings.color {
+                    self.previous_color = settings.color;
+                }
+                settings.color = next_color;
+                changed = true;
             }
         });
 
-        for (position, pressed, down, released, cancelled, pressure) in samples {
-            let active_stroke = self.runtime.has_active_stroke();
-            if cancelled {
-                self.cancel_canvas_pointer_stroke();
-                ui.ctx().request_repaint();
-                continue;
-            }
-
-            let Some(position) = position else {
-                if released {
-                    self.canvas_input_gate.finish();
-                }
-                if released && active_stroke {
-                    if let Err(error) = self.runtime.stroke_end() {
-                        self.last_error = Some(error.to_string());
-                    }
-                    self.active_pointer_tool = None;
-                    self.stroke_filter.reset();
-                    self.leave_canvas_focus();
-                    ui.ctx().request_repaint();
-                } else if active_stroke {
-                    self.cancel_canvas_pointer_stroke();
-                }
-                if released {
-                    self.import_drag = None;
-                    self.stroke_filter.reset();
-                }
-                continue;
-            };
-
-            if pressed {
-                let started_on_canvas = response.rect.contains(position)
-                    && self
-                        .floating_windows
-                        .as_ref()
-                        .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
-                    && !touch::started_over_widget(
-                        ui.ctx(),
-                        position,
-                        response.layer_id,
-                        response.rect,
-                    );
-                if !self.canvas_input_gate.begin(started_on_canvas) {
-                    if released {
-                        self.canvas_input_gate.finish();
-                    }
-                    continue;
-                }
-            }
-            if !self.canvas_input_gate.owns_canvas() {
-                if released {
-                    self.canvas_input_gate.finish();
-                }
-                continue;
-            }
-
-            let x = (position.x - response.rect.min.x) * pixels_per_point;
-            let y = (position.y - response.rect.min.y) * pixels_per_point;
-
-            // The contact origin is latched by CanvasInputGate. Once a stroke owns
-            // the canvas, hover/layer changes must not silently cancel touch input.
-
-            if import_active {
-                if pressed {
-                    match self.runtime.image_import_quad_screen() {
-                        Ok(base_quad) => {
-                            let corner_radius = 32.0 * pixels_per_point;
-                            let mut selected_corner = None;
-                            let mut nearest_distance = corner_radius * corner_radius;
-                            let mut min_x = f32::INFINITY;
-                            let mut max_x = f32::NEG_INFINITY;
-                            let mut min_y = f32::INFINITY;
-                            let mut max_y = f32::NEG_INFINITY;
-
-                            for corner in 0..4 {
-                                let offset = corner * 2;
-                                let corner_x = base_quad[offset];
-                                let corner_y = base_quad[offset + 1];
-                                min_x = min_x.min(corner_x);
-                                max_x = max_x.max(corner_x);
-                                min_y = min_y.min(corner_y);
-                                max_y = max_y.max(corner_y);
-                                let dx = corner_x - x;
-                                let dy = corner_y - y;
-                                let distance = dx * dx + dy * dy;
-                                if distance <= nearest_distance {
-                                    nearest_distance = distance;
-                                    selected_corner = Some(corner);
-                                }
-                            }
-
-                            let inside_preview_bounds =
-                                x >= min_x && x <= max_x && y >= min_y && y <= max_y;
-                            if selected_corner.is_some() || inside_preview_bounds {
-                                self.import_drag = Some(ImportDragState {
-                                    pointer_start: [x, y],
-                                    base_quad,
-                                    corner: selected_corner,
-                                });
-                            } else {
-                                self.import_drag = None;
-                            }
-                        }
-                        Err(error) => {
-                            self.import_drag = None;
-                            self.last_error = Some(error.to_string());
-                        }
-                    }
-                } else if down {
-                    if let Some(drag) = self.import_drag {
-                        let delta_x = x - drag.pointer_start[0];
-                        let delta_y = y - drag.pointer_start[1];
-                        let mut updated = drag.base_quad;
-                        if let Some(corner) = drag.corner {
-                            let offset = corner * 2;
-                            updated[offset] += delta_x;
-                            updated[offset + 1] += delta_y;
-                        } else {
-                            for corner in 0..4 {
-                                let offset = corner * 2;
-                                updated[offset] += delta_x;
-                                updated[offset + 1] += delta_y;
-                            }
-                        }
-                        self.update_import_quad(updated);
-                        ui.ctx().request_repaint();
-                    }
-                } else if released {
-                    self.import_drag = None;
-                }
-                continue;
-            }
-
-            if self.eyedropper_mode && pressed {
-                if let Some(sampled_color) = self.runtime.sample_visible_color(x, y) {
-                    let mut settings = self.runtime.brush_settings();
-                    self.previous_color = settings.color;
-                    settings.color = sampled_color;
-                    if let Err(error) = self.runtime.set_brush_settings(settings) {
-                        self.last_error = Some(error.to_string());
-                    } else {
-                        self.eyedropper_mode = false;
-                    }
-                }
-                self.canvas_input_gate.finish();
-                self.stroke_filter.reset();
-                ui.ctx().request_repaint();
-                continue;
-            }
-
-            if !self.finger_drawing && !active_stroke {
-                self.leave_canvas_focus();
-                continue;
-            }
-
-            let dt = ui.input(|input| input.stable_dt);
-            let result = if pressed {
-                self.stroke_filter.reset();
-                let _ = self.stroke_filter.filter([x, y], dt);
-                let result = self.runtime.stroke_begin(x, y, pressure);
-                if result.is_ok() {
-                    self.active_pointer_tool = Some(PointerToolType::Finger);
-                    self.enter_canvas_focus();
-                }
-                result
-            } else if down {
-                match self.stroke_filter.filter([x, y], dt) {
-                    Some([filtered_x, filtered_y]) => {
-                        self.runtime.stroke_move(filtered_x, filtered_y, pressure)
-                    }
-                    None => Ok(()),
-                }
-            } else if released {
-                let finish = if active_stroke {
-                    match self.stroke_filter.filter([x, y], dt) {
-                        Some([filtered_x, filtered_y]) => self
-                            .runtime
-                            .stroke_move(filtered_x, filtered_y, pressure)
-                            .and_then(|()| self.runtime.stroke_end()),
-                        None => self.runtime.stroke_end(),
-                    }
-                } else {
-                    self.runtime.stroke_end()
-                };
-                self.active_pointer_tool = None;
-                self.stroke_filter.reset();
-                self.canvas_input_gate.finish();
-                self.leave_canvas_focus();
-                finish
-            } else {
-                continue;
-            };
-
-            if let Err(error) = result {
-                self.cancel_canvas_pointer_stroke();
+        if changed {
+            self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
+            if let Err(error) = self.runtime.set_brush_settings(settings) {
                 self.last_error = Some(error.to_string());
-            } else {
-                ui.ctx().request_repaint();
             }
         }
+
+        ui.separator();
+        ui.small(match settings.tip {
+            core_brush::BrushTip::Round => "Round tip · pressure-responsive circular coverage",
+            core_brush::BrushTip::Chisel => "Chisel tip · rotated flat elliptical footprint",
+            core_brush::BrushTip::Pencil => "Graphite tip · deterministic grain pattern",
+            core_brush::BrushTip::Airbrush => "Airbrush tip · soft radial falloff",
+            core_brush::BrushTip::Watercolor => "Wash tip · soft edge with subtle paper-like grain",
+            core_brush::BrushTip::Spray => "Spray tip · deterministic sparse particles",
+            core_brush::BrushTip::DryBrush => "Dry brush tip · broken, canvas-anchored grain",
+            core_brush::BrushTip::Marker => "Marker tip · broad, even felt-tip coverage",
+            core_brush::BrushTip::Smudge => {
+                "Smudge tip · samples and redistributes colour under the dab"
+            }
+        });
+        ui.small("Wet pigment mixing, pressure tilt and additive glow are not simulated yet.");
+    }
+
+    pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
+        let layers = self.runtime.layers();
+        let mut add_layer = false;
+        let mut remove_layer = None;
+        let mut activate_layer = None;
+        let mut visibility_change = None;
+        let mut lock_change = None;
+        let mut opacity_change = None;
+        let mut rename_start = None;
+        let mut rename_commit = None;
+        let mut finish_rename = false;
+        let mut reorder = None;
+        let mut duplicate_layer = None;
+
+        ui.horizontal(|ui| {
+            ui.heading("Layers");
+            ui.label(format!("{} layers", layers.len()));
+            if ui.button("+").on_hover_text("Add layer").clicked() {
+                add_layer = true;
+            }
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (display_index, layer) in layers.iter().enumerate() {
+                let Some(target_index) = layer_document_index(layers.len(), display_index) else {
+                    continue;
+                };
+                let frame = egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(
+                        42,
+                        51,
+                        63,
+                        (self.panel_opacity * 255.0).round() as u8,
+                    ))
+                    .inner_margin(egui::Margin::same(4));
+                let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        // Only the explicit grip starts a reorder drag. Buttons and
+                        // layer-name selection retain ordinary click semantics.
+                        ui.dnd_drag_source(
+                            egui::Id::new(("dzp-layer-drag-handle", layer.id)),
+                            layer.id,
+                            |ui| {
+                                icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
+                                    .on_hover_text("Drag this handle to reorder the layer");
+                            },
+                        );
+
+                        if icon_button_sized(
+                            ui,
+                            if layer.visible {
+                                VectorIcon::Visible
+                            } else {
+                                VectorIcon::Hidden
+                            },
+                            layer.visible,
+                            true,
+                            44.0,
+                        )
+                        .on_hover_text(if layer.visible {
+                            "Hide layer"
+                        } else {
+                            "Show layer"
+                        })
+                        .clicked()
+                        {
+                            visibility_change = Some((layer.id, !layer.visible));
+                        }
+
+                        if ui.selectable_label(layer.active, &layer.name).clicked() {
+                            activate_layer = Some(layer.id);
+                        }
+
+                        if icon_button_sized(
+                            ui,
+                            if layer.locked {
+                                VectorIcon::Locked
+                            } else {
+                                VectorIcon::Unlocked
+                            },
+                            layer.locked,
+                            true,
+                            44.0,
+                        )
+                        .on_hover_text(if layer.locked {
+                            "Unlock layer"
+                        } else {
+                            "Lock layer"
+                        })
+                        .clicked()
+                        {
+                            lock_change = Some((layer.id, !layer.locked));
+                        }
+
+                        if icon_button_sized(ui, VectorIcon::MoveUp, false, display_index > 0, 44.0)
+                            .on_hover_text("Move layer up")
+                            .clicked()
+                        {
+                            reorder =
+                                adjacent_layer_document_index(layers.len(), display_index, -1)
+                                    .map(|index| (layer.id, index));
+                        }
+
+                        if icon_button_sized(
+                            ui,
+                            VectorIcon::MoveDown,
+                            false,
+                            display_index + 1 < layers.len(),
+                            44.0,
+                        )
+                        .on_hover_text("Move layer down")
+                        .clicked()
+                        {
+                            reorder = adjacent_layer_document_index(layers.len(), display_index, 1)
+                                .map(|index| (layer.id, index));
+                        }
+
+                        if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                            .on_hover_text("Duplicate layer")
+                            .clicked()
+                        {
+                            duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
+                        }
+
+                        if icon_button_sized(ui, VectorIcon::Rename, false, true, 44.0)
+                            .on_hover_text("Rename layer")
+                            .clicked()
+                        {
+                            rename_start = Some((layer.id, layer.name.clone()));
+                        }
+
+                        if icon_button_sized(ui, VectorIcon::Delete, false, layers.len() > 1, 44.0)
+                            .on_hover_text("Remove layer")
+                            .clicked()
+                        {
+                            remove_layer = Some(layer.id);
+                        }
+                    });
+
+                    let mut opacity = layer.opacity;
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut opacity, 0.0..=1.0)
+                                .show_value(false)
+                                .text("Opacity"),
+                        )
+                        .changed()
+                    {
+                        opacity_change = Some((layer.id, opacity));
+                    }
+                });
+                if let Some(dragged_id) = dropped {
+                    reorder = Some((*dragged_id, target_index));
+                }
+            }
+        });
+
+        if let Some((layer_id, name)) = &mut self.rename_layer {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Rename");
+                ui.text_edit_singleline(name);
+                if ui.button("Save").clicked() {
+                    rename_commit = Some((*layer_id, name.clone()));
+                    finish_rename = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    finish_rename = true;
+                }
+            });
+        }
+        if finish_rename {
+            self.rename_layer = None;
+        }
+
+        if add_layer {
+            let name = format!("Layer {}", layers.len() + 1);
+            match self.runtime.add_layer(&name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+        if let Some((id, name)) = duplicate_layer {
+            match self.runtime.duplicate_layer(id, &name) {
+                Ok(_) => self.last_error = None,
+                Err(error) => self.last_error = Some(error.to_string()),
+            }
+        }
+        if let Some(id) = activate_layer {
+            let result = self.runtime.set_active_layer(id);
+            self.record_result(result);
+        }
+        if let Some((id, visible)) = visibility_change {
+            let result = self.runtime.set_layer_visible(id, visible);
+            self.record_result(result);
+        }
+        if let Some((id, locked)) = lock_change {
+            let result = self.runtime.set_layer_locked(id, locked);
+            self.record_result(result);
+        }
+        if let Some((id, opacity)) = opacity_change {
+            let result = self.runtime.set_layer_opacity(id, opacity);
+            self.record_result(result);
+        }
+        if let Some((id, name)) = rename_commit {
+            let result = self.runtime.rename_layer(id, &name);
+            self.record_result(result);
+        }
+        if let Some((id, name)) = rename_start {
+            self.rename_layer = Some((id, name));
+        }
+        if let Some(id) = remove_layer {
+            let result = self.runtime.remove_layer(id);
+            self.record_result(result);
+        }
+        if let Some((id, target_index)) = reorder {
+            let result = self.runtime.move_layer(id, target_index);
+            self.record_result(result);
+        }
+    }
+
+    fn show_edge_brush_controls(&mut self, ui: &egui::Ui, canvas_rect: egui::Rect) {
+        let mut settings = self.runtime.brush_settings();
+        let mut changed = false;
+        let mut dragging = false;
+        let anchor = if self.left_handed {
+            egui::Align2::LEFT_CENTER
+        } else {
+            egui::Align2::RIGHT_CENTER
+        };
+        let offset = if self.left_handed {
+            egui::vec2(8.0, 0.0)
+        } else {
+            egui::vec2(-8.0, 0.0)
+        };
+
+        egui::Area::new(egui::Id::new("dzp-edge-brush-controls"))
+            .order(egui::Order::Foreground)
+            .anchor(anchor, offset)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(25, 30, 37, 232))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(52.0);
+                        ui.label("SIZE");
+                        let size = ui.add_sized(
+                            egui::vec2(40.0, 148.0),
+                            egui::Slider::new(&mut settings.size, 1.0..=512.0)
+                                .vertical()
+                                .show_value(false),
+                        );
+                        ui.label("ALPHA");
+                        let opacity = ui.add_sized(
+                            egui::vec2(40.0, 112.0),
+                            egui::Slider::new(&mut settings.opacity, 0.0..=1.0)
+                                .vertical()
+                                .show_value(false),
+                        );
+                        changed = size.changed() || opacity.changed();
+                        dragging = size.dragged() || opacity.dragged();
+                    });
+            });
+
+        if changed {
+            // Match the custom-settings sentinel used by the brush library.
+            self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
+            if let Err(error) = self.runtime.set_brush_settings(settings.clone()) {
+                self.last_error = Some(error.to_string());
+            }
+        }
+        if dragging {
+            let radius = (settings.size * self.runtime.viewport_zoom() * 0.5).clamp(2.0, 120.0);
+            ui.painter().circle_stroke(
+                canvas_rect.center(),
+                radius,
+                egui::Stroke::new(1.5, Color32::WHITE),
+            );
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod layer_reorder_tests {
+    use super::{adjacent_layer_document_index, layer_document_index};
+
+    #[test]
+    fn displayed_top_and_bottom_map_to_document_order() {
+        assert_eq!(layer_document_index(3, 0), Some(2));
+        assert_eq!(layer_document_index(3, 1), Some(1));
+        assert_eq!(layer_document_index(3, 2), Some(0));
+    }
+
+    #[test]
+    fn moving_a_layer_up_or_down_uses_bottom_to_top_indices() {
+        assert_eq!(adjacent_layer_document_index(3, 1, -1), Some(2));
+        assert_eq!(adjacent_layer_document_index(3, 1, 1), Some(0));
+        assert_eq!(adjacent_layer_document_index(3, 0, -1), None);
+        assert_eq!(adjacent_layer_document_index(3, 2, 1), None);
+    }
+
+    #[test]
+    fn invalid_display_indices_are_rejected() {
+        assert_eq!(layer_document_index(0, 0), None);
+        assert_eq!(adjacent_layer_document_index(2, 2, 0), None);
     }
 }
