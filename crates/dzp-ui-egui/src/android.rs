@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::android_input::{self, NativePointerSample};
 use core_brush::stylus_guard::{
@@ -111,7 +111,6 @@ struct DzpApp {
     touch_style_phone: Option<bool>,
     debug_hud: bool,
     fullscreen: bool,
-    last_tool_tap: Option<Instant>,
 }
 
 impl DzpApp {
@@ -209,7 +208,6 @@ impl DzpApp {
             touch_style_phone: None,
             debug_hud: false,
             fullscreen: false,
-            last_tool_tap: None,
         })
     }
 
@@ -450,7 +448,7 @@ impl DzpApp {
         egui::Panel::bottom("dzp-bottom-dock")
             .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
             .show(ui, |ui| {
-                ui.set_min_height(60.0);
+                ui.set_min_height(72.0);
                 dock_actions = crate::ui::bottom_dock::show_bottom_dock(
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
@@ -469,6 +467,9 @@ impl DzpApp {
                             self.previous_color[3],
                         ),
                         active_layer_label: &active_layer_label,
+                        brush_panel_open: self.show_brush,
+                        color_panel_open: self.show_color_picker,
+                        layers_panel_open: self.show_layers,
                     },
                 );
             });
@@ -476,20 +477,8 @@ impl DzpApp {
         for action in dock_actions {
             match action {
                 DockAction::ToolTap => {
-                    let now = Instant::now();
-                    let open_library = self
-                        .last_tool_tap
-                        .is_some_and(|last| now.duration_since(last) <= Duration::from_millis(380));
-                    if open_library {
-                        self.last_tool_tap = None;
-                        self.show_brush = true;
-                        self.show_layers = false;
-                        self.show_color_picker = false;
-                    } else {
-                        self.last_tool_tap = Some(now);
-                        let eraser = !self.runtime.brush_settings().eraser;
-                        self.runtime.set_eraser_enabled(eraser);
-                    }
+                    let eraser = !self.runtime.brush_settings().eraser;
+                    self.runtime.set_eraser_enabled(eraser);
                 }
                 DockAction::ToggleEyedropper => {
                     self.eyedropper_mode = !self.eyedropper_mode;
