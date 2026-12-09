@@ -55,9 +55,11 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 
 ### Stage 5 — persistence and file workflows
 
-**Current implementation:** the Rust document model supports RPX v1 project save/open, atomic writes, app-private recovery snapshots and WAL-based recovery. The Android UI connects SAF project/image selection and bounded image decoding to the Rust import pipeline, with transform preview and transactional Apply. Flattened PNG, JPEG and lossless WebP exports are available.
+**Current implementation:** the Rust document model supports RPX v1 project save/open, validated transactional loading, atomic writes, app-private autosave/recovery snapshots and a checksummed append-only WAL. The Android UI uses a built-in file browser over locations that Android scoped storage makes accessible, stages files into app-private storage, and routes bounded image decoding, transform preview and transactional Apply through Rust. RPX project export is streamed to MediaStore Downloads; flattened PNG, JPEG and lossless WebP are streamed to MediaStore Pictures. This is not unrestricted access to third-party files in Documents/Downloads, and the app does not request broad all-files access.
 
-**Remaining acceptance:** exercise provider compatibility, interruption/fault recovery, rotation/resume and repeated open/save/export on physical Android devices. Do not describe project recovery as fully device-qualified until these tests are performed.
+**Source-level coverage:** tests exercise RPX round trips and corrupt-archive rejection, atomic replacement, WAL replay, torn-tail truncation, checksum/document/checkpoint validation, restart recovery before the autosave debounce, corrupt-autosave/WAL fallback, and bounded atomic image encoding. A new WAL regression test checks partial transaction headers, payloads and commit footers while preserving the preceding committed transaction.
+
+**Remaining acceptance:** exercise Android-scoped folder permissions and unavailable paths; real MediaStore publication and cleanup after provider I/O failure; process termination during save/export; recovery after app restart; repeated RPX open/save and PNG/JPEG/WebP export; and rotation/background/resume on physical Android devices. These hardware/provider checks are not established by host tests or APK compilation. Do not describe Stage 5 as device-accepted until they are recorded.
 
 ### Stage 6 — advanced raster tools, vector mode and animation
 
