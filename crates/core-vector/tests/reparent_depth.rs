@@ -12,7 +12,9 @@ fn cross_layer_reparent_rejects_a_tree_depth_overflow_transactionally() {
 
     let mut deepest_group = VectorNode::new(
         document.allocate_node_id().expect("deepest group ID"),
-        NodeKind::Group { children: Vec::new() },
+        NodeKind::Group {
+            children: Vec::new(),
+        },
     );
     let target_parent_id = deepest_group.id();
     for _ in 0..(MAX_GROUP_DEPTH - 1) {
