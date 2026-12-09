@@ -675,4 +675,6 @@ Physical Android stylus acceptance remains open. Execute [STAGE4_STYLUS_ACCEPTAN
 
 The main branch now routes native stylus axes through the Android pointer router, EditorRuntime, DrawingSession, StrokeState and StrokeBuffer. Tilt-shaped dabs are opt-in and the default retains the existing footprint. Pressure response curves are user-editable. All nine procedural tip families are connected to the high-precision stroke path, including per-pixel Smudge source-colour accumulation with explicit memory reservation and rollback tests.
 
+**CI evidence:** exact-head workflow [#969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed `cargo fmt`, locked workspace tests, strict Clippy, Android ARM64 compilation, target dependency policy, release APK packaging, native ELF/ZIP 16 KiB alignment and non-debuggable checks.
+
 **Still not accepted:** physical Android device behaviour (digitizer calibration, pressure/tilt accuracy, palm rejection, buttons, hover and perceived latency), and zero-Java retirement. The final Java NativeActivity adapter remains necessary for the current SAF Activity-result bridge; do not delete it until an end-to-end replacement preserves document open/save/export and lifecycle behaviour. See `STAGE4_5_PLAN.md` and `PURE_RUST_MIGRATION.md`.
