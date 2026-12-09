@@ -6,6 +6,7 @@
 use crate::{
     AffineTransform, MAX_GROUP_DEPTH, NodeId, NodeKind, NodeStyle, Point, Result, VectorDocument,
     VectorError, VectorLayerId, VectorNode, find_node_mut, remove_node_from, validate_node_shallow,
+    validate_point,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -338,9 +339,9 @@ impl VectorDocument {
             .iter()
             .find(|layer| layer.id == layer_id)
             .ok_or(VectorError::MissingLayer)?;
-        let mut result = None;
+        let mut result: Option<Bounds> = None;
         for node in &layer.nodes {
-            if let Some(bounds) = node_world_bounds(node, AffineTransform::IDENTITY)? {
+            if let Some(bounds) = world_bounds(node, AffineTransform::IDENTITY)? {
                 result = Some(match result {
                     Some(current) => current.union(bounds)?,
                     None => bounds,
