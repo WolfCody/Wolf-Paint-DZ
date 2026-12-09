@@ -1042,7 +1042,13 @@ mod tests {
             .collect()
     }
 
-    fn seed_smudge_track(document: &mut Document, layer: LayerId, x_start: u32, x_end: u32, y: u32) {
+    fn seed_smudge_track(
+        document: &mut Document,
+        layer: LayerId,
+        x_start: u32,
+        x_end: u32,
+        y: u32,
+    ) {
         let store = document.layer_store_mut(layer).unwrap();
         for py in y.saturating_sub(5)..=y + 5 {
             for px in x_start..=x_end {
@@ -1307,7 +1313,10 @@ mod tests {
         session.stroke_end(&mut document).unwrap();
         let after = sampled_pixels(&document, layer, &points);
         assert!(
-            after.iter().zip(&before).any(|(after, before)| after[3] < before[3]),
+            after
+                .iter()
+                .zip(&before)
+                .any(|(after, before)| after[3] < before[3]),
             "eraser should reduce source alpha through the stylus-aware production path"
         );
 
