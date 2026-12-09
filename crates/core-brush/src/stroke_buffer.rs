@@ -1350,13 +1350,16 @@ mod tests {
     #[test]
     fn stylus_tilt_narrows_dab_footprint_along_minor_axis() {
         let upright = render_tilted_round_dab(0.0, 0.0);
-        let tilted_up = render_tilted_round_dab(
-            MAX_STYLUS_TILT_RADIANS,
-            0.0,
-        );
+        let tilted_up = render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, 0.0);
 
-        assert!(upright.pixel(40, 32)[3] > 0, "upright sample stays circular");
-        assert!(upright.pixel(32, 40)[3] > 0, "upright sample stays circular");
+        assert!(
+            upright.pixel(40, 32)[3] > 0,
+            "upright sample stays circular"
+        );
+        assert!(
+            upright.pixel(32, 40)[3] > 0,
+            "upright sample stays circular"
+        );
         assert_eq!(
             tilted_up.pixel(40, 32)[3],
             0,
@@ -1371,10 +1374,8 @@ mod tests {
     #[test]
     fn stylus_orientation_rotates_the_tilted_footprint() {
         let tilted_up = render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, 0.0);
-        let tilted_right = render_tilted_round_dab(
-            MAX_STYLUS_TILT_RADIANS,
-            std::f32::consts::FRAC_PI_2,
-        );
+        let tilted_right =
+            render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, std::f32::consts::FRAC_PI_2);
 
         assert!(tilted_up.pixel(32, 40)[3] > 0);
         assert_eq!(tilted_up.pixel(40, 32)[3], 0);
