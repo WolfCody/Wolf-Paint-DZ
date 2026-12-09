@@ -4,7 +4,7 @@ DZP is an offline Android raster-painting application. The only Android applicat
 
 The current source tree contains **zero Java and zero Kotlin files**. The APK launcher is the system `android.app.NativeActivity`; the project does not declare Java sources or a custom Activity subclass. The Winit Android backend is vendored at the pinned upstream version with a narrow Rust patch that forwards NDK MotionEvent metadata and requests redraws for content-rectangle/inset changes. The APK validation gate rejects DEX files such as `classes.dex`.
 
-The Rust application is connected directly to the shared raster/session engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, image import/transform/transactional Apply, and MediaStore export. RPX open and image import use the built-in egui file browser to navigate folders that Android actually exposes to the app.
+The Rust application is connected directly to the shared raster/session engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, a phone-first five-tool dock (Brush/Smudge/Eraser/Layers/Color), a two-view Brush Studio, layer controls, dirty-rectangle CPU/GLES presentation, image import/transform/transactional Apply, and MediaStore export. RPX open and image import use the built-in egui file browser to navigate folders that Android actually exposes to the app.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration architecture and acceptance gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix. [docs/PURE_RUST_RETIREMENT_AUDIT.md](docs/PURE_RUST_RETIREMENT_AUDIT.md) records the zero-source inventory and remaining verification.
 
@@ -18,7 +18,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration
 | Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor update accumulated dirty rectangles |
 | Gallery | App-private RPX projects, multi-document sessions, create/list/select/close, thumbnails and texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock/duplicate; Merge Down with Undo/Redo restores layer presentation metadata |
-| Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable pressure curves, opt-in tilt shaping, production Smudge colour sampling and Brush/Eraser mode |
+| Brushes | 104 built-in recipes in eight categories, nine procedural tip families, split Library/Adjust studio, editable pressure curves, opt-in tilt shaping and production Smudge colour sampling |
 | Image import | egui file browser, bounded local-file staging, Android BitmapFactory called from Rust JNI, transform preview and transactional Apply to a new raster layer |
 | Export | PNG/JPEG/lossless WebP to `Pictures/WolfPaint`; RPX to `Download/WolfPaint`, streamed through MediaStore with pending-row cleanup |
 | Input | NDK MotionEvent data forwarded by the patched Winit input loop: pointer IDs, tool type, pressure, tilt, orientation, buttons and historical samples |

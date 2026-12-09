@@ -54,10 +54,8 @@ The launcher identity is an original stylized charcoal wolf with the owner's red
 
 1. **Top action row:** back, undo and redo; the document title; the current brush-colour indicator opening brush settings; finger draw/pan mode; and Layers. The app is offline; the bar must not claim autosave or saved-to-disk state while document persistence is absent.
 2. **Central viewport:** takes the remaining height. It shows the full page where possible, with visible gray space around it. It must remain the dominant area and receive stylus/touch input.
-3. **Brush controls:** two stacked, full-width horizontal controls immediately above the bottom tool row:
-   - brush diameter in document pixels (1–1000 px, with a 20 px initial brush), with a readable numeric value at the left and decrement/increment buttons at the right;
-   - brush opacity as a percentage, also with a readable numeric value at the left and decrement/increment buttons at the right.
-4. **Bottom tool row:** brush/eraser toggle, a functional tool selector, current colour swatch, brush properties and layers. The tool selector exposes only implemented tools and finger behavior; it does not advertise unfinished selection or transform tools.
+3. **Brush controls:** the active Pure Rust phone layout uses a persistent, edge-anchored vertical Size/Opacity rail with touch-sized sliders and a live brush preview while dragging. The older horizontal-shelf description is retained only as the original workspace concept.
+4. **Bottom tool row:** the current Pure Rust phone layout exposes five dedicated actions: Brush (opens the Library/Adjust Brush Studio), Smudge, Eraser, Layers and Color. The Brush Studio keeps category navigation and brush selection separate from brush dynamics. Unimplemented selection/transform tools are not advertised.
 5. Controls must remain touch-sized and adapt to portrait/landscape, display density, edge-to-edge insets and narrow devices. Avoid a fixed canvas screen-size assumption.
 
 The initial UI does not claim that selection, rulers, shapes, import, export, filters or a full ibisPaint tool palette are implemented. The tool selector currently exposes Brush, Eraser, Draw with finger and Pan canvas only. Add visible controls only when they have real behavior.
