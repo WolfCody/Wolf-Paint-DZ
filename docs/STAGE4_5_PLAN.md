@@ -1,6 +1,6 @@
 # Stage 4.5 — Native stylus fidelity and production brush dynamics
 
-**Status:** source implementation is present on `main`. Exact-head CI and physical Android acceptance remain required. The zero-Java retirement gate is still open.
+**Status:** source implementation is present on `main`. Exact-head workflow [#969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed all Rust, Android ARM64 and APK checks on commit `1d562ae8`; the post-merge main workflow is also running. Physical Android acceptance and the zero-Java retirement gate remain open.
 
 Stage 4.5 is an owner-requested extension; the existing roadmap does not define a Stage 4.5. It closes the gap between receiving native stylus metadata and using it in the actual raster output, while ensuring the advertised brush types work in the production high-precision stroke path.
 
@@ -30,10 +30,11 @@ Stage 4.5 is an owner-requested extension; the existing roadmap does not define 
 
 ## Verification gates
 
-- [ ] `cargo fmt --all -- --check` on the exact merge candidate.
-- [ ] `cargo test --locked --workspace`.
-- [ ] `cargo clippy --locked --workspace --all-targets -- -D warnings`.
-- [ ] Android ARM64 compile, dependency/offline checks, release APK packaging and 16 KiB alignment checks.
+- [x] `cargo fmt --all -- --check` on the exact merge candidate (workflow #969).
+- [x] `cargo test --locked --workspace` (workflow #969).
+- [x] `cargo clippy --locked --workspace --all-targets -- -D warnings` (workflow #969).
+- [x] Android ARM64 compile and target dependency policy checks (workflow #969).
+- [x] Release APK packaging, native ELF/ZIP 16 KiB alignment and non-debuggable verification (workflow #969).
 - [ ] Physical-device acceptance from [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md).
 - [ ] Zero-Java source scan and end-to-end SAF regression suite before declaring Java retirement complete.
 
