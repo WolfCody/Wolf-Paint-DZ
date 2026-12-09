@@ -1266,11 +1266,17 @@ mod tests {
                 "{tip:?} Redo must restore the committed stroke exactly"
             );
 
-            let before_cancel = sampled_pixels(&document, layer, &stroke_points);
-            begin_native_test_stroke(&mut session, &mut document, 150.0, 176.0, 150.0);
+            let cancel_points = [(150, 150), (162, 150), (170, 150), (178, 150)];
+            let before_cancel = sampled_pixels(&document, layer, &cancel_points);
+            begin_native_test_stroke(&mut session, &mut document, 150.0, 178.0, 150.0);
+            let live_preview = sampled_pixels(&document, layer, &cancel_points);
+            assert_ne!(
+                live_preview, before_cancel,
+                "{tip:?} cancelled stroke must mutate the sampled pixels before rollback"
+            );
             session.stroke_cancel(&mut document);
             assert_eq!(
-                sampled_pixels(&document, layer, &stroke_points),
+                sampled_pixels(&document, layer, &cancel_points),
                 before_cancel,
                 "{tip:?} cancellation must roll back the complete live preview"
             );
