@@ -1,6 +1,8 @@
+use core_model::CanvasSize;
 use core_vector::{
-    Color, FlattenOptions, PathCommand, PathGeometry, Point, StrokeCap, StrokeJoin, StrokeStyle,
-    VectorError, flatten_path, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS,
+    Bounds, Color, FlattenOptions, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS, NodeKind,
+    PathCommand, PathGeometry, Point, StrokeCap, StrokeJoin, StrokeStyle, VectorDocument,
+    VectorError, VectorNode, flatten_path,
 };
 
 fn path(commands: Vec<PathCommand>) -> PathGeometry {
@@ -95,8 +97,7 @@ fn caller_segment_budget_is_enforced_before_unbounded_output_growth() {
     ]);
     assert!(matches!(
         flatten_path(&source, opts(0.001, 1)),
-        Err(VectorError::TooManyFlattenedSegments)
-            | Err(VectorError::FlatteningDepthExceeded)
+        Err(VectorError::TooManyFlattenedSegments) | Err(VectorError::FlatteningDepthExceeded)
     ));
     assert!(matches!(
         flatten_path(&source, opts(0.25, MAX_FLATTENED_SEGMENTS + 1)),
@@ -158,7 +159,55 @@ fn generated_finite_cubics_are_repeatable_and_respect_the_segment_cap() {
             .iter()
             .map(|subpath| subpath.points.len().saturating_sub(1))
             .sum();
-        assert!(segment_count <= 4096, "segment cap exceeded for seed {seed}");
+        assert!(
+            segment_count <= 4096,
+            "segment cap exceeded for seed {seed}"
+        );
         assert!(first.iter().flat_map(|s| &s.points).all(|p| p.is_finite()));
     }
+}
+
+#[test]
+fn bounds_reject_extents_that_overflow_dimensions() {
+    assert!(Bounds::new(-f64::MAX, 0.0, f64::MAX, 1.0).is_err());
+    assert!(Bounds::new(0.0, -f64::MAX, 1.0, f64::MAX).is_err());
+}
+
+#[test]
+fn extreme_finite_polygon_keeps_boundary_and_interior_fill_hits() {
+    let extent = f64::MAX / 2.0;
+    let mut document = VectorDocument::new(
+        "extreme finite polygon",
+        CanvasSize::new(256, 256).expect("canvas dimensions are valid"),
+    )
+    .expect("vector document is valid");
+    let layer = document.layers()[0].id();
+    let id = document.allocate_node_id().expect("node ID");
+
+    let polygon = VectorNode::new(
+        id,
+        NodeKind::Polygon {
+            points: vec![
+                Point::new(-extent, -extent),
+                Point::new(extent, -extent),
+                Point::new(extent, extent),
+                Point::new(-extent, extent),
+            ],
+        },
+    );
+    document
+        .add_node(layer, 0, polygon)
+        .expect("finite extreme polygon is valid");
+
+    let boundary = document
+        .hit_test_fills(Point::new(0.0, extent), 0.0)
+        .expect("boundary hit test should remain finite");
+    assert_eq!(boundary.len(), 1);
+    assert_eq!(boundary[0].node_id(), id);
+
+    let interior = document
+        .hit_test_fills(Point::new(0.0, 0.0), 0.0)
+        .expect("interior hit test should remain finite");
+    assert_eq!(interior.len(), 1);
+    assert_eq!(interior[0].node_id(), id);
 }
