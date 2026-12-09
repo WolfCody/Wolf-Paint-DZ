@@ -4,6 +4,60 @@ pub enum BrushKind {
     Eraser,
 }
 
+/// Three-anchor monotonic pressure response curve.
+///
+/// Input pressure is normalised to 0..=1. The anchors define the output at
+/// input pressures 0, 0.5 and 1 respectively. The default is an identity
+/// response, preserving the historical linear brush behaviour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PressureCurve {
+    pub low: f32,
+    pub mid: f32,
+    pub high: f32,
+}
+
+impl Default for PressureCurve {
+    fn default() -> Self {
+        Self {
+            low: 0.0,
+            mid: 0.5,
+            high: 1.0,
+        }
+    }
+}
+
+impl PressureCurve {
+    /// Returns whether all anchors are finite, bounded and monotonic.
+    pub fn is_valid(self) -> bool {
+        self.low.is_finite()
+            && self.mid.is_finite()
+            && self.high.is_finite()
+            && (0.0..=1.0).contains(&self.low)
+            && (0.0..=1.0).contains(&self.mid)
+            && (0.0..=1.0).contains(&self.high)
+            && self.low <= self.mid
+            && self.mid <= self.high
+    }
+
+    /// Maps raw normalised pen pressure through the configured response curve.
+    /// Invalid curves fall back to identity rather than poisoning raster state.
+    pub fn apply(self, pressure: f32) -> f32 {
+        let pressure = if pressure.is_finite() {
+            pressure.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if !self.is_valid() {
+            return pressure;
+        }
+        if pressure <= 0.5 {
+            self.low + (self.mid - self.low) * (pressure * 2.0)
+        } else {
+            self.mid + (self.high - self.mid) * ((pressure - 0.5) * 2.0)
+        }
+    }
+}
+
 /// Procedural brush-tip family used by the deterministic CPU dab engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrushTip {
@@ -578,6 +632,7 @@ pub struct Brush {
     pub kind: BrushKind,
     pub tip: BrushTip,
     pub angle_degrees: f32,
+    pub pressure_curve: PressureCurve,
     pub size: f32,
     pub hardness: f32,
     pub opacity: f32,
@@ -592,6 +647,7 @@ impl Default for Brush {
             kind: BrushKind::Round,
             tip: BrushTip::Round,
             angle_degrees: 0.0,
+            pressure_curve: PressureCurve::default(),
             size: 20.0,
             hardness: 0.9,
             opacity: 1.0,
