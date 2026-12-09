@@ -519,9 +519,9 @@ impl DzpApp {
         // toolbar pattern used by mobile drawing applications. The old bottom
         // strip consumed valuable canvas height; the left Size/Opacity rail stays
         // independently edge-anchored for the non-dominant hand.
-        let tool_strip_width = (safe_area_rect.width() - 8.0).clamp(160.0, 332.0);
+        let tool_strip_width = (safe_area_rect.width() - 16.0).clamp(160.0, 324.0);
         let tool_strip_position = egui::pos2(
-            (safe_area_rect.right() - tool_strip_width - 4.0).max(safe_area_rect.left() + 4.0),
+            (safe_area_rect.right() - tool_strip_width - 12.0).max(safe_area_rect.left() + 4.0),
             safe_area_rect.top() + 56.0,
         );
         egui::Area::new(egui::Id::new("dzp-top-right-paint-tools"))
