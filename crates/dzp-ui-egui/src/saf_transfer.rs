@@ -178,6 +178,31 @@ pub(crate) fn copy_path_to_owned_fd(source: &Path, fd: i32, maximum_bytes: u64) 
     copy_path_to_writer(source, &mut writer, maximum_bytes)
 }
 
+/// Validates decoded image dimensions before allocating an RGBA pixel buffer.
+pub(crate) fn checked_rgba_bytes(
+    width: i32,
+    height: i32,
+    maximum_dimension: u32,
+    maximum_bytes: u64,
+) -> Result<(u32, u32, usize), &'static str> {
+    if width <= 0 || height <= 0 {
+        return Err("Image dimensions must be positive");
+    }
+    let width = width as u32;
+    let height = height as u32;
+    if width > maximum_dimension || height > maximum_dimension {
+        return Err("Image dimensions exceed the supported maximum");
+    }
+    let byte_count = (width as u64)
+        .checked_mul(height as u64)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|bytes| *bytes > 0 && *bytes <= maximum_bytes)
+        .ok_or("Decoded image exceeds the configured RGBA byte limit")?;
+    let byte_count = usize::try_from(byte_count)
+        .map_err(|_| "Decoded image byte count exceeds addressable memory")?;
+    Ok((width, height, byte_count))
+}
+
 /// Converts Android BitmapFactory ARGB pixels into premultiplied-independent RGBA bytes.
 pub(crate) fn argb_row_to_rgba(source: &[i32], destination: &mut [u8]) -> Result<(), &'static str> {
     let expected = source
@@ -346,6 +371,21 @@ mod tests {
 
         assert_eq!(fs::read(&path).unwrap(), b"fd");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn decoded_image_bounds_accept_exact_rgba_limit() {
+        let (width, height, bytes) =
+            checked_rgba_bytes(32_768, 512, 32_768, 64 * 1024 * 1024).unwrap();
+        assert_eq!((width, height, bytes), (32_768, 512, 64 * 1024 * 1024));
+    }
+
+    #[test]
+    fn decoded_image_bounds_reject_invalid_dimensions_and_limits() {
+        assert!(checked_rgba_bytes(0, 10, 32_768, 64 * 1024 * 1024).is_err());
+        assert!(checked_rgba_bytes(-1, 10, 32_768, 64 * 1024 * 1024).is_err());
+        assert!(checked_rgba_bytes(32_769, 1, 32_768, 64 * 1024 * 1024).is_err());
+        assert!(checked_rgba_bytes(4096, 4096, 32_768, 64 * 1024 * 1024).is_err());
     }
 
     #[test]
