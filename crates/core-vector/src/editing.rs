@@ -1415,7 +1415,11 @@ fn dash_is_on(distance: f64, dash_array: &[f64]) -> Result<bool> {
     if dash_array.is_empty() {
         return Ok(true);
     }
-    let repeats = if dash_array.len().is_multiple_of(2) { 1 } else { 2 };
+    let repeats = if dash_array.len().is_multiple_of(2) {
+        1
+    } else {
+        2
+    };
     let mut total = 0.0;
     for value in dash_array {
         total += *value;
