@@ -105,6 +105,147 @@ impl DzpApp {
             orientation_radians: sample.orientation,
         };
 
+        // Native stylus contacts use the same configurable quick-sampling gesture
+        // as finger input. A pen movement before the delay falls back to a stroke.
+        if let Some(mut pending) = self.quick_eyedropper_press {
+            if pending.native_pointer_id == Some(sample.pointer_id) {
+                let now = sample.event_time_nanos as f64 / 1_000_000_000.0;
+                let delay_seconds = f64::from(self.quick_eyedropper_delay_ms) / 1_000.0;
+                let was_activated = pending.activated;
+                pending.activated |= now - pending.started_at >= delay_seconds;
+
+                match sample.action {
+                    PointerAction::Move => {
+                        if !inside_canvas {
+                            self.cancel_canvas_pointer_stroke();
+                            ui.ctx().request_repaint();
+                            return;
+                        }
+                        pending.last_position = pointer_position;
+                        pending.pressure = pressure;
+                        if pending.activated {
+                            if !was_activated {
+                                self.last_status = Some(
+                                    "Quick eyedropper active — release to sample the color"
+                                        .to_owned(),
+                                );
+                            }
+                            self.quick_eyedropper_press = Some(pending);
+                            ui.ctx().request_repaint();
+                            return;
+                        }
+
+                        if (pointer_position - pending.origin).length_sq() > 144.0 {
+                            self.quick_eyedropper_press = None;
+                            self.last_status = None;
+                            let origin_x =
+                                (pending.origin.x - response.rect.min.x) * pixels_per_point;
+                            let origin_y =
+                                (pending.origin.y - response.rect.min.y) * pixels_per_point;
+                            let geometry = pending.stylus_input.unwrap_or([
+                                sample.tilt,
+                                sample.orientation,
+                            ]);
+                            self.stroke_filter.reset();
+                            let _ = self
+                                .stroke_filter
+                                .filter([origin_x, origin_y], 1.0 / 120.0);
+                            match self.runtime.stroke_begin_with_stylus_input(
+                                origin_x,
+                                origin_y,
+                                pending.pressure,
+                                StylusInput {
+                                    tilt_radians: geometry[0],
+                                    orientation_radians: geometry[1],
+                                },
+                            ) {
+                                Ok(()) => {
+                                    self.active_pointer_tool = Some(
+                                        pending.native_tool.unwrap_or(PointerToolType::Stylus),
+                                    );
+                                    self.active_native_pointer_id = Some(sample.pointer_id);
+                                    self.enter_canvas_focus();
+                                }
+                                Err(error) => {
+                                    self.last_error = Some(error.to_string());
+                                    self.canvas_input_gate.finish();
+                                    self.stroke_filter.reset();
+                                    return;
+                                }
+                            }
+                            let dt = self.native_pointer_dt(sample.event_time_nanos);
+                            let result = self
+                                .stroke_filter
+                                .filter([canvas_x, canvas_y], dt)
+                                .map_or(Ok(()), |[x, y]| {
+                                    self.runtime.stroke_move_with_stylus_input(
+                                        x,
+                                        y,
+                                        pressure,
+                                        stylus_input,
+                                    )
+                                });
+                            if let Err(error) = result {
+                                self.last_error = Some(error.to_string());
+                                self.cancel_canvas_pointer_stroke();
+                            } else {
+                                ui.ctx().request_repaint();
+                            }
+                            return;
+                        }
+                        self.quick_eyedropper_press = Some(pending);
+                        return;
+                    }
+                    PointerAction::Up => {
+                        if !inside_canvas {
+                            self.cancel_canvas_pointer_stroke();
+                            ui.ctx().request_repaint();
+                            return;
+                        }
+                        if pending.activated {
+                            self.select_canvas_color(canvas_x, canvas_y);
+                        } else {
+                            let origin_x =
+                                (pending.origin.x - response.rect.min.x) * pixels_per_point;
+                            let origin_y =
+                                (pending.origin.y - response.rect.min.y) * pixels_per_point;
+                            let geometry = pending.stylus_input.unwrap_or([
+                                sample.tilt,
+                                sample.orientation,
+                            ]);
+                            if let Err(error) = self
+                                .runtime
+                                .stroke_begin_with_stylus_input(
+                                    origin_x,
+                                    origin_y,
+                                    pending.pressure,
+                                    StylusInput {
+                                        tilt_radians: geometry[0],
+                                        orientation_radians: geometry[1],
+                                    },
+                                )
+                                .and_then(|()| self.runtime.stroke_end())
+                            {
+                                self.last_error = Some(error.to_string());
+                            }
+                        }
+                        self.quick_eyedropper_press = None;
+                        self.last_status = None;
+                        self.canvas_input_gate.finish();
+                        self.stroke_filter.reset();
+                        ui.ctx().request_repaint();
+                        return;
+                    }
+                    PointerAction::Cancel | PointerAction::HoverExit => {
+                        self.cancel_canvas_pointer_stroke();
+                        ui.ctx().request_repaint();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         match sample.action {
             PointerAction::Down => {
                 if self.quick_eyedropper_press.take().is_some() {
@@ -129,6 +270,23 @@ impl DzpApp {
                 }
                 if self.import_preview_active {
                     self.canvas_input_gate.finish();
+                    return;
+                }
+
+                if sample.tool == PointerToolType::Stylus && self.quick_eyedropper_enabled {
+                    self.quick_eyedropper_press = Some(QuickEyedropperPress {
+                        started_at: sample.event_time_nanos as f64 / 1_000_000_000.0,
+                        origin: pointer_position,
+                        last_position: pointer_position,
+                        pressure,
+                        activated: false,
+                        native_pointer_id: Some(sample.pointer_id),
+                        native_tool: Some(sample.tool),
+                        stylus_input: Some([sample.tilt, sample.orientation]),
+                    });
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(
+                        u64::from(self.quick_eyedropper_delay_ms),
+                    ));
                     return;
                 }
 
@@ -557,6 +715,9 @@ impl DzpApp {
                     last_position: position,
                     pressure,
                     activated: false,
+                    native_pointer_id: None,
+                    native_tool: None,
+                    stylus_input: None,
                 });
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(
                     u64::from(self.quick_eyedropper_delay_ms),
