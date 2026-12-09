@@ -137,7 +137,7 @@ pub fn show_floating_drawer(
                             let handle = ui
                                 .add_sized(
                                     vec2(44.0, 44.0),
-                                    egui::Label::new("⠿").sense(Sense::drag()),
+                                    egui::Label::new("≡").sense(Sense::drag()),
                                 )
                                 .on_hover_text("Drag this corner to move the panel");
                             update_handle_drag(ctx, id, &mut position, &handle);
@@ -218,6 +218,7 @@ pub fn show_floating_drawer(
                         (max_height - 100.0).clamp(88.0, available_scroll_height);
                     ScrollArea::vertical()
                         .max_height(preferred_scroll_height)
+                        .auto_shrink([false, false])
                         .show(ui, add_contents);
                 })
                 .response
