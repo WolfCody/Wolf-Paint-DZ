@@ -29,7 +29,7 @@ Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-0
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
-- NativeActivity mirrors Android MotionEvent tool type, historical coordinates, pressure, tilt, orientation and button state into a bounded Rust input queue. The Stage 4 implementation routes native axes through the active Rust stroke and offers opt-in tilt-shaped brush footprints; stylus-first pointer suppression/cooldown remains in place. Physical-device verification of tool mapping, pressure accuracy, palm rejection, tilt response and latency on Android 15 is still outstanding. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
+- NativeActivity mirrors Android MotionEvent tool type, historical coordinates, pressure, tilt, orientation and button state into a bounded Rust input queue. The Stage 4 implementation routes native axes through the active Rust stroke and offers opt-in tilt-shaped brush footprints; stylus-first pointer suppression/cooldown remains in place. Physical-device verification of tool mapping, pressure accuracy, palm rejection, tilt response and latency on Android 15 is still outstanding. SAF RPX import and raster/project export now transfer bytes in Rust through detached provider file descriptors; Java remains for Activity-result, image decode, MotionEvent and inset callbacks. WAL recovery is implemented and covered by host integration tests.
 
 ## Build source of truth
 
