@@ -16,7 +16,7 @@ use jni::{
 };
 use winit::platform::android::activity::AndroidApp;
 
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+use crate::saf_transfer::MAX_IMAGE_DECODED_BYTES;
 
 #[derive(Debug)]
 pub(crate) enum ImagePickerEvent {
@@ -121,7 +121,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
         let expected = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4));
-        let Some(expected) = expected.filter(|bytes| *bytes <= MAX_IMAGE_BYTES) else {
+        let Some(expected) = expected.filter(|bytes| (*bytes as u64) <= MAX_IMAGE_DECODED_BYTES) else {
             set_event(ImagePickerEvent::Failed(
                 "Decoded image exceeds the 64 MiB import limit".to_owned(),
             ));
