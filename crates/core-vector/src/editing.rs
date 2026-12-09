@@ -1371,8 +1371,14 @@ fn subpath_has_non_collinear_area(points: &[Point]) -> bool {
         return false;
     };
     points.iter().copied().any(|point| {
-        let cross =
-            (axis.x - origin.x) * (point.y - origin.y) - (axis.y - origin.y) * (point.x - origin.x);
+        // Scale before subtracting and multiplying: finite coordinates near
+        // f64::MAX can otherwise overflow the orientation determinant.
+        let scale = coordinate_scale(origin, axis, point);
+        let axis_x = axis.x / scale - origin.x / scale;
+        let axis_y = axis.y / scale - origin.y / scale;
+        let point_x = point.x / scale - origin.x / scale;
+        let point_y = point.y / scale - origin.y / scale;
+        let cross = axis_x * point_y - axis_y * point_x;
         cross.is_finite() && cross != 0.0
     })
 }
@@ -1383,44 +1389,14 @@ fn path_contains_fill(
     fill_rule: FillRule,
     tolerance: f64,
 ) -> Result<bool> {
-    let mut even_odd_inside = false;
-    let mut winding_number = 0i64;
-    for subpath in subpaths {
-        let points = &subpath.points;
-        if points.len() < 3 || !subpath_has_non_collinear_area(points) {
-            // Degenerate open lines have no fill area, even when the fill tolerance
-            // is non-zero. They remain selectable through an explicit stroke.
-            continue;
-        }
-        // Fill closes every subpath implicitly, including subpaths without Close.
-        for index in 0..points.len() {
-            let start = points[index];
-            let end = points[(index + 1) % points.len()];
-            let (distance, _) = segment_distance(point, start, end)?;
-            if distance <= tolerance {
-                return Ok(true);
-            }
-            let crosses = (start.y > point.y) != (end.y > point.y);
-            if crosses {
-                let x_intersection =
-                    start.x + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
-                if x_intersection > point.x {
-                    even_odd_inside = !even_odd_inside;
-                }
-            }
-            let is_left =
-                (end.x - start.x) * (point.y - start.y) - (point.x - start.x) * (end.y - start.y);
-            if start.y <= point.y && end.y > point.y && is_left > 0.0 {
-                winding_number += 1;
-            } else if start.y > point.y && end.y <= point.y && is_left < 0.0 {
-                winding_number -= 1;
-            }
-        }
-    }
-    Ok(match fill_rule {
-        FillRule::EvenOdd => even_odd_inside,
-        FillRule::NonZero => winding_number != 0,
-    })
+    // Share the overflow-safe winding implementation with polygon fill hits.
+    // Each subpath is implicitly closed for SVG fill semantics; degenerate
+    // line-only subpaths are excluded so tolerance cannot turn them into fills.
+    let rings = subpaths
+        .iter()
+        .map(|subpath| subpath.points.as_slice())
+        .filter(|points| points.len() >= 3 && subpath_has_non_collinear_area(points));
+    point_in_rings(rings, point, tolerance, fill_rule)
 }
 
 fn stroke_contains_point(
