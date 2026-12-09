@@ -130,7 +130,10 @@ mod tests {
     fn invalid_or_incomplete_snapshots_use_safe_defaults() {
         let default = EditorPreferences::default();
         assert_eq!(decode("unknown\nquick_eyedropper_enabled=1\n"), default);
-        assert_eq!(decode("DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=1\n"), default);
+        assert_eq!(
+            decode("DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=1\n"),
+            default
+        );
         assert_eq!(
             decode(
                 "DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=2\nquick_eyedropper_delay_ms=600\n"
