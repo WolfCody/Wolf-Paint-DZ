@@ -277,10 +277,7 @@ pub fn show_settings_sheet(
         .order(Order::Foreground)
         .fixed_pos(safe_rect.min)
         .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
-            if response.clicked() {
-                close_requested = true;
-            }
+            let (rect, _) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
             ui.painter()
                 .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 132));
         });

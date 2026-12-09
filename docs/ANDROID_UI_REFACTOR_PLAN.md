@@ -1,16 +1,16 @@
 # DZP Android UI decomposition and input diagnostics plan
 
-**Status:** historical decomposition plan; the initial private-module extractions are integrated.  
-**Current source snapshot:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09).  
-**Scope:** crates/dzp-ui-egui; remaining work is focused on diagnostics, input/device acceptance and feature parity, not redoing completed module extraction.
+**Status:** historical UI decomposition plan; the initial private-module extractions and zero-Java NativeActivity retirement are integrated.  
+**Current source snapshot:** main at the 2026-12-09 zero-Java NativeActivity migration.  
+**Scope:** retain this document for the UI decomposition history and diagnostics/device-acceptance checklist. It is not the source of truth for current Android storage/input architecture; see `docs/PURE_RUST_MIGRATION.md` and `docs/ARCHITECTURE.md`.
 
 ## Audit findings
 
 The current Android frontend already has meaningful boundaries:
 - `runtime.rs` owns document/session operations and delegates pixels, history, persistence and memory accounting to the shared Rust core.
-- `android_input.rs` is the JNI trust boundary and bounded native pointer queue (512 samples).
-- `android/image_picker.rs` and `android/project_file_picker.rs` isolate platform picker bridges.
-- `android.rs` remains a 94,207-byte application shell that also owns gallery/project management, dialogs, import transforms, brush/layer panels, pointer routing, canvas presentation, HUD and NativeActivity startup.
+- `android_input.rs` is the bounded Rust pointer queue (512 samples), populated by the Winit Android backend's NDK MotionEvent callback rather than Java JNI exports.
+- `android/image_picker.rs` stages and decodes local image files selected by the egui browser; `android/storage.rs` owns MediaStore export and scoped image-permission requests. The former `project_file_picker.rs` SAF bridge has been removed.
+- `android.rs` remains the application composition root for gallery/project management, dialogs, import transforms, brush/layer panels, pointer routing, canvas presentation, HUD and NativeActivity startup.
 
 Do not infer implementation from stale historical tables. Native pointer metadata is routed into the Rust stroke path, and Stage 4.5 has implemented validated editable pressure curves, opt-in tilt geometry, all nine procedural brush tip families and Smudge. Physical Android 15 calibration/palm/button/latency acceptance remains outstanding. Render and texture-copy durations are available; EGL swap-completion timing is unavailable through the current eframe callback. Use FUNCTION_IMPLEMENTATION_STATUS.md and STAGE4_5_PLAN.md as current status sources.
 
@@ -141,7 +141,7 @@ The current Pure Rust path already has document/gallery lifecycle, RPX/WAL persi
 High-priority gaps:
 - real Android 15 pressure/tilt/button/palm validation and stylus latency;
 - complete R/C/S diagnostics (render/copy are measured; EGL surface completion remains unavailable) and measured performance baseline;
-- Android SAF provider/error/cancel acceptance after Rust-owned descriptor streaming;
+- Android scoped media permission, local image browser and MediaStore error/cleanup acceptance;
 - input arbitration edge cases and lifecycle/resume/rotation/IME tests;
 - full legacy parity for any feature still marked legacy-only in the current matrix (advanced brush library/texture tips and pressure curves, selection/masks, layer duplicate/merge/clipping/blend modes, shapes/fill/text/filters/materials, customizable HUD/shortcuts/gestures, animation/timelapse, editable vector/SVG).
 Do not present planned or placeholder controls as implemented.
@@ -161,16 +161,17 @@ For each ported feature require:
 4. **Tilt dynamics:** implemented by Stage 4.5; retain disabled-by-default pixel-compatibility tests and complete physical-device pressure/tilt/palm acceptance.
 5. **Parity matrix:** turn every current legacy-only row into a tracked issue/PR slice with acceptance tests.
 6. **Device acceptance:** Android 15 physical-device testing for stylus, palm, rotation/resume, IME, sustained drawing and memory pressure.
-7. **Legacy retirement:** separate PR only after feature, exact-head CI, offline, APK size, 16 KiB, emulator and physical-device gates pass.
+7. **Legacy retirement:** completed at source level. Exact-head CI, APK size/DEX/16 KiB checks, emulator and physical-device acceptance remain independent release gates.
 
 ## Required checks per slice
 
 ```sh
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
 cargo test --locked --workspace
-python scripts/check_lock_policy.py
-cargo deny check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo xtask check-project
+cargo xtask check-offline
+cargo deny check bans licenses sources
 ```
 
 Android release candidate additionally requires ARM64 `aarch64-linux-android`, `CARGO_RAPK_PAGE_SIZE_KB=16`, merged-manifest offline check, ELF PT_LOAD and APK ZIP 16 KiB alignment, and APK size <= 48 MiB. Keep the legacy app and workflows until equivalent Pure Rust acceptance is proven.

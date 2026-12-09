@@ -101,33 +101,6 @@ pub(crate) fn take_event() -> Option<ImagePickerEvent> {
     }
 }
 
-pub(crate) fn launch(app: &AndroidApp) {
-    let app = app.clone();
-    app.clone().run_on_java_main_thread(Box::new(move || {
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
-        let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-            jni::bind_java_type! {
-                WolfPaintActivity => "com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
-            }
-            let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
-            let activity =
-                unsafe { env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)? };
-            env.call_method(
-                activity.as_ref(),
-                jni_str!("launchImagePicker"),
-                jni_sig!(() -> void),
-                &[],
-            )?;
-            Ok(())
-        });
-        if let Err(error) = result {
-            set_event(ImagePickerEvent::Failed(format!(
-                "Unable to open Android image picker: {error}"
-            )));
-        }
-    }));
-}
-
 /// Decodes a file selected inside the Rust file browser. Source bytes are staged
 /// atomically into the app-private directory before JNI decoding, so the decoder
 /// never relies on a shared-storage path staying mounted during the operation.
