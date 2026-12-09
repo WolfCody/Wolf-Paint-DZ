@@ -133,10 +133,13 @@ impl DzpApp {
                     return;
                 }
                 let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let result = self
-                    .stroke_filter
-                    .filter([canvas_x, canvas_y], dt)
-                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input));
+                let result =
+                    self.stroke_filter
+                        .filter([canvas_x, canvas_y], dt)
+                        .map_or(Ok(()), |[x, y]| {
+                            self.runtime
+                                .stroke_move_with_stylus_input(x, y, pressure, stylus_input)
+                        });
                 if let Err(error) = result {
                     self.last_error = Some(error.to_string());
                     self.cancel_canvas_pointer_stroke();
@@ -166,10 +169,13 @@ impl DzpApp {
                 }
                 let result = if inside_canvas {
                     let dt = self.native_pointer_dt(sample.event_time_nanos);
-                    let finish_sample = self
-                        .stroke_filter
-                        .filter([canvas_x, canvas_y], dt)
-                        .map_or(Ok(()), |[x, y]| self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input));
+                    let finish_sample = self.stroke_filter.filter([canvas_x, canvas_y], dt).map_or(
+                        Ok(()),
+                        |[x, y]| {
+                            self.runtime
+                                .stroke_move_with_stylus_input(x, y, pressure, stylus_input)
+                        },
+                    );
                     finish_sample.and_then(|()| self.runtime.stroke_end())
                 } else {
                     self.runtime.stroke_cancel();
