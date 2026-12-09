@@ -55,7 +55,9 @@ impl fmt::Display for VectorError {
             Self::DuplicateNodeId => f.write_str("duplicate vector node ID"),
             Self::MissingLayer => f.write_str("vector layer was not found"),
             Self::MissingNode => f.write_str("vector node was not found"),
-            Self::InvalidReparentTarget => f.write_str("vector reparent target must be a different group node"),
+            Self::InvalidReparentTarget => {
+                f.write_str("vector reparent target must be a different group node")
+            },
             Self::LayerLocked => f.write_str("vector layer is locked"),
             Self::LastLayer => f.write_str("a vector document must retain at least one layer"),
             Self::InvalidIndex => f.write_str("vector insertion or reorder index is out of range"),
@@ -1138,9 +1140,7 @@ fn find_node_depth(nodes: &[VectorNode], id: NodeId, depth: usize) -> Option<usi
 
 fn subtree_depth(node: &VectorNode) -> usize {
     match &node.kind {
-        NodeKind::Group { children } => {
-            1 + children.iter().map(subtree_depth).max().unwrap_or(0)
-        }
+        NodeKind::Group { children } => 1 + children.iter().map(subtree_depth).max().unwrap_or(0),
         _ => 1,
     }
 }
@@ -1286,7 +1286,9 @@ mod tests {
         document.add_node(layer, 0, first).expect("first node");
         document.add_node(layer, 1, second).expect("second node");
 
-        document.move_node(layer, first_id, 1).expect("move to front");
+        document
+            .move_node(layer, first_id, 1)
+            .expect("move to front");
         assert_eq!(document.layers()[0].nodes()[0].id(), second_id);
         assert_eq!(document.layers()[0].nodes()[1].id(), first_id);
         assert_eq!(document.node_count(), 2);
@@ -1332,10 +1334,16 @@ mod tests {
             [source, destination] => [source, destination],
             _ => panic!("expected two root groups"),
         };
-        let NodeKind::Group { children: source_children } = source.kind() else {
+        let NodeKind::Group {
+            children: source_children,
+        } = source.kind()
+        else {
             panic!("source group expected");
         };
-        let NodeKind::Group { children: destination_children } = destination.kind() else {
+        let NodeKind::Group {
+            children: destination_children,
+        } = destination.kind()
+        else {
             panic!("destination group expected");
         };
         assert!(source_children.is_empty());
@@ -1380,7 +1388,9 @@ mod tests {
             }),
         );
         document.add_node(layer, 0, outer).expect("insert tree");
-        document.add_node(layer, 1, plain).expect("insert plain node");
+        document
+            .add_node(layer, 1, plain)
+            .expect("insert plain node");
         let before = document.node_count();
 
         assert_eq!(
