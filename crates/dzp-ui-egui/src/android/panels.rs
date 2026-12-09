@@ -764,7 +764,10 @@ impl DzpApp {
 
         ui.checkbox(&mut self.left_handed, "Left-handed interface");
         ui.checkbox(&mut self.finger_drawing, "Draw with finger");
-        ui.checkbox(&mut self.show_brush_rail, "Show brush size and opacity controls");
+        ui.checkbox(
+            &mut self.show_brush_rail,
+            "Show brush size and opacity controls",
+        );
         ui.checkbox(&mut self.debug_hud, "Show performance diagnostics");
 
         let mut fullscreen = self.fullscreen;
@@ -774,10 +777,7 @@ impl DzpApp {
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
 
-        ui.add(
-            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0)
-                .text("Floating panel opacity"),
-        );
+        ui.add(egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"));
 
         ui.separator();
         ui.label("Drawing feel");
@@ -799,14 +799,19 @@ impl DzpApp {
 
         ui.separator();
         ui.label("Workspace");
-        if ui.button("Reset brush, color and layer panel positions").clicked() {
+        if ui
+            .button("Reset brush, color and layer panel positions")
+            .clicked()
+        {
             reset_panel_layout = true;
         }
         ui.small("Use the panel handle to move a panel. Its menu contains rotation and collapse options.");
 
         ui.separator();
         ui.label("Project files and image export");
-        ui.small("Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.");
+        ui.small(
+            "Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.",
+        );
 
         reset_panel_layout
     }
