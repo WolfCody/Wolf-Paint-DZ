@@ -682,20 +682,32 @@ fn point_in_rings<'a>(
                 return true;
             }
 
-            let cross =
-                (end.x - start.x) * (point.y - start.y) - (point.x - start.x) * (end.y - start.y);
-            if start.y <= point.y {
-                if end.y > point.y && cross > 0.0 {
+            // Normalize each orientation calculation before multiplying. Finite
+            // f64 coordinates can still overflow cross products when their
+            // magnitudes are large; the common positive scale preserves signs
+            // and ray-crossing order while keeping all intermediates bounded.
+            let scale = coordinate_scale(point, start, end);
+            let point_x = point.x / scale;
+            let point_y = point.y / scale;
+            let start_x = start.x / scale;
+            let start_y = start.y / scale;
+            let end_x = end.x / scale;
+            let end_y = end.y / scale;
+
+            let cross = (end_x - start_x) * (point_y - start_y)
+                - (point_x - start_x) * (end_y - start_y);
+            if start_y <= point_y {
+                if end_y > point_y && cross > 0.0 {
                     winding_number += 1;
                 }
-            } else if end.y <= point.y && cross < 0.0 {
+            } else if end_y <= point_y && cross < 0.0 {
                 winding_number -= 1;
             }
 
-            if (start.y > point.y) != (end.y > point.y) {
-                let intersection_x =
-                    start.x + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
-                if intersection_x > point.x {
+            if (start_y > point_y) != (end_y > point_y) {
+                let intersection_x = start_x
+                    + (point_y - start_y) * (end_x - start_x) / (end_y - start_y);
+                if intersection_x > point_x {
                     crossings = !crossings;
                 }
             }
@@ -708,18 +720,41 @@ fn point_in_rings<'a>(
     }
 }
 
+fn coordinate_scale(point: Point, start: Point, end: Point) -> f64 {
+    point
+        .x
+        .abs()
+        .max(point.y.abs())
+        .max(start.x.abs())
+        .max(start.y.abs())
+        .max(end.x.abs())
+        .max(end.y.abs())
+        .max(1.0)
+}
+
 fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
+    // Scale coordinates before subtraction/squaring so finite but extreme input
+    // cannot turn the projection into Inf/Inf (NaN), which previously caused
+    // boundary tests to silently miss.
+    let scale = coordinate_scale(point, start, end);
+    let point = Point::new(point.x / scale, point.y / scale);
+    let start = Point::new(start.x / scale, start.y / scale);
+    let end = Point::new(end.x / scale, end.y / scale);
+
     let dx = end.x - start.x;
     let dy = end.y - start.y;
     let length_squared = dx * dx + dy * dy;
-    if length_squared <= f64::EPSILON {
-        return (point.x - start.x).hypot(point.y - start.y);
-    }
-    let projection =
-        (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared).clamp(0.0, 1.0);
-    let nearest_x = start.x + projection * dx;
-    let nearest_y = start.y + projection * dy;
-    (point.x - nearest_x).hypot(point.y - nearest_y)
+    let normalized_distance = if length_squared <= f64::EPSILON {
+        (point.x - start.x).hypot(point.y - start.y)
+    } else {
+        let projection =
+            (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared)
+                .clamp(0.0, 1.0);
+        let nearest_x = start.x + projection * dx;
+        let nearest_y = start.y + projection * dy;
+        (point.x - nearest_x).hypot(point.y - nearest_y)
+    };
+    normalized_distance * scale
 }
 
 #[cfg(test)]
