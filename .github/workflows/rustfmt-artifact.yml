@@ -1,0 +1,31 @@
+name: Temporary Rust formatting artifact
+
+on:
+  push:
+    branches:
+      - tools/rustfmt-artifact-2026-12-09
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Install the repository-pinned Rust formatter
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal -c rustfmt
+      - name: Format the Rust workspace
+        run: cargo +1.99.1 fmt --all
+      - name: Upload exact formatted Rust sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustfmt-formatted-sources
+          path: |
+            crates/core-vector/src/lib.rs
+            crates/dzp-ui-egui/src/android/color_picker.rs
+            crates/dzp-ui-egui/src/window_layout.rs
+          if-no-files-found: error
+          retention-days: 1
