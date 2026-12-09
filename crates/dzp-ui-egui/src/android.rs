@@ -54,6 +54,7 @@ struct ImportDragState {
 struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
+    window_layout_path: PathBuf,
     legacy_project_dir: PathBuf,
     project_paths: HashMap<u64, PathBuf>,
     show_saved_projects: bool,
@@ -72,6 +73,9 @@ struct DzpApp {
     eyedropper_mode: bool,
     previous_color: [u8; 4],
     floating_windows: Option<crate::floating_windows::FloatingWindowManager>,
+    window_layout_last_saved: String,
+    window_layout_pending: Option<String>,
+    window_layout_dirty_since: Option<Instant>,
     frame_render_ms: f32,
     frame_copy_ms: f32,
     stroke_filter: OneEuroFilter2D,
@@ -118,6 +122,7 @@ impl DzpApp {
     ) -> Result<Self, core_model::RpxError> {
         let legacy_project_dir = work_dir.join("projects");
         let project_dir = work_dir.join("saved-projects");
+        let window_layout_path = work_dir.join("editor-window-layout-v1.txt");
         std::fs::create_dir_all(&project_dir).map_err(|error| {
             core_model::RpxError::Io(format!(
                 "unable to create app-private saved-project directory: {error}"
@@ -148,6 +153,7 @@ impl DzpApp {
         Ok(Self {
             runtime,
             project_dir,
+            window_layout_path,
             legacy_project_dir,
             project_paths: HashMap::new(),
             show_saved_projects: false,
@@ -166,6 +172,9 @@ impl DzpApp {
             eyedropper_mode: false,
             previous_color,
             floating_windows: None,
+            window_layout_last_saved: String::new(),
+            window_layout_pending: None,
+            window_layout_dirty_since: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
             stroke_filter: OneEuroFilter2D::default(),
@@ -318,9 +327,9 @@ impl DzpApp {
         if let Some(windows) = &mut self.floating_windows {
             windows.set_viewport(viewport);
         } else {
-            self.floating_windows = Some(crate::floating_windows::FloatingWindowManager::new(
-                viewport,
-            ));
+            let mut windows = crate::floating_windows::FloatingWindowManager::new(viewport);
+            self.restore_floating_window_layout(&mut windows);
+            self.floating_windows = Some(windows);
         }
         let phone_layout = ui.available_width() < 600.0;
         if self.touch_style_phone != Some(phone_layout) {
@@ -775,6 +784,8 @@ impl DzpApp {
                 }
             }
         }
+
+        self.persist_floating_window_layout(ui.ctx());
 
         let mut rail_preview_size = None;
         if !self.runtime.has_active_stroke()
