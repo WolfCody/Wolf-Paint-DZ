@@ -168,8 +168,9 @@ jobs:
         run: |
           cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
 
-      - name: Verify Android-target dependency policy
+      - name: Verify zero-Java source tree and offline dependency policy
         run: |
+          cargo xtask check-project
           cargo xtask check-offline
           cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
           cargo deny check bans licenses sources

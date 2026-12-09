@@ -32,7 +32,6 @@ winit = { version = "=0.30.13", default-features = false, features = [
 ] }
 
 [package.metadata.android]
-java_sources = "android/java"
 package = "com.dzekiwolf.wolfpaintdz"
 permissions = [
     "android.permission.READ_EXTERNAL_STORAGE",
@@ -54,7 +53,7 @@ icon = "@drawable/ic_launcher_wolf"
 extract_native_libs = false
 
 [[package.metadata.android.application.activity]]
-name = "com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
+name = "android.app.NativeActivity"
 exported = true
 config_changes = "orientation|keyboardHidden|screenSize|screenLayout|uiMode"
 launch_mode = "singleTop"

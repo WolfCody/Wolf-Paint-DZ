@@ -17,6 +17,11 @@ use jni::vm::JavaVM;
 use jni::{jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
 
+pub(crate) const MAX_IMAGE_DECODED_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_PROJECT_TRANSFER_BYTES: u64 = 640 * 1024 * 1024;
+pub(crate) const MAX_RASTER_EXPORT_BYTES: u64 = 272 * 1024 * 1024;
+
 const MEDIASTORE_API_LEVEL: i32 = 29;
 const JNI_CHUNK_BYTES: usize = 64 * 1024;
 

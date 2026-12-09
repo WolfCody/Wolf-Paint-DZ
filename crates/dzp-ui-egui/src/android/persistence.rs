@@ -106,7 +106,7 @@ impl DzpApp {
                 if ui
                     .add_enabled(
                         !self.file_transfer_in_progress,
-                        egui::Button::new("Open .rpx from device…"),
+                        egui::Button::new("Browse device folders…"),
                     )
                     .clicked()
                 {
@@ -167,10 +167,10 @@ impl DzpApp {
 
 const MAX_SAVED_PROJECTS: usize = 64;
 const MAX_PROJECT_DIRECTORY_ENTRIES_TO_SCAN: usize = 512;
-const SAF_RPX_STAGING_NAME: &str = ".dzp-saf-export.rpx";
-const SAF_PNG_STAGING_NAME: &str = ".dzp-saf-export.png";
-const SAF_JPEG_STAGING_NAME: &str = ".dzp-saf-export.jpg";
-const SAF_WEBP_STAGING_NAME: &str = ".dzp-saf-export.webp";
+const EXPORT_RPX_STAGING_NAME: &str = ".dzp-export.rpx";
+const EXPORT_PNG_STAGING_NAME: &str = ".dzp-export.png";
+const EXPORT_JPEG_STAGING_NAME: &str = ".dzp-export.jpg";
+const EXPORT_WEBP_STAGING_NAME: &str = ".dzp-export.webp";
 
 #[derive(Debug, Clone)]
 struct SavedProject {
@@ -216,7 +216,7 @@ fn list_saved_projects(
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("Untitled project")
                 .to_owned();
-            // Hidden staging files are transient SAF export buffers, not user projects.
+            // Hidden staging files are transient export buffers, not user projects.
             if name.starts_with('.') {
                 continue;
             }
@@ -245,20 +245,20 @@ fn list_saved_projects(
 }
 
 impl DzpApp {
-    pub(super) fn saf_rpx_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_RPX_STAGING_NAME)
+    pub(super) fn export_rpx_staging_path(&self) -> PathBuf {
+        self.project_dir.join(EXPORT_RPX_STAGING_NAME)
     }
 
-    pub(super) fn saf_png_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_PNG_STAGING_NAME)
+    pub(super) fn export_png_staging_path(&self) -> PathBuf {
+        self.project_dir.join(EXPORT_PNG_STAGING_NAME)
     }
 
-    pub(super) fn saf_jpeg_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_JPEG_STAGING_NAME)
+    pub(super) fn export_jpeg_staging_path(&self) -> PathBuf {
+        self.project_dir.join(EXPORT_JPEG_STAGING_NAME)
     }
 
-    pub(super) fn saf_webp_staging_path(&self) -> PathBuf {
-        self.project_dir.join(SAF_WEBP_STAGING_NAME)
+    pub(super) fn export_webp_staging_path(&self) -> PathBuf {
+        self.project_dir.join(EXPORT_WEBP_STAGING_NAME)
     }
 
     pub(super) fn begin_open_project_from_device(&mut self) {
@@ -576,7 +576,7 @@ impl DzpApp {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
         }
-        let destination = self.saf_rpx_staging_path();
+        let destination = self.export_rpx_staging_path();
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
                 let filename = format!(
@@ -588,7 +588,7 @@ impl DzpApp {
                     filename,
                     "application/octet-stream",
                     "Download/WolfPaint",
-                    crate::saf_transfer::MAX_PROJECT_TRANSFER_BYTES,
+                    storage::MAX_PROJECT_TRANSFER_BYTES,
                 );
             }
             Err(error) => {
@@ -609,7 +609,7 @@ impl DzpApp {
                 return;
             }
         };
-        let destination = self.saf_png_staging_path();
+        let destination = self.export_png_staging_path();
         if let Err(error) = write_rgba_png_atomic(&destination, width, height, &pixels) {
             self.last_error = Some(format!("Unable to prepare PNG export: {error}"));
             return;
@@ -624,7 +624,7 @@ impl DzpApp {
             filename,
             "image/png",
             "Pictures/WolfPaint",
-            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+            storage::MAX_RASTER_EXPORT_BYTES,
         );
     }
 
@@ -639,7 +639,7 @@ impl DzpApp {
                 return;
             }
         };
-        let destination = self.saf_jpeg_staging_path();
+        let destination = self.export_jpeg_staging_path();
         if let Err(error) = write_rgba_jpeg_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
             self.last_error = Some(format!("Unable to prepare JPEG export: {error}"));
@@ -655,7 +655,7 @@ impl DzpApp {
             filename,
             "image/jpeg",
             "Pictures/WolfPaint",
-            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+            storage::MAX_RASTER_EXPORT_BYTES,
         );
     }
 
@@ -670,7 +670,7 @@ impl DzpApp {
                 return;
             }
         };
-        let destination = self.saf_webp_staging_path();
+        let destination = self.export_webp_staging_path();
         if let Err(error) = write_rgba_webp_atomic(&destination, width, height, &mut pixels) {
             let _ = std::fs::remove_file(destination);
             self.last_error = Some(format!("Unable to prepare WebP export: {error}"));
@@ -686,96 +686,28 @@ impl DzpApp {
             filename,
             "image/webp",
             "Pictures/WolfPaint",
-            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+            storage::MAX_RASTER_EXPORT_BYTES,
         );
     }
 
-    pub(super) fn poll_project_file_events(&mut self) {
-        if let Some(event) = storage::take_event() {
-            match event {
-                storage::ExportEvent::Completed {
-                    display_name,
-                    relative_path,
-                } => {
-                    self.file_transfer_in_progress = false;
-                    self.last_error = None;
-                    self.last_status = Some(format!("Saved to {relative_path}/{display_name}"));
-                    self.thumbnail_cache.clear();
-                }
-                storage::ExportEvent::Failed(message) => {
-                    self.file_transfer_in_progress = false;
-                    self.last_error = Some(format!("MediaStore export failed: {message}"));
-                    self.last_status = None;
-                }
-            }
-        }
-
-        let Some(event) = project_file_picker::take_event() else {
+    pub(super) fn poll_export_events(&mut self) {
+        let Some(event) = storage::take_event() else {
             return;
         };
 
         match event {
-            ProjectFileEvent::Opened {
-                local_path,
+            storage::ExportEvent::Completed {
                 display_name,
+                relative_path,
             } => {
-                let opened = self.runtime.open_document_rpx(&local_path);
-                let _ = std::fs::remove_file(&local_path);
-                self.file_transfer_in_progress = false;
-                match opened {
-                    Ok(handle) => {
-                        self.project_paths.remove(&handle.raw());
-                        self.thumbnail_cache.clear();
-                        self.last_error = None;
-                        self.last_status = Some(format!("Opened {display_name}"));
-                        self.screen = AppScreen::Editor;
-                    }
-                    Err(error) => {
-                        self.last_error = Some(format!("Unable to open RPX project: {error}"));
-                        self.last_status = None;
-                    }
-                }
-            }
-            ProjectFileEvent::RpxSaved { display_name } => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
                 self.file_transfer_in_progress = false;
                 self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
+                self.last_status = Some(format!("Saved to {relative_path}/{display_name}"));
                 self.thumbnail_cache.clear();
             }
-            ProjectFileEvent::PngExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
+            storage::ExportEvent::Failed(message) => {
                 self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::JpegExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::WebpExported { display_name } => {
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = None;
-                self.last_status = Some(format!("Exported {display_name}"));
-            }
-            ProjectFileEvent::Failed(message) => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
-                self.last_error = Some(message);
-                self.last_status = None;
-            }
-            ProjectFileEvent::Cancelled => {
-                let _ = std::fs::remove_file(self.saf_rpx_staging_path());
-                let _ = std::fs::remove_file(self.saf_png_staging_path());
-                let _ = std::fs::remove_file(self.saf_jpeg_staging_path());
-                let _ = std::fs::remove_file(self.saf_webp_staging_path());
-                self.file_transfer_in_progress = false;
+                self.last_error = Some(format!("MediaStore export failed: {message}"));
                 self.last_status = None;
             }
         }

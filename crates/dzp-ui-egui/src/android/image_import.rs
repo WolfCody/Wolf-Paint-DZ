@@ -24,7 +24,6 @@ impl DzpApp {
                     Err(error) => self.last_error = Some(error.to_string()),
                 },
                 ImagePickerEvent::Failed(message) => self.last_error = Some(message),
-                ImagePickerEvent::Cancelled => {}
             }
         }
     }
