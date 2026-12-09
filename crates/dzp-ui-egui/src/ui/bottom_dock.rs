@@ -189,6 +189,7 @@ fn show_primary_actions(
 /// rather than wrapping into a second row or compressing touch targets.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
     let mut actions = Vec::new();
+    let phone_layout = ui.available_width() < 600.0;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
@@ -227,6 +228,7 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                 ui.label(egui::RichText::new("More").size(10.0));
             });
         });
+    }
 
     actions
 }
