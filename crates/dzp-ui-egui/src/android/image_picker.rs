@@ -20,8 +20,8 @@ use jni::{
 use winit::platform::android::activity::AndroidApp;
 
 use crate::saf_transfer::{
-    MAX_IMAGE_DECODED_BYTES, MAX_IMAGE_SOURCE_BYTES, argb_row_to_rgba, close_owned_fd,
-    stage_from_owned_fd,
+    MAX_IMAGE_DECODED_BYTES, MAX_IMAGE_SOURCE_BYTES, argb_row_to_rgba, checked_rgba_bytes,
+    close_owned_fd, stage_from_owned_fd,
 };
 
 const MAX_IMAGE_DIMENSION: u32 = 32_768;
@@ -166,30 +166,11 @@ fn decode_with_android_bitmap_factory(
     let height = env
         .get_field(&bounds_options, jni_str!("outHeight"), jni_sig!("I"))?
         .i()?;
-    if width <= 0 || height <= 0 {
-        return Ok(Err(
-            "The selected file is not a supported raster image".to_owned(),
-        ));
-    }
-    let width = width as u32;
-    let height = height as u32;
-    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
-        return Ok(Err(format!(
-            "Image dimensions exceed {MAX_IMAGE_DIMENSION} pixels"
-        )));
-    }
-    let expected_bytes = (width as u64)
-        .checked_mul(height as u64)
-        .and_then(|pixels| pixels.checked_mul(4));
-    let Some(expected_bytes) =
-        expected_bytes.filter(|bytes| *bytes > 0 && *bytes <= MAX_IMAGE_DECODED_BYTES)
-    else {
-        return Ok(Err(format!(
-            "Decoded image exceeds the {} MiB import limit",
-            MAX_IMAGE_DECODED_BYTES / (1024 * 1024)
-        )));
-    };
-    let expected_bytes = expected_bytes as usize;
+    let (width, height, expected_bytes) =
+        match checked_rgba_bytes(width, height, MAX_IMAGE_DIMENSION, MAX_IMAGE_DECODED_BYTES) {
+            Ok(bounds) => bounds,
+            Err(message) => return Ok(Err(message.to_owned())),
+        };
 
     let decode_options = env.new_object(
         jni_str!("android/graphics/BitmapFactory$Options"),
