@@ -33,8 +33,8 @@ These are real procedural CPU brush behaviours, not imported bitmap textures. Th
 
 ## Known limitations
 
-- Pressure affects dab size and opacity in the current raster pipeline, but user-editable pressure response curves are not implemented.
-- Tilt and orientation are captured from native pointer metadata, but tilt-sensitive brush geometry is not yet connected to the dab engine.
+- Pressure affects dab size and opacity through the editable monotonic three-anchor response curve (light, medium and firm) in the Rust stroke pipeline.
+- Tilt and orientation are passed through the native Rust input/session/brush pipeline. When enabled, tilt narrows an elliptical dab along the reported screen-space orientation; physical-device calibration and palm-rejection acceptance remain pending.
 - Watercolor wet-pigment pickup/diffusion and colour mixing are not implemented.
 - Additive/glow blending is not implemented as a brush blend mode.
 - Custom user-created presets are not yet saved as a reusable library.
