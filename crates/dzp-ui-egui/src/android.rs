@@ -568,14 +568,12 @@ impl DzpApp {
         // Keep phone drawer sizing independent of saved/rendered window geometry.
         // This prevents a short first-frame drawer from shrinking its own content.
         let (phone_drawer_width, rotated_drawer_width, phone_drawer_height) =
-            crate::floating_windows::phone_drawer_dimensions(
-                crate::floating_windows::WindowRect {
-                    x: safe_area_rect.min.x,
-                    y: safe_area_rect.min.y,
-                    width: safe_area_rect.width(),
-                    height: safe_area_rect.height(),
-                },
-            );
+            crate::floating_windows::phone_drawer_dimensions(crate::floating_windows::WindowRect {
+                x: safe_area_rect.min.x,
+                y: safe_area_rect.min.y,
+                width: safe_area_rect.width(),
+                height: safe_area_rect.height(),
+            });
 
         // All three tool windows are independent. egui owns their interactive
         // chrome; the platform-independent model supplies tested geometry and
