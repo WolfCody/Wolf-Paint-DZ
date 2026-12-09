@@ -362,10 +362,9 @@ mod tests {
             width: 400.0,
             height: 800.0,
         };
-        let clamped = std::panic::catch_unwind(|| {
-            rect.clamp_to(viewport, [180.0, 120.0], [420.0, 640.0])
-        })
-        .expect("non-finite viewport origins must not panic");
+        let clamped =
+            std::panic::catch_unwind(|| rect.clamp_to(viewport, [180.0, 120.0], [420.0, 640.0]))
+                .expect("non-finite viewport origins must not panic");
         assert!(clamped.x.is_finite());
         assert!(clamped.y.is_finite());
         assert!(clamped.width.is_finite());
