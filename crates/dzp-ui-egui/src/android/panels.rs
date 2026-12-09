@@ -237,13 +237,25 @@ impl DzpApp {
         let mut pressure_curve = settings.pressure_curve;
         let mut pressure_curve_changed = false;
         pressure_curve_changed |= ui
-            .add(egui::Slider::new(&mut pressure_curve.low, 0.0..=pressure_curve.mid).text("Light pressure"))
+            .add(
+                egui::Slider::new(&mut pressure_curve.low, 0.0..=pressure_curve.mid)
+                    .text("Light pressure"),
+            )
             .changed();
         pressure_curve_changed |= ui
-            .add(egui::Slider::new(&mut pressure_curve.mid, pressure_curve.low..=pressure_curve.high).text("Medium pressure"))
+            .add(
+                egui::Slider::new(
+                    &mut pressure_curve.mid,
+                    pressure_curve.low..=pressure_curve.high,
+                )
+                .text("Medium pressure"),
+            )
             .changed();
         pressure_curve_changed |= ui
-            .add(egui::Slider::new(&mut pressure_curve.high, pressure_curve.mid..=1.0).text("Firm pressure"))
+            .add(
+                egui::Slider::new(&mut pressure_curve.high, pressure_curve.mid..=1.0)
+                    .text("Firm pressure"),
+            )
             .changed();
         if pressure_curve_changed {
             settings.pressure_curve = pressure_curve;
