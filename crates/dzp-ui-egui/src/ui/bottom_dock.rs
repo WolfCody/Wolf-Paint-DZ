@@ -107,11 +107,8 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                 let previous_center = pos2(color_rect.right() - 7.0, color_rect.bottom() - 7.0);
                 ui.painter()
                     .circle_filled(previous_center, 6.0, state.previous_color);
-                ui.painter().circle_stroke(
-                    previous_center,
-                    6.0,
-                    Stroke::new(1.0, Color32::WHITE),
-                );
+                ui.painter()
+                    .circle_stroke(previous_center, 6.0, Stroke::new(1.0, Color32::WHITE));
                 if state.color_panel_open {
                     ui.painter().circle_stroke(
                         center,

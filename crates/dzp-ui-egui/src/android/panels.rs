@@ -533,7 +533,11 @@ impl DzpApp {
 
                         ui.menu_button("⋯", |ui| {
                             if ui
-                                .button(if layer.locked { "Unlock layer" } else { "Lock layer" })
+                                .button(if layer.locked {
+                                    "Unlock layer"
+                                } else {
+                                    "Lock layer"
+                                })
                                 .clicked()
                             {
                                 lock_change = Some((layer.id, !layer.locked));
