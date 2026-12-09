@@ -554,15 +554,7 @@ fn inverse_point_with_tolerance(
     point: Point,
     world_tolerance: f64,
 ) -> Option<(Point, f64)> {
-    let determinant = transform.a * transform.d - transform.b * transform.c;
-    if !determinant.is_finite() || determinant == 0.0 {
-        return None;
-    }
-
-    let inv_a = transform.d / determinant;
-    let inv_b = -transform.b / determinant;
-    let inv_c = -transform.c / determinant;
-    let inv_d = transform.a / determinant;
+    let (inv_a, inv_b, inv_c, inv_d) = inverse_linear_components(transform)?;
     let dx = point.x - transform.e;
     let dy = point.y - transform.f;
     let local = Point::new(inv_a * dx + inv_c * dy, inv_b * dx + inv_d * dy);
@@ -570,7 +562,7 @@ fn inverse_point_with_tolerance(
         return None;
     }
 
-    let inverse_norm = (inv_a * inv_a + inv_b * inv_b + inv_c * inv_c + inv_d * inv_d).sqrt();
+    let inverse_norm = inv_a.hypot(inv_b).hypot(inv_c).hypot(inv_d);
     let local_tolerance = world_tolerance * inverse_norm;
     if !local_tolerance.is_finite() {
         return None;
@@ -1230,43 +1222,29 @@ fn inverse_point_and_scales(
     point: Point,
     world_tolerance: f64,
 ) -> Result<Option<(Point, f64, f64)>> {
-    let determinant = transform.a * transform.d - transform.b * transform.c;
-    if !determinant.is_finite() {
-        return Err(VectorError::InvalidGeometry(
-            "hit-test transform determinant is non-finite",
-        ));
-    }
-    if determinant.abs() <= f64::EPSILON {
-        // Singular transforms have no well-defined inverse. They remain visible in
-        // conservative bounds but are not considered an exact geometric hit.
+    let Some((inverse_a, inverse_b, inverse_c, inverse_d)) =
+        inverse_linear_components(transform)
+    else {
+        // Singular or unrepresentable inverses cannot produce an exact hit.
         return Ok(None);
-    }
-
-    let inverse_a = transform.d / determinant;
-    let inverse_b = -transform.b / determinant;
-    let inverse_c = -transform.c / determinant;
-    let inverse_d = transform.a / determinant;
+    };
     let relative_x = point.x - transform.e;
     let relative_y = point.y - transform.f;
     let local = Point::new(
         inverse_a * relative_x + inverse_c * relative_y,
         inverse_b * relative_x + inverse_d * relative_y,
     );
-    let inverse_scale = (inverse_a * inverse_a
-        + inverse_b * inverse_b
-        + inverse_c * inverse_c
-        + inverse_d * inverse_d)
-        .sqrt();
-    let max_scale = (transform.a * transform.a
-        + transform.b * transform.b
-        + transform.c * transform.c
-        + transform.d * transform.d)
-        .sqrt();
+    let inverse_scale = inverse_a.hypot(inverse_b).hypot(inverse_c).hypot(inverse_d);
+    let max_scale = transform
+        .a
+        .hypot(transform.b)
+        .hypot(transform.c)
+        .hypot(transform.d);
     let local_tolerance = world_tolerance * inverse_scale;
     if !local.is_finite()
         || !inverse_scale.is_finite()
         || !max_scale.is_finite()
-        || max_scale <= f64::EPSILON
+        || max_scale == 0.0
         || !local_tolerance.is_finite()
     {
         return Err(VectorError::InvalidGeometry(
@@ -1274,6 +1252,44 @@ fn inverse_point_and_scales(
         ));
     }
     Ok(Some((local, local_tolerance, max_scale)))
+}
+
+/// Inverts the 2×2 linear part after normalization. Using the raw determinant
+/// underflows for tiny zooms and overflows for large zooms even when the inverse
+/// itself is representable. The normalized determinant avoids both failure modes.
+fn inverse_linear_components(
+    transform: AffineTransform,
+) -> Option<(f64, f64, f64, f64)> {
+    if !transform.is_finite() {
+        return None;
+    }
+    let scale = transform
+        .a
+        .abs()
+        .max(transform.b.abs())
+        .max(transform.c.abs())
+        .max(transform.d.abs());
+    if scale == 0.0 {
+        return None;
+    }
+
+    let a = transform.a / scale;
+    let b = transform.b / scale;
+    let c = transform.c / scale;
+    let d = transform.d / scale;
+    let determinant = a * d - b * c;
+    if !determinant.is_finite() || determinant == 0.0 {
+        return None;
+    }
+
+    let inverse_a = (d / determinant) / scale;
+    let inverse_b = (-b / determinant) / scale;
+    let inverse_c = (-c / determinant) / scale;
+    let inverse_d = (a / determinant) / scale;
+    [inverse_a, inverse_b, inverse_c, inverse_d]
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some((inverse_a, inverse_b, inverse_c, inverse_d))
 }
 
 fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
@@ -1426,15 +1442,19 @@ fn subpath_has_non_collinear_area(points: &[Point]) -> bool {
     let Some(axis) = points.iter().copied().find(|point| *point != origin) else {
         return false;
     };
+
     points.iter().copied().any(|point| {
-        // Scale before subtracting and multiplying: finite coordinates near
-        // f64::MAX can otherwise overflow the orientation determinant.
+        // Scale before subtracting/multiplying: valid f64 coordinates can still
+        // overflow a raw cross product and make a real area look degenerate.
         let scale = coordinate_scale(origin, axis, point);
-        let axis_x = axis.x / scale - origin.x / scale;
-        let axis_y = axis.y / scale - origin.y / scale;
-        let point_x = point.x / scale - origin.x / scale;
-        let point_y = point.y / scale - origin.y / scale;
-        let cross = axis_x * point_y - axis_y * point_x;
+        let origin_x = origin.x / scale;
+        let origin_y = origin.y / scale;
+        let axis_x = axis.x / scale;
+        let axis_y = axis.y / scale;
+        let point_x = point.x / scale;
+        let point_y = point.y / scale;
+        let cross = (axis_x - origin_x) * (point_y - origin_y)
+            - (axis_y - origin_y) * (point_x - origin_x);
         cross.is_finite() && cross != 0.0
     })
 }
@@ -1445,13 +1465,14 @@ fn path_contains_fill(
     fill_rule: FillRule,
     tolerance: f64,
 ) -> Result<bool> {
-    // Share the overflow-safe winding implementation with polygon fill hits.
-    // Each subpath is implicitly closed for SVG fill semantics; degenerate
-    // line-only subpaths are excluded so tolerance cannot turn them into fills.
-    let rings = subpaths
-        .iter()
-        .map(|subpath| subpath.points.as_slice())
-        .filter(|points| points.len() >= 3 && subpath_has_non_collinear_area(points));
+    // Keep the exact-path API on the same overflow-safe edge and winding logic
+    // as polygon fill testing. Degenerate open lines have no fill area, even
+    // when tolerance is non-zero; they remain selectable through a stroke.
+    let rings = subpaths.iter().filter_map(|subpath| {
+        let points = &subpath.points;
+        (points.len() >= 3 && subpath_has_non_collinear_area(points))
+            .then_some(points.as_slice())
+    });
     point_in_rings(rings, point, tolerance, fill_rule)
 }
 

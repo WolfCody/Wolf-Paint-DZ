@@ -4,6 +4,12 @@ pub enum BrushKind {
     Eraser,
 }
 
+/// Smallest supported raster brush diameter in canvas pixels.
+pub const MIN_BRUSH_SIZE: f32 = 1.0;
+
+/// Largest supported raster brush diameter in canvas pixels.
+pub const MAX_BRUSH_SIZE: f32 = 1000.0;
+
 /// Three-anchor monotonic pressure response curve.
 ///
 /// Input pressure is normalised to 0..=1. The anchors define the output at

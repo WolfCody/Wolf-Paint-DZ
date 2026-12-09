@@ -5,7 +5,10 @@ pub mod stroke;
 pub(crate) mod stroke_buffer;
 pub mod stylus_guard;
 
-pub use brush::{BUILTIN_BRUSH_PRESETS, Brush, BrushKind, BrushPreset, BrushTip, PressureCurve};
+pub use brush::{
+    BUILTIN_BRUSH_PRESETS, Brush, BrushKind, BrushPreset, BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE,
+    PressureCurve,
+};
 pub use input_filter::{OneEuroConfig, OneEuroFilter2D};
 pub use stroke::StrokeState;
 pub use stroke_buffer::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
