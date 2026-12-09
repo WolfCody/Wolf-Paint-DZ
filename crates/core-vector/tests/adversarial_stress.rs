@@ -1,7 +1,8 @@
 use core_model::CanvasSize;
 use core_vector::{
-    Color, FlattenOptions, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS, PathCommand,
-    PathGeometry, Point, StrokeCap, StrokeJoin, StrokeStyle, VectorError, flatten_path,
+    Bounds, Color, FlattenOptions, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS, NodeKind,
+    PathCommand, PathGeometry, Point, StrokeCap, StrokeJoin, StrokeStyle, VectorDocument,
+    VectorError, VectorNode, flatten_path,
 };
 
 fn path(commands: Vec<PathCommand>) -> PathGeometry {
