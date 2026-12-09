@@ -192,3 +192,14 @@ This section supersedes earlier statements above that the NativeActivity SAF shi
 - The Java NativeActivity shim does not decode pixels for project export. It performs only bounded file streaming; the raster compositor, RPX parsing/writing and PNG encoding are Rust.
 - The JNI bridge invokes zero-argument Java picker methods, and Rust and Java staging files share the same app-private saved-projects directory/filenames.
 - Remaining export work: JPEG/WebP, user-configurable flattening/background/quality options, append-only WAL, and physical-device verification of SAF providers and large-file handling.
+
+## SAF descriptor ownership update — PRs #604 and #610 (2026-12-09)
+
+The earlier PR #289 paragraph above is historical where it describes Java performing bounded file streaming. Current main uses this flow:
+
+- Java still launches the Android system picker and receives its Activity result. It opens the selected SAF ParcelFileDescriptor, calls detachFd() and transfers the descriptor to the Rust JNI callback.
+- Rust saf_transfer.rs owns the detached descriptor through owned_file_from_fd, stage_from_owned_fd, copy_path_to_owned_fd and close_owned_fd. The helpers ensure the descriptor is closed exactly once, enforce transfer limits and stage incoming RPX bytes atomically.
+- RPX import and RPX/PNG/JPEG/lossless-WebP export byte streaming now run in Rust. Provider pipes are supported; Rust does not assume that a provider descriptor supports fsync.
+- Java still performs bounds-first BitmapFactory image decode, display-name lookup, Activity-result delivery, raw MotionEvent/stylus forwarding and system-inset/focus callbacks. These responsibilities remain part of the zero-Java retirement checklist.
+
+This is a file-transfer ownership migration, not completion of the Java adapter retirement or physical SAF-provider acceptance. Validate real Android 15 document providers and large-file/error/cancel flows separately.

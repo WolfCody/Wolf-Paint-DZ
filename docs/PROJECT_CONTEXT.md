@@ -1,11 +1,11 @@
 # Wolf Paint DZ — Project Context
 
-> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+> **Current source snapshot (2026-12-09):** main at 264fe5de336a51809a7d5d4d6404727ef157830f. The architecture/status summary below is authoritative. The detailed PR chronology retained later in this file is a historical 2026-12-07 migration baseline; do not treat it as current implementation state. See [FUNCTION_IMPLEMENTATION_STATUS.md](FUNCTION_IMPLEMENTATION_STATUS.md), [PURE_RUST_MIGRATION.md](PURE_RUST_MIGRATION.md), [CI.md](CI.md) and [CURRENT_IMPLEMENTATION_CHECKLIST_2026-12-09.md](CURRENT_IMPLEMENTATION_CHECKLIST_2026-12-09.md).
 
 **Repository:** https://github.com/WolfCody/Wolf-Paint-DZ  
 **Application ID:** `com.dzekiwolf.wolfpaintdz`  
-**Context refreshed:** 2026-12-07  
-**Default branch HEAD checked:** `35b496617896c6a1d8fcb6755a3f262c9444a88a`  
+**Context refreshed:** 2026-12-09  
+**Default branch HEAD checked:** `264fe5de336a51809a7d5d4d6404727ef157830f`  
 **Project owner's mark:** 🐾  
 **Function catalogue:** [Полный реестр функций DZP](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)  
 **Source PDF:** 13-page owner-supplied original; SHA-256 `012c52f661f00f91b18a149ee4d43cd99fd58fcb5a01bde8a3ef5a20e4d8e553` (source PDF is preserved in this chat; repository contains the complete searchable Markdown transcription, not the binary PDF).
@@ -14,18 +14,20 @@ This is the durable project hand-off. Update it when architecture, verified impl
 
 ## Product and architecture
 
-DZP — Dzek Wolf Paint is a free, offline-first Android graphics editor with raster and vector document modes.
+DZP — Dzek Wolf Paint is a free, offline-first Android raster editor with an evolving Rust-owned vector core. Current main uses crates/dzp-ui-egui (egui/eframe + Android NativeActivity + Glow GLES), not the former Kotlin/Jetpack Compose application. The old app/, Gradle project, Kotlin sources and core-ffi bridge have been retired.
 
-- Kotlin + Jetpack Compose own Android UI, navigation, lifecycle, settings and system file access.
-- The Rust workspace is the only graphics/document engine: raster tiles, brush/strokes, compositing, history and future vector/document I/O.
-- JNI is a narrow, validated boundary using opaque document handles and caller-owned direct render memory.
-- The CPU document and raster data are the source of truth. Android `SurfaceView` and a reusable `Bitmap` are presentation only.
-- GPU/`wgpu` is future work and cannot become the default until it passes the CPU pixel-equivalence gate.
-- No INTERNET permission, network clients, cloud sync, accounts, ads, analytics, telemetry, subscriptions or runtime network dependencies.
+- Rust owns the editor UI, EditorRuntime, documents, sparse raster tiles, brush/stroke pipeline, history, project I/O, autosave/WAL recovery, vector model primitives and export encoders.
+- The remaining Java WolfPaintNativeActivity is a narrow Android framework adapter for SAF intent/Activity-result callbacks, bounded BitmapFactory image decode, raw MotionEvent/stylus forwarding, focus and system insets. SAF project/export bytes are handed over as detached ParcelFileDescriptor descriptors; Rust owns bounded stream transfer and atomic staging in saf_transfer.rs.
+- CPU document/raster state is authoritative. Glow GLES textures are presentation caches only; the CPU compositor remains the pixel-correct reference. Production wgpu is not enabled.
+- Offline policy remains strict: no android.permission.INTERNET, network clients, cloud sync, accounts, ads, analytics, telemetry, subscriptions or runtime network dependency.
 
-Preserve package/application ID `com.dzekiwolf.wolfpaintdz`, current crate boundaries and offline constraints. Do not duplicate model state in Kotlin or introduce an Android-side drawing engine.
+**Verified implementation at this snapshot:** sparse 256×256 premultiplied RGBA8 tiles; scoped 512 MiB unique-tile, 128 MiB shared active-stroke, 64 MiB per-stroke and 256 MiB per-session history budgets (not a total RSS cap); 64 built-in brush recipes and nine procedural tips; editable pressure response curves; opt-in tilt-shaped dabs; per-pixel Smudge accumulation; raster layers and history; RPX v1, atomic autosave/recovery plus WAL; SAF RPX/PNG/JPEG/lossless-WebP export; bounded image import with transform/Apply/Undo; and mobile-first egui panels.
 
-## Verified implementation on main
+**Known acceptance limits:** one Java platform adapter remains; physical Android 15 stylus/palm/lifecycle/SAF acceptance is not established by host CI; the current CI builds a distributable ARM64 APK but does not currently run an emulator smoke test; vector editing is an incomplete core, not a complete vector workspace. The exact current-main CI state is tracked in CI.md and the implementation checklist.
+
+Preserve package/application ID com.dzekiwolf.wolfpaintdz, current crate boundaries and offline constraints. Keep document/pixel authority in Rust and do not introduce an Android-side drawing engine.
+
+## Historical migration baseline — 2026-12-07 (superseded)
 
 The repository has progressed well beyond the initial Stage 2.1 baseline.
 
@@ -114,7 +116,9 @@ The editor has two native output paths: an opaque white-page/gray-workspace fram
 PR work on branch `test/surfaceview-pixelcopy-render-path-2026-12-07` adds an Android presentation test beyond the JNI buffer assertions. It waits until `CanvasSurfaceView` has successfully posted a frame, captures the actual SurfaceView buffer with PixelCopy, then captures the actual display with `UiAutomation.takeScreenshot()` (including SurfaceFlinger layers) and verifies `#808080` around the white `#FFFFFF` document. This is intended to isolate any failure between native frame generation and the Android window compositor. CI and physical-device results are pending; do not treat this test as passed until the Actions run reports it.
 PRs #89–#97 are merged. The production test first exposed a premature Compose lifecycle disposal (fixed by PR #91), then a main-thread screen-coordinate race (PR #92), then API 34 colour-space rounding in PixelCopy (PR #95/#96). Run #221 is the current CI check on main. The native renderer/JNI assertions remain exact; only colour-managed PixelCopy readback uses the small tolerance. Physical Android 15 first-open, rotation/resize, background/resume and sustained drawing checks remain required.
 
-## Explicitly unfinished
+## Explicitly unfinished in the 2026-12-07 historical baseline (superseded)
+
+The checklist below belongs to the earlier Kotlin/JNI milestone and is retained for history. Use the current-source implementation matrix linked at the top for present feature status.
 
 - Auxiliary-memory pressure policy and tile spill/recovery. The shared 512 MiB Engine-wide unique raster-tile payload budget is implemented; stroke coverage/history have separate per-operation/session limits.
 - Local document save/reopen and native `.rpx` format.
@@ -139,7 +143,7 @@ See `docs/STAGE2_PLAN.md`, `docs/ARCHITECTURE.md`, `docs/CI.md`, `docs/DEVICES.m
 
 The editor's visual target is recorded in `docs/EDITOR_UI_REFERENCE.md`. The owner-supplied reference requires a white square document page on a neutral `#808080` workspace, with brush size/opacity controls above the bottom tool row. The white page backing is display-only and must not allocate dense Rust tiles or leak into future transparent exports. The current new-document default is already 2048 × 2048. The implementation branch adds an editor-only Rust presentation pass and reorganizes the functional Compose controls; physical-device acceptance remains pending.
 
-## Development workflow and Git safety
+## Historical development workflow and Git safety (2026-12-07)
 
 1. Read the current source, tests, stage plan and ADRs before editing.
 2. Identify the exact gap in code, not just an old roadmap checkbox or a UI placeholder.
@@ -148,7 +152,7 @@ The editor's visual target is recorded in `docs/EDITOR_UI_REFERENCE.md`. The own
 5. Update these docs only with facts verified by code or CI.
 6. Open a focused PR. The developer reviews and merges PRs personally.
 
-The developer authorizes branches, commits and PR creation but **does not authorize the assistant to merge**. Never push implementation commits directly to `main`, force-push, rewrite shared history or disable CI checks. If main advances during work, reread refs and port changes safely.
+For this autonomous maintenance task, work through focused branches and PRs, merge only after the required PR checks pass and the diff has been re-reviewed against the latest `main`. Never push implementation commits directly to `main`, force-push, rewrite shared history or disable CI checks. If `main` advances during work, reread refs and port changes safely.
 
 
 **Recent merged housekeeping and sequencing:** PR #105 removes tracked Python bytecode and ignores interpreter caches; PR #106 orders Undo/Redo through the stroke input queue; PR #107 updates the implementation audit. Historical red runs on earlier commits are not evidence that a feature has been deleted; the implementation matrix remains the source of truth for what is and is not implemented.
