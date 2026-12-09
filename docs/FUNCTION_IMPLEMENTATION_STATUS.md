@@ -1,10 +1,8 @@
 # Wolf Paint DZ — function implementation status
 
-# Wolf Paint DZ — function implementation status
-
 ## Current verified status — main 9604cd8 (2026-12-09)
 
-**Main commit:** `9604cd8ec302c1145e2155900115e60d336c662e`, including PR #638. The PR-head workflow [#48298062367](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298062367) passed the complete Pure Rust Android pipeline: formatting, locked workspace tests, strict Clippy, Android SDK/NDK and ARM64 checks, zero-Java/offline/dependency gates, release ARM64 APK creation, signing/zipalign, manifest/DEX/ELF/ZIP 16 KiB validation and artifact upload. The post-merge `main` run [#48298938034](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298938034) is the exact-main follow-up and must be checked separately before making a new claim about current-main CI.
+**Main commit:** `9604cd8ec302c1145e2155900115e60d336c662e`, including PR #638. The PR-head workflow [#48298062367](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298062367) passed the complete Pure Rust Android pipeline: formatting, locked workspace tests, strict Clippy, Android SDK/NDK and ARM64 checks, zero-Java/offline/dependency gates, release ARM64 APK creation, signing/zipalign, manifest/DEX/ELF/ZIP 16 KiB validation and artifact upload. The post-merge `main` run [#48298938034](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298938034) also passed all 18 workflow steps on this exact main SHA, including APK artifact upload.
 
 **Mobile UI correction:** PRs #632 and #634 are included in this source history. Android editor chrome is constrained to the NativeActivity visible content rectangle with conservative fallback insets when that rectangle is empty or reports the full edge-to-edge window. The former wide draggable phone Brush Size/Opacity shelf is replaced with a narrow vertical edge rail that can move vertically but cannot be dragged over the canvas. Automated geometry tests passed in run #48298062367; physical phone/rotation acceptance remains open.
 
