@@ -57,6 +57,8 @@ The old `RustBridge`/`core-ffi` error bridge has been removed from this migratio
 
 2 raster core + wgpu spike + drawing; 3 vector core + SVG; 4 layers/brushes/selection/history; 5 filters (>= 60, each with a test); 6 `.rpx`, Room, DataStore, autosave, gallery, export formats; 7 animation/timelapse; 8 measurements, memory limits, release. HUD customization, hotkeys/gestures, brush import (ABR via `brushkit`, ibis QR) are scheduled with stages 2-6 where their prerequisites exist.
 
+Stage 3 vector implementation is tracked in [`STAGE3_VECTOR_PLAN.md`](STAGE3_VECTOR_PLAN.md). The separate Stage 3 label in `UI_MIGRATION_PLAN.md` describes the earlier layers/colour-panel UI slice, not this architecture milestone.
+
 
 ## Active Pure Rust Android frontend (current architecture)
 
