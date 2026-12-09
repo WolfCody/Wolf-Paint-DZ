@@ -454,8 +454,7 @@ impl Document {
             .ok_or_else(|| RpxError::InvalidArgument(format!("layer {} not found", upper_id.0)))?;
         if upper_index != lower_index + 1 {
             return Err(RpxError::InvalidArgument(
-                "Merge Down requires the active layer to sit directly above its destination"
-                    .into(),
+                "Merge Down requires the active layer to sit directly above its destination".into(),
             ));
         }
 
@@ -514,9 +513,9 @@ impl Document {
     /// Commits a previously prepared merge. All validation is completed before
     /// the document is changed; the remaining operations only move existing state.
     pub fn commit_layer_merge(&mut self, prepared: PreparedLayerMerge) -> Result<()> {
-        let lower_index = self
-            .layer_index(prepared.lower_layer)
-            .ok_or_else(|| RpxError::InvalidArgument("merge destination layer disappeared".into()))?;
+        let lower_index = self.layer_index(prepared.lower_layer).ok_or_else(|| {
+            RpxError::InvalidArgument("merge destination layer disappeared".into())
+        })?;
         let upper_index = self
             .layer_index(prepared.upper_layer)
             .ok_or_else(|| RpxError::InvalidArgument("merge source layer disappeared".into()))?;
@@ -570,10 +569,14 @@ impl Document {
         }
         if snapshot.is_some() && !current_exists {
             self.layers.try_reserve(1).map_err(|error| {
-                RpxError::Internal(format!("unable to reserve exchanged layer metadata: {error}"))
+                RpxError::Internal(format!(
+                    "unable to reserve exchanged layer metadata: {error}"
+                ))
             })?;
             self.stores.try_reserve(1).map_err(|error| {
-                RpxError::Internal(format!("unable to reserve exchanged layer storage: {error}"))
+                RpxError::Internal(format!(
+                    "unable to reserve exchanged layer storage: {error}"
+                ))
             })?;
             self.layer_order.try_reserve(1).map_err(|error| {
                 RpxError::Internal(format!("unable to reserve exchanged layer order: {error}"))
