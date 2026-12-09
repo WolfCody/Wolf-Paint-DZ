@@ -9,7 +9,7 @@ use crate::{
     VectorError, VectorLayerId, VectorNode, find_node_mut, flatten_path, remove_node_from,
     validate_node_shallow, validate_point,
 };
-use crate::{flatten_path, FillRule, FlattenOptions};
+use crate::{FillRule, FlattenOptions, flatten_path};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
@@ -449,8 +449,6 @@ impl VectorDocument {
     }
 }
 
-
-
 const MAX_HIT_TEST_FLATNESS_WORLD: f64 = 0.2;
 
 impl VectorDocument {
@@ -514,7 +512,10 @@ fn collect_fill_hits(
                     hits,
                 )?;
             }
-            NodeKind::OpaqueSvg(_) | NodeKind::Line(_) | NodeKind::Polyline { .. } | NodeKind::Text(_) => {}
+            NodeKind::OpaqueSvg(_)
+            | NodeKind::Line(_)
+            | NodeKind::Polyline { .. }
+            | NodeKind::Text(_) => {}
             _ => {
                 if node.style.fill.is_none() {
                     continue;
@@ -528,7 +529,8 @@ fn collect_fill_hits(
                     continue;
                 };
                 if local_fill_contains(node, world_transform, local_point, local_tolerance)? {
-                    hits.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
+                    hits.try_reserve(1)
+                        .map_err(|_| VectorError::AllocationFailed)?;
                     hits.push(VectorHit {
                         layer_id,
                         node_id: node.id,
@@ -559,10 +561,7 @@ fn inverse_point_with_tolerance(
     let inv_d = transform.a / determinant;
     let dx = point.x - transform.e;
     let dy = point.y - transform.f;
-    let local = Point::new(
-        inv_a * dx + inv_c * dy,
-        inv_b * dx + inv_d * dy,
-    );
+    let local = Point::new(inv_a * dx + inv_c * dy, inv_b * dx + inv_d * dy);
     if !local.is_finite() {
         return None;
     }
@@ -583,10 +582,9 @@ fn local_fill_contains(
 ) -> Result<bool> {
     match &node.kind {
         NodeKind::Rect(rect) => Ok(point_in_rounded_rect(point, rect, tolerance)),
-        NodeKind::Circle(circle) => {
-            Ok((point.x - circle.center.x).hypot(point.y - circle.center.y)
-                <= circle.radius + tolerance)
-        }
+        NodeKind::Circle(circle) => Ok((point.x - circle.center.x)
+            .hypot(point.y - circle.center.y)
+            <= circle.radius + tolerance),
         NodeKind::Ellipse(ellipse) => {
             let rx = ellipse.radius_x + tolerance;
             let ry = ellipse.radius_y + tolerance;
@@ -608,9 +606,12 @@ fn local_fill_contains(
                 + world_transform.b.abs()
                 + world_transform.c.abs()
                 + world_transform.d.abs();
-            let flat_tolerance = (MAX_HIT_TEST_FLATNESS_WORLD / local_scale.max(1.0))
-                .max(f64::EPSILON);
-            let options = FlattenOptions { tolerance: flat_tolerance, max_segments: 16_384 };
+            let flat_tolerance =
+                (MAX_HIT_TEST_FLATNESS_WORLD / local_scale.max(1.0)).max(f64::EPSILON);
+            let options = FlattenOptions {
+                tolerance: flat_tolerance,
+                max_segments: 16_384,
+            };
             let flattened = flatten_path(path, options)?;
             Ok(point_in_rings(
                 flattened.subpaths().iter().map(|subpath| subpath.points()),
@@ -657,8 +658,7 @@ fn point_in_rounded_rect(point: Point, rect: &crate::RectGeometry, tolerance: f6
     let inflate = tolerance / rx.min(ry);
     let normalized_x = dx / rx;
     let normalized_y = dy / ry;
-    normalized_x * normalized_x + normalized_y * normalized_y
-        <= (1.0 + inflate) * (1.0 + inflate)
+    normalized_x * normalized_x + normalized_y * normalized_y <= (1.0 + inflate) * (1.0 + inflate)
 }
 
 fn point_in_rings<'a>(
@@ -682,8 +682,8 @@ fn point_in_rings<'a>(
                 return true;
             }
 
-            let cross = (end.x - start.x) * (point.y - start.y)
-                - (point.x - start.x) * (end.y - start.y);
+            let cross =
+                (end.x - start.x) * (point.y - start.y) - (point.x - start.x) * (end.y - start.y);
             if start.y <= point.y {
                 if end.y > point.y && cross > 0.0 {
                     winding_number += 1;
@@ -693,8 +693,8 @@ fn point_in_rings<'a>(
             }
 
             if (start.y > point.y) != (end.y > point.y) {
-                let intersection_x = start.x
-                    + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
+                let intersection_x =
+                    start.x + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
                 if intersection_x > point.x {
                     crossings = !crossings;
                 }
@@ -715,9 +715,8 @@ fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
     if length_squared <= f64::EPSILON {
         return (point.x - start.x).hypot(point.y - start.y);
     }
-    let projection = (((point.x - start.x) * dx + (point.y - start.y) * dy)
-        / length_squared)
-        .clamp(0.0, 1.0);
+    let projection =
+        (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared).clamp(0.0, 1.0);
     let nearest_x = start.x + projection * dx;
     let nearest_y = start.y + projection * dy;
     (point.x - nearest_x).hypot(point.y - nearest_y)
@@ -742,13 +741,16 @@ mod fill_hit_tests {
         let mut doc = document();
         let layer = doc.layers()[0].id();
         let id = doc.allocate_node_id().expect("node ID");
-        let node = VectorNode::new(id, NodeKind::Polygon {
-            points: vec![
-                Point::new(0.0, 0.0),
-                Point::new(100.0, 0.0),
-                Point::new(0.0, 100.0),
-            ],
-        });
+        let node = VectorNode::new(
+            id,
+            NodeKind::Polygon {
+                points: vec![
+                    Point::new(0.0, 0.0),
+                    Point::new(100.0, 0.0),
+                    Point::new(0.0, 100.0),
+                ],
+            },
+        );
         doc.add_node(layer, 0, node).expect("insert polygon");
 
         let inside = doc.hit_test_fills(Point::new(20.0, 20.0), 0.0).unwrap();
@@ -779,8 +781,17 @@ mod fill_hit_tests {
         node.style.fill_rule = FillRule::EvenOdd;
         doc.add_node(layer, 0, node).expect("insert path");
 
-        assert_eq!(doc.hit_test_fills(Point::new(30.0, 30.0), 0.0).unwrap().len(), 1);
-        assert!(doc.hit_test_fills(Point::new(100.0, 100.0), 0.0).unwrap().is_empty());
+        assert_eq!(
+            doc.hit_test_fills(Point::new(30.0, 30.0), 0.0)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            doc.hit_test_fills(Point::new(100.0, 100.0), 0.0)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -788,24 +799,36 @@ mod fill_hit_tests {
         let mut doc = document();
         let layer = doc.layers()[0].id();
         let leaf_id = doc.allocate_node_id().expect("leaf ID");
-        let leaf = VectorNode::new(leaf_id, NodeKind::Polygon {
-            points: vec![
-                Point::new(0.0, 0.0),
-                Point::new(10.0, 0.0),
-                Point::new(0.0, 10.0),
-            ],
-        });
+        let leaf = VectorNode::new(
+            leaf_id,
+            NodeKind::Polygon {
+                points: vec![
+                    Point::new(0.0, 0.0),
+                    Point::new(10.0, 0.0),
+                    Point::new(0.0, 10.0),
+                ],
+            },
+        );
         let group_id = doc.allocate_node_id().expect("group ID");
-        let group = VectorNode::new(group_id, NodeKind::Group { children: vec![leaf] })
-            .with_transform(AffineTransform::new(1.0, 0.0, 0.0, 1.0, 100.0, 50.0))
-            .expect("finite group transform");
+        let group = VectorNode::new(
+            group_id,
+            NodeKind::Group {
+                children: vec![leaf],
+            },
+        )
+        .with_transform(AffineTransform::new(1.0, 0.0, 0.0, 1.0, 100.0, 50.0))
+        .expect("finite group transform");
         doc.add_node(layer, 0, group).expect("insert group");
 
         assert_eq!(
             doc.hit_test_fills(Point::new(102.0, 52.0), 0.0).unwrap()[0].node_id(),
             leaf_id
         );
-        assert!(doc.hit_test_fills(Point::new(120.0, 70.0), 0.0).unwrap().is_empty());
+        assert!(
+            doc.hit_test_fills(Point::new(120.0, 70.0), 0.0)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 
