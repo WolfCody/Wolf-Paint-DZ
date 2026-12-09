@@ -208,6 +208,11 @@ impl Document {
                 "document name must not contain control characters".into(),
             ));
         }
+        if mode == DocumentMode::Vector {
+            return Err(RpxError::Unsupported(
+                "core-model::Document stores raster tiles only; use core-vector::VectorDocument for vector scenes",
+            ));
+        }
         Ok(Self {
             name: name.to_owned(),
             mode,
@@ -1064,15 +1069,23 @@ mod tests {
     #[test]
     fn name_length_counts_characters_not_bytes() {
         let cyrillic = "ж".repeat(MAX_NAME_CHARS);
-        assert!(Document::new(&cyrillic, DocumentMode::Vector, canvas(10, 10)).is_ok());
+        assert!(Document::new(&cyrillic, DocumentMode::Raster, canvas(10, 10)).is_ok());
+    }
+
+    #[test]
+    fn raster_document_rejects_vector_mode_instead_of_creating_empty_raster_stores() {
+        assert!(matches!(
+            Document::new("vector", DocumentMode::Vector, canvas(64, 64)),
+            Err(RpxError::Unsupported(message)) if message.contains("core-vector::VectorDocument")
+        ));
     }
 
     #[test]
     fn wire_layout_is_stable() {
-        let doc = Document::new("d", DocumentMode::Vector, canvas(8000, 8000)).unwrap();
+        let doc = Document::new("d", DocumentMode::Raster, canvas(8000, 8000)).unwrap();
         let wire = doc.info().to_wire();
         assert_eq!(wire.len(), DocumentInfo::WIRE_LEN);
-        assert_eq!(wire, [1, 1, 8000, 8000, 256, 32, 32, 1024, 0, 256_000_000]);
+        assert_eq!(wire, [1, 0, 8000, 8000, 256, 32, 32, 1024, 0, 256_000_000]);
     }
 
     #[test]

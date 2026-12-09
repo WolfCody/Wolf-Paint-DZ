@@ -50,7 +50,7 @@ fn concurrent_create_read_close_is_consistent() {
             scope.spawn(move || {
                 for i in 0..200 {
                     let h = engine
-                        .create_document(&format!("t{t}-{i}"), DocumentMode::Vector, canvas)
+                        .create_document(&format!("t{t}-{i}"), DocumentMode::Raster, canvas)
                         .unwrap();
                     let document = engine.document(h).unwrap();
                     assert_eq!(document.lock().unwrap().name(), format!("t{t}-{i}"));
@@ -64,6 +64,20 @@ fn concurrent_create_read_close_is_consistent() {
         }
     });
     assert!(engine.open_documents().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn engine_rejects_vector_mode_until_the_vector_model_has_an_engine_runtime() {
+    let (engine, dir) = engine("vector-boundary");
+    let canvas = CanvasSize::new(64, 64).unwrap();
+
+    assert!(matches!(
+        engine.create_document("Vector", DocumentMode::Vector, canvas),
+        Err(RpxError::Unsupported(message)) if message.contains("core-vector::VectorDocument")
+    ));
+    assert!(engine.open_documents().is_empty());
+
     let _ = std::fs::remove_dir_all(dir);
 }
 
