@@ -13,7 +13,7 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind};
+use crate::brush::{Brush, BrushKind, BrushTip};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -481,7 +481,13 @@ impl StrokeBuffer {
         let source = if erase {
             None
         } else {
-            let colour = core_raster::premultiply(brush.color);
+            let colour = if brush.tip == BrushTip::Smudge {
+                let sample_x = cx.floor().clamp(0.0, canvas_w.saturating_sub(1) as f32) as u32;
+                let sample_y = cy.floor().clamp(0.0, canvas_h.saturating_sub(1) as f32) as u32;
+                store.pixel(sample_x, sample_y)
+            } else {
+                core_raster::premultiply(brush.color)
+            };
             if colour[3] == 0 {
                 return Ok(());
             }
@@ -490,21 +496,25 @@ impl StrokeBuffer {
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
-        let soft_start = radius * hardness;
-        let soft_start_squared = soft_start * soft_start;
-        let soft_edge_width = radius - soft_start;
+        let soft_start_squared = (radius * hardness).powi(2);
+        let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
+            brush.angle_degrees.to_radians().sin_cos()
+        } else {
+            (0.0, 1.0)
+        };
+        let chisel_minor_radius = (radius * 0.28).max(0.5);
         let Some(tile_range) = TileRange::covering(clip) else {
             return Ok(());
         };
 
         let clip_end_x = clip.x + clip.width;
         let clip_end_y = clip.y + clip.height;
-        // Color alpha and eraser mode are constant for the entire dab; do not
-        // branch on the brush kind or divide the color alpha for every pixel.
+        // Source alpha is constant for the dab. Smudge uses the sampled
+        // premultiplied canvas pixel; ordinary tips use the configured colour.
         let source_alpha = if erase {
             1.0
         } else {
-            brush.color[3] as f32 / 255.0
+            source.map_or(0.0, |colour| colour[3] as f32 / 255.0)
         };
 
         for tile_y in tile_range.y0..tile_range.y1 {
@@ -533,15 +543,119 @@ impl StrokeBuffer {
                         let dx = px as f32 - cx;
                         let dy = py as f32 - cy;
                         let distance_squared = dx * dx + dy * dy;
-                        if distance_squared > radius_squared {
-                            continue;
-                        }
+                        let normalized_distance = match brush.tip {
+                            BrushTip::Chisel => {
+                                let rotated_x = dx * angle_cos + dy * angle_sin;
+                                let rotated_y = -dx * angle_sin + dy * angle_cos;
+                                let ellipse = rotated_x * rotated_x / radius_squared
+                                    + rotated_y * rotated_y
+                                        / (chisel_minor_radius * chisel_minor_radius);
+                                if ellipse > 1.0 {
+                                    continue;
+                                }
+                                ellipse.sqrt()
+                            }
+                            BrushTip::Airbrush
+                            | BrushTip::Pencil
+                            | BrushTip::Watercolor
+                            | BrushTip::Spray
+                            | BrushTip::DryBrush
+                            | BrushTip::Marker => {
+                                if distance_squared > radius_squared {
+                                    continue;
+                                }
+                                distance_squared.sqrt() / radius
+                            }
+                            BrushTip::Round | BrushTip::Smudge => {
+                                if distance_squared > radius_squared {
+                                    continue;
+                                }
+                                if distance_squared <= soft_start_squared {
+                                    0.0
+                                } else {
+                                    distance_squared.sqrt() / radius
+                                }
+                            }
+                        };
 
-                        let edge_alpha = if distance_squared <= soft_start_squared {
-                            1.0
+                        // Grain is anchored to document pixels, not dab timing, so
+                        // replay and live preview remain deterministic.
+                        let grain = if matches!(
+                            brush.tip,
+                            BrushTip::Pencil
+                                | BrushTip::Watercolor
+                                | BrushTip::Spray
+                                | BrushTip::DryBrush
+                        ) {
+                            let (grain_x, grain_y) = if brush.tip == BrushTip::DryBrush {
+                                (px / 3, py / 3)
+                            } else {
+                                (px, py)
+                            };
+                            let grain_hash = (grain_x.wrapping_mul(0x9E37_79B9)
+                                ^ grain_y.wrapping_mul(0x85EB_CA6B))
+                            .rotate_left(13);
+                            (grain_hash >> 24) as f32 / 255.0
                         } else {
-                            let distance = distance_squared.sqrt();
-                            1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                            0.0
+                        };
+                        let edge_alpha = match brush.tip {
+                            BrushTip::Airbrush => {
+                                let falloff = 1.0 - normalized_distance;
+                                falloff * falloff
+                            }
+                            BrushTip::Pencil => {
+                                let base = if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                };
+                                base * (0.72 + grain * 0.28)
+                            }
+                            BrushTip::Watercolor => {
+                                let base = if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                };
+                                base * (0.82 + grain * 0.18)
+                            }
+                            BrushTip::Spray => {
+                                if grain < 0.68 {
+                                    0.0
+                                } else {
+                                    let falloff = 1.0 - normalized_distance;
+                                    falloff * falloff * (0.55 + grain * 0.45)
+                                }
+                            }
+                            BrushTip::DryBrush => {
+                                let base = if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                };
+                                let broken_coverage = if grain < 0.30 {
+                                    0.06
+                                } else {
+                                    0.52 + grain * 0.48
+                                };
+                                base * broken_coverage
+                            }
+                            BrushTip::Marker => {
+                                let marker_hardness = hardness.max(0.72);
+                                if normalized_distance <= marker_hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - marker_hardness + 1e-6)
+                                }
+                            }
+                            BrushTip::Round | BrushTip::Chisel | BrushTip::Smudge => {
+                                if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                }
+                            }
                         };
                         let edge_alpha = edge_alpha.clamp(0.0, 1.0);
                         if edge_alpha <= 0.0 {
