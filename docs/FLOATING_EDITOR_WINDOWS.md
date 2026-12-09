@@ -5,7 +5,8 @@ The Android egui editor presents Brush settings, Layers and Color as independent
 ## Interaction
 
 - **Open/close:** use the matching editor control. Each window has a stable egui ID; its position and size are retained while the editor context remains alive.
-- **Move:** tablet/desktop-style egui windows use native title-bar dragging. Compact phone drawers move from the title area only after a 400 ms hold, keeping ordinary content taps independent from panel movement.
+- **Move:** tablet/desktop-style egui windows use native title-bar dragging. Compact phone drawers have a dedicated 44 dp corner grip for immediate drag, plus the existing 400 ms title hold as a second path. Panel content and buttons do not become a drag surface.
+- **Rotate:** the compact drawer header switches its geometry between portrait and landscape proportions (a 90° layout turn). Text and controls stay upright; this is not a free-angle rotation of the rendered widget tree.
 - **Resize:** wide-layout egui windows can be resized by edge/corner. Compact phone drawers are not edge-resizable.
 - **Viewport changes:** the geometry manager reclamps tracked rectangles to the current safe content rectangle when the device rotates or available area changes.
 - **Collapse:** wide-layout windows use egui's title-bar collapse control. Compact phone drawers expose explicit collapse/expand and close controls.
@@ -16,10 +17,10 @@ The Android egui editor presents Brush settings, Layers and Color as independent
 
 ## Implementation
 
-- `crates/dzp-ui-egui/src/floating_windows.rs` is a platform-independent geometry/state model. It implements viewport clamping, bounded resizing, drag positioning, collapse/expand, visibility, z-order and topmost hit testing.
+- `crates/dzp-ui-egui/src/floating_windows.rs` is a platform-independent geometry/state model. It implements viewport clamping, bounded resizing, drag positioning, 90° portrait/landscape panel proportions, collapse/expand, visibility, z-order and topmost hit testing.
 - `crates/dzp-ui-egui/src/android.rs` seeds and tracks the three panels. The phone presentation uses `ui/floating_drawers.rs`; wide layouts use egui windows.
 - `crates/dzp-ui-egui/src/android/input_router.rs` and `android/touch.rs` check panel ownership before accepting stylus/finger strokes or applying multi-touch gestures.
-- Panel geometry is retained for the active editor context but is not saved across application process restarts. There is no persistent/customizable HUD-layout profile yet.
+- Panel position, size, collapsed state and portrait/landscape layout are stored in a bounded app-private snapshot. V2 adds the rotation bit while the reader remains compatible with V1 snapshots. This is not a freeform HUD-layout profile.
 
 ## Source-level verification
 
@@ -29,7 +30,7 @@ Unit tests cover edge clamping, resize limits, viewport changes, overlapping-win
 
 1. Run `cargo fmt --all -- --check`, `cargo test --locked --workspace` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
 2. Run the exact-head Pure Rust Android workflow and inspect its APK.
-3. On a phone, open each drawer, scroll it, move it by the header, collapse/expand and close it. Verify the content buttons remain clickable.
+3. On a phone, open each drawer, scroll it, move it immediately by the corner grip and separately by the header hold; toggle the 90° portrait/landscape proportions, collapse/expand and close it. Verify the content buttons remain clickable.
 4. Draw outside a panel and try to draw from inside it. The first must reach the canvas; the second must remain UI-owned.
 5. On a wide device, open all three panels; drag, resize, collapse and reopen them; rotate; verify they remain inside safe bounds.
 6. Repeat finger/stylus drawing and two-finger navigation while panels are open, including background/resume.

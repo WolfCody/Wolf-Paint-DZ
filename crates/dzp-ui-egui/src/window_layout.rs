@@ -188,6 +188,22 @@ mod tests {
     }
 
     #[test]
+    fn legacy_v1_snapshot_restores_without_rotation() {
+        let mut restored = manager(400.0, 800.0);
+        let legacy = "DZP_WINDOW_LAYOUT_V1\nbrush 12 60 200 320 0\nlayers 190 60 210 380 0\ncolor 180 500 200 260 1\n";
+
+        assert!(restore(&mut restored, legacy));
+        for kind in [
+            FloatingWindowKind::BrushSettings,
+            FloatingWindowKind::Layers,
+            FloatingWindowKind::Color,
+        ] {
+            assert!(!restored.window(kind).unwrap().rotated);
+        }
+        assert!(restored.window(FloatingWindowKind::Color).unwrap().collapsed);
+    }
+
+    #[test]
     fn round_trip_preserves_positions_sizes_and_collapsed_state() {
         let mut original = manager(900.0, 700.0);
         original.set_rect(

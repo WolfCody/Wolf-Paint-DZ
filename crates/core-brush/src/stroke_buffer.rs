@@ -576,7 +576,6 @@ impl StrokeBuffer {
         }
 
         let pressure = brush.pressure_curve.apply(pressure).clamp(0.01, 1.0);
-        let stylus_input = stylus_input.sanitized();
         // Brush is a public core type, so callers outside the Android UI can
         // provide arbitrary finite sizes. Keep raster geometry inside the same
         // range enforced by EditorRuntime before converting it to integer bounds.
