@@ -216,7 +216,6 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
         }
 
         ui.add_space(4.0);
-        ui.add_space(4.0);
     });
 
     actions
