@@ -25,7 +25,6 @@ mod lifecycle;
 mod panels;
 mod persistence;
 mod presentation;
-mod project_file_picker;
 mod storage;
 use crate::touch;
 
@@ -35,7 +34,6 @@ use crate::project_paths::safe_project_stem;
 use crate::runtime::{BrushSettings, EditorRuntime};
 use crate::ui::brush_preview::paint_brush_preview;
 use image_picker::ImagePickerEvent;
-use project_file_picker::ProjectFileEvent;
 
 const DEFAULT_PANEL_OPACITY: f32 = 0.82;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +111,7 @@ struct DzpApp {
     hardware_eraser_restore: Option<BrushSettings>,
     fps: f32,
     last_error: Option<String>,
-    // Last successful SAF operation or cancellation, shown in the foreground status toast.
+    // Last completed storage or import operation, shown in the foreground status toast.
     last_status: Option<String>,
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
@@ -177,7 +175,6 @@ impl DzpApp {
         });
 
         image_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
-        project_file_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
         storage::register_ui_context(context.egui_ctx.clone());
         android_input::register_ui_context(context.egui_ctx.clone());
         let previous_color = runtime.brush_settings().color;
@@ -374,7 +371,7 @@ impl DzpApp {
             self.touch_style_phone = Some(phone_layout);
         }
         self.poll_image_picker_events();
-        self.poll_project_file_events();
+        self.poll_export_events();
         self.process_autosave(ui.ctx());
 
         if let Some(status) = self.last_status.as_deref() {
