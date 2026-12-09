@@ -92,6 +92,8 @@ struct DzpApp {
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
+    show_settings: bool,
+    show_brush_rail: bool,
     brush_profile: usize,
     show_new_document_dialog: bool,
     new_document_name: String,
@@ -106,7 +108,7 @@ struct DzpApp {
     canvas_input_gate: touch::CanvasInputGate,
     multi_touch_active: bool,
     last_gesture_pivot: Option<[f32; 2]>,
-    focus_restore: Option<(bool, bool, bool)>,
+    focus_restore: Option<(bool, bool, bool, bool)>,
     left_handed: bool,
     touch_style_phone: Option<bool>,
     debug_hud: bool,
@@ -189,6 +191,8 @@ impl DzpApp {
             show_layers: false,
             rename_layer: None,
             show_brush: false,
+            show_settings: false,
+            show_brush_rail: true,
             brush_profile: 1,
             show_new_document_dialog: false,
             new_document_name: "Untitled".to_owned(),
@@ -215,6 +219,7 @@ impl DzpApp {
         self.show_layers = false;
         self.show_brush = false;
         self.show_color_picker = false;
+        self.show_settings = false;
     }
 
     fn apply_drawer_result(
@@ -385,10 +390,7 @@ impl DzpApp {
                         can_edit: !self.import_preview_active && !self.file_transfer_in_progress,
                         can_undo: true,
                         can_redo: true,
-                        debug_hud: self.debug_hud,
-                        left_handed: self.left_handed,
-                        finger_drawing: self.finger_drawing,
-                        fullscreen: self.fullscreen,
+                        settings_open: self.show_settings,
                     },
                 );
 
@@ -417,8 +419,6 @@ impl DzpApp {
                             self.runtime.set_viewport_zoom(1.0);
                             ui.ctx().request_repaint();
                         }
-                        Action::ToggleDebugHud => self.debug_hud = !self.debug_hud,
-                        Action::ToggleHandedness => self.left_handed = !self.left_handed,
                         Action::Undo => {
                             self.runtime.undo();
                             ui.ctx().request_repaint();
@@ -427,15 +427,14 @@ impl DzpApp {
                             self.runtime.redo();
                             ui.ctx().request_repaint();
                         }
-                        Action::ToggleFingerDrawing => {
-                            self.finger_drawing = !self.finger_drawing;
-                        }
-                        Action::ToggleFullscreen => {
-                            self.fullscreen = !self.fullscreen;
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                                    self.fullscreen,
-                                ));
+                        Action::OpenSettings => {
+                            self.show_settings = !self.show_settings;
+                            if self.show_settings {
+                                self.show_brush = false;
+                                self.show_layers = false;
+                                self.show_color_picker = false;
+                                self.eyedropper_mode = false;
+                            }
                         }
                     }
                 }
@@ -485,6 +484,7 @@ impl DzpApp {
                     self.runtime.set_eraser_enabled(eraser);
                 }
                 DockAction::ToggleEyedropper => {
+                    self.show_settings = false;
                     self.eyedropper_mode = !self.eyedropper_mode;
                     if self.eyedropper_mode {
                         self.show_brush = false;
@@ -493,6 +493,7 @@ impl DzpApp {
                     }
                 }
                 DockAction::OpenColorPicker => {
+                    self.show_settings = false;
                     self.show_color_picker = !self.show_color_picker;
                     if self.show_color_picker {
                         self.show_brush = false;
@@ -500,6 +501,7 @@ impl DzpApp {
                     }
                 }
                 DockAction::ToggleLayers => {
+                    self.show_settings = false;
                     self.show_layers = !self.show_layers;
                     if self.show_layers {
                         self.show_brush = false;
@@ -507,6 +509,7 @@ impl DzpApp {
                     }
                 }
                 DockAction::OpenBrushSettings => {
+                    self.show_settings = false;
                     self.show_brush = true;
                     self.show_layers = false;
                     self.show_color_picker = false;
@@ -797,7 +800,8 @@ impl DzpApp {
         self.persist_floating_window_layout(ui.ctx());
 
         let mut rail_preview_size = None;
-        if !self.runtime.has_active_stroke()
+        if self.show_brush_rail
+            && !self.runtime.has_active_stroke()
             && !self.show_brush
             && !self.show_layers
             && !self.show_color_picker
