@@ -39,9 +39,7 @@ pub(crate) fn encode(manager: &FloatingWindowManager) -> String {
     output.push('\n');
 
     for kind in WINDOW_KINDS {
-        let (Some(window), Some(geometry)) =
-            (manager.window(kind), expanded.window(kind))
-        else {
+        let (Some(window), Some(geometry)) = (manager.window(kind), expanded.window(kind)) else {
             continue;
         };
         let name = kind_name(kind);
@@ -260,10 +258,7 @@ mod tests {
             .map(|window| window.rect);
 
         assert!(rect.is_some_and(|rect| {
-            rect.x >= 0.0
-                && rect.y >= 0.0
-                && rect.right() <= 400.0
-                && rect.bottom() <= 300.0
+            rect.x >= 0.0 && rect.y >= 0.0 && rect.right() <= 400.0 && rect.bottom() <= 300.0
         }));
     }
 

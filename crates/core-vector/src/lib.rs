@@ -62,11 +62,17 @@ impl fmt::Display for VectorError {
             Self::TreeTooDeep => f.write_str("vector group nesting exceeds the configured limit"),
             Self::TooManyLayers => f.write_str("vector layer count exceeds the configured limit"),
             Self::TooManyNodes => f.write_str("vector node count exceeds the configured limit"),
-            Self::TooManyPathCommands => f.write_str("vector path command count exceeds the configured limit"),
+            Self::TooManyPathCommands => {
+                f.write_str("vector path command count exceeds the configured limit")
+            }
             Self::TextTooLarge => f.write_str("vector text exceeds the configured byte limit"),
-            Self::OpaqueElementTooLarge => f.write_str("preserved SVG element exceeds the configured byte limit"),
+            Self::OpaqueElementTooLarge => {
+                f.write_str("preserved SVG element exceeds the configured byte limit")
+            }
             Self::IdExhausted => f.write_str("vector stable ID space is exhausted"),
-            Self::AllocationFailed => f.write_str("unable to reserve memory for vector scene mutation"),
+            Self::AllocationFailed => {
+                f.write_str("unable to reserve memory for vector scene mutation")
+            }
         }
     }
 }
@@ -196,7 +202,12 @@ impl Color {
     pub const TRANSPARENT: Self = Self::rgba(0, 0, 0, 0);
 
     pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
-        Self { red, green, blue, alpha }
+        Self {
+            red,
+            green,
+            blue,
+            alpha,
+        }
     }
 }
 
@@ -233,13 +244,23 @@ pub struct StrokeStyle {
 impl StrokeStyle {
     pub fn validate(&self) -> Result<()> {
         if !self.width.is_finite() || self.width <= 0.0 {
-            return Err(VectorError::InvalidStyle("stroke width must be finite and positive"));
+            return Err(VectorError::InvalidStyle(
+                "stroke width must be finite and positive",
+            ));
         }
         if !self.miter_limit.is_finite() || self.miter_limit < 1.0 {
-            return Err(VectorError::InvalidStyle("miter limit must be finite and at least one"));
+            return Err(VectorError::InvalidStyle(
+                "miter limit must be finite and at least one",
+            ));
         }
-        if self.dash_array.iter().any(|value| !value.is_finite() || *value <= 0.0) {
-            return Err(VectorError::InvalidStyle("dash lengths must be finite and positive"));
+        if self
+            .dash_array
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err(VectorError::InvalidStyle(
+                "dash lengths must be finite and positive",
+            ));
         }
         Ok(())
     }
@@ -304,8 +325,15 @@ pub struct LineGeometry {
 pub enum PathCommand {
     MoveTo(Point),
     LineTo(Point),
-    QuadTo { control: Point, to: Point },
-    CubicTo { control1: Point, control2: Point, to: Point },
+    QuadTo {
+        control: Point,
+        to: Point,
+    },
+    CubicTo {
+        control1: Point,
+        control2: Point,
+        to: Point,
+    },
     ArcTo {
         radius_x: f64,
         radius_y: f64,
@@ -325,7 +353,9 @@ pub struct PathGeometry {
 impl PathGeometry {
     pub fn validate(&self) -> Result<()> {
         if self.commands.is_empty() {
-            return Err(VectorError::InvalidGeometry("a path must contain at least one command"));
+            return Err(VectorError::InvalidGeometry(
+                "a path must contain at least one command",
+            ));
         }
         if self.commands.len() > MAX_PATH_COMMANDS {
             return Err(VectorError::TooManyPathCommands);
@@ -347,7 +377,11 @@ impl PathGeometry {
                     validate_point(*control)?;
                     validate_point(*to)?;
                 }
-                PathCommand::CubicTo { control1, control2, to } => {
+                PathCommand::CubicTo {
+                    control1,
+                    control2,
+                    to,
+                } => {
                     require_subpath(has_subpath)?;
                     validate_point(*control1)?;
                     validate_point(*control2)?;
@@ -361,8 +395,14 @@ impl PathGeometry {
                     ..
                 } => {
                     require_subpath(has_subpath)?;
-                    if !radius_x.is_finite() || !radius_y.is_finite() || *radius_x < 0.0 || *radius_y < 0.0 {
-                        return Err(VectorError::InvalidGeometry("arc radii must be finite and non-negative"));
+                    if !radius_x.is_finite()
+                        || !radius_y.is_finite()
+                        || *radius_x < 0.0
+                        || *radius_y < 0.0
+                    {
+                        return Err(VectorError::InvalidGeometry(
+                            "arc radii must be finite and non-negative",
+                        ));
                     }
                     if !rotation_degrees.is_finite() {
                         return Err(VectorError::InvalidGeometry("arc rotation must be finite"));
@@ -372,8 +412,14 @@ impl PathGeometry {
                 PathCommand::Close => require_subpath(has_subpath)?,
             }
         }
-        if !self.commands.iter().any(|command| matches!(command, PathCommand::MoveTo(_))) {
-            return Err(VectorError::InvalidGeometry("a path must begin with a move command"));
+        if !self
+            .commands
+            .iter()
+            .any(|command| matches!(command, PathCommand::MoveTo(_)))
+        {
+            return Err(VectorError::InvalidGeometry(
+                "a path must begin with a move command",
+            ));
         }
         Ok(())
     }
@@ -429,7 +475,9 @@ impl VectorNode {
 
     pub fn with_transform(mut self, transform: AffineTransform) -> Result<Self> {
         if !transform.is_finite() {
-            return Err(VectorError::InvalidGeometry("node transform must be finite"));
+            return Err(VectorError::InvalidGeometry(
+                "node transform must be finite",
+            ));
         }
         self.transform = transform;
         Ok(self)
@@ -520,7 +568,9 @@ impl VectorDocument {
     pub fn new(name: &str, canvas: CanvasSize) -> Result<Self> {
         validate_name(name).map_err(|_| VectorError::InvalidDocumentName)?;
         let mut layers = Vec::new();
-        layers.try_reserve_exact(1).map_err(|_| VectorError::AllocationFailed)?;
+        layers
+            .try_reserve_exact(1)
+            .map_err(|_| VectorError::AllocationFailed)?;
         let first_id = VectorLayerId::from_raw(1).ok_or(VectorError::IdExhausted)?;
         layers.push(VectorLayer::new(first_id, String::from("Layer 1")));
         Ok(Self {
@@ -552,7 +602,10 @@ impl VectorDocument {
 
     pub fn allocate_node_id(&mut self) -> Result<NodeId> {
         let id = NodeId::from_raw(self.next_node_id).ok_or(VectorError::IdExhausted)?;
-        self.next_node_id = self.next_node_id.checked_add(1).ok_or(VectorError::IdExhausted)?;
+        self.next_node_id = self
+            .next_node_id
+            .checked_add(1)
+            .ok_or(VectorError::IdExhausted)?;
         Ok(id)
     }
 
@@ -561,10 +614,16 @@ impl VectorDocument {
         if self.layers.len() >= MAX_VECTOR_LAYERS {
             return Err(VectorError::TooManyLayers);
         }
-        self.layers.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
+        self.layers
+            .try_reserve(1)
+            .map_err(|_| VectorError::AllocationFailed)?;
         let id = VectorLayerId::from_raw(self.next_layer_id).ok_or(VectorError::IdExhausted)?;
-        let next_id = self.next_layer_id.checked_add(1).ok_or(VectorError::IdExhausted)?;
-        self.layers.push(VectorLayer::new(id, name.trim().to_owned()));
+        let next_id = self
+            .next_layer_id
+            .checked_add(1)
+            .ok_or(VectorError::IdExhausted)?;
+        self.layers
+            .push(VectorLayer::new(id, name.trim().to_owned()));
         self.next_layer_id = next_id;
         Ok(id)
     }
@@ -573,7 +632,11 @@ impl VectorDocument {
         if self.layers.len() == 1 {
             return Err(VectorError::LastLayer);
         }
-        let index = self.layers.iter().position(|layer| layer.id == id).ok_or(VectorError::MissingLayer)?;
+        let index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == id)
+            .ok_or(VectorError::MissingLayer)?;
         if self.layers[index].locked {
             return Err(VectorError::LayerLocked);
         }
@@ -588,7 +651,11 @@ impl VectorDocument {
         if target_index >= self.layers.len() {
             return Err(VectorError::InvalidIndex);
         }
-        let current_index = self.layers.iter().position(|layer| layer.id == id).ok_or(VectorError::MissingLayer)?;
+        let current_index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == id)
+            .ok_or(VectorError::MissingLayer)?;
         if current_index == target_index {
             return Ok(());
         }
@@ -619,8 +686,17 @@ impl VectorDocument {
         Ok(())
     }
 
-    pub fn add_node(&mut self, layer_id: VectorLayerId, index: usize, node: VectorNode) -> Result<()> {
-        let layer_index = self.layers.iter().position(|layer| layer.id == layer_id).ok_or(VectorError::MissingLayer)?;
+    pub fn add_node(
+        &mut self,
+        layer_id: VectorLayerId,
+        index: usize,
+        node: VectorNode,
+    ) -> Result<()> {
+        let layer_index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == layer_id)
+            .ok_or(VectorError::MissingLayer)?;
         if self.layers[layer_index].locked {
             return Err(VectorError::LayerLocked);
         }
@@ -631,7 +707,10 @@ impl VectorDocument {
         let mut incoming_ids = HashSet::new();
         let mut incoming_count = 0usize;
         collect_subtree_ids(&node, 1, &mut incoming_ids, &mut incoming_count)?;
-        let new_count = self.node_count.checked_add(incoming_count).ok_or(VectorError::TooManyNodes)?;
+        let new_count = self
+            .node_count
+            .checked_add(incoming_count)
+            .ok_or(VectorError::TooManyNodes)?;
         if new_count > MAX_VECTOR_NODES {
             return Err(VectorError::TooManyNodes);
         }
@@ -639,10 +718,19 @@ impl VectorDocument {
             return Err(VectorError::DuplicateNodeId);
         }
 
-        let max_id = incoming_ids.iter().map(|id| id.get()).max().ok_or(VectorError::InvalidNodeId)?;
+        let max_id = incoming_ids
+            .iter()
+            .map(|id| id.get())
+            .max()
+            .ok_or(VectorError::InvalidNodeId)?;
         let next_node_id = max_id.checked_add(1).ok_or(VectorError::IdExhausted)?;
-        self.node_ids.try_reserve(incoming_ids.len()).map_err(|_| VectorError::AllocationFailed)?;
-        self.layers[layer_index].nodes.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
+        self.node_ids
+            .try_reserve(incoming_ids.len())
+            .map_err(|_| VectorError::AllocationFailed)?;
+        self.layers[layer_index]
+            .nodes
+            .try_reserve(1)
+            .map_err(|_| VectorError::AllocationFailed)?;
 
         self.layers[layer_index].nodes.insert(index, node);
         self.node_ids.extend(incoming_ids);
@@ -652,18 +740,30 @@ impl VectorDocument {
     }
 
     pub fn remove_node(&mut self, layer_id: VectorLayerId, id: NodeId) -> Result<VectorNode> {
-        let layer_index = self.layers.iter().position(|layer| layer.id == layer_id).ok_or(VectorError::MissingLayer)?;
+        let layer_index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == layer_id)
+            .ok_or(VectorError::MissingLayer)?;
         if self.layers[layer_index].locked {
             return Err(VectorError::LayerLocked);
         }
-        let removed = remove_node_from(&mut self.layers[layer_index].nodes, id).ok_or(VectorError::MissingNode)?;
+        let removed = remove_node_from(&mut self.layers[layer_index].nodes, id)
+            .ok_or(VectorError::MissingNode)?;
         remove_subtree_ids(&removed, &mut self.node_ids, &mut self.node_count);
         Ok(removed)
     }
 
-    pub fn set_node_transform(&mut self, layer_id: VectorLayerId, id: NodeId, transform: AffineTransform) -> Result<()> {
+    pub fn set_node_transform(
+        &mut self,
+        layer_id: VectorLayerId,
+        id: NodeId,
+        transform: AffineTransform,
+    ) -> Result<()> {
         if !transform.is_finite() {
-            return Err(VectorError::InvalidGeometry("node transform must be finite"));
+            return Err(VectorError::InvalidGeometry(
+                "node transform must be finite",
+            ));
         }
         let layer = self.layer_mut(layer_id)?;
         if layer.locked {
@@ -679,7 +779,9 @@ impl VectorDocument {
             return Err(VectorError::TooManyLayers);
         }
         let mut layer_ids = HashSet::new();
-        layer_ids.try_reserve(self.layers.len()).map_err(|_| VectorError::AllocationFailed)?;
+        layer_ids
+            .try_reserve(self.layers.len())
+            .map_err(|_| VectorError::AllocationFailed)?;
         let mut all_node_ids = HashSet::new();
         let mut total = 0usize;
         for layer in &self.layers {
@@ -701,7 +803,10 @@ impl VectorDocument {
     }
 
     fn layer_mut(&mut self, id: VectorLayerId) -> Result<&mut VectorLayer> {
-        self.layers.iter_mut().find(|layer| layer.id == id).ok_or(VectorError::MissingLayer)
+        self.layers
+            .iter_mut()
+            .find(|layer| layer.id == id)
+            .ok_or(VectorError::MissingLayer)
     }
 }
 
@@ -728,33 +833,48 @@ fn require_subpath(has_subpath: bool) -> Result<()> {
     if has_subpath {
         Ok(())
     } else {
-        Err(VectorError::InvalidGeometry("path drawing command appears before MoveTo"))
+        Err(VectorError::InvalidGeometry(
+            "path drawing command appears before MoveTo",
+        ))
     }
 }
 
 fn validate_node_shallow(node: &VectorNode) -> Result<()> {
     if !node.transform.is_finite() {
-        return Err(VectorError::InvalidGeometry("node transform must be finite"));
+        return Err(VectorError::InvalidGeometry(
+            "node transform must be finite",
+        ));
     }
     node.style.validate()?;
     match &node.kind {
         NodeKind::Group { .. } => {}
         NodeKind::Path(path) => path.validate()?,
         NodeKind::Rect(rect) => {
-            let values = [rect.x, rect.y, rect.width, rect.height, rect.radius_x, rect.radius_y];
+            let values = [
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                rect.radius_x,
+                rect.radius_y,
+            ];
             if values.iter().any(|value| !value.is_finite())
                 || rect.width <= 0.0
                 || rect.height <= 0.0
                 || rect.radius_x < 0.0
                 || rect.radius_y < 0.0
             {
-                return Err(VectorError::InvalidGeometry("rectangle dimensions or corner radii are invalid"));
+                return Err(VectorError::InvalidGeometry(
+                    "rectangle dimensions or corner radii are invalid",
+                ));
             }
         }
         NodeKind::Circle(circle) => {
             validate_point(circle.center)?;
             if !circle.radius.is_finite() || circle.radius <= 0.0 {
-                return Err(VectorError::InvalidGeometry("circle radius must be finite and positive"));
+                return Err(VectorError::InvalidGeometry(
+                    "circle radius must be finite and positive",
+                ));
             }
         }
         NodeKind::Ellipse(ellipse) => {
@@ -764,7 +884,9 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
                 || ellipse.radius_x <= 0.0
                 || ellipse.radius_y <= 0.0
             {
-                return Err(VectorError::InvalidGeometry("ellipse radii must be finite and positive"));
+                return Err(VectorError::InvalidGeometry(
+                    "ellipse radii must be finite and positive",
+                ));
             }
         }
         NodeKind::Line(line) => {
@@ -773,18 +895,26 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
         }
         NodeKind::Polyline { points } => {
             if points.len() < 2 {
-                return Err(VectorError::InvalidGeometry("polyline requires at least two points"));
+                return Err(VectorError::InvalidGeometry(
+                    "polyline requires at least two points",
+                ));
             }
             if points.iter().any(|point| !point.is_finite()) {
-                return Err(VectorError::InvalidGeometry("polyline coordinates must be finite"));
+                return Err(VectorError::InvalidGeometry(
+                    "polyline coordinates must be finite",
+                ));
             }
         }
         NodeKind::Polygon { points } => {
             if points.len() < 3 {
-                return Err(VectorError::InvalidGeometry("polygon requires at least three points"));
+                return Err(VectorError::InvalidGeometry(
+                    "polygon requires at least three points",
+                ));
             }
             if points.iter().any(|point| !point.is_finite()) {
-                return Err(VectorError::InvalidGeometry("polygon coordinates must be finite"));
+                return Err(VectorError::InvalidGeometry(
+                    "polygon coordinates must be finite",
+                ));
             }
         }
         NodeKind::Text(text) => {
@@ -792,16 +922,21 @@ fn validate_node_shallow(node: &VectorNode) -> Result<()> {
             if text.content.len() > MAX_TEXT_BYTES {
                 return Err(VectorError::TextTooLarge);
             }
-            if text.font_family.trim().is_empty() || text.font_family.chars().any(char::is_control) {
+            if text.font_family.trim().is_empty() || text.font_family.chars().any(char::is_control)
+            {
                 return Err(VectorError::InvalidGeometry("text font family is invalid"));
             }
             if !text.font_size.is_finite() || text.font_size <= 0.0 {
-                return Err(VectorError::InvalidGeometry("text font size must be finite and positive"));
+                return Err(VectorError::InvalidGeometry(
+                    "text font size must be finite and positive",
+                ));
             }
         }
         NodeKind::OpaqueSvg(element) => {
             if element.qualified_name.trim().is_empty() || element.source_xml.is_empty() {
-                return Err(VectorError::InvalidGeometry("opaque SVG element must retain its name and source"));
+                return Err(VectorError::InvalidGeometry(
+                    "opaque SVG element must retain its name and source",
+                ));
             }
             if element.source_xml.len() > MAX_OPAQUE_SVG_BYTES {
                 return Err(VectorError::OpaqueElementTooLarge);
@@ -821,7 +956,8 @@ fn collect_subtree_ids(
         return Err(VectorError::TreeTooDeep);
     }
     validate_node_shallow(node)?;
-    ids.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
+    ids.try_reserve(1)
+        .map_err(|_| VectorError::AllocationFailed)?;
     if !ids.insert(node.id) {
         return Err(VectorError::DuplicateNodeId);
     }
@@ -881,8 +1017,11 @@ mod tests {
     use core_model::CanvasSize;
 
     fn document() -> VectorDocument {
-        VectorDocument::new("Vectors", CanvasSize::new(2048, 2048).expect("valid canvas"))
-            .expect("valid vector document")
+        VectorDocument::new(
+            "Vectors",
+            CanvasSize::new(2048, 2048).expect("valid canvas"),
+        )
+        .expect("valid vector document")
     }
 
     fn rect_node(document: &mut VectorDocument, x: f64) -> VectorNode {
@@ -936,7 +1075,12 @@ mod tests {
                 radius: 12.0,
             }),
         );
-        let group = VectorNode::new(group_id, NodeKind::Group { children: vec![child] });
+        let group = VectorNode::new(
+            group_id,
+            NodeKind::Group {
+                children: vec![child],
+            },
+        );
         document.add_node(layer, 0, group).expect("insert group");
         assert_eq!(document.node_count(), 2);
         let removed = document.remove_node(layer, group_id).expect("remove group");
@@ -953,13 +1097,21 @@ mod tests {
         let duplicate = document.allocate_node_id().expect("node id");
         let child = VectorNode::new(
             duplicate,
-            NodeKind::Circle(CircleGeometry { center: Point::new(1.0, 1.0), radius: 2.0 }),
+            NodeKind::Circle(CircleGeometry {
+                center: Point::new(1.0, 1.0),
+                radius: 2.0,
+            }),
         );
         let group = VectorNode::new(
             duplicate,
-            NodeKind::Group { children: vec![child] },
+            NodeKind::Group {
+                children: vec![child],
+            },
         );
-        assert_eq!(document.add_node(layer, 0, group), Err(VectorError::DuplicateNodeId));
+        assert_eq!(
+            document.add_node(layer, 0, group),
+            Err(VectorError::DuplicateNodeId)
+        );
         assert_eq!(document.node_count(), 0);
     }
 
@@ -969,7 +1121,10 @@ mod tests {
         let layer = document.layers()[0].id();
         document.set_layer_locked(layer, true).expect("lock");
         let node = rect_node(&mut document, 2.0);
-        assert_eq!(document.add_node(layer, 0, node), Err(VectorError::LayerLocked));
+        assert_eq!(
+            document.add_node(layer, 0, node),
+            Err(VectorError::LayerLocked)
+        );
         assert_eq!(document.node_count(), 0);
         document.set_layer_locked(layer, false).expect("unlock");
         assert_eq!(document.node_count(), 0);
@@ -997,19 +1152,21 @@ mod tests {
     #[test]
     fn non_finite_transforms_are_rejected() {
         let transform = AffineTransform::new(1.0, 0.0, 0.0, 1.0, f64::INFINITY, 0.0);
-        assert!(VectorNode::new(
-            NodeId::from_raw(1).expect("non-zero"),
-            NodeKind::Rect(RectGeometry {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-                radius_x: 0.0,
-                radius_y: 0.0,
-            }),
-        )
-        .with_transform(transform)
-        .is_err());
+        assert!(
+            VectorNode::new(
+                NodeId::from_raw(1).expect("non-zero"),
+                NodeKind::Rect(RectGeometry {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                    radius_x: 0.0,
+                    radius_y: 0.0,
+                }),
+            )
+            .with_transform(transform)
+            .is_err()
+        );
     }
 
     #[test]
@@ -1046,7 +1203,9 @@ mod tests {
                 source_xml: source.clone(),
             }),
         );
-        document.add_node(layer, 0, node).expect("insert opaque element");
+        document
+            .add_node(layer, 0, node)
+            .expect("insert opaque element");
         let NodeKind::OpaqueSvg(element) = document.layers()[0].nodes()[0].kind() else {
             panic!("opaque SVG node expected");
         };
@@ -1058,18 +1217,23 @@ mod tests {
         let mut document = document();
         let layer = document.add_layer("Temporary").expect("add layer");
         let id = document.allocate_node_id().expect("node id");
-        document.add_node(
-            layer,
-            0,
-            VectorNode::new(id, NodeKind::Rect(RectGeometry {
-                x: 0.0,
-                y: 0.0,
-                width: 5.0,
-                height: 5.0,
-                radius_x: 0.0,
-                radius_y: 0.0,
-            })),
-        ).expect("add node");
+        document
+            .add_node(
+                layer,
+                0,
+                VectorNode::new(
+                    id,
+                    NodeKind::Rect(RectGeometry {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 5.0,
+                        height: 5.0,
+                        radius_x: 0.0,
+                        radius_y: 0.0,
+                    }),
+                ),
+            )
+            .expect("add node");
         document.remove_layer(layer).expect("remove layer");
         assert_eq!(document.node_count(), 0);
         assert_eq!(document.validate(), Ok(()));
