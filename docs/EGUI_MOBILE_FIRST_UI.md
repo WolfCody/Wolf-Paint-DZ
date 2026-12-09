@@ -34,7 +34,9 @@ The floating-window hit-test rejects canvas input that begins inside a visible w
 
 ## State and persistence boundary
 
-Panel visibility, position and collapsed state are retained for the active editor context. They are **not** persisted as a user HUD profile across an application process restart. The current implementation is not a customizable/persistent HUD layout system.
+Panel layout has a bounded, versioned persistence path. On editor startup, `DzpApp` restores the Brush, Layers and Color panel geometry (position and size) plus each panel's collapsed state from the app-private `editor-window-layout-v1.txt` file. The `DZP_WINDOW_LAYOUT_V1` codec validates a complete snapshot and clamps restored rectangles to the current viewport; malformed, partial, duplicate, unknown or oversized data is rejected without partially mutating the window manager.
+
+Changes are saved after a 500 ms debounce. The file is capped at 1 KiB and written through a temporary file, `sync_all`, then rename; failed temporary writes are cleaned up. Visibility and z-order are intentionally not persisted and reset to their startup defaults. This is persistence for the three panel layouts, not a general-purpose user HUD/profile system. Automated codec tests cover round trips, viewport clamping, invalid snapshots, duplicate/unknown entries and size limits. Physical-device restart/rotation acceptance remains open.
 
 ## Diagnostics qualification
 
