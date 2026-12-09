@@ -6,6 +6,7 @@
 
 pub mod floating_windows;
 pub mod runtime;
+#[cfg(any(target_os = "android", test))]
 pub(crate) mod window_layout;
 
 #[cfg(target_os = "android")]
