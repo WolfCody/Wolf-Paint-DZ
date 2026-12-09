@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve};
+use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve, TiltDynamics};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
@@ -97,6 +97,7 @@ pub struct BrushSettings {
     pub tip: BrushTip,
     pub angle_degrees: f32,
     pub pressure_curve: PressureCurve,
+    pub tilt_dynamics: TiltDynamics,
     pub eraser: bool,
 }
 
@@ -1310,6 +1311,7 @@ impl EditorRuntime {
             tip: brush.tip,
             angle_degrees: brush.angle_degrees,
             pressure_curve: brush.pressure_curve,
+            tilt_dynamics: brush.tilt_dynamics,
             eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
         }
     }
@@ -1326,6 +1328,7 @@ impl EditorRuntime {
             || !settings.angle_degrees.is_finite()
             || !(-180.0..=180.0).contains(&settings.angle_degrees)
             || !settings.pressure_curve.is_valid()
+            || !settings.tilt_dynamics.is_valid()
         {
             return Err(RpxError::InvalidArgument(
                 "brush settings are outside supported ranges".into(),
@@ -1342,6 +1345,7 @@ impl EditorRuntime {
         brush.tip = settings.tip;
         brush.angle_degrees = settings.angle_degrees;
         brush.pressure_curve = settings.pressure_curve;
+        brush.tilt_dynamics = settings.tilt_dynamics;
         brush.kind = if settings.eraser {
             core_brush::BrushKind::Eraser
         } else {
