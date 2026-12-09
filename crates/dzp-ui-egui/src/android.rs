@@ -77,7 +77,6 @@ impl FileBrowserState {
     }
 }
 
-
 struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
