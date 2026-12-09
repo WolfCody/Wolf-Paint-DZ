@@ -578,7 +578,9 @@ impl DzpApp {
                 .copied();
             if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
-                let drawer_width = state.map_or(drawer_width, |window| window.rect.width);
+                let drawer_width = state
+                    .filter(|window| window.rotated)
+                    .map_or(drawer_width, |window| window.rect.width);
                 let drawer_height = state.map_or(320.0, |window| window.rect.height);
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
@@ -640,7 +642,9 @@ impl DzpApp {
                 .copied();
             if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
-                let drawer_width = state.map_or(drawer_width, |window| window.rect.width);
+                let drawer_width = state
+                    .filter(|window| window.rotated)
+                    .map_or(drawer_width, |window| window.rect.width);
                 let drawer_height = state.map_or(380.0, |window| window.rect.height);
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
@@ -710,7 +714,9 @@ impl DzpApp {
                 .copied();
             if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
-                let drawer_width = state.map_or(drawer_width, |window| window.rect.width);
+                let drawer_width = state
+                    .filter(|window| window.rotated)
+                    .map_or(drawer_width, |window| window.rect.width);
                 let drawer_height = state.map_or(260.0, |window| window.rect.height);
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
