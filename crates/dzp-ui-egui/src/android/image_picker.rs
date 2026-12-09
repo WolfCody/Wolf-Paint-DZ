@@ -80,7 +80,6 @@ pub(crate) enum ImagePickerEvent {
         display_name: String,
     },
     Failed(String),
-    Cancelled,
 }
 
 #[derive(Debug, PartialEq, Eq)]
