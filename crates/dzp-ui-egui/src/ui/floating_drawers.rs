@@ -251,3 +251,80 @@ pub fn show_floating_drawer(
 
     (drawer_rect, action)
 }
+
+
+/// Shows app-wide settings as a stable, nearly full-screen sheet.
+///
+/// Unlike tool drawers this panel is not draggable or collapsible: its width and
+/// scroll viewport are derived only from the current safe content rectangle.
+pub fn show_settings_sheet(
+    ctx: &egui::Context,
+    safe_rect: Rect,
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
+    let phone = safe_rect.width() < PHONE_MAX_WIDTH;
+    let width = if phone {
+        (safe_rect.width() - 16.0).max(180.0)
+    } else {
+        (safe_rect.width() - 32.0).clamp(280.0, 560.0)
+    };
+    let height = (safe_rect.height() - 16.0).max(180.0);
+    let panel_size = vec2(width, height);
+    let panel_position = safe_rect.center() - panel_size * 0.5;
+    let mut close_requested = false;
+
+    // The foreground backdrop prevents a settings gesture from reaching the canvas.
+    egui::Area::new(Id::new("dzp-editor-settings-backdrop"))
+        .order(Order::Foreground)
+        .fixed_pos(safe_rect.min)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
+            ui.painter().rect_filled(
+                rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 132),
+            );
+        });
+
+    egui::Area::new(Id::new("dzp-editor-settings-sheet"))
+        .order(Order::Foreground)
+        .fixed_pos(panel_position)
+        .show(ctx, |ui| {
+            egui::Frame::default()
+                .fill(Color32::from_rgb(34, 41, 50))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(44)))
+                .corner_radius(16.0)
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_min_size(panel_size);
+                    ui.set_max_size(panel_size);
+                    ui.set_width(width);
+
+                    ui.horizontal(|ui| {
+                        ui.heading("Settings");
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .add_sized(Vec2::splat(44.0), Button::new("✓"))
+                                    .on_hover_text("Done")
+                                    .clicked()
+                                {
+                                    close_requested = true;
+                                }
+                            },
+                        );
+                    });
+                    ui.separator();
+
+                    let scroll_height = (height - 92.0).max(88.0);
+                    ScrollArea::vertical()
+                        .id_salt("dzp-editor-settings-scroll")
+                        .max_height(scroll_height)
+                        .auto_shrink([false, false])
+                        .show(ui, add_contents);
+                });
+        });
+
+    close_requested
+}
