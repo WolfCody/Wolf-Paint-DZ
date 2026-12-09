@@ -135,7 +135,6 @@ fn decode_tool(tool_type: i32) -> PointerToolType {
     }
 }
 
-
 /// Receives a raw sample from Winit's NDK input callback. The callback is invoked
 /// before Winit translates the same event into its normal egui-compatible touch
 /// event, preserving historical samples and stylus-only axes.
