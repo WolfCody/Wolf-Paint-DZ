@@ -57,7 +57,7 @@ pub fn show_side_brush_rail(
                         ui.horizontal(|ui| {
                             ui.label("Size");
                             let response = ui.add_sized(
-                                vec2((shelf_width - 100.0).max(96.0), 40.0),
+                                vec2((shelf_width - 150.0).max(64.0), 40.0),
                                 egui::Slider::new(&mut state.brush_size, 1.0..=1000.0)
                                     .logarithmic(true)
                                     .show_value(true),
@@ -66,22 +66,22 @@ pub fn show_side_brush_rail(
                             if response.dragged() {
                                 result.preview_size = Some(state.brush_size);
                             }
+                            if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
+                                .clicked()
+                            {
+                                result.action = Some(RailAction::ToggleFingerDrawing);
+                            }
                         });
                         ui.horizontal(|ui| {
                             ui.label("Opacity");
                             let response = ui.add_sized(
-                                vec2((shelf_width - 100.0).max(96.0), 40.0),
+                                vec2((shelf_width - 150.0).max(64.0), 40.0),
                                 egui::Slider::new(&mut state.opacity, 0.0..=1.0)
                                     .show_value(true),
                             );
                             result.opacity_changed = response.changed();
                             if response.dragged() {
                                 result.preview_size = Some(state.brush_size);
-                            }
-                            if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
-                                .clicked()
-                            {
-                                result.action = Some(RailAction::ToggleFingerDrawing);
                             }
                             if (state.zoom - 1.0).abs() > 0.01
                                 && ui.small_button("100%").clicked()
