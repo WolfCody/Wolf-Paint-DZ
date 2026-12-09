@@ -2181,7 +2181,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn merge_down_undo_redo_restores_lower_layer_visibility_and_opacity() {
         let (mut document, mut session, lower) = setup();
