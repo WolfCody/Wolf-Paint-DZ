@@ -150,11 +150,11 @@ impl Flattener {
         arc: Arc,
         start_angle: f64,
         end_angle: f64,
-        start: Point,
         end: Point,
         depth: usize,
         output: &mut Vec<Point>,
     ) -> Result<()> {
+        let start = arc.point(start_angle)?;
         let angle_span = (end_angle - start_angle).abs();
         let max_radius = arc.radius_x.max(arc.radius_y);
         // The ellipse's second derivative is bounded by max_radius. The linear
@@ -182,20 +182,20 @@ impl Flattener {
             arc,
             start_angle,
             middle_angle,
-            start,
             middle,
             depth + 1,
             output,
         )?;
-        self.flatten_arc(arc, middle_angle, end_angle, middle, end, depth + 1, output)
+        self.flatten_arc(arc, middle_angle, end_angle, end, depth + 1, output)
     }
 }
 
 /// Flatten a path into deterministic, bounded line subpaths.
 ///
 /// Quadratic/cubic curves use De Casteljau subdivision. SVG endpoint arcs are converted
-/// to center form and subdivided by midpoint deviation. The segment budget is global to
-/// this call; allocation and depth failures return errors instead of partial output.
+/// to center form and subdivided using a conservative second-derivative error bound.
+/// The segment budget is global to this call; allocation and depth failures return errors
+/// instead of partial output.
 ///
 /// The input is validated before any output is created. Coordinates remain in local space;
 /// callers apply node and parent transforms separately.
@@ -291,7 +291,6 @@ pub fn flatten_path(path: &PathGeometry, options: FlattenOptions) -> Result<Vec<
                         arc,
                         arc.start_angle,
                         arc.start_angle + arc.sweep_angle,
-                        from,
                         *to,
                         0,
                         &mut points,
