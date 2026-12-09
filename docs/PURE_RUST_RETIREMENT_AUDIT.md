@@ -2,13 +2,13 @@
 
 **Audit branch:** `migration/pure-rust-cleanup`  
 **Audited baseline:** `main` at the start of this migration branch  
-**Status:** inventory and dependency audit; no legacy files have been deleted.
+**Status:** current-main source-retirement audit. The legacy Kotlin/Compose/Gradle/Python app stack is already absent; one Java NativeActivity framework adapter remains.
 
 This document records what must be replaced before the repository can honestly claim a source-only Pure Rust Android build. A successful Rust APK build is not, by itself, proof that the remaining Android and CI support code is redundant.
 
 ## Current-main inventory — 2026-12-09
 
-The historical inventory below describes the migration branch before the Pure Rust Android frontend was completed; it is not a count of the current `main` tree. The current source tree has one Java file, no Kotlin source files, no Python source files, and no legacy Gradle application/wrapper paths. The remaining Java source is the NativeActivity framework adapter at `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`.
+The historical inventory below describes the migration branch before the Pure Rust Android frontend was completed; it is not a count of the current `main` tree. The current source tree has one Java file, no Kotlin source files, no Python source files, and no legacy Gradle application/wrapper paths. The remaining Java source is the NativeActivity framework adapter at `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. Project/export file bytes are transferred in Rust through detached ParcelFileDescriptor ownership; Java still supplies picker result delivery, BitmapFactory image decode, MotionEvent forwarding and insets/focus callbacks.
 
 ## Repository inventory
 
@@ -66,7 +66,7 @@ The remaining source is one 574-line file at the start of this audit update: `cr
 |---|---|---|---|
 | Activity bootstrap and insets | `onCreate`, `installSystemBarInsets`, `onWindowFocusChanged` | Investigate NDK NativeActivity lifecycle/content-rect callbacks and the existing Rust Android event loop. | Must preserve Android 15 edge-to-edge, cutouts, IME and focus-loss cancellation. |
 | SAF intent launch/result | `launchImagePicker`, `launchProjectPicker`, `launchProjectSavePicker`, export launchers, `onActivityResult` | Intent construction can be moved behind Rust JNI calls; result dispatch needs an Activity callback. | **Hard blocker:** NDK `ANativeActivityCallbacks` has no `onActivityResult` callback. SAF cannot be retained by simply deleting this subclass. |
-| SAF byte transfer | `openProjectDescriptor`, `openExportDescriptor` (descriptor hand-off only) | **Moved to Rust:** Java detaches a `ParcelFileDescriptor` and transfers ownership to Rust `saf_transfer` helpers. Rust enforces byte ceilings, atomic project staging and bounded RPX/PNG/JPEG/WebP output. | Preserve URI grants, descriptor ownership, provider pipe behaviour, cancellation and error semantics with Android instrumentation tests. |
+| SAF byte transfer | `openProjectDescriptor`, `openExportDescriptor` (descriptor hand-off only) | **Moved to Rust:** Java detaches a `ParcelFileDescriptor`; Rust saf_transfer owns fd conversion/closure, byte ceilings, atomic project staging and bounded RPX/PNG/JPEG/WebP output. | Preserve URI grants, descriptor ownership, provider-pipe behaviour, cancellation and error semantics with Android instrumentation/device tests. |
 | Image decode and metadata | `decodeAndSend`, `queryDisplayName` | Read the granted URI into a bounded Rust stream, decode supported PNG/JPEG/WebP formats in Rust, and query metadata through JNI. | Preserve the 64 MiB input cap, dimension/pixel caps, alpha and EXIF/orientation behaviour. Verify format parity before deleting Android BitmapFactory code. |
 | Raw pointer/stylus side-channel | `dispatchTouchEvent`, `dispatchGenericMotionEvent`, `forwardPointerEvent`, `sendPointerSample`, tool helpers | Candidate: consume NDK `AInputEvent`/AInputQueue data in the Rust Android event loop or extend the winit backend. | Must preserve historical samples, pointer IDs, tool type, pressure, tilt, orientation, buttons, palm classification and terminal-event delivery. Do not remove the current path until parity tests pass. |
 | Error formatting | `safeMessage` | Rust error types and bounded user-facing error mapping. | Avoid leaking URI contents or sensitive provider paths into logs/UI. |
