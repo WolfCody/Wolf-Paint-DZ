@@ -1,39 +1,50 @@
 # DZP — Dzek Wolf Paint
 
-DZP is an offline Android raster-painting application. The only supported Android APK build is the Pure Rust application in `crates/dzp-ui-egui`, using egui/eframe, winit, Android NativeActivity and the Glow OpenGL ES renderer.
+DZP is an offline Android raster-painting application. The only Android application build is the Pure Rust frontend in `crates/dzp-ui-egui`, using egui/eframe, Winit, the framework-provided `android.app.NativeActivity` and the Glow OpenGL ES renderer.
 
-The Pure Rust application crate `crates/dzp-ui-egui` is connected directly to the shared Rust raster engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, Android image import/transform/transactional Apply, SAF RPX Open/Save As and flattened PNG/JPEG/lossless-WebP export. The Kotlin/Compose app, Gradle project, legacy `core-ffi` bridge and Python `scripts/` tooling have been removed from this migration branch. One Java NativeActivity adapter remains for Android SAF callbacks, MotionEvent metadata and window insets; replacing that final platform adapter is still required before claiming zero Java source.
+The current source tree contains **zero Java and zero Kotlin files**. The APK launcher is the system `android.app.NativeActivity`; the project does not declare Java sources or a custom Activity subclass. The Winit Android backend is vendored at the pinned upstream version with a narrow Rust patch that forwards NDK MotionEvent metadata and requests redraws for content-rectangle/inset changes. The APK validation gate rejects DEX files such as `classes.dex`.
 
-See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the detailed migration state and retirement gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix. The remaining source/CI dependencies are inventoried in [docs/PURE_RUST_RETIREMENT_AUDIT.md](docs/PURE_RUST_RETIREMENT_AUDIT.md).
+The Rust application is connected directly to the shared raster/session engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, drawing tools, brush settings, layer controls, dirty-rectangle CPU/GLES presentation, image import/transform/transactional Apply, and MediaStore export. RPX open and image import use the built-in egui file browser to navigate folders that Android actually exposes to the app.
+
+See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration architecture and acceptance gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix. [docs/PURE_RUST_RETIREMENT_AUDIT.md](docs/PURE_RUST_RETIREMENT_AUDIT.md) records the zero-source inventory and remaining verification.
 
 ## Pure Rust status
 
-Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-09, after fallible raster/stroke allocation, zoom-aware stroke resampling, 64 brush recipes, HSV field caching, multi-stylus pointer-capture protection and history-budget warnings). The audited main SHA passed the complete `Pure Rust Android APK` workflow in run #742; this PR's exact head still requires its own green run before merge.
-
-| Area | Pure Rust status |
+| Area | Current implementation |
 |---|---|
-| Android entry | `dzp-ui-egui`, eframe/egui, winit, Android NativeActivity and Glow; idle `ControlFlow::Wait` |
-| Raster engine | Reuses `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
-| Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor both update only the accumulated dirty rectangle; GLES uses `glTexSubImage2D` |
-| Gallery | Durable local `.rpx` project list plus in-memory open-document sessions; create/list/select/close, custom canvas name/dimensions, lazy visible-row thumbnails and 32-entry texture cache |
+| Android entry | Framework `android.app.NativeActivity`; egui/eframe, Winit, Glow; idle `ControlFlow::Wait` |
+| Source contract | 0 `.java`, 0 `.kt`, no Gradle application, no custom Activity source |
+| Raster engine | Shared `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
+| Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor update accumulated dirty rectangles |
+| Gallery | App-private RPX projects, multi-document sessions, create/list/select/close, thumbnails and texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
-| Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable pressure curves, opt-in stylus tilt shaping, production Smudge colour sampling, editable size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
-| Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
-| Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation, NativeActivity system-bar/cutout/IME insets with a safe-area-aware egui layout and window-space pointer coordinates, historical/current MotionEvent tool metadata, stylus pressure/tilt/buttons, ambiguous-gesture palm classification, two-touch pan/zoom/rotation and focus-loss cancellation; physical Android 15 hardware verification remains pending |
-| Persistence | Versioned `.rpx` v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, debounced full-RPX checkpoints, append-only `DZPWAL01` transaction journal with checkpoint fingerprint/sequence/CRC, torn-tail truncation and corrupt-record fallback; startup recovers the latest valid state |
-| Memory | 512 MiB unique tile payload, 128 MiB shared active-stroke reservations, 64 MiB per stroke, 256 MiB shared default Undo/Redo history and 64 MiB CPU presentation frame; these are logical category limits, not a total RSS cap |
+| Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable pressure curves, opt-in tilt shaping, production Smudge colour sampling and Brush/Eraser mode |
+| Image import | egui file browser, bounded local-file staging, Android BitmapFactory called from Rust JNI, transform preview and transactional Apply to a new raster layer |
+| Export | PNG/JPEG/lossless WebP to `Pictures/WolfPaint`; RPX to `Download/WolfPaint`, streamed through MediaStore with pending-row cleanup |
+| Input | NDK MotionEvent data forwarded by the patched Winit input loop: pointer IDs, tool type, pressure, tilt, orientation, buttons and historical samples |
+| Insets/focus | Winit redraws on NativeActivity content-rect/inset changes; egui uses `AndroidApp::content_rect()`; focus loss cancels active input |
+| Persistence | Versioned RPX v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, autosave checkpoints and append-only `DZPWAL01` recovery journal |
 
-### Still incomplete or not accepted
+### Android storage constraints
 
-- Physical Android 15 verification of the actual digitizer's `ToolType`, pressure/tilt/buttons, palm-filter accuracy, and broader pointer-priority/multitouch edge cases.
-- R/C/S phase timing HUD and full render/presentation memory diagnostics.
-- Physical Android 15 acceptance and measured sustained drawing/stylus results.
-- Further UI module separation; `android.rs` is still a large UI/controller source file.
-- NativeActivity mirrors Android MotionEvent tool type, historical coordinates, pressure, tilt, orientation and button state into a bounded Rust input queue. The Stage 4 implementation routes native axes through the active Rust stroke and offers opt-in tilt-shaped brush footprints; stylus-first pointer suppression/cooldown remains in place. Physical-device verification of tool mapping, pressure accuracy, palm rejection, tilt response and latency on Android 15 is still outstanding. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
+The built-in browser is not a replacement for unrestricted filesystem access. Android scoped storage may hide files created by other applications in Downloads/Documents. `READ_MEDIA_IMAGES` and `READ_MEDIA_VISUAL_USER_SELECTED` grant image access, not arbitrary RPX/document access. The browser reports inaccessible folders instead of silently presenting them as empty. DZP-created exports are published through MediaStore.
+
+Direct public-folder export uses MediaStore on Android 10+ (API 29+). App-private project save/open remains available independently. The application does not request `MANAGE_EXTERNAL_STORAGE` or `android.permission.INTERNET`.
+
+### Still awaiting acceptance
+
+- Exact-head CI must pass formatting, tests, strict Clippy, ARM64 Android compilation, offline/dependency policy, source-tree checks, APK DEX/manifest checks and 16 KiB packaging.
+- Physical Android 15 verification is still required for permission behavior, MediaStore publication, orientation/IME insets, stylus pressure/tilt/buttons, palm handling and sustained drawing.
+- R/C/S phase timing HUD and complete render/presentation memory diagnostics remain incomplete.
+- Advanced layers (merge, masks and advanced blend modes), custom texture-tip import and ibisPaint `.ipcfg` import are not implemented.
 
 ## Build source of truth
 
-`.github/workflows/pure-rust-android.yml` is the single Android build workflow. It produces one distributable ARM64 Pure Rust APK; it does not build a Gradle APK or a second x86_64 APK. The legacy Android source tree is not an APK build target. The only remaining non-Rust source file is the NativeActivity platform adapter under `crates/dzp-ui-egui/android/java/`; it is not a second app or build target. The remaining Java-to-Rust platform migration is still open.
+`.github/workflows/pure-rust-android.yml` is the single Android build workflow. It produces one ARM64 APK; it does not produce a second distributable ABI or a Gradle APK. JDK 17 remains installed in CI for `keytool` signing utilities, not for compiling application Java source.
+
+The workflow checks Rust formatting/tests/Clippy, `cargo xtask check-project`, `cargo xtask check-offline`, ARM64 Android compilation, cargo-deny, manifest policy and APK structure. The release APK is size-optimized and symbol-stripped, limited to 48 MiB, packaged for 16 KiB pages and checked for ARM64-only native libraries, ELF PT_LOAD alignment and ZIP alignment. The APK checker rejects any DEX entry.
+
+The migration branch has not yet completed an exact-head green CI run or physical Android 15 acceptance. Zero Java/Kotlin source files is established by the repository tree; release acceptance remains gated on the checks above.
 
 ## Raster engine invariants
 
@@ -46,25 +57,20 @@ Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-0
 
 ## Offline and reproducible builds
 
-The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. The Pure Rust NativeActivity frontend does not require AndroidX Maven AARs; Cargo dependencies are pinned in `Cargo.lock` and built with `--locked`. Build-time dependency retrieval is separate from runtime permissions.
-
-The single Pure Rust Android workflow is `.github/workflows/pure-rust-android.yml`. It validates the committed Cargo lockfile, fetches ARM64 Android dependencies, runs Rust formatting/tests/Clippy, the Rust `cargo xtask` offline and APK validators, checks the ARM64 Android target, runs cargo-deny, builds one size-optimized and symbol-stripped ARM64 release APK with 16 KiB page-size configuration, enforces a 48 MiB size ceiling and ARM64-only packaging, and verifies the manifest, ELF segments and APK zip alignment. The NativeActivity adapter applies Android 15 system-bar, cutout and IME insets to the content container; egui lays out controls inside AndroidApp's content rectangle while mirrored pointer samples remain in full-window physical-pixel coordinates. Insets changes request a repaint. A successful CI smoke test is not a substitute for physical-device stylus and lifecycle acceptance.
-
-
-### Pure Rust local checks
+The installed application must not request `android.permission.INTERNET` and must not contain runtime networking clients. Cargo dependencies are pinned in `Cargo.lock` and built with `--locked`. Build-time dependency retrieval is separate from runtime permissions.
 
 With Rust 1.99.1, Android SDK platform `android-37.0`, Build Tools 36.0.0 and NDK 28.2.13676358 installed:
 
 ```bash
 cargo metadata --locked --format-version 1
 cargo fetch --locked --target aarch64-linux-android
-cargo fmt --package dzp-ui-egui -- --check
+cargo fmt --all -- --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
+cargo xtask check-project
 cargo xtask check-offline
+cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
 cargo deny check bans licenses sources
-cargo install cargo-rapk --version 0.25.1 --locked
 CARGO_RAPK_PAGE_SIZE_KB=16 cargo rapk build --package dzp-ui-egui --target aarch64-linux-android --release
 ```
 
