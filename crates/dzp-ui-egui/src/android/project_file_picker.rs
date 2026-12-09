@@ -1,7 +1,8 @@
-//! Bounded Storage Access Framework bridge for RPX project and PNG file exchange.
+//! Bounded Storage Access Framework bridge for RPX project and raster file exchange.
 //!
-//! The Java NativeActivity shim only launches platform document intents and streams
-//! files to/from app-private staging paths. RPX parsing and PNG generation remain Rust-owned.
+//! The Java NativeActivity shim launches platform document intents and detaches
+//! ParcelFileDescriptors. Rust owns bounded transfer to/from app-private staging,
+//! RPX parsing, raster encoding and editor state.
 
 use std::path::{Path, PathBuf};
 use std::fs;
