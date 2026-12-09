@@ -52,6 +52,32 @@ struct ImportDragState {
     corner: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileBrowserMode {
+    Project,
+    Image,
+}
+
+#[derive(Debug, Clone)]
+struct FileBrowserState {
+    mode: FileBrowserMode,
+    root_label: String,
+    root_path: PathBuf,
+    current_dir: PathBuf,
+}
+
+impl FileBrowserState {
+    fn new(mode: FileBrowserMode, label: impl Into<String>, path: PathBuf) -> Self {
+        Self {
+            mode,
+            root_label: label.into(),
+            root_path: path.clone(),
+            current_dir: path,
+        }
+    }
+}
+
+
 struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
@@ -104,6 +130,7 @@ struct DzpApp {
     new_canvas_height: String,
     android_app: AndroidApp,
     file_transfer_in_progress: bool,
+    file_browser: Option<FileBrowserState>,
     import_preview_active: bool,
     import_display_name: String,
     import_layer_name: String,
@@ -206,6 +233,7 @@ impl DzpApp {
             new_canvas_height: "2048".to_owned(),
             android_app,
             file_transfer_in_progress: false,
+            file_browser: None,
             import_preview_active: false,
             import_display_name: String::new(),
             import_layer_name: String::new(),
