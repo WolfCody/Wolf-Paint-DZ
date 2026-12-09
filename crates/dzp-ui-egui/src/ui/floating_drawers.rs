@@ -16,6 +16,19 @@ pub fn is_phone(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < PHONE_MAX_WIDTH
 }
 
+/// Clears transient touch positions so the editor can restore the
+/// persistent model's default panel placement after a workspace reset.
+pub fn reset_floating_drawer_positions(ctx: &egui::Context) {
+    for id in [
+        "dzp-brush-window",
+        "dzp-layers-window",
+        "dzp-color-window",
+        "dzp-editor-settings-window",
+    ] {
+        ctx.data_mut(|data| data.remove::<egui::Pos2>(Id::new((id, "position"))));
+    }
+}
+
 #[derive(Clone, Copy)]
 struct HeaderPressState {
     pressed_at: f64,
