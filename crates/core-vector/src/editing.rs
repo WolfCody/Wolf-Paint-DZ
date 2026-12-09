@@ -97,6 +97,163 @@ impl Bounds {
     }
 }
 
+/// Maximum number of points produced by one bounded path-flattening operation.
+pub const MAX_FLATTENED_PATH_POINTS: usize = 65_536;
+/// Maximum recursive subdivision depth for quadratic and cubic Bézier curves.
+pub const MAX_PATH_FLATTEN_DEPTH: usize = 16;
+
+/// One flattened path subpath. Closed contours omit a duplicate copy of the first point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlattenedSubpath {
+    points: Vec<Point>,
+    closed: bool,
+}
+
+impl FlattenedSubpath {
+    pub fn points(&self) -> &[Point] {
+        &self.points
+    }
+
+    pub const fn is_closed(&self) -> bool {
+        self.closed
+    }
+}
+
+impl crate::PathGeometry {
+    /// Flattens this path deterministically into line segments.
+    ///
+    /// The positive local-space tolerance controls recursive curve subdivision.
+    /// The result is bounded by MAX_FLATTENED_PATH_POINTS. Reaching the depth or
+    /// point limit before meeting tolerance returns TooManyVectorPoints.
+    pub fn flatten(&self, tolerance: f64) -> Result<Vec<FlattenedSubpath>> {
+        if !tolerance.is_finite() || tolerance <= 0.0 {
+            return Err(VectorError::InvalidGeometry(
+                "path flatten tolerance must be finite and positive",
+            ));
+        }
+        self.validate()?;
+
+        let mut output = Vec::new();
+        let mut points = Vec::new();
+        let mut total_points = 0usize;
+        let mut current = None;
+        let mut start = None;
+        let mut closed = false;
+
+        for command in &self.commands {
+            match command {
+                crate::PathCommand::MoveTo(point) => {
+                    finish_subpath(&mut output, &mut points, &mut closed)?;
+                    push_flat_point(&mut points, &mut total_points, *point)?;
+                    current = Some(*point);
+                    start = Some(*point);
+                }
+                crate::PathCommand::LineTo(to) => {
+                    start_open_subpath_after_close(
+                        &mut output,
+                        &mut points,
+                        &mut total_points,
+                        &mut current,
+                        &mut closed,
+                    )?;
+                    push_flat_point(&mut points, &mut total_points, *to)?;
+                    current = Some(*to);
+                }
+                crate::PathCommand::QuadTo { control, to } => {
+                    start_open_subpath_after_close(
+                        &mut output,
+                        &mut points,
+                        &mut total_points,
+                        &mut current,
+                        &mut closed,
+                    )?;
+                    let from = current.ok_or(VectorError::InvalidGeometry(
+                        "quadratic curve has no current point",
+                    ))?;
+                    flatten_quadratic(
+                        from,
+                        *control,
+                        *to,
+                        tolerance,
+                        0,
+                        &mut points,
+                        &mut total_points,
+                    )?;
+                    current = Some(*to);
+                }
+                crate::PathCommand::CubicTo {
+                    control1,
+                    control2,
+                    to,
+                } => {
+                    start_open_subpath_after_close(
+                        &mut output,
+                        &mut points,
+                        &mut total_points,
+                        &mut current,
+                        &mut closed,
+                    )?;
+                    let from = current.ok_or(VectorError::InvalidGeometry(
+                        "cubic curve has no current point",
+                    ))?;
+                    flatten_cubic(
+                        from,
+                        *control1,
+                        *control2,
+                        *to,
+                        tolerance,
+                        0,
+                        &mut points,
+                        &mut total_points,
+                    )?;
+                    current = Some(*to);
+                }
+                crate::PathCommand::ArcTo {
+                    radius_x,
+                    radius_y,
+                    rotation_degrees,
+                    large_arc,
+                    sweep,
+                    to,
+                } => {
+                    start_open_subpath_after_close(
+                        &mut output,
+                        &mut points,
+                        &mut total_points,
+                        &mut current,
+                        &mut closed,
+                    )?;
+                    let from = current.ok_or(VectorError::InvalidGeometry(
+                        "arc has no current point",
+                    ))?;
+                    flatten_arc(
+                        from,
+                        *radius_x,
+                        *radius_y,
+                        *rotation_degrees,
+                        *large_arc,
+                        *sweep,
+                        *to,
+                        tolerance,
+                        &mut points,
+                        &mut total_points,
+                    )?;
+                    current = Some(*to);
+                }
+                crate::PathCommand::Close => {
+                    if !points.is_empty() {
+                        closed = true;
+                        current = start;
+                    }
+                }
+            }
+        }
+
+        finish_subpath(&mut output, &mut points, &mut closed)?;
+        Ok(output)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VectorHit {
     layer_id: VectorLayerId,
@@ -376,6 +533,275 @@ impl VectorDocument {
         }
         Ok(hits)
     }
+}
+
+fn push_flat_point(
+    points: &mut Vec<Point>,
+    total_points: &mut usize,
+    point: Point,
+) -> Result<()> {
+    validate_point(point)?;
+    if points
+        .last()
+        .is_some_and(|previous| previous.x == point.x && previous.y == point.y)
+    {
+        return Ok(());
+    }
+    if *total_points >= MAX_FLATTENED_PATH_POINTS {
+        return Err(VectorError::TooManyVectorPoints);
+    }
+    points
+        .try_reserve(1)
+        .map_err(|_| VectorError::AllocationFailed)?;
+    points.push(point);
+    *total_points += 1;
+    Ok(())
+}
+
+fn finish_subpath(
+    output: &mut Vec<FlattenedSubpath>,
+    points: &mut Vec<Point>,
+    closed: &mut bool,
+) -> Result<()> {
+    if points.is_empty() {
+        *closed = false;
+        return Ok(());
+    }
+    output
+        .try_reserve(1)
+        .map_err(|_| VectorError::AllocationFailed)?;
+    output.push(FlattenedSubpath {
+        points: core::mem::take(points),
+        closed: *closed,
+    });
+    *closed = false;
+    Ok(())
+}
+
+fn start_open_subpath_after_close(
+    output: &mut Vec<FlattenedSubpath>,
+    points: &mut Vec<Point>,
+    total_points: &mut usize,
+    current: &mut Option<Point>,
+    closed: &mut bool,
+) -> Result<()> {
+    if *closed {
+        finish_subpath(output, points, closed)?;
+        if let Some(point) = *current {
+            push_flat_point(points, total_points, point)?;
+        }
+    }
+    Ok(())
+}
+
+fn midpoint(a: Point, b: Point) -> Point {
+    Point::new(a.x * 0.5 + b.x * 0.5, a.y * 0.5 + b.y * 0.5)
+}
+
+fn point_line_distance(point: Point, start: Point, end: Point) -> f64 {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let length = dx.hypot(dy);
+    if length <= f64::EPSILON {
+        return (point.x - start.x).hypot(point.y - start.y);
+    }
+    (dy * point.x - dx * point.y + end.x * start.y - end.y * start.x).abs() / length
+}
+
+fn flatten_quadratic(
+    start: Point,
+    control: Point,
+    end: Point,
+    tolerance: f64,
+    depth: usize,
+    points: &mut Vec<Point>,
+    total_points: &mut usize,
+) -> Result<()> {
+    if point_line_distance(control, start, end) <= tolerance {
+        return push_flat_point(points, total_points, end);
+    }
+    if depth >= MAX_PATH_FLATTEN_DEPTH {
+        return Err(VectorError::TooManyVectorPoints);
+    }
+
+    let start_control = midpoint(start, control);
+    let control_end = midpoint(control, end);
+    let split = midpoint(start_control, control_end);
+    flatten_quadratic(
+        start,
+        start_control,
+        split,
+        tolerance,
+        depth + 1,
+        points,
+        total_points,
+    )?;
+    flatten_quadratic(
+        split,
+        control_end,
+        end,
+        tolerance,
+        depth + 1,
+        points,
+        total_points,
+    )
+}
+
+fn flatten_cubic(
+    start: Point,
+    control1: Point,
+    control2: Point,
+    end: Point,
+    tolerance: f64,
+    depth: usize,
+    points: &mut Vec<Point>,
+    total_points: &mut usize,
+) -> Result<()> {
+    let flatness = point_line_distance(control1, start, end)
+        .max(point_line_distance(control2, start, end));
+    if flatness <= tolerance {
+        return push_flat_point(points, total_points, end);
+    }
+    if depth >= MAX_PATH_FLATTEN_DEPTH {
+        return Err(VectorError::TooManyVectorPoints);
+    }
+
+    let p01 = midpoint(start, control1);
+    let p12 = midpoint(control1, control2);
+    let p23 = midpoint(control2, end);
+    let p012 = midpoint(p01, p12);
+    let p123 = midpoint(p12, p23);
+    let split = midpoint(p012, p123);
+    flatten_cubic(
+        start,
+        p01,
+        p012,
+        split,
+        tolerance,
+        depth + 1,
+        points,
+        total_points,
+    )?;
+    flatten_cubic(
+        split,
+        p123,
+        p23,
+        end,
+        tolerance,
+        depth + 1,
+        points,
+        total_points,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flatten_arc(
+    start: Point,
+    radius_x: f64,
+    radius_y: f64,
+    rotation_degrees: f64,
+    large_arc: bool,
+    sweep: bool,
+    end: Point,
+    tolerance: f64,
+    points: &mut Vec<Point>,
+    total_points: &mut usize,
+) -> Result<()> {
+    if start.x == end.x && start.y == end.y {
+        return Ok(());
+    }
+    let mut rx = radius_x.abs();
+    let mut ry = radius_y.abs();
+    if rx == 0.0 || ry == 0.0 {
+        return push_flat_point(points, total_points, end);
+    }
+
+    let phi = rotation_degrees.rem_euclid(360.0).to_radians();
+    let cos_phi = phi.cos();
+    let sin_phi = phi.sin();
+    let half_dx = (start.x - end.x) * 0.5;
+    let half_dy = (start.y - end.y) * 0.5;
+    let x_prime = cos_phi * half_dx + sin_phi * half_dy;
+    let y_prime = -sin_phi * half_dx + cos_phi * half_dy;
+
+    let rx_sq = rx * rx;
+    let ry_sq = ry * ry;
+    let x_sq = x_prime * x_prime;
+    let y_sq = y_prime * y_prime;
+    let radii_scale = x_sq / rx_sq + y_sq / ry_sq;
+    if !radii_scale.is_finite() {
+        return Err(VectorError::InvalidGeometry("arc conversion overflowed"));
+    }
+    if radii_scale > 1.0 {
+        let scale = radii_scale.sqrt();
+        rx *= scale;
+        ry *= scale;
+    }
+
+    let rx_sq = rx * rx;
+    let ry_sq = ry * ry;
+    let numerator = (rx_sq * ry_sq - rx_sq * y_sq - ry_sq * x_sq).max(0.0);
+    let denominator = rx_sq * y_sq + ry_sq * x_sq;
+    let sign = if large_arc == sweep { -1.0 } else { 1.0 };
+    let coefficient = if denominator <= f64::EPSILON {
+        0.0
+    } else {
+        sign * (numerator / denominator).sqrt()
+    };
+    let center_x_prime = coefficient * (rx * y_prime / ry);
+    let center_y_prime = coefficient * (-ry * x_prime / rx);
+    let center = Point::new(
+        cos_phi * center_x_prime - sin_phi * center_y_prime
+            + (start.x + end.x) * 0.5,
+        sin_phi * center_x_prime + cos_phi * center_y_prime
+            + (start.y + end.y) * 0.5,
+    );
+    if !center.is_finite() {
+        return Err(VectorError::InvalidGeometry("arc center is non-finite"));
+    }
+
+    let ux = (x_prime - center_x_prime) / rx;
+    let uy = (y_prime - center_y_prime) / ry;
+    let vx = (-x_prime - center_x_prime) / rx;
+    let vy = (-y_prime - center_y_prime) / ry;
+    let start_angle = uy.atan2(ux);
+    let mut delta = (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
+    if !sweep && delta > 0.0 {
+        delta -= core::f64::consts::TAU;
+    } else if sweep && delta < 0.0 {
+        delta += core::f64::consts::TAU;
+    }
+
+    let max_radius = rx.max(ry);
+    let ratio = (tolerance / max_radius).clamp(0.0, 2.0);
+    let max_step = (2.0 * (1.0 - ratio).acos()).min(core::f64::consts::FRAC_PI_2);
+    if !max_step.is_finite() || max_step <= f64::EPSILON {
+        return Err(VectorError::TooManyVectorPoints);
+    }
+    let required = (delta.abs() / max_step).ceil().max(1.0);
+    if !required.is_finite() || required > MAX_FLATTENED_PATH_POINTS as f64 {
+        return Err(VectorError::TooManyVectorPoints);
+    }
+    let segments = required as usize;
+    points
+        .try_reserve(segments)
+        .map_err(|_| VectorError::AllocationFailed)?;
+    for index in 1..=segments {
+        let fraction = index as f64 / segments as f64;
+        let angle = start_angle + delta * fraction;
+        let ellipse_x = rx * angle.cos();
+        let ellipse_y = ry * angle.sin();
+        let point = if index == segments {
+            end
+        } else {
+            Point::new(
+                center.x + cos_phi * ellipse_x - sin_phi * ellipse_y,
+                center.y + sin_phi * ellipse_x + cos_phi * ellipse_y,
+            )
+        };
+        push_flat_point(points, total_points, point)?;
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -723,6 +1149,96 @@ mod tests {
     fn group(document: &mut VectorDocument, children: Vec<VectorNode>) -> VectorNode {
         let id = document.allocate_node_id().expect("group ID");
         VectorNode::new(id, NodeKind::Group { children })
+    }
+
+    #[test]
+    fn path_flattening_preserves_endpoints_and_subpath_closure() {
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(0.0, 0.0)),
+                PathCommand::QuadTo {
+                    control: Point::new(10.0, 20.0),
+                    to: Point::new(20.0, 0.0),
+                },
+                PathCommand::Close,
+                PathCommand::MoveTo(Point::new(30.0, 0.0)),
+                PathCommand::CubicTo {
+                    control1: Point::new(35.0, 15.0),
+                    control2: Point::new(45.0, 15.0),
+                    to: Point::new(50.0, 0.0),
+                },
+            ],
+        };
+        let flattened = path.flatten(0.25).unwrap();
+        assert_eq!(flattened.len(), 2);
+        assert!(flattened[0].is_closed());
+        assert!(!flattened[1].is_closed());
+        assert_eq!(flattened[0].points().first(), Some(&Point::new(0.0, 0.0)));
+        assert_eq!(flattened[0].points().last(), Some(&Point::new(20.0, 0.0)));
+        assert_eq!(flattened[1].points().first(), Some(&Point::new(30.0, 0.0)));
+        assert_eq!(flattened[1].points().last(), Some(&Point::new(50.0, 0.0)));
+        assert!(flattened[0].points().len() > 2);
+        assert!(flattened[1].points().len() > 2);
+    }
+
+    #[test]
+    fn path_flattening_handles_svg_arcs_and_zero_radii() {
+        let arc = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(10.0, 0.0)),
+                PathCommand::ArcTo {
+                    radius_x: 10.0,
+                    radius_y: 10.0,
+                    rotation_degrees: 0.0,
+                    large_arc: false,
+                    sweep: true,
+                    to: Point::new(0.0, 10.0),
+                },
+            ],
+        };
+        let flattened = arc.flatten(0.1).unwrap();
+        assert_eq!(flattened.len(), 1);
+        assert_eq!(flattened[0].points().first(), Some(&Point::new(10.0, 0.0)));
+        assert_eq!(flattened[0].points().last(), Some(&Point::new(0.0, 10.0)));
+        assert!(flattened[0].points().len() > 2);
+
+        let line_arc = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(1.0, 2.0)),
+                PathCommand::ArcTo {
+                    radius_x: 0.0,
+                    radius_y: 4.0,
+                    rotation_degrees: 0.0,
+                    large_arc: false,
+                    sweep: false,
+                    to: Point::new(8.0, 9.0),
+                },
+            ],
+        };
+        assert_eq!(
+            line_arc.flatten(0.5).unwrap()[0].points(),
+            &[Point::new(1.0, 2.0), Point::new(8.0, 9.0)]
+        );
+    }
+
+    #[test]
+    fn path_flattening_rejects_invalid_tolerance_and_bounded_work_overflow() {
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(0.0, 0.0)),
+                PathCommand::CubicTo {
+                    control1: Point::new(0.0, 1_000_000.0),
+                    control2: Point::new(1_000_000.0, 1_000_000.0),
+                    to: Point::new(1_000_000.0, 0.0),
+                },
+            ],
+        };
+        assert!(path.flatten(0.0).is_err());
+        assert!(path.flatten(f64::NAN).is_err());
+        assert!(matches!(
+            path.flatten(f64::MIN_POSITIVE),
+            Err(VectorError::TooManyVectorPoints)
+        ));
     }
 
     #[test]
