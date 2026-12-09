@@ -83,7 +83,6 @@ impl DzpApp {
         });
         ui.ctx()
             .data_mut(|data| data.insert_temp(search_id, search.clone()));
-        let search_query = search.trim().to_lowercase();
 
         let mut stabilizer = self.stabilizer_level;
         if ui
@@ -523,7 +522,7 @@ impl DzpApp {
                         let name_width = (ui.available_width() - 52.0).max(48.0);
                         if ui
                             .add_sized(
-                                vec2(name_width, 44.0),
+                                egui::vec2(name_width, 44.0),
                                 egui::Button::selectable(layer.active, &layer.name),
                             )
                             .clicked()
