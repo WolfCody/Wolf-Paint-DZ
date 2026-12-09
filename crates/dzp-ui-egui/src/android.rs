@@ -638,13 +638,6 @@ impl DzpApp {
                         self.show_color_picker = false;
                     }
                 }
-                DockAction::ResetZoom => {
-                    self.runtime.set_viewport_zoom(1.0);
-                    ui.ctx().request_repaint();
-                }
-                DockAction::ImportImage => self.begin_import_image(),
-                DockAction::ExportPng => self.export_active_canvas_as_png(),
-                DockAction::ToggleDebugHud => self.debug_hud = !self.debug_hud,
             }
         }
 
