@@ -10,6 +10,29 @@ impl DzpApp {
         }
     }
 
+    fn select_canvas_color(&mut self, x: f32, y: f32) {
+        let Some(sampled_color) = self.runtime.sample_visible_color(x, y) else {
+            return;
+        };
+        let mut settings = self.runtime.brush_settings();
+        self.previous_color = settings.color;
+        settings.color = sampled_color;
+        if let Err(error) = self.runtime.set_brush_settings(settings) {
+            self.last_error = Some(error.to_string());
+        }
+    }
+
+    fn finish_quick_eyedropper(&mut self, ui: &egui::Ui, sample: bool, x: f32, y: f32) {
+        self.quick_eyedropper_press = None;
+        self.last_status = None;
+        if sample {
+            self.select_canvas_color(x, y);
+        }
+        self.canvas_input_gate.finish();
+        self.stroke_filter.reset();
+        ui.ctx().request_repaint();
+    }
+
     pub(super) fn enter_canvas_focus(&mut self) {
         if self.focus_restore.is_none() {
             self.focus_restore = Some((
@@ -40,6 +63,8 @@ impl DzpApp {
         if self.runtime.has_active_stroke() {
             self.runtime.stroke_cancel();
         }
+        self.quick_eyedropper_press = None;
+        self.last_status = None;
         self.active_pointer_tool = None;
         self.active_native_pointer_id = None;
         self.last_native_pointer_time_ns = None;
@@ -82,6 +107,10 @@ impl DzpApp {
 
         match sample.action {
             PointerAction::Down => {
+                if self.quick_eyedropper_press.take().is_some() {
+                    self.canvas_input_gate.finish();
+                    self.last_status = None;
+                }
                 if self.runtime.has_active_stroke() {
                     self.cancel_canvas_pointer_stroke();
                 }
@@ -261,6 +290,10 @@ impl DzpApp {
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
             self.multi_touch_active = true;
             self.last_gesture_pivot = None;
+            if self.quick_eyedropper_press.take().is_some() {
+                self.canvas_input_gate.finish();
+                self.last_status = None;
+            }
 
             // A second contact takes ownership from the brush before navigation
             // or image-preview transforms are applied.
@@ -377,13 +410,17 @@ impl DzpApp {
         });
 
         for (position, pressed, down, released, cancelled, pressure) in samples {
-            let active_stroke = self.runtime.has_active_stroke();
+            let mut active_stroke = self.runtime.has_active_stroke();
             if cancelled {
                 self.cancel_canvas_pointer_stroke();
                 ui.ctx().request_repaint();
                 continue;
             }
 
+            let position = position.or_else(|| {
+                self.quick_eyedropper_press
+                    .map(|pending| pending.last_position)
+            });
             let Some(position) = position else {
                 if released {
                     self.canvas_input_gate.finish();
@@ -439,6 +476,7 @@ impl DzpApp {
             // the canvas, hover/layer changes must not silently cancel touch input.
 
             if import_active {
+                self.quick_eyedropper_press = None;
                 if pressed {
                     match self.runtime.image_import_quad_screen() {
                         Ok(base_quad) => {
@@ -508,22 +546,104 @@ impl DzpApp {
                 }
                 continue;
             }
+            let now = ui.input(|input| input.time);
 
-            if self.eyedropper_mode && pressed {
-                if let Some(sampled_color) = self.runtime.sample_visible_color(x, y) {
-                    let mut settings = self.runtime.brush_settings();
-                    self.previous_color = settings.color;
-                    settings.color = sampled_color;
-                    if let Err(error) = self.runtime.set_brush_settings(settings) {
-                        self.last_error = Some(error.to_string());
-                    } else {
-                        self.eyedropper_mode = false;
-                    }
-                }
-                self.canvas_input_gate.finish();
-                self.stroke_filter.reset();
-                ui.ctx().request_repaint();
+            // The first contact is held briefly before deciding between a dot/brush
+            // stroke and the configurable long-press color sampler.
+            if pressed && self.quick_eyedropper_enabled && !active_stroke {
+                self.quick_eyedropper_press = Some(QuickEyedropperPress {
+                    started_at: now,
+                    origin: position,
+                    last_position: position,
+                    pressure,
+                    activated: false,
+                });
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(
+                    u64::from(self.quick_eyedropper_delay_ms),
+                ));
                 continue;
+            }
+
+            if let Some(mut pending) = self.quick_eyedropper_press {
+                let delay_seconds = f64::from(self.quick_eyedropper_delay_ms) / 1_000.0;
+                let was_activated = pending.activated;
+                pending.activated |= now - pending.started_at >= delay_seconds;
+                if down {
+                    pending.last_position = position;
+                    pending.pressure = pressure;
+                }
+                if pending.activated && !was_activated {
+                    self.last_status =
+                        Some("Quick eyedropper active — release to sample the color".to_owned());
+                    ui.ctx().request_repaint();
+                }
+
+                if released {
+                    let sample = pending.activated;
+                    self.finish_quick_eyedropper(ui, sample, x, y);
+                    if !sample && self.finger_drawing {
+                        let origin_x = (pending.origin.x - response.rect.min.x) * pixels_per_point;
+                        let origin_y = (pending.origin.y - response.rect.min.y) * pixels_per_point;
+                        if let Err(error) = self
+                            .runtime
+                            .stroke_begin(origin_x, origin_y, pending.pressure)
+                            .and_then(|()| self.runtime.stroke_end())
+                        {
+                            self.last_error = Some(error.to_string());
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                    continue;
+                }
+
+                if pending.activated {
+                    self.quick_eyedropper_press = Some(pending);
+                    continue;
+                }
+
+                let moved_distance_sq = (position - pending.origin).length_sq();
+                if down && moved_distance_sq > 144.0 {
+                    self.quick_eyedropper_press = None;
+                    self.last_status = None;
+                    if !self.finger_drawing {
+                        self.canvas_input_gate.finish();
+                        continue;
+                    }
+
+                    let origin_x = (pending.origin.x - response.rect.min.x) * pixels_per_point;
+                    let origin_y = (pending.origin.y - response.rect.min.y) * pixels_per_point;
+                    let dt = ui.input(|input| input.stable_dt);
+                    self.stroke_filter.reset();
+                    let _ = self.stroke_filter.filter([origin_x, origin_y], dt);
+                    match self
+                        .runtime
+                        .stroke_begin(origin_x, origin_y, pending.pressure)
+                    {
+                        Ok(()) => {
+                            self.active_pointer_tool = Some(PointerToolType::Finger);
+                            self.enter_canvas_focus();
+                            active_stroke = true;
+                        }
+                        Err(error) => {
+                            self.last_error = Some(error.to_string());
+                            self.canvas_input_gate.finish();
+                            self.stroke_filter.reset();
+                            continue;
+                        }
+                    }
+                } else {
+                    self.quick_eyedropper_press = Some(pending);
+                    let remaining_ms = ((delay_seconds - (now - pending.started_at))
+                        .max(0.0)
+                        * 1_000.0)
+                        .ceil() as u64;
+                    if remaining_ms > 0 {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(
+                            remaining_ms,
+                        ));
+                    }
+                    continue;
+                }
             }
 
             if !self.finger_drawing && !active_stroke {
