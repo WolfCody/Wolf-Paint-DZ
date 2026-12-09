@@ -132,11 +132,53 @@ fn unique_temporary_path(destination: &Path) -> PathBuf {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("saf-transfer");
-    destination.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        sequence
-    ))
+    destination.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), sequence))
+}
+
+/// Takes ownership of a detached Android/Unix file descriptor and stages it atomically.
+///
+/// The caller must pass an owned descriptor (for Android, use
+/// ParcelFileDescriptor.detachFd). The descriptor is closed on every return path.
+#[cfg(unix)]
+pub(crate) fn stage_from_owned_fd(
+    fd: i32,
+    destination: &Path,
+    maximum_bytes: u64,
+) -> io::Result<u64> {
+    if fd < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "SAF input descriptor is invalid",
+        ));
+    }
+
+    use std::os::fd::FromRawFd;
+    // SAFETY: the API contract requires the caller to transfer ownership of fd.
+    let mut reader = unsafe { File::from_raw_fd(fd) };
+    stage_bounded(&mut reader, destination, maximum_bytes)
+}
+
+/// Takes ownership of a detached Android/Unix output descriptor and writes a staged file to it.
+///
+/// The caller must pass an owned descriptor (for Android, use
+/// ParcelFileDescriptor.detachFd). The descriptor is closed on every return path.
+#[cfg(unix)]
+pub(crate) fn copy_path_to_owned_fd(
+    source: &Path,
+    fd: i32,
+    maximum_bytes: u64,
+) -> io::Result<u64> {
+    if fd < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "SAF output descriptor is invalid",
+        ));
+    }
+
+    use std::os::fd::FromRawFd;
+    // SAFETY: the API contract requires the caller to transfer ownership of fd.
+    let mut writer = unsafe { File::from_raw_fd(fd) };
+    copy_path_to_writer(source, &mut writer, maximum_bytes)
 }
 
 #[cfg(test)]
@@ -223,6 +265,47 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn owned_input_descriptor_is_staged_and_closed() {
+        use std::os::fd::IntoRawFd;
+
+        let directory = test_directory();
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("provider-input.rpx");
+        let destination = directory.join("staged.rpx");
+        let payload = vec![0x6D; COPY_BUFFER_BYTES + 11];
+        fs::write(&source, &payload).unwrap();
+        let descriptor = File::open(&source).unwrap().into_raw_fd();
+
+        let copied = stage_from_owned_fd(descriptor, &destination, payload.len() as u64).unwrap();
+
+        assert_eq!(copied, payload.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), payload);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_output_descriptor_receives_the_staged_export() {
+        use std::os::fd::IntoRawFd;
+
+        let directory = test_directory();
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("prepared.png");
+        let destination = directory.join("provider-output.png");
+        let payload = vec![0x91; COPY_BUFFER_BYTES + 13];
+        fs::write(&source, &payload).unwrap();
+        let descriptor = File::create(&destination).unwrap().into_raw_fd();
+
+        let copied =
+            copy_path_to_owned_fd(&source, descriptor, payload.len() as u64).unwrap();
+
+        assert_eq!(copied, payload.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), payload);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn export_copy_checks_file_size_and_flushes_the_destination() {
         let directory = test_directory();
@@ -232,8 +315,8 @@ mod tests {
         fs::write(&source_path, &payload).unwrap();
         let mut destination = Vec::new();
 
-        let copied = copy_path_to_writer(&source_path, &mut destination, payload.len() as u64)
-            .unwrap();
+        let copied =
+            copy_path_to_writer(&source_path, &mut destination, payload.len() as u64).unwrap();
 
         assert_eq!(copied, payload.len() as u64);
         assert_eq!(destination, payload);
