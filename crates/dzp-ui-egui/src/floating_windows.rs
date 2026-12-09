@@ -36,6 +36,8 @@ impl WindowRect {
 
     /// Clamps size and position to a viewport, including after orientation changes.
     pub fn clamp_to(self, viewport: Self, min_size: [f32; 2], max_size: [f32; 2]) -> Self {
+        let viewport_x = finite_or(viewport.x, 0.0);
+        let viewport_y = finite_or(viewport.y, 0.0);
         let viewport_width = finite_non_negative(viewport.width);
         let viewport_height = finite_non_negative(viewport.height);
         let max_width = finite_positive(max_size[0]).min(viewport_width);
@@ -44,12 +46,12 @@ impl WindowRect {
         let min_height = finite_positive(min_size[1]).min(max_height);
         let width = finite_positive(self.width).clamp(min_width, max_width);
         let height = finite_positive(self.height).clamp(min_height, max_height);
-        let left = finite_or(self.x, viewport.x);
-        let top = finite_or(self.y, viewport.y);
+        let left = finite_or(self.x, viewport_x);
+        let top = finite_or(self.y, viewport_y);
 
         Self {
-            x: left.clamp(viewport.x, viewport.x + viewport_width - width),
-            y: top.clamp(viewport.y, viewport.y + viewport_height - height),
+            x: left.clamp(viewport_x, viewport_x + viewport_width - width),
+            y: top.clamp(viewport_y, viewport_y + viewport_height - height),
             width,
             height,
         }
@@ -66,6 +68,8 @@ pub struct FloatingWindowState {
     pub visible: bool,
     pub collapsed: bool,
     pub z_order: u64,
+    /// True when the panel is using its wide (90-degree) layout orientation.
+    pub rotated: bool,
     expanded_height: f32,
     min_size: [f32; 2],
     max_size: [f32; 2],
@@ -129,6 +133,7 @@ impl FloatingWindowManager {
                     visible: false,
                     collapsed: false,
                     z_order: 0,
+                    rotated: false,
                     expanded_height: rect.height,
                     min_size,
                     max_size,
@@ -163,6 +168,41 @@ impl FloatingWindowManager {
     pub fn toggle(&mut self, kind: FloatingWindowKind) {
         let visible = self.windows.get(&kind).is_some_and(|window| window.visible);
         self.set_visible(kind, !visible);
+    }
+
+    /// Sets the stored orientation without changing the saved rectangle.
+    /// Used when restoring a layout snapshot that already contains rotated geometry.
+    pub fn set_rotated(&mut self, kind: FloatingWindowKind, rotated: bool) {
+        if let Some(window) = self.windows.get_mut(&kind)
+            && window.rotated != rotated
+        {
+            window.min_size.swap(0, 1);
+            window.max_size.swap(0, 1);
+            window.rotated = rotated;
+        }
+    }
+
+    /// Rotates a phone drawer between portrait and landscape layouts.
+    /// Controls remain upright and readable; only the panel proportions rotate.
+    /// Collapsed drawers are intentionally left unchanged.
+    pub fn rotate(&mut self, kind: FloatingWindowKind) {
+        let Some(window) = self.windows.get(&kind) else {
+            return;
+        };
+        if window.collapsed {
+            return;
+        }
+
+        let next_rotation = !window.rotated;
+        self.set_rotated(kind, next_rotation);
+        let viewport = self.viewport;
+        if let Some(window) = self.windows.get_mut(&kind) {
+            std::mem::swap(&mut window.rect.width, &mut window.rect.height);
+            window.rect = window
+                .rect
+                .clamp_to(viewport, window.min_size, window.max_size);
+            window.expanded_height = window.rect.height;
+        }
     }
 
     pub fn bring_to_front(&mut self, kind: FloatingWindowKind) {
@@ -347,6 +387,29 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_viewport_origins_are_sanitized_without_panicking() {
+        let rect = WindowRect {
+            x: f32::NAN,
+            y: f32::INFINITY,
+            width: 220.0,
+            height: 240.0,
+        };
+        let viewport = WindowRect {
+            x: f32::NAN,
+            y: f32::NEG_INFINITY,
+            width: 400.0,
+            height: 800.0,
+        };
+        let clamped =
+            std::panic::catch_unwind(|| rect.clamp_to(viewport, [180.0, 120.0], [420.0, 640.0]))
+                .expect("non-finite viewport origins must not panic");
+        assert!(clamped.x.is_finite());
+        assert!(clamped.y.is_finite());
+        assert!(clamped.width.is_finite());
+        assert!(clamped.height.is_finite());
+    }
+
+    #[test]
     fn dragging_is_clamped_to_all_viewport_edges() {
         let mut manager = manager();
         manager.drag_to(FloatingWindowKind::BrushSettings, -500.0, -500.0);
@@ -400,6 +463,26 @@ mod tests {
             assert!(rect.right() <= 800.0);
             assert!(rect.bottom() <= 360.0);
         }
+    }
+
+    #[test]
+    fn rotation_swaps_panel_aspect_and_second_rotation_restores_it() {
+        let mut manager = manager();
+        let original = manager.window(FloatingWindowKind::Layers).unwrap().rect;
+
+        manager.rotate(FloatingWindowKind::Layers);
+        let rotated = manager.window(FloatingWindowKind::Layers).unwrap();
+        assert!(rotated.rotated);
+        assert_eq!(rotated.rect.width, original.height);
+        assert_eq!(rotated.rect.height, original.width);
+        assert!(rotated.rect.right() <= 400.0);
+        assert!(rotated.rect.bottom() <= 800.0);
+
+        manager.rotate(FloatingWindowKind::Layers);
+        let restored = manager.window(FloatingWindowKind::Layers).unwrap();
+        assert!(!restored.rotated);
+        assert_eq!(restored.rect.width, original.width);
+        assert_eq!(restored.rect.height, original.height);
     }
 
     #[test]

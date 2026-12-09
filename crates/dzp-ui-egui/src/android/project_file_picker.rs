@@ -1,11 +1,13 @@
-//! Bounded Storage Access Framework bridge for RPX project and PNG file exchange.
+//! Bounded Storage Access Framework bridge for RPX project and raster export files.
 //!
-//! The Java NativeActivity shim only launches platform document intents and streams
-//! files to/from app-private staging paths. RPX parsing and PNG generation remain Rust-owned.
+//! The Android Activity adapter launches the picker and transfers ownership of the
+//! selected ParcelFileDescriptor. All file copying, byte limits and app-private staging
+//! are implemented in Rust; Java no longer copies project/export payloads.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+use crate::saf_transfer::{close_owned_fd, copy_path_to_owned_fd, stage_from_owned_fd};
 use eframe::egui::Context;
 use jni::vm::JavaVM;
 use jni::{
@@ -15,6 +17,21 @@ use jni::{
     objects::{JClass, JString},
 };
 use winit::platform::android::activity::AndroidApp;
+
+const REQUEST_OPEN_PROJECT: i32 = 0xD30;
+const REQUEST_SAVE_PROJECT: i32 = 0xD31;
+const REQUEST_EXPORT_PNG: i32 = 0xD32;
+const REQUEST_EXPORT_JPEG: i32 = 0xD33;
+const REQUEST_EXPORT_WEBP: i32 = 0xD34;
+
+const MAX_PROJECT_TRANSFER_BYTES: u64 = crate::saf_transfer::MAX_PROJECT_TRANSFER_BYTES;
+const MAX_RASTER_EXPORT_BYTES: u64 = crate::saf_transfer::MAX_RASTER_EXPORT_BYTES;
+
+const STAGING_RPX_NAME: &str = ".dzp-saf-export.rpx";
+const STAGING_PNG_NAME: &str = ".dzp-saf-export.png";
+const STAGING_JPEG_NAME: &str = ".dzp-saf-export.jpg";
+const STAGING_WEBP_NAME: &str = ".dzp-saf-export.webp";
+const STAGING_IMPORT_NAME: &str = ".dzp-saf-import.rpx";
 
 #[derive(Debug)]
 pub(crate) enum ProjectFileEvent {
@@ -46,8 +63,54 @@ enum Request {
     ExportWebp,
 }
 
+#[derive(Clone, Copy)]
+enum ExportKind {
+    Rpx,
+    Png,
+    Jpeg,
+    Webp,
+}
+
+impl ExportKind {
+    fn from_request_code(request_code: i32) -> Option<Self> {
+        match request_code {
+            REQUEST_SAVE_PROJECT => Some(Self::Rpx),
+            REQUEST_EXPORT_PNG => Some(Self::Png),
+            REQUEST_EXPORT_JPEG => Some(Self::Jpeg),
+            REQUEST_EXPORT_WEBP => Some(Self::Webp),
+            _ => None,
+        }
+    }
+
+    fn staging_name(self) -> &'static str {
+        match self {
+            Self::Rpx => STAGING_RPX_NAME,
+            Self::Png => STAGING_PNG_NAME,
+            Self::Jpeg => STAGING_JPEG_NAME,
+            Self::Webp => STAGING_WEBP_NAME,
+        }
+    }
+
+    fn maximum_bytes(self) -> u64 {
+        match self {
+            Self::Rpx => MAX_PROJECT_TRANSFER_BYTES,
+            Self::Png | Self::Jpeg | Self::Webp => MAX_RASTER_EXPORT_BYTES,
+        }
+    }
+
+    fn success_event(self, display_name: String) -> ProjectFileEvent {
+        match self {
+            Self::Rpx => ProjectFileEvent::RpxSaved { display_name },
+            Self::Png => ProjectFileEvent::PngExported { display_name },
+            Self::Jpeg => ProjectFileEvent::JpegExported { display_name },
+            Self::Webp => ProjectFileEvent::WebpExported { display_name },
+        }
+    }
+}
+
 static EVENT: OnceLock<Mutex<Option<ProjectFileEvent>>> = OnceLock::new();
 static UI_CONTEXT: OnceLock<Mutex<Option<Context>>> = OnceLock::new();
+static PROJECT_DIRECTORY: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn event_slot() -> &'static Mutex<Option<ProjectFileEvent>> {
     EVENT.get_or_init(|| Mutex::new(None))
@@ -55,6 +118,10 @@ fn event_slot() -> &'static Mutex<Option<ProjectFileEvent>> {
 
 fn context_slot() -> &'static Mutex<Option<Context>> {
     UI_CONTEXT.get_or_init(|| Mutex::new(None))
+}
+
+fn project_directory_slot() -> &'static Mutex<Option<PathBuf>> {
+    PROJECT_DIRECTORY.get_or_init(|| Mutex::new(None))
 }
 
 fn set_event(event: ProjectFileEvent) {
@@ -71,10 +138,21 @@ fn set_event(event: ProjectFileEvent) {
     }
 }
 
-pub(crate) fn register_ui_context(context: Context) {
+fn project_directory() -> Option<PathBuf> {
+    match project_directory_slot().lock() {
+        Ok(slot) => slot.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+pub(crate) fn register_ui_context(context: Context, project_directory: PathBuf) {
     match context_slot().lock() {
         Ok(mut slot) => *slot = Some(context),
         Err(poisoned) => *poisoned.into_inner() = Some(context),
+    }
+    match project_directory_slot().lock() {
+        Ok(mut slot) => *slot = Some(project_directory),
+        Err(poisoned) => *poisoned.into_inner() = Some(project_directory),
     }
 }
 
@@ -168,94 +246,95 @@ pub(crate) fn launch_webp_export(app: &AndroidApp) {
     launch(app, Request::ExportWebp);
 }
 
+/// Receives a detached SAF read descriptor and stages the RPX file in Rust.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectOpened<
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectPicked<
     'local,
 >(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    local_path: JString<'local>,
+    descriptor: i32,
     display_name: JString<'local>,
 ) {
+    let mut unclaimed_descriptor = Some(descriptor);
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let local_path = local_path.try_to_string(env)?;
         let display_name = display_name.try_to_string(env)?;
-        if local_path.is_empty() {
+        let Some(directory) = project_directory() else {
             set_event(ProjectFileEvent::Failed(
-                "Android returned an empty staged project path".to_owned(),
+                "Project staging directory is not initialized".to_owned(),
             ));
-        } else {
-            set_event(ProjectFileEvent::Opened {
-                local_path: PathBuf::from(local_path),
+            return Ok(());
+        };
+        let Some(descriptor) = unclaimed_descriptor.take() else {
+            set_event(ProjectFileEvent::Failed(
+                "Android returned an invalid project file descriptor".to_owned(),
+            ));
+            return Ok(());
+        };
+
+        let destination = directory.join(STAGING_IMPORT_NAME);
+        match stage_from_owned_fd(descriptor, &destination, MAX_PROJECT_TRANSFER_BYTES) {
+            Ok(_) => set_event(ProjectFileEvent::Opened {
+                local_path: destination,
                 display_name,
-            });
+            }),
+            Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                "RPX import failed: {error}"
+            ))),
         }
         Ok(())
     });
+    if let Some(descriptor) = unclaimed_descriptor.take() {
+        close_owned_fd(descriptor);
+    }
     outcome.resolve::<ThrowRuntimeExAndDefault>();
 }
 
+/// Receives a detached SAF write descriptor and streams the prepared export from Rust.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectSaved<
+pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnFileExportDestination<
     'local,
 >(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
+    request_code: i32,
+    descriptor: i32,
     display_name: JString<'local>,
 ) {
+    let mut unclaimed_descriptor = Some(descriptor);
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
         let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::RpxSaved { display_name });
-        Ok(())
-    });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
+        let Some(kind) = ExportKind::from_request_code(request_code) else {
+            set_event(ProjectFileEvent::Failed(
+                "Android returned an unknown export request".to_owned(),
+            ));
+            return Ok(());
+        };
+        let Some(directory) = project_directory() else {
+            set_event(ProjectFileEvent::Failed(
+                "Project staging directory is not initialized".to_owned(),
+            ));
+            return Ok(());
+        };
+        let Some(descriptor) = unclaimed_descriptor.take() else {
+            set_event(ProjectFileEvent::Failed(
+                "Android returned an invalid export file descriptor".to_owned(),
+            ));
+            return Ok(());
+        };
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnPngExported<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    display_name: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::PngExported { display_name });
+        let source = directory.join(kind.staging_name());
+        match copy_path_to_owned_fd(&source, descriptor, kind.maximum_bytes()) {
+            Ok(_) => set_event(kind.success_event(display_name)),
+            Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                "Android file export failed: {error}"
+            ))),
+        }
         Ok(())
     });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnJpegExported<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    display_name: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::JpegExported { display_name });
-        Ok(())
-    });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnWebpExported<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    display_name: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        set_event(ProjectFileEvent::WebpExported { display_name });
-        Ok(())
-    });
+    if let Some(descriptor) = unclaimed_descriptor.take() {
+        close_owned_fd(descriptor);
+    }
     outcome.resolve::<ThrowRuntimeExAndDefault>();
 }
 

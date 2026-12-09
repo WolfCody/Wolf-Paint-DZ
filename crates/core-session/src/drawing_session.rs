@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState};
+use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState, StylusInput};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_model::raster_layer::LayerId;
 use core_model::{Document, DocumentMode, Result, RpxError};
@@ -559,6 +559,23 @@ impl DrawingSession {
         screen_y: f32,
         pressure: f32,
     ) -> Result<()> {
+        self.stroke_begin_with_stylus_input(
+            document,
+            screen_x,
+            screen_y,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    pub fn stroke_begin_with_stylus_input(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         if self.image_import_preview.is_some() {
             return Err(RpxError::InvalidArgument(
                 "painting is paused while an image-import preview is active".into(),
@@ -593,20 +610,22 @@ impl DrawingSession {
             return Ok(());
         };
         let state = match &self.active_stroke_memory_budget {
-            Some(budget) => StrokeState::begin_with_shared_budget(
+            Some(budget) => StrokeState::begin_with_shared_budget_and_stylus_input(
                 canvas_x,
                 canvas_y,
                 pressure,
+                stylus_input,
                 store,
                 canvas.width(),
                 canvas.height(),
                 &self.brush,
                 Arc::clone(budget),
             ),
-            None => StrokeState::begin(
+            None => StrokeState::begin_with_stylus_input(
                 canvas_x,
                 canvas_y,
                 pressure,
+                stylus_input,
                 store,
                 canvas.width(),
                 canvas.height(),
@@ -625,6 +644,23 @@ impl DrawingSession {
         screen_y: f32,
         pressure: f32,
     ) -> Result<()> {
+        self.stroke_move_with_stylus_input(
+            document,
+            screen_x,
+            screen_y,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    pub fn stroke_move_with_stylus_input(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
@@ -637,9 +673,10 @@ impl DrawingSession {
             let Some(store) = document.layer_store_mut(stroke.layer) else {
                 return Ok(());
             };
-            stroke.state.move_to_with_zoom(
+            stroke.state.move_to_with_zoom_and_stylus_input(
                 [canvas_x, canvas_y],
                 pressure,
+                stylus_input,
                 store,
                 [canvas.width(), canvas.height()],
                 self.viewport.zoom,
@@ -980,6 +1017,7 @@ fn render_document_editor_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core_brush::{BrushKind, BrushTip, PressureCurve, StylusInput, TiltDynamics};
     use core_model::{CanvasSize, DocumentMode, TileCoord};
 
     fn setup() -> (Document, DrawingSession, LayerId) {
@@ -990,6 +1028,71 @@ mod tests {
         let mut session = DrawingSession::new(256, 256);
         session.add_layer(layer);
         (document, session, layer)
+    }
+
+    fn sampled_pixels(
+        document: &Document,
+        layer: LayerId,
+        coordinates: &[(u32, u32)],
+    ) -> Vec<[u8; 4]> {
+        let store = document.layer_store(layer).unwrap();
+        coordinates
+            .iter()
+            .map(|&(x, y)| store.pixel(x, y))
+            .collect()
+    }
+
+    fn seed_smudge_track(
+        document: &mut Document,
+        layer: LayerId,
+        x_start: u32,
+        x_end: u32,
+        y: u32,
+    ) {
+        let store = document.layer_store_mut(layer).unwrap();
+        for py in y.saturating_sub(5)..=y + 5 {
+            for px in x_start..=x_end {
+                let color = if px < (x_start + x_end) / 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 255, 0, 255]
+                };
+                store.set_pixel(px, py, color);
+            }
+        }
+    }
+
+    fn begin_native_test_stroke(
+        session: &mut DrawingSession,
+        document: &mut Document,
+        start_x: f32,
+        end_x: f32,
+        y: f32,
+    ) {
+        session
+            .stroke_begin_with_stylus_input(
+                document,
+                start_x,
+                y,
+                0.25,
+                StylusInput {
+                    tilt_radians: 0.25,
+                    orientation_radians: 0.15,
+                },
+            )
+            .unwrap();
+        session
+            .stroke_move_with_stylus_input(
+                document,
+                end_x,
+                y,
+                0.95,
+                StylusInput {
+                    tilt_radians: 1.25,
+                    orientation_radians: 1.0,
+                },
+            )
+            .unwrap();
     }
 
     #[test]
@@ -1091,6 +1194,150 @@ mod tests {
         assert!(session.redo(&mut document));
         assert!(document.tiles_allocated() > 0);
         assert_eq!(document.layer_store(layer).unwrap().pixel(100, 100)[3], 255);
+    }
+
+    #[test]
+    fn every_brush_tip_preserves_pressure_tilt_undo_redo_and_cancel_integration() {
+        let tips = [
+            BrushTip::Round,
+            BrushTip::Chisel,
+            BrushTip::Pencil,
+            BrushTip::Airbrush,
+            BrushTip::Watercolor,
+            BrushTip::Smudge,
+            BrushTip::Spray,
+            BrushTip::DryBrush,
+            BrushTip::Marker,
+        ];
+        let stroke_points = [(100, 100), (112, 100), (120, 100), (128, 100)];
+
+        for tip in tips {
+            let (mut document, mut session, layer) = setup();
+            if tip == BrushTip::Smudge {
+                seed_smudge_track(&mut document, layer, 95, 134, 100);
+                seed_smudge_track(&mut document, layer, 145, 182, 150);
+            }
+
+            session.brush = Brush {
+                tip,
+                size: 24.0,
+                hardness: 0.75,
+                opacity: 1.0,
+                flow: 1.0,
+                color: [0, 0, 255, 255],
+                pressure_curve: PressureCurve {
+                    low: 0.2,
+                    mid: 0.6,
+                    high: 1.0,
+                },
+                tilt_dynamics: TiltDynamics {
+                    enabled: true,
+                    minimum_minor_axis_ratio: 0.35,
+                },
+                ..Brush::default()
+            };
+
+            let before = sampled_pixels(&document, layer, &stroke_points);
+            begin_native_test_stroke(&mut session, &mut document, 100.0, 128.0, 100.0);
+            session.stroke_end(&mut document).unwrap();
+            let after = sampled_pixels(&document, layer, &stroke_points);
+            assert_ne!(
+                after, before,
+                "{tip:?} should produce committed pixels from pressure/tilt samples"
+            );
+
+            if tip == BrushTip::Smudge {
+                assert!(
+                    after.iter().all(|pixel| pixel[2] == 0),
+                    "Smudge must transfer source canvas colours, not the configured blue paint"
+                );
+            }
+
+            assert!(session.undo(&mut document), "{tip:?} Undo should exist");
+            assert_eq!(
+                sampled_pixels(&document, layer, &stroke_points),
+                before,
+                "{tip:?} Undo must restore the pre-stroke pixels exactly"
+            );
+            assert!(session.redo(&mut document), "{tip:?} Redo should exist");
+            assert_eq!(
+                sampled_pixels(&document, layer, &stroke_points),
+                after,
+                "{tip:?} Redo must restore the committed stroke exactly"
+            );
+
+            let cancel_points = [(150, 150), (162, 150), (170, 150), (178, 150)];
+            let before_cancel = sampled_pixels(&document, layer, &cancel_points);
+            begin_native_test_stroke(&mut session, &mut document, 150.0, 178.0, 150.0);
+            let live_preview = sampled_pixels(&document, layer, &cancel_points);
+            assert_ne!(
+                live_preview, before_cancel,
+                "{tip:?} cancelled stroke must mutate the sampled pixels before rollback"
+            );
+            session.stroke_cancel(&mut document);
+            assert_eq!(
+                sampled_pixels(&document, layer, &cancel_points),
+                before_cancel,
+                "{tip:?} cancellation must roll back the complete live preview"
+            );
+        }
+    }
+
+    #[test]
+    fn pressure_tilt_eraser_undo_redo_and_cancel_are_transactional() {
+        let (mut document, mut session, layer) = setup();
+        let store = document.layer_store_mut(layer).unwrap();
+        for y in 90..=110 {
+            for x in 90..=130 {
+                store.set_pixel(x, y, [180, 70, 30, 255]);
+            }
+        }
+
+        session.brush = Brush {
+            kind: BrushKind::Eraser,
+            tip: BrushTip::Round,
+            size: 24.0,
+            hardness: 0.8,
+            opacity: 1.0,
+            flow: 1.0,
+            pressure_curve: PressureCurve {
+                low: 0.2,
+                mid: 0.6,
+                high: 1.0,
+            },
+            tilt_dynamics: TiltDynamics {
+                enabled: true,
+                minimum_minor_axis_ratio: 0.35,
+            },
+            ..Brush::default()
+        };
+        let points = [(100, 100), (112, 100), (120, 100), (128, 100)];
+        let before = sampled_pixels(&document, layer, &points);
+
+        begin_native_test_stroke(&mut session, &mut document, 100.0, 128.0, 100.0);
+        session.stroke_end(&mut document).unwrap();
+        let after = sampled_pixels(&document, layer, &points);
+        assert!(
+            after
+                .iter()
+                .zip(&before)
+                .any(|(after, before)| after[3] < before[3]),
+            "eraser should reduce source alpha through the stylus-aware production path"
+        );
+
+        assert!(session.undo(&mut document));
+        assert_eq!(sampled_pixels(&document, layer, &points), before);
+        assert!(session.redo(&mut document));
+        assert_eq!(sampled_pixels(&document, layer, &points), after);
+
+        let before_cancel = sampled_pixels(&document, layer, &points);
+        begin_native_test_stroke(&mut session, &mut document, 100.0, 128.0, 100.0);
+        session.stroke_cancel(&mut document);
+        assert_eq!(
+            sampled_pixels(&document, layer, &points),
+            before_cancel,
+            "cancel must restore all eraser preview mutations"
+        );
     }
 
     #[test]

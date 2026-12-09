@@ -171,6 +171,63 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     request_repaint();
 }
 
+fn normalize_pointer_sample(
+    action: PointerAction,
+    pointer_id: i32,
+    tool_type: i32,
+    x: f32,
+    y: f32,
+    pressure: f32,
+    tilt: f32,
+    orientation: f32,
+    button_state: i32,
+    event_time_nanos: i64,
+) -> Option<NativePointerSample> {
+    let valid_metadata = x.is_finite()
+        && y.is_finite()
+        && pressure.is_finite()
+        && tilt.is_finite()
+        && orientation.is_finite()
+        && event_time_nanos >= 0;
+    if !valid_metadata {
+        // Never lose a terminal event: a malformed UP/CANCEL/HOVER_EXIT must
+        // not leave pointer capture or stylus-priority palm rejection latched.
+        // A synthetic stylus Cancel is safe for the UI and clears all stale
+        // native pointer ownership without using untrusted coordinates.
+        return matches!(
+            action,
+            PointerAction::Up | PointerAction::Cancel | PointerAction::HoverExit
+        )
+        .then_some(NativePointerSample {
+            action: PointerAction::Cancel,
+            pointer_id: -1,
+            tool: PointerToolType::Stylus,
+            x: 0.0,
+            y: 0.0,
+            pressure: 0.0,
+            tilt: 0.0,
+            orientation: 0.0,
+            button_state: 0,
+            event_time_nanos: 0,
+        });
+    }
+
+    Some(NativePointerSample {
+        action,
+        pointer_id,
+        tool: decode_tool(tool_type),
+        x,
+        y,
+        pressure: pressure.clamp(0.0, 1.0),
+        // Android MotionEvent: tilt is 0 (upright) through PI/2 (flat).
+        // Orientation is screen-relative and bounded to [-PI, PI].
+        tilt: tilt.clamp(0.0, std::f32::consts::FRAC_PI_2),
+        orientation: orientation.clamp(-std::f32::consts::PI, std::f32::consts::PI),
+        button_state,
+        event_time_nanos,
+    })
+}
+
 /// Receives one pointer sample from the NativeActivity Java event mirror.
 /// Floats are validated at the trust boundary; malformed metadata is dropped.
 #[unsafe(no_mangle)]
@@ -193,25 +250,99 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     let Some(action) = decode_action(action) else {
         return;
     };
-    if !x.is_finite()
-        || !y.is_finite()
-        || !pressure.is_finite()
-        || !tilt.is_finite()
-        || !orientation.is_finite()
-        || event_time_nanos < 0
-    {
-        return;
-    }
-    enqueue(NativePointerSample {
+    if let Some(sample) = normalize_pointer_sample(
         action,
         pointer_id,
-        tool: decode_tool(tool_type),
+        tool_type,
         x,
         y,
-        pressure: pressure.clamp(0.0, 1.0),
-        tilt: tilt.clamp(-1.571, 1.571),
-        orientation: orientation.clamp(-3.142, 3.142),
+        pressure,
+        tilt,
+        orientation,
         button_state,
         event_time_nanos,
-    });
+    ) {
+        enqueue(sample);
+    }
+}
+
+#[cfg(test)]
+mod sample_validation_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_pointer_moves_are_dropped() {
+        let sample = normalize_pointer_sample(
+            PointerAction::Move,
+            7,
+            2,
+            f32::NAN,
+            10.0,
+            0.5,
+            0.0,
+            0.0,
+            0,
+            1,
+        );
+        assert!(sample.is_none());
+    }
+
+    #[test]
+    fn malformed_terminal_events_become_a_safe_stylus_cancel() {
+        for action in [
+            PointerAction::Up,
+            PointerAction::Cancel,
+            PointerAction::HoverExit,
+        ] {
+            let sample = normalize_pointer_sample(
+                action,
+                7,
+                2,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NAN,
+                0.0,
+                0.0,
+                0,
+                -1,
+            )
+            .expect("terminal pointer events must never be silently dropped");
+            assert_eq!(sample.action, PointerAction::Cancel);
+            assert_eq!(sample.pointer_id, -1);
+            assert!(sample.tool.is_stylus());
+            assert_eq!(
+                [
+                    sample.x,
+                    sample.y,
+                    sample.pressure,
+                    sample.tilt,
+                    sample.orientation
+                ],
+                [0.0; 5]
+            );
+            assert_eq!(sample.event_time_nanos, 0);
+        }
+    }
+
+    #[test]
+    fn valid_pointer_metadata_is_clamped_to_supported_ranges() {
+        let sample = normalize_pointer_sample(
+            PointerAction::Move,
+            12,
+            2,
+            10.0,
+            20.0,
+            2.0,
+            3.0,
+            -4.0,
+            1,
+            123,
+        )
+        .expect("valid pointer metadata should be preserved");
+        assert_eq!(sample.pointer_id, 12);
+        assert_eq!(sample.pressure, 1.0);
+        assert_eq!(sample.tilt, 1.571);
+        assert_eq!(sample.orientation, -3.142);
+        assert_eq!(sample.event_time_nanos, 123);
+    }
 }

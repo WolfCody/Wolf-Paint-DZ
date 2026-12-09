@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 
 use crate::floating_windows::{FloatingWindowKind, FloatingWindowManager, WindowRect};
 
-const HEADER: &str = "DZP_WINDOW_LAYOUT_V1";
+const HEADER_V1: &str = "DZP_WINDOW_LAYOUT_V1";
+const HEADER_V2: &str = "DZP_WINDOW_LAYOUT_V2";
 const MAX_LAYOUT_BYTES: usize = 1024;
 const WINDOW_KINDS: [FloatingWindowKind; 3] = [
     FloatingWindowKind::BrushSettings,
@@ -20,6 +21,7 @@ const WINDOW_KINDS: [FloatingWindowKind; 3] = [
 struct LayoutEntry {
     rect: WindowRect,
     collapsed: bool,
+    rotated: bool,
 }
 
 /// Encodes the three panel positions, sizes and collapsed states.
@@ -35,7 +37,7 @@ pub(crate) fn encode(manager: &FloatingWindowManager) -> String {
     }
 
     let mut output = String::with_capacity(192);
-    output.push_str(HEADER);
+    output.push_str(HEADER_V2);
     output.push('\n');
 
     for kind in WINDOW_KINDS {
@@ -45,9 +47,10 @@ pub(crate) fn encode(manager: &FloatingWindowManager) -> String {
         let name = kind_name(kind);
         let rect = geometry.rect;
         let collapsed = if window.collapsed { 1 } else { 0 };
+        let rotated = if window.rotated { 1 } else { 0 };
         let _ = writeln!(
             output,
-            "{name} {} {} {} {} {collapsed}",
+            "{name} {} {} {} {} {collapsed} {rotated}",
             rect.x, rect.y, rect.width, rect.height
         );
     }
@@ -63,9 +66,11 @@ pub(crate) fn restore(manager: &mut FloatingWindowManager, encoded: &str) -> boo
     }
 
     let mut lines = encoded.lines();
-    if lines.next() != Some(HEADER) {
-        return false;
-    }
+    let has_rotation = match lines.next() {
+        Some(HEADER_V1) => false,
+        Some(HEADER_V2) => true,
+        _ => return false,
+    };
 
     let mut entries = BTreeMap::new();
     for line in lines {
@@ -97,6 +102,15 @@ pub(crate) fn restore(manager: &mut FloatingWindowManager, encoded: &str) -> boo
             Some("1") => true,
             _ => return false,
         };
+        let rotated = if has_rotation {
+            match fields.next() {
+                Some("0") => false,
+                Some("1") => true,
+                _ => return false,
+            }
+        } else {
+            false
+        };
         if fields.next().is_some() || width <= 0.0 || height <= 0.0 {
             return false;
         }
@@ -109,6 +123,7 @@ pub(crate) fn restore(manager: &mut FloatingWindowManager, encoded: &str) -> boo
                 height,
             },
             collapsed,
+            rotated,
         };
         if entries.insert(kind, entry).is_some() {
             return false;
@@ -126,6 +141,7 @@ pub(crate) fn restore(manager: &mut FloatingWindowManager, encoded: &str) -> boo
             return false;
         };
         manager.expand(kind);
+        manager.set_rotated(kind, entry.rotated);
         manager.set_rect(kind, entry.rect);
         if entry.collapsed {
             manager.collapse(kind);
@@ -169,6 +185,27 @@ mod tests {
             width,
             height,
         })
+    }
+
+    #[test]
+    fn legacy_v1_snapshot_restores_without_rotation() {
+        let mut restored = manager(400.0, 800.0);
+        let legacy = "DZP_WINDOW_LAYOUT_V1\nbrush 12 60 200 320 0\nlayers 190 60 210 380 0\ncolor 180 500 200 260 1\n";
+
+        assert!(restore(&mut restored, legacy));
+        for kind in [
+            FloatingWindowKind::BrushSettings,
+            FloatingWindowKind::Layers,
+            FloatingWindowKind::Color,
+        ] {
+            assert!(!restored.window(kind).unwrap().rotated);
+        }
+        assert!(
+            restored
+                .window(FloatingWindowKind::Color)
+                .unwrap()
+                .collapsed
+        );
     }
 
     #[test]
@@ -235,6 +272,19 @@ mod tests {
                 && window.rect.width == 280.0
                 && window.rect.height == 300.0
         }));
+    }
+
+    #[test]
+    fn round_trip_preserves_rotated_panel_orientation() {
+        let mut original = manager(900.0, 700.0);
+        original.rotate(FloatingWindowKind::Layers);
+        let snapshot = encode(&original);
+
+        let mut restored = manager(900.0, 700.0);
+        assert!(restore(&mut restored, &snapshot));
+        let layers = restored.window(FloatingWindowKind::Layers).unwrap();
+        assert!(layers.rotated);
+        assert!(layers.rect.width > layers.rect.height);
     }
 
     #[test]

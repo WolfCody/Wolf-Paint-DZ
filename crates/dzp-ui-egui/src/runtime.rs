@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve};
+use core_brush::{
+    BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve, StylusInput, TiltDynamics,
+};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
@@ -97,6 +99,7 @@ pub struct BrushSettings {
     pub tip: BrushTip,
     pub angle_degrees: f32,
     pub pressure_curve: PressureCurve,
+    pub tilt_dynamics: TiltDynamics,
     pub eraser: bool,
 }
 
@@ -1002,6 +1005,16 @@ impl EditorRuntime {
     }
 
     pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.stroke_begin_with_stylus_input(x, y, pressure, StylusInput::default())
+    }
+
+    pub fn stroke_begin_with_stylus_input(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         self.stroke_cancel();
         self.last_pointer = Some((x, y));
         self.active_stroke_rect = None;
@@ -1010,7 +1023,13 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = self.session.stroke_begin(&mut document, x, y, pressure);
+        let result = self.session.stroke_begin_with_stylus_input(
+            &mut document,
+            x,
+            y,
+            pressure,
+            stylus_input,
+        );
         drop(document);
         if result.is_err() {
             self.last_pointer = None;
@@ -1020,6 +1039,16 @@ impl EditorRuntime {
     }
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.stroke_move_with_stylus_input(x, y, pressure, StylusInput::default())
+    }
+
+    pub fn stroke_move_with_stylus_input(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         let previous = self.last_pointer.unwrap_or((x, y));
         self.mark_stroke_segment(previous, (x, y));
         self.last_pointer = Some((x, y));
@@ -1027,7 +1056,9 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = self.session.stroke_move(&mut document, x, y, pressure);
+        let result =
+            self.session
+                .stroke_move_with_stylus_input(&mut document, x, y, pressure, stylus_input);
         drop(document);
         if result.is_err() {
             if let Some(rect) = self.active_stroke_rect.take() {
@@ -1310,6 +1341,7 @@ impl EditorRuntime {
             tip: brush.tip,
             angle_degrees: brush.angle_degrees,
             pressure_curve: brush.pressure_curve,
+            tilt_dynamics: brush.tilt_dynamics,
             eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
         }
     }
@@ -1326,6 +1358,7 @@ impl EditorRuntime {
             || !settings.angle_degrees.is_finite()
             || !(-180.0..=180.0).contains(&settings.angle_degrees)
             || !settings.pressure_curve.is_valid()
+            || !settings.tilt_dynamics.is_valid()
         {
             return Err(RpxError::InvalidArgument(
                 "brush settings are outside supported ranges".into(),
@@ -1342,6 +1375,7 @@ impl EditorRuntime {
         brush.tip = settings.tip;
         brush.angle_degrees = settings.angle_degrees;
         brush.pressure_curve = settings.pressure_curve;
+        brush.tilt_dynamics = settings.tilt_dynamics;
         brush.kind = if settings.eraser {
             core_brush::BrushKind::Eraser
         } else {
@@ -2431,6 +2465,10 @@ mod tests {
 
         let mut initial = runtime.brush_settings();
         initial.size = 73.0;
+        initial.tilt_dynamics = TiltDynamics {
+            enabled: true,
+            minimum_minor_axis_ratio: 0.25,
+        };
         runtime.set_brush_settings(initial).unwrap();
 
         let expected = [
@@ -2450,6 +2488,7 @@ mod tests {
             assert_eq!(settings.hardness, hardness);
             assert_eq!(settings.flow, flow);
             assert_eq!(settings.opacity, opacity);
+            assert_eq!(settings.tilt_dynamics, initial.tilt_dynamics);
             assert!(!settings.eraser);
         }
         assert!(runtime.apply_brush_profile(5).is_err());
@@ -2461,8 +2500,16 @@ mod tests {
         settings.flow = 0.3;
         settings.color = [20, 40, 60, 255];
         settings.eraser = true;
+        settings.tilt_dynamics = TiltDynamics {
+            enabled: true,
+            minimum_minor_axis_ratio: 0.3,
+        };
         runtime.set_brush_settings(settings).unwrap();
         assert_eq!(runtime.brush_settings(), settings);
+
+        settings.tilt_dynamics.minimum_minor_axis_ratio = 0.1;
+        assert!(runtime.set_brush_settings(settings).is_err());
+        settings.tilt_dynamics = TiltDynamics::default();
 
         // Preserve the legacy editor's full 1–1000 px brush-size range.
         settings.size = 1000.0;

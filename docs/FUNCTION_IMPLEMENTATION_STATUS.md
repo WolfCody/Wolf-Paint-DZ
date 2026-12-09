@@ -2,17 +2,21 @@
 
 ## Current-main verification — 2026-12-09
 
-**Audited source:** `main` at `e48fe2d128a757c50eec0c89a54f491162ca0fde`.  
-**Latest exact-head CI:** [Pure Rust Android Run #821](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48240772422) has passed Rust formatting, all workspace tests and strict Clippy. At the last check the workflow was installing/verifying Android SDK packages; ARM64 compilation, APK packaging, 16 KiB ELF/ZIP checks and artifact upload were still pending. Do not call the current vector-enabled build APK-ready until the exact-head run completes.
+**Audited source:** main at 264fe5de336a51809a7d5d4d6404727ef157830f (2026-12-09). This is a source audit, not a claim that the entire product specification is complete.
 
-**Historical artifact:** [Run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623) successfully produced the 6,005,318-byte `main.apk` (artifact archive SHA-256 `69f6d056502b1f4af8eac711c92636322e507cd274db2b6c50705de8ed631cf5`). It targets an earlier source SHA, so use it as a device-test baseline, not as proof that the latest vector-enabled main has a valid APK. The workflow uses an ephemeral CI signing key; this is not a production-distribution signing identity.
+**Exact-head CI:** [Pure Rust Android run #48263224258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48263224258) is running on this exact source SHA. At this refresh, formatting, locked workspace tests, strict Clippy, Android SDK/NDK setup, ARM64 linker setup and dependency fetch have passed; ARM64 target compilation is in progress. APK packaging, manifest validation, ELF/ZIP 16 KiB checks and artifact upload are not yet verified on this SHA. The previous full candidate [run #969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed on a different SHA and is not exact-main evidence.
 
-**Current Pure Rust UI:** the egui frontend has phone/tablet layers and HSV colour panels. The colour panel includes 16 quick swatches, current/previous previews, alpha and RGBA hex readout. Brush/Layers/Color panel geometry and collapsed state are stored in the versioned app-private `editor-window-layout-v1.txt` file; visibility and z-order reset at startup. Physical Android 15 acceptance remains open. See [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) and [STAGE3_UI_ACCEPTANCE_2026-12-09.md](STAGE3_UI_ACCEPTANCE_2026-12-09.md).
+**Repository/source migration:** current main has one Java source, WolfPaintNativeActivity.java, and no Kotlin/Compose sources, Python validation tree or legacy Gradle app paths. The Java adapter still supplies SAF Activity-result delivery, bounded BitmapFactory decode, MotionEvent/stylus forwarding and insets/focus callbacks. SAF project/export byte streaming and detached-descriptor ownership are now Rust-owned (PRs #604/#610).
 
-**Architecture Stage 3:** `core-vector` now has a bounded Rust-owned scene graph, initial editing/bounds/selection operations and a deterministic bounded path flattener. It is not complete: exact hit testing, vector undo/redo, allocation-failure transactional tests, styling/rasterization, SVG parser/exporter, boolean/tracing, RPX and editor integration remain open. Use [STAGE3_VECTOR_PLAN.md](STAGE3_VECTOR_PLAN.md) as the authoritative implementation checklist.
+**Raster/brush implementation:** the Rust core uses sparse 256×256 premultiplied RGBA8 tiles and scoped budgets: 512 MiB unique live tile payloads, 128 MiB shared active-stroke reservations, 64 MiB per stroke and 256 MiB history per session. These are not total process-RSS caps. The production stroke path has nine procedural tips, editable validated pressure curves, opt-in tilt/orientation geometry and per-pixel Smudge source-colour accumulation with explicit auxiliary-memory reservation.
 
-The earlier audit below is retained as a historical snapshot from the raster/UI-only source SHA. Do not treat its embedded commit hashes or run statuses as current.
+**Stage 4.5:** native stylus metadata reaches the active Rust stroke through Android input, EditorRuntime, DrawingSession, StrokeState and StrokeBuffer. The combined pressure/tilt/brush/history matrix is present in PRs #595/#599; PR #600 restores a meaningful cancellation assertion by checking pixels changed by the live preview before verifying rollback. The current exact-main workflow has passed host formatting/tests/Clippy at this refresh. Physical Android 15 digitizer calibration, palm rejection, hardware button/hover behaviour and perceived latency remain unverified.
 
+**Architecture Stage 3:** core-vector has the bounded Rust-owned scene graph, stable IDs, group editing/reparenting, conservative bounds, broad-phase candidates, bounded exact fill/stroke hit-testing and deterministic bounded path flattening. The overall stage is not complete: vector history/deltas, systematic allocation-failure/transactional mutation tests, gradient/styling, deterministic vector rasterization, SVG import/export, Boolean/tracing, RPX persistence/recovery and editor integration remain open. See STAGE3_VECTOR_PLAN.md.
+
+**Device and emulator acceptance:** NativeActivity catches unwind panics, and app-private persistence uses bounded reads and atomic writes. This does not prove recovery from panic=abort, OOM, process death or EGL/Surface loss. Physical lifecycle, rotation, process restoration and sustained drawing require device acceptance. The current release workflow is ARM64-only and has no emulator-launch step; an ARM64 build is not emulator acceptance.
+
+Historical audits below remain dated snapshots. Their embedded SHAs, feature tables and transient Actions states are not current.
 ---
 
 ## Historical verified addendum — 2026-12-09
@@ -632,3 +636,49 @@ This closeout patch restores the fixed quick-colour palette required by the orig
 **Still not device-accepted:** physical phone/tablet tests for touch ergonomics, stylus priority/pass-through, safe-area behaviour after rotation, sustained drawing and lifecycle/resume. The current Pure Rust workflow does not run a physical device. Panel geometry/visibility/collapse state is session-local, not a persisted customizable HUD profile. Compact phone drawers are not edge-resizable. Advanced layer features such as thumbnails, Alpha Lock, clipping masks, Merge Down and advanced blend modes are outside Stage 3 and remain unimplemented.
 
 The exact-main APK packaging run before this patch is [run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623). It passed Rust formatting/tests/Clippy, Android ARM64 compilation and APK manifest/16 KiB ELF/ZIP alignment checks. This evidence does not substitute for the new patch's exact-head CI or physical-device acceptance.
+
+
+## Stage 4 stylus implementation audit — 2026-12-09
+
+**Implementation state:** the Stage 4 stylus and brush changes are now present on `main`. This addendum supersedes earlier Stage 4 rows above when they say pressure curves, tilt-shaped geometry or production Smudge are not implemented. It does not change the historical main-SHA or CI evidence recorded in older sections.
+
+### Source-level state
+
+| Area | State on this branch | Qualification |
+|---|---|---|
+| Pressure response | Implemented | The existing monotonic light / medium / firm `PressureCurve` remains user-editable and feeds the production dab pipeline. |
+| Native stylus metadata | End-to-end connected | Pressure, tilt and screen-relative orientation are passed through DOWN, MOVE and the final UP sample into the active Rust stroke. Existing pointer IDs, tool types, buttons, event time, eraser restoration and cancellation remain routed by the native adapter. |
+| Tilt-shaped footprint | Implemented behind an opt-in setting | A bounded ellipse follows the reported pen axis and narrows as the pen approaches flat. Default is off; default minimum minor-axis ratio is 0.35, configurable from 0.2 to 1.0. |
+| Resampling | Implemented | Tilt inclination and shortest-arc orientation are interpolated with position/pressure for each generated dab, including wraparound across +/-PI. |
+| Invalid input/settings | Safe fallback | Non-finite axes are sanitized; invalid tilt settings disable tilt geometry rather than corrupting raster state. |
+| Brush UI | Implemented | The mobile Brush panel exposes the tilt-dynamics switch and minimum footprint width. |
+| Palm and pointer arbitration | Existing implementation retained | Stylus-first ownership, finger suppression/cooldown, unrelated-pointer-Up protection, eraser restoration and cancel paths remain in the input router. Physical accuracy is not yet accepted. |
+| Procedural brush tips | All nine families connected to the production high-precision stroke buffer | Round, Chisel, Pencil, Airbrush, Watercolor, Spray, DryBrush and Marker use their production coverage. Smudge samples the live canvas, accumulates per-pixel unpremultiplied source colour using source-over weighting, and commits through a lazily allocated, memory-budgeted colour plane. |
+
+### Targeted regression tests added
+
+- Invalid/non-finite stylus axes sanitize to a neutral sample and valid angles are bounded.
+- Orientation interpolation uses the shortest arc across the +/-PI boundary.
+- Tilt dynamics default to disabled and validate the minimum-axis ratio.
+- Disabled tilt preserves the existing round footprint even when a maximally tilted sample is supplied.
+- Maximum tilt creates a bounded ellipse aligned with the native stylus axis.
+- Invalid tilt configuration falls back to the pre-existing brush-tip geometry.
+- Smudge commits sampled canvas colour rather than the configured brush colour.
+- Overlapping Smudge samples use source-over weighted colour accumulation.
+- Smudge colour-plane budget failures roll back the live preview without mutating the document.
+- BrushSettings round-trip and reject invalid tilt ratios.
+
+### Verification still required
+
+The exact-head GitHub Actions workflow for this branch must pass formatting, the full locked workspace test suite, strict Clippy, Android ARM64 compilation, offline and dependency-policy checks, release APK creation, manifest checks and 16 KiB ELF/ZIP alignment. A red or pending run must not be described as green.
+
+Physical Android stylus acceptance remains open. Execute [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md) on real supported hardware before marking Stage 4 device-accepted. Host tests/CI cannot establish digitizer calibration, hardware button semantics, actual palm rejection or perceived input latency.
+
+
+## Stage 4.5 production brush and stylus addendum — 2026-12-09
+
+The main branch now routes native stylus axes through the Android pointer router, EditorRuntime, DrawingSession, StrokeState and StrokeBuffer. Tilt-shaped dabs are opt-in and the default retains the existing footprint. Pressure response curves are user-editable. All nine procedural tip families are connected to the high-precision stroke path, including per-pixel Smudge source-colour accumulation with explicit memory reservation and rollback tests.
+
+**CI evidence:** exact-head workflow [#969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed `cargo fmt`, locked workspace tests, strict Clippy, Android ARM64 compilation, target dependency policy, release APK packaging, native ELF/ZIP 16 KiB alignment and non-debuggable checks.
+
+**Still not accepted:** physical Android device behaviour (digitizer calibration, pressure/tilt accuracy, palm rejection, buttons, hover and perceived latency), and zero-Java retirement. The final Java NativeActivity adapter remains necessary for the current SAF Activity-result bridge; do not delete it until an end-to-end replacement preserves document open/save/export and lifecycle behaviour. See `STAGE4_5_PLAN.md` and `PURE_RUST_MIGRATION.md`.

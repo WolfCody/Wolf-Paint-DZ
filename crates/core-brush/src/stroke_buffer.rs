@@ -13,7 +13,10 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
+use crate::brush::{
+    Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS, MIN_BRUSH_SIZE,
+    StylusInput, TiltDynamics,
+};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -205,11 +208,11 @@ impl CoverageTile {
                 .saturating_mul(std::mem::size_of::<u16>())
                 .saturating_add(dirty_bits.len().saturating_mul(std::mem::size_of::<u64>())),
         };
-        coverage_bytes.saturating_add(
-            self.smudge_colors
-                .as_ref()
-                .map_or(0, |colors| colors.capacity().saturating_mul(std::mem::size_of::<[u8; 3]>())),
-        )
+        coverage_bytes.saturating_add(self.smudge_colors.as_ref().map_or(0, |colors| {
+            colors
+                .capacity()
+                .saturating_mul(std::mem::size_of::<[u8; 3]>())
+        }))
     }
 
     #[inline]
@@ -243,6 +246,7 @@ impl CoverageTile {
         index: u16,
         previous_coverage: u16,
         current_coverage: u16,
+        sample_coverage: u16,
         source_color: [u8; 3],
     ) {
         if current_coverage == 0 {
@@ -253,18 +257,16 @@ impl CoverageTile {
         };
         let previous = previous_coverage as u64;
         let current = current_coverage as u64;
-        let added = current.saturating_sub(previous);
-        if previous == 0 {
+        let sample = sample_coverage as u64;
+        let old_weight = previous * (COVERAGE_MAX as u64 - sample) / COVERAGE_MAX as u64;
+        if old_weight == 0 {
             colors[index as usize] = source_color;
-            return;
-        }
-        if added == 0 {
             return;
         }
         let old = colors[index as usize];
         colors[index as usize] = std::array::from_fn(|channel| {
-            ((old[channel] as u64 * previous
-                + source_color[channel] as u64 * added
+            ((old[channel] as u64 * old_weight
+                + source_color[channel] as u64 * sample
                 + current / 2)
                 / current)
                 .min(255) as u8
@@ -423,12 +425,12 @@ impl StrokeBuffer {
         // the caller can roll back the complete live preview without partial accounting.
         let reservation = shared_budget
             .map(|budget| {
-                budget.reserve(bytes).map_err(|error| {
-                    StrokeError::EngineMemoryBudgetExceeded {
+                budget
+                    .reserve(bytes)
+                    .map_err(|error| StrokeError::EngineMemoryBudgetExceeded {
                         requested_bytes: error.requested_bytes,
                         budget_bytes: error.budget_bytes,
-                    }
-                })
+                    })
             })
             .transpose()?;
 
@@ -525,6 +527,7 @@ impl StrokeBuffer {
         self.tiles.len()
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // The dab hot path receives explicit geometry and brush inputs to avoid temporary allocations.
     pub(crate) fn accumulate_dab_and_preview(
         &mut self,
@@ -536,6 +539,30 @@ impl StrokeBuffer {
         cy: f32,
         pressure: f32,
     ) -> Result<(), StrokeError> {
+        self.accumulate_dab_and_preview_with_stylus_input(
+            store,
+            canvas_w,
+            canvas_h,
+            brush,
+            cx,
+            cy,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Keep stylus axes explicit without allocating a temporary input bundle.
+    pub(crate) fn accumulate_dab_and_preview_with_stylus_input(
+        &mut self,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        cx: f32,
+        cy: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<(), StrokeError> {
         if !cx.is_finite()
             || !cy.is_finite()
             || !pressure.is_finite()
@@ -543,6 +570,7 @@ impl StrokeBuffer {
             || !brush.hardness.is_finite()
             || !brush.opacity.is_finite()
             || !brush.flow.is_finite()
+            || !brush.angle_degrees.is_finite()
         {
             return Ok(());
         }
@@ -587,27 +615,51 @@ impl StrokeBuffer {
             }
             Some(colour)
         };
-        let smudge_source_color = source.filter(|_| brush.tip == BrushTip::Smudge).map(|colour| {
-            let alpha = colour[3] as u32;
-            let unpremultiply = |channel: u8| {
-                ((channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8
-            };
-            [
-                unpremultiply(colour[0]),
-                unpremultiply(colour[1]),
-                unpremultiply(colour[2]),
-            ]
-        });
+        let smudge_source_color = source
+            .filter(|_| brush.tip == BrushTip::Smudge)
+            .map(|colour| {
+                let alpha = colour[3] as u32;
+                let unpremultiply =
+                    |channel: u8| ((channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+                [
+                    unpremultiply(colour[0]),
+                    unpremultiply(colour[1]),
+                    unpremultiply(colour[2]),
+                ]
+            });
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
-        let soft_start_squared = (radius * hardness).powi(2);
-        let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
-            brush.angle_degrees.to_radians().sin_cos()
+        let tilt_settings = if brush.tilt_dynamics.is_valid() {
+            brush.tilt_dynamics
         } else {
-            (0.0, 1.0)
+            TiltDynamics::default()
         };
-        let chisel_minor_radius = (radius * 0.28).max(0.5);
+        let tilt_enabled = tilt_settings.enabled && stylus_input.tilt_radians > f32::EPSILON;
+        let tilt_amount = if tilt_enabled {
+            (stylus_input.tilt_radians / MAX_STYLUS_TILT_RADIANS).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let tilt_minor_ratio = 1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
+        let use_ellipse = tilt_enabled || brush.tip == BrushTip::Chisel;
+        let shape_angle = if tilt_enabled {
+            // Android orientation is 0=up and +PI/2=right; convert to
+            // the renderer's 0=right, positive-clockwise screen coordinates.
+            stylus_input.orientation_radians - std::f32::consts::FRAC_PI_2
+        } else if brush.tip == BrushTip::Chisel && brush.angle_degrees.is_finite() {
+            brush.angle_degrees.to_radians()
+        } else {
+            0.0
+        };
+        let (angle_sin, angle_cos) = shape_angle.sin_cos();
+        let minor_radius = if tilt_enabled {
+            radius * tilt_minor_ratio
+        } else if brush.tip == BrushTip::Chisel {
+            (radius * 0.28).max(0.5)
+        } else {
+            radius
+        };
         let Some(tile_range) = TileRange::covering(clip) else {
             return Ok(());
         };
@@ -651,39 +703,20 @@ impl StrokeBuffer {
                         let dx = px as f32 - cx;
                         let dy = py as f32 - cy;
                         let distance_squared = dx * dx + dy * dy;
-                        let normalized_distance = match brush.tip {
-                            BrushTip::Chisel => {
-                                let rotated_x = dx * angle_cos + dy * angle_sin;
-                                let rotated_y = -dx * angle_sin + dy * angle_cos;
-                                let ellipse = rotated_x * rotated_x / radius_squared
-                                    + rotated_y * rotated_y
-                                        / (chisel_minor_radius * chisel_minor_radius);
-                                if ellipse > 1.0 {
-                                    continue;
-                                }
-                                ellipse.sqrt()
+                        let normalized_distance = if use_ellipse {
+                            let rotated_x = dx * angle_cos + dy * angle_sin;
+                            let rotated_y = -dx * angle_sin + dy * angle_cos;
+                            let ellipse = rotated_x * rotated_x / radius_squared
+                                + rotated_y * rotated_y / (minor_radius * minor_radius);
+                            if ellipse > 1.0 {
+                                continue;
                             }
-                            BrushTip::Airbrush
-                            | BrushTip::Pencil
-                            | BrushTip::Watercolor
-                            | BrushTip::Spray
-                            | BrushTip::DryBrush
-                            | BrushTip::Marker => {
-                                if distance_squared > radius_squared {
-                                    continue;
-                                }
-                                distance_squared.sqrt() / radius
+                            ellipse.sqrt()
+                        } else {
+                            if distance_squared > radius_squared {
+                                continue;
                             }
-                            BrushTip::Round | BrushTip::Smudge => {
-                                if distance_squared > radius_squared {
-                                    continue;
-                                }
-                                if distance_squared <= soft_start_squared {
-                                    0.0
-                                } else {
-                                    distance_squared.sqrt() / radius
-                                }
-                            }
+                            distance_squared.sqrt() / radius
                         };
 
                         // Grain is anchored to document pixels, not dab timing, so
@@ -832,6 +865,7 @@ impl StrokeBuffer {
                                     index as u16,
                                     previous_coverage,
                                     current_coverage,
+                                    sample_u16,
                                     source_color,
                                 );
                             }
@@ -1063,9 +1097,11 @@ impl StrokeBuffer {
                     ]
                 } else {
                     let source_color = if brush.tip == BrushTip::Smudge {
-                        coverage
-                            .smudge_color(index)
-                            .unwrap_or([brush.color[0], brush.color[1], brush.color[2]])
+                        coverage.smudge_color(index).unwrap_or([
+                            brush.color[0],
+                            brush.color[1],
+                            brush.color[2],
+                        ])
                     } else {
                         [brush.color[0], brush.color[1], brush.color[2]]
                     };
@@ -1259,6 +1295,75 @@ mod tests {
         assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should stay narrow");
     }
 
+    fn render_tilted_round_dab(tilt_radians: f32, orientation_radians: f32) -> TileStore {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            tilt_dynamics: crate::brush::TiltDynamics {
+                enabled: true,
+                minimum_minor_axis_ratio: 0.35,
+            },
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store,
+                64,
+                64,
+                &brush,
+                32.0,
+                32.0,
+                1.0,
+                StylusInput {
+                    tilt_radians,
+                    orientation_radians,
+                },
+            )
+            .expect("tilt-aware dab should render");
+        store
+    }
+
+    #[test]
+    fn stylus_tilt_narrows_dab_footprint_along_minor_axis() {
+        let upright = render_tilted_round_dab(0.0, 0.0);
+        let tilted_up = render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, 0.0);
+
+        assert!(
+            upright.pixel(40, 32)[3] > 0,
+            "upright sample stays circular"
+        );
+        assert!(
+            upright.pixel(32, 40)[3] > 0,
+            "upright sample stays circular"
+        );
+        assert_eq!(
+            tilted_up.pixel(40, 32)[3],
+            0,
+            "tilt toward screen-up narrows the horizontal minor axis"
+        );
+        assert!(
+            tilted_up.pixel(32, 40)[3] > 0,
+            "the major axis follows the stylus inclination"
+        );
+    }
+
+    #[test]
+    fn stylus_orientation_rotates_the_tilted_footprint() {
+        let tilted_up = render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, 0.0);
+        let tilted_right =
+            render_tilted_round_dab(MAX_STYLUS_TILT_RADIANS, std::f32::consts::FRAC_PI_2);
+
+        assert!(tilted_up.pixel(32, 40)[3] > 0);
+        assert_eq!(tilted_up.pixel(40, 32)[3], 0);
+        assert!(tilted_right.pixel(40, 32)[3] > 0);
+        assert_eq!(tilted_right.pixel(32, 40)[3], 0);
+    }
+
     #[test]
     fn smudge_tip_commits_sampled_canvas_colour_instead_of_brush_colour() {
         let mut store = TileStore::new();
@@ -1295,24 +1400,72 @@ mod tests {
             size: 4.0,
             ..Brush::default()
         };
-        let base_reservation =
-            COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
-        let mut buffer = StrokeBuffer::with_budget(
-            base_reservation + SMUDGE_COLOR_TILE_RESERVATION_BYTES - 1,
-        );
+        let base_reservation = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let mut buffer =
+            StrokeBuffer::with_budget(base_reservation + SMUDGE_COLOR_TILE_RESERVATION_BYTES - 1);
 
-        let result = buffer.accumulate_dab_and_preview(
-            &mut store,
-            64,
-            64,
-            &brush,
-            32.0,
-            32.0,
-            1.0,
-        );
-        assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
+        let result = buffer.accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0);
+        assert!(matches!(
+            result,
+            Err(StrokeError::MemoryBudgetExceeded { .. })
+        ));
         buffer.cancel(&mut store);
         assert_eq!(store.pixel(32, 32), before);
+    }
+
+    #[test]
+    fn enabled_stylus_tilt_uses_orientation_and_narrows_the_minor_axis() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            tilt_dynamics: TiltDynamics {
+                enabled: true,
+                minimum_minor_axis_ratio: 0.2,
+            },
+            ..Brush::default()
+        };
+        let stylus = StylusInput {
+            tilt_radians: MAX_STYLUS_TILT_RADIANS,
+            orientation_radians: std::f32::consts::FRAC_PI_2,
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store, 64, 64, &brush, 32.0, 32.0, 1.0, stylus,
+            )
+            .expect("tilt-shaped dab should render");
+
+        assert!(
+            store.pixel(41, 32)[3] > 0,
+            "stylus orientation points right"
+        );
+        assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should be narrow");
+    }
+
+    #[test]
+    fn disabled_stylus_tilt_preserves_the_selected_round_footprint() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let stylus = StylusInput {
+            tilt_radians: MAX_STYLUS_TILT_RADIANS,
+            orientation_radians: std::f32::consts::FRAC_PI_2,
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store, 64, 64, &brush, 32.0, 32.0, 1.0, stylus,
+            )
+            .expect("default round dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0);
+        assert!(store.pixel(32, 37)[3] > 0);
     }
 
     #[test]
@@ -1344,12 +1497,12 @@ mod tests {
         let previous = tile.coverage(7);
         tile.accumulate(7, 1_000).unwrap();
         let current = tile.coverage(7);
-        tile.accumulate_smudge_color(7, previous, current, [255, 0, 0]);
+        tile.accumulate_smudge_color(7, previous, current, 1_000, [255, 0, 0]);
 
         let previous = current;
         tile.accumulate(7, 1_000).unwrap();
         let current = tile.coverage(7);
-        tile.accumulate_smudge_color(7, previous, current, [0, 0, 255]);
+        tile.accumulate_smudge_color(7, previous, current, 1_000, [0, 0, 255]);
 
         let colour = tile.smudge_color(7).unwrap();
         assert!((120..=135).contains(&colour[0]));

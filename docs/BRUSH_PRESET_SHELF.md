@@ -13,7 +13,7 @@ The Pure Rust editor contains **64 built-in brush recipes** in eight categories 
 | Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush, Sponge Texture, Stipple Brush |
 | Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture, Feather Blender, Hard Detail |
 
-The UI provides category tabs, case-insensitive search, a live stroke preview, a 0–10 One-Euro stabilizer and editable Size, Hardness, Opacity, Flow, Color and (for Chisel) Tip angle controls. Selecting a preset preserves the current brush size and color.
+The UI provides category tabs with preset counts, case-insensitive search across names/categories, full-width brush rows with procedural stroke previews, and quick All / Recent / Starred views. Starred presets and the last 12 selected brushes are held in egui session memory (not in a saved custom-preset file). The live stroke preview, 0–10 One-Euro stabilizer and editable Size, Hardness, Opacity, Flow, Color and (for Chisel) Tip angle controls remain available. Selecting a preset preserves the current brush size and color.
 
 ## Procedural tip families
 
@@ -29,12 +29,13 @@ The CPU dab engine implements nine tip families:
 - **DryBrush** — broken, canvas-anchored grain.
 - **Marker** — broad, even felt-tip coverage.
 
-These are real procedural CPU brush behaviours, not imported bitmap textures. The preset recipes configure tip family, hardness, flow, opacity and angle. They do not claim to reproduce proprietary ibisPaint brush algorithms or textures.
+These are real procedural CPU brush behaviours, not imported bitmap textures. The preset recipes configure tip family, hardness, flow, opacity and angle. They do not claim to reproduce proprietary ibisPaint brush algorithms or textures. The procedural Watercolor tip is not a wet-pigment/fluid simulation; Smudge is source-colour sampling and redistribution with memory-budgeted accumulation.
 
 ## Known limitations
 
-- Pressure affects dab size and opacity in the current raster pipeline, but user-editable pressure response curves are not implemented.
-- Tilt and orientation are captured from native pointer metadata, but tilt-sensitive brush geometry is not yet connected to the dab engine.
+- **Pressure response curves are implemented** in the production stroke path. Validated monotonic low/mid/high anchors are user-editable; the identity curve preserves the default response.
+- **Tilt-sensitive geometry is implemented** as an opt-in, bounded oriented elliptical footprint driven by native tilt and orientation. It is disabled by default so the legacy brush footprint remains unchanged unless enabled.
+- Physical Android 15 pressure/tilt calibration, palm rejection, hardware-button semantics and perceived latency are still pending device acceptance.
 - Watercolor wet-pigment pickup/diffusion and colour mixing are not implemented.
 - Additive/glow blending is not implemented as a brush blend mode.
 - Custom user-created presets are not yet saved as a reusable library.

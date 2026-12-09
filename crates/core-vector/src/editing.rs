@@ -1517,7 +1517,9 @@ fn stroke_contains_point(
 
 fn dash_is_on(distance: f64, dash_array: &[f64]) -> Result<bool> {
     if !distance.is_finite() {
-        return Err(VectorError::InvalidGeometry("stroke dash distance is non-finite"));
+        return Err(VectorError::InvalidGeometry(
+            "stroke dash distance is non-finite",
+        ));
     }
     if dash_array.is_empty() {
         return Ok(true);
@@ -2188,6 +2190,7 @@ mod tests {
         assert_eq!(bounds.min(), Point::new(4.0, 14.0));
         assert_eq!(bounds.max(), Point::new(46.0, 46.0));
     }
+
     #[test]
     fn dashed_stroke_rejects_cumulative_path_distance_overflow() {
         let subpaths = [crate::FlattenedSubpath {
@@ -2231,5 +2234,4 @@ mod tests {
             Err(VectorError::InvalidGeometry(_))
         ));
     }
-
 }

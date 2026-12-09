@@ -64,6 +64,102 @@ impl PressureCurve {
     }
 }
 
+/// Maximum physical stylus inclination reported by Android, in radians.
+pub const MAX_STYLUS_TILT_RADIANS: f32 = std::f32::consts::FRAC_PI_2;
+
+/// Lower bound for the minor-axis ratio of a tilt-shaped brush footprint.
+pub const MIN_TILT_MINOR_AXIS_RATIO: f32 = 0.2;
+
+/// Controls how stylus inclination narrows a brush footprint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TiltDynamics {
+    /// When false, all stylus samples retain the existing circular/selected-tip geometry.
+    pub enabled: bool,
+    /// Minor-axis radius as a fraction of the nominal radius at maximum inclination.
+    pub minimum_minor_axis_ratio: f32,
+}
+
+impl Default for TiltDynamics {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            minimum_minor_axis_ratio: 0.35,
+        }
+    }
+}
+
+impl TiltDynamics {
+    /// Validates settings before they enter the live brush pipeline.
+    pub fn is_valid(self) -> bool {
+        self.minimum_minor_axis_ratio.is_finite()
+            && (MIN_TILT_MINOR_AXIS_RATIO..=1.0).contains(&self.minimum_minor_axis_ratio)
+    }
+}
+
+/// Normalized orientation axes from one native stylus sample.
+///
+/// Android defines orientation 0 as pointing up the current screen, +PI/2
+/// as pointing right, -PI/2 as pointing left, and +/-PI as pointing down.
+/// Tilt is the angle away from perpendicular: 0 is upright and PI/2 is flat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StylusInput {
+    pub tilt_radians: f32,
+    pub orientation_radians: f32,
+}
+
+impl Default for StylusInput {
+    fn default() -> Self {
+        Self {
+            tilt_radians: 0.0,
+            orientation_radians: 0.0,
+        }
+    }
+}
+
+impl StylusInput {
+    /// Sanitizes physical axes at the core boundary; invalid axes degrade to a neutral sample.
+    pub fn sanitized(self) -> Self {
+        let tilt_radians = if self.tilt_radians.is_finite() {
+            self.tilt_radians.clamp(0.0, MAX_STYLUS_TILT_RADIANS)
+        } else {
+            0.0
+        };
+        let orientation_radians = if self.orientation_radians.is_finite() {
+            normalize_orientation(self.orientation_radians)
+        } else {
+            0.0
+        };
+        Self {
+            tilt_radians,
+            orientation_radians,
+        }
+    }
+
+    /// Interpolates inclination and follows the shortest arc for angular orientation.
+    pub fn interpolate(self, next: Self, t: f32) -> Self {
+        let start = self.sanitized();
+        let end = next.sanitized();
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let orientation_delta =
+            normalize_orientation(end.orientation_radians - start.orientation_radians);
+        Self {
+            tilt_radians: start.tilt_radians + (end.tilt_radians - start.tilt_radians) * t,
+            orientation_radians: normalize_orientation(
+                start.orientation_radians + orientation_delta * t,
+            ),
+        }
+    }
+}
+
+fn normalize_orientation(angle: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    (angle + pi).rem_euclid(2.0 * pi) - pi
+}
+
 /// Procedural brush-tip family used by the deterministic CPU dab engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrushTip {
@@ -639,6 +735,7 @@ pub struct Brush {
     pub tip: BrushTip,
     pub angle_degrees: f32,
     pub pressure_curve: PressureCurve,
+    pub tilt_dynamics: TiltDynamics,
     pub size: f32,
     pub hardness: f32,
     pub opacity: f32,
@@ -654,6 +751,7 @@ impl Default for Brush {
             tip: BrushTip::Round,
             angle_degrees: 0.0,
             pressure_curve: PressureCurve::default(),
+            tilt_dynamics: TiltDynamics::default(),
             size: 20.0,
             hardness: 0.9,
             opacity: 1.0,
@@ -661,6 +759,55 @@ impl Default for Brush {
             spacing: 0.25,
             color: [0, 0, 0, 255],
         }
+    }
+}
+
+#[cfg(test)]
+mod stylus_input_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_stylus_axes_degrade_to_neutral_and_valid_axes_are_bounded() {
+        assert_eq!(
+            StylusInput {
+                tilt_radians: f32::NAN,
+                orientation_radians: f32::INFINITY,
+            }
+            .sanitized(),
+            StylusInput::default()
+        );
+        let bounded = StylusInput {
+            tilt_radians: f32::MAX,
+            orientation_radians: f32::MAX,
+        }
+        .sanitized();
+        assert_eq!(bounded.tilt_radians, MAX_STYLUS_TILT_RADIANS);
+        assert!(bounded.orientation_radians >= -std::f32::consts::PI);
+        assert!(bounded.orientation_radians < std::f32::consts::PI);
+    }
+
+    #[test]
+    fn orientation_interpolation_uses_the_shortest_arc_across_pi() {
+        let halfway = StylusInput {
+            tilt_radians: 0.0,
+            orientation_radians: std::f32::consts::PI - 0.1,
+        }
+        .interpolate(
+            StylusInput {
+                tilt_radians: MAX_STYLUS_TILT_RADIANS,
+                orientation_radians: -std::f32::consts::PI + 0.1,
+            },
+            0.5,
+        );
+        assert!((halfway.tilt_radians - MAX_STYLUS_TILT_RADIANS * 0.5).abs() < 1e-6);
+        assert!((halfway.orientation_radians.abs() - std::f32::consts::PI).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tilt_dynamics_default_is_disabled_and_valid() {
+        let settings = TiltDynamics::default();
+        assert!(!settings.enabled);
+        assert!(settings.is_valid());
     }
 }
 
