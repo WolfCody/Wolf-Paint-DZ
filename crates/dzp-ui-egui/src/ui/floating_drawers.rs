@@ -1,6 +1,4 @@
-use eframe::egui::{
-    self, Button, Color32, Id, Order, Rect, ScrollArea, Sense, Ui, Vec2, vec2,
-};
+use eframe::egui::{self, Button, Color32, Id, Order, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 
 /// Phone/tablet breakpoint shared by editor panels.
 pub const PHONE_MAX_WIDTH: f32 = 600.0;
@@ -187,10 +185,7 @@ pub fn show_floating_drawer(
                     ui.set_width(width);
                     ui.horizontal(|ui| {
                         let handle = ui
-                            .add_sized(
-                                vec2(44.0, 44.0),
-                                egui::Label::new("⠿").sense(Sense::drag()),
-                            )
+                            .add_sized(vec2(44.0, 44.0), egui::Label::new("⠿").sense(Sense::drag()))
                             .on_hover_text("Drag this corner to move the panel");
                         update_handle_drag(ctx, id, &mut position, &handle);
 
