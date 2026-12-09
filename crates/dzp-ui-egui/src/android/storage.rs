@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 
 use eframe::egui::Context;
-use jni::objects::{JByteArray, JObject, JValue};
+use jni::objects::{JByteArray, JObject, JObjectArray, JValue};
 use jni::vm::JavaVM;
 use jni::{jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
@@ -90,6 +90,65 @@ pub(crate) fn take_event() -> Option<ExportEvent> {
         Ok(mut guard) => guard.take(),
         Err(poisoned) => poisoned.into_inner().take(),
     }
+}
+
+
+/// Requests the narrow media-reading permission needed by the built-in image
+/// browser. NativeActivity has no Activity-result callback; the UI retries
+/// directory enumeration after Android returns the Activity to the foreground.
+pub(crate) fn request_image_permission(app: &AndroidApp) {
+    let app = app.clone();
+    app.clone().run_on_java_main_thread(Box::new(move || {
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
+        let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            jni::bind_java_type! {
+                AndroidActivity => "android/app/Activity"
+            }
+            let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
+            let activity = unsafe {
+                env.as_cast_raw::<jni::refs::Global<AndroidActivity>>(&activity_raw)?
+            };
+            let sdk_level = env
+                .get_static_field(
+                    jni_str!("android/os/Build$VERSION"),
+                    jni_str!("SDK_INT"),
+                    jni_sig!("I"),
+                )?
+                .i()?;
+            let permissions: &[&str] = if sdk_level >= 34 {
+                &[
+                    "android.permission.READ_MEDIA_IMAGES",
+                    "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+                ]
+            } else if sdk_level >= 33 {
+                &["android.permission.READ_MEDIA_IMAGES"]
+            } else {
+                &["android.permission.READ_EXTERNAL_STORAGE"]
+            };
+
+            let array = JObjectArray::<JObject>::new(
+                env,
+                permissions.len(),
+                &JObject::null(),
+            )?;
+            for (index, permission) in permissions.iter().enumerate() {
+                let permission = env.new_string(permission)?;
+                array.set_element(env, index, &permission)?;
+            }
+            env.call_method(
+                activity.as_ref(),
+                jni_str!("requestPermissions"),
+                jni_sig!("([Ljava/lang/String;I)V"),
+                &[JValue::Object(array.as_ref()), JValue::Int(0xD36)],
+            )?;
+            Ok(())
+        });
+        if let Err(error) = result {
+            set_event(ExportEvent::Failed(format!(
+                "Unable to request image-library access: {error}"
+            )));
+        }
+    }));
 }
 
 /// Starts a bounded MediaStore export on a worker thread. The worker owns the
