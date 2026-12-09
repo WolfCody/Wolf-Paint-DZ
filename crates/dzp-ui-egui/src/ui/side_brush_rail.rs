@@ -33,13 +33,73 @@ pub fn show_side_brush_rail(
     safe_rect: Rect,
     state: &mut RailState,
 ) -> RailResult {
+    let mut result = RailResult::default();
+
+    // On narrow screens, a vertical rail steals too much canvas width and
+    // becomes difficult to reach around the drawing hand. Use a compact
+    // two-row control shelf above the bottom dock instead.
+    if safe_rect.width() < 720.0 {
+        let shelf_width = safe_rect.width().min(340.0);
+        let x = safe_rect.center().x - shelf_width * 0.5;
+        let y = (safe_rect.bottom() - 92.0).max(safe_rect.top() + 8.0);
+
+        egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(x, y))
+            .show(ctx, |ui| {
+                egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 232))
+                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(32)))
+                    .corner_radius(14.0)
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(shelf_width - 16.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Size");
+                            let response = ui.add_sized(
+                                vec2((shelf_width - 100.0).max(96.0), 40.0),
+                                egui::Slider::new(&mut state.brush_size, 1.0..=1000.0)
+                                    .logarithmic(true)
+                                    .show_value(true),
+                            );
+                            result.size_changed = response.changed();
+                            if response.dragged() {
+                                result.preview_size = Some(state.brush_size);
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Opacity");
+                            let response = ui.add_sized(
+                                vec2((shelf_width - 100.0).max(96.0), 40.0),
+                                egui::Slider::new(&mut state.opacity, 0.0..=1.0)
+                                    .show_value(true),
+                            );
+                            result.opacity_changed = response.changed();
+                            if response.dragged() {
+                                result.preview_size = Some(state.brush_size);
+                            }
+                            if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
+                                .clicked()
+                            {
+                                result.action = Some(RailAction::ToggleFingerDrawing);
+                            }
+                            if (state.zoom - 1.0).abs() > 0.01
+                                && ui.small_button("100%").clicked()
+                            {
+                                result.action = Some(RailAction::ResetZoom);
+                            }
+                        });
+                    });
+            });
+        return result;
+    }
+
     let x = if state.left_side {
         safe_rect.left() + 6.0
     } else {
         safe_rect.right() - 64.0
     };
     let y = (safe_rect.center().y - 164.0).max(safe_rect.top() + 8.0);
-    let mut result = RailResult::default();
 
     egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
         .order(egui::Order::Foreground)
@@ -92,7 +152,6 @@ pub fn show_side_brush_rail(
                     });
                 });
         });
-
     result
 }
 
