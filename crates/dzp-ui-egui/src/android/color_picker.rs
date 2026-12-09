@@ -358,11 +358,8 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
                 13.0,
                 Color32::from_rgb(swatch[0], swatch[1], swatch[2]),
             );
-            ui.painter().circle_stroke(
-                center,
-                13.0,
-                Stroke::new(1.0, Color32::WHITE),
-            );
+            ui.painter()
+                .circle_stroke(center, 13.0, Stroke::new(1.0, Color32::WHITE));
             if selected {
                 ui.painter().circle_stroke(
                     center,
