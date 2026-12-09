@@ -9,7 +9,7 @@ mod geometry;
 mod path;
 
 pub use document::{
-    ObjectId, TextAnchor, UnknownSvgElementView, VectorDocument, VectorLayer, VectorLayerId,
+    ObjectId, TextAnchor, VectorDocument, VectorLayer, VectorLayerId,
     VectorObject, VectorObjectKind, VectorShape, VectorText, MAX_CANVAS_DIMENSION,
     MAX_CANVAS_PIXELS, MAX_GROUP_DEPTH, MAX_LAYERS, MAX_NAME_BYTES, MAX_OBJECTS,
     MAX_RAW_SVG_ELEMENT_BYTES, MAX_TEXT_BYTES,
