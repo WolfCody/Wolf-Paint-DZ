@@ -185,10 +185,11 @@ fn show_primary_actions(
 /// scrollable on narrow phones instead of wrapping or shrinking touch targets.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
     let mut actions = Vec::new();
-    let phone_layout = ui.available_width() < 600.0;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
+    // Keep the full five-tool row available on phones and tablets. The scroll
+    // area only becomes active when the available width cannot fit the targets.
     egui::ScrollArea::horizontal()
         .id_salt("dzp-top-right-paint-tools")
         .auto_shrink([false, false])
@@ -196,7 +197,6 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
         .show(ui, |ui| {
             ui.horizontal(|ui| show_primary_actions(ui, &state, &mut actions));
         });
-    }
 
     actions
 }
