@@ -213,7 +213,11 @@ pub(crate) fn argb_row_to_rgba(source: &[i32], destination: &mut [u8]) -> Result
         return Err("Decoded image row buffer has an invalid size");
     }
 
-    for (argb, rgba) in source.iter().zip(destination.chunks_exact_mut(4)) {
+    let (rgba_pixels, remainder) = destination.as_chunks_mut::<4>();
+    if !remainder.is_empty() || rgba_pixels.len() != source.len() {
+        return Err("Decoded image row buffer has an invalid size");
+    }
+    for (argb, rgba) in source.iter().zip(rgba_pixels) {
         let value = *argb as u32;
         rgba[0] = ((value >> 16) & 0xff) as u8;
         rgba[1] = ((value >> 8) & 0xff) as u8;
