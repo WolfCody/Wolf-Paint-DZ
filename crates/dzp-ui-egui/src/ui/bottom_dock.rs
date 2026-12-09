@@ -134,6 +134,56 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
     clicked
 }
 
+/// Paint actions shared by the phone scroll dock and the wide-screen toolbar.
+/// Passing the action buffer explicitly keeps its mutable borrow scoped to this call.
+fn show_primary_actions(
+    ui: &mut Ui,
+    state: &BottomDockState<'_>,
+    actions: &mut Vec<BottomDockAction>,
+) {
+    ui.add_space(4.0);
+
+    if labeled_icon_button(
+        ui,
+        VectorIcon::Brush,
+        state.brush_active || state.brush_panel_open,
+        "Brush",
+        "Open the brush library and select a painting brush",
+    ) {
+        actions.push(BottomDockAction::OpenBrushLibrary);
+    }
+
+    if labeled_icon_button(
+        ui,
+        VectorIcon::Smudge,
+        state.smudge_active,
+        "Smudge",
+        "Switch to the Smudge tool",
+    ) {
+        actions.push(BottomDockAction::SelectSmudge);
+    }
+
+    if labeled_icon_button(
+        ui,
+        VectorIcon::Eraser,
+        state.eraser_active,
+        "Eraser",
+        "Switch to the eraser",
+    ) {
+        actions.push(BottomDockAction::SelectEraser);
+    }
+
+    if layers_button(ui, state) {
+        actions.push(BottomDockAction::ToggleLayers);
+    }
+
+    if color_button(ui, state) {
+        actions.push(BottomDockAction::OpenColorPicker);
+    }
+
+    ui.add_space(4.0);
+}
+
 /// Five always-visible painting actions, ordered like a drawing-app tool strip:
 /// Brush, Smudge, Eraser, Layers and Color. On small phones the dock scrolls
 /// rather than wrapping into a second row or compressing touch targets.
@@ -143,61 +193,17 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
-    let mut show_primary = |ui: &mut Ui| {
-        ui.add_space(4.0);
-
-        if labeled_icon_button(
-            ui,
-            VectorIcon::Brush,
-            state.brush_active || state.brush_panel_open,
-            "Brush",
-            "Open the brush library and select a painting brush",
-        ) {
-            actions.push(BottomDockAction::OpenBrushLibrary);
-        }
-
-        if labeled_icon_button(
-            ui,
-            VectorIcon::Smudge,
-            state.smudge_active,
-            "Smudge",
-            "Switch to the Smudge tool",
-        ) {
-            actions.push(BottomDockAction::SelectSmudge);
-        }
-
-        if labeled_icon_button(
-            ui,
-            VectorIcon::Eraser,
-            state.eraser_active,
-            "Eraser",
-            "Switch to the eraser",
-        ) {
-            actions.push(BottomDockAction::SelectEraser);
-        }
-
-        if layers_button(ui, &state) {
-            actions.push(BottomDockAction::ToggleLayers);
-        }
-
-        if color_button(ui, &state) {
-            actions.push(BottomDockAction::OpenColorPicker);
-        }
-
-        ui.add_space(4.0);
-    };
-
     if phone_layout {
         egui::ScrollArea::horizontal()
             .id_salt("dzp-phone-primary-tool-dock")
             .auto_shrink([false, false])
             .max_height(DOCK_ITEM_HEIGHT + 2.0)
             .show(ui, |ui| {
-                ui.horizontal(|ui| show_primary(ui));
+                ui.horizontal(|ui| show_primary_actions(ui, &state, &mut actions));
             });
     } else {
         ui.horizontal(|ui| {
-            show_primary(ui);
+            show_primary_actions(ui, &state, &mut actions);
             dock_item(ui, |ui| {
                 ui.menu_button("More", |ui| {
                     if ui.button("Reset canvas zoom to 100%").clicked() {

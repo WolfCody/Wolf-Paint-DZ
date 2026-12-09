@@ -616,8 +616,7 @@ impl DzpApp {
                     self.show_color_picker = false;
                 }
                 DockAction::SelectEraser => {
-                    let result = self.runtime.set_eraser_enabled(true);
-                    self.record_result(result);
+                    self.runtime.set_eraser_enabled(true);
                     self.show_settings = false;
                     self.show_brush = false;
                     self.show_layers = false;
