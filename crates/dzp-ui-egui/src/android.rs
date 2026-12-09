@@ -26,6 +26,7 @@ mod panels;
 mod persistence;
 mod presentation;
 mod project_file_picker;
+mod storage;
 use crate::touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
@@ -151,6 +152,7 @@ impl DzpApp {
 
         image_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
         project_file_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
+        storage::register_ui_context(context.egui_ctx.clone());
         android_input::register_ui_context(context.egui_ctx.clone());
         let previous_color = runtime.brush_settings().color;
         Ok(Self {

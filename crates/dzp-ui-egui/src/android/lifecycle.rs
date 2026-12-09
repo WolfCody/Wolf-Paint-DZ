@@ -45,6 +45,16 @@ fn android_main_inner(app: AndroidApp) {
         return;
     };
 
+    // Install the raw NDK MotionEvent side-channel before Winit starts
+    // consuming Android's input queue. This preserves pressure, tilt, buttons,
+    // tool type and historical samples without a Java dispatchTouchEvent shim.
+    if let Err(error) = winit::platform::android::set_native_motion_callback(
+        crate::android_input::enqueue_from_winit,
+    ) {
+        log::error!("Failed to register native Android motion callback: {error}");
+        return;
+    }
+
     let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .with_android_app(app.clone())
         .build()
