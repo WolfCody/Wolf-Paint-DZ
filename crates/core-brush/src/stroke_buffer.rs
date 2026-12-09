@@ -13,7 +13,10 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
+use crate::brush::{
+    Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS, MIN_BRUSH_SIZE,
+    StylusInput,
+};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -523,7 +526,6 @@ impl StrokeBuffer {
         self.tiles.len()
     }
 
-    #[allow(clippy::too_many_arguments)] // The dab hot path receives explicit geometry and brush inputs to avoid temporary allocations.
     pub(crate) fn accumulate_dab_and_preview(
         &mut self,
         store: &mut TileStore,
@@ -534,6 +536,30 @@ impl StrokeBuffer {
         cy: f32,
         pressure: f32,
     ) -> Result<(), StrokeError> {
+        self.accumulate_dab_and_preview_with_stylus_input(
+            store,
+            canvas_w,
+            canvas_h,
+            brush,
+            cx,
+            cy,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Explicit hot-path inputs avoid temporary allocations.
+    pub(crate) fn accumulate_dab_and_preview_with_stylus_input(
+        &mut self,
+        store: &mut TileStore,
+        canvas_w: u32,
+        canvas_h: u32,
+        brush: &Brush,
+        cx: f32,
+        cy: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<(), StrokeError> {
         if !cx.is_finite()
             || !cy.is_finite()
             || !pressure.is_finite()
@@ -541,11 +567,14 @@ impl StrokeBuffer {
             || !brush.hardness.is_finite()
             || !brush.opacity.is_finite()
             || !brush.flow.is_finite()
+            || !brush.angle_degrees.is_finite()
+            || !brush.tilt_dynamics.is_valid()
         {
             return Ok(());
         }
 
         let pressure = brush.pressure_curve.apply(pressure).clamp(0.01, 1.0);
+        let stylus_input = stylus_input.sanitized();
         // Brush is a public core type, so callers outside the Android UI can
         // provide arbitrary finite sizes. Keep raster geometry inside the same
         // range enforced by EditorRuntime before converting it to integer bounds.
@@ -583,12 +612,37 @@ impl StrokeBuffer {
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
         let soft_start_squared = (radius * hardness).powi(2);
-        let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
-            brush.angle_degrees.to_radians().sin_cos()
+        let tilt_strength = if brush.tilt_dynamics.enabled {
+            (stylus_input.tilt_radians / MAX_STYLUS_TILT_RADIANS).clamp(0.0, 1.0)
         } else {
-            (0.0, 1.0)
+            0.0
         };
-        let chisel_minor_radius = (radius * 0.28).max(0.5);
+        let tilt_minor_ratio = 1.0
+            - (1.0 - brush.tilt_dynamics.minimum_minor_axis_ratio) * tilt_strength;
+        let chisel = brush.tip == BrushTip::Chisel;
+        let tilted = tilt_strength > 0.0;
+        let base_angle = if chisel {
+            brush.angle_degrees.to_radians()
+        } else {
+            0.0
+        };
+        // Android orientation 0 points upward; the dab rotation matrix uses
+        // the positive X axis as its zero-angle major axis.
+        let tilt_angle = if tilted {
+            stylus_input.orientation_radians - std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        let (angle_sin, angle_cos) = (base_angle + tilt_angle).sin_cos();
+        let minor_axis_ratio = if chisel {
+            0.28_f32.min(if tilted { tilt_minor_ratio } else { 1.0 })
+        } else if tilted {
+            tilt_minor_ratio
+        } else {
+            1.0
+        };
+        let elliptical_footprint = chisel || tilted;
+        let minor_radius = (radius * minor_axis_ratio).max(0.5);
         let Some(tile_range) = TileRange::covering(clip) else {
             return Ok(());
         };
@@ -628,38 +682,46 @@ impl StrokeBuffer {
                         let dx = px as f32 - cx;
                         let dy = py as f32 - cy;
                         let distance_squared = dx * dx + dy * dy;
-                        let normalized_distance = match brush.tip {
-                            BrushTip::Chisel => {
-                                let rotated_x = dx * angle_cos + dy * angle_sin;
-                                let rotated_y = -dx * angle_sin + dy * angle_cos;
-                                let ellipse = rotated_x * rotated_x / radius_squared
-                                    + rotated_y * rotated_y
-                                        / (chisel_minor_radius * chisel_minor_radius);
-                                if ellipse > 1.0 {
-                                    continue;
-                                }
-                                ellipse.sqrt()
+                        let normalized_distance = if elliptical_footprint {
+                            let rotated_x = dx * angle_cos + dy * angle_sin;
+                            let rotated_y = -dx * angle_sin + dy * angle_cos;
+                            let ellipse = rotated_x * rotated_x / radius_squared
+                                + rotated_y * rotated_y / (minor_radius * minor_radius);
+                            if ellipse > 1.0 {
+                                continue;
                             }
-                            BrushTip::Airbrush
-                            | BrushTip::Pencil
-                            | BrushTip::Watercolor
-                            | BrushTip::Spray
-                            | BrushTip::DryBrush
-                            | BrushTip::Marker => {
-                                if distance_squared > radius_squared {
-                                    continue;
-                                }
-                                distance_squared.sqrt() / radius
+                            let normalized = ellipse.sqrt();
+                            if matches!(brush.tip, BrushTip::Round | BrushTip::Smudge)
+                                && normalized <= hardness
+                            {
+                                0.0
+                            } else {
+                                normalized
                             }
-                            BrushTip::Round | BrushTip::Smudge => {
-                                if distance_squared > radius_squared {
-                                    continue;
-                                }
-                                if distance_squared <= soft_start_squared {
-                                    0.0
-                                } else {
+                        } else {
+                            match brush.tip {
+                                BrushTip::Airbrush
+                                | BrushTip::Pencil
+                                | BrushTip::Watercolor
+                                | BrushTip::Spray
+                                | BrushTip::DryBrush
+                                | BrushTip::Marker => {
+                                    if distance_squared > radius_squared {
+                                        continue;
+                                    }
                                     distance_squared.sqrt() / radius
                                 }
+                                BrushTip::Round | BrushTip::Smudge => {
+                                    if distance_squared > radius_squared {
+                                        continue;
+                                    }
+                                    if distance_squared <= soft_start_squared {
+                                        0.0
+                                    } else {
+                                        distance_squared.sqrt() / radius
+                                    }
+                                }
+                                BrushTip::Chisel => unreachable!("chisel uses the elliptical path"),
                             }
                         };
 
