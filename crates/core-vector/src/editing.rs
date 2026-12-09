@@ -2234,5 +2234,4 @@ mod tests {
             Err(VectorError::InvalidGeometry(_))
         ));
     }
-
 }
