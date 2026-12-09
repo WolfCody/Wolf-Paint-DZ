@@ -452,8 +452,8 @@ impl DzpApp {
                     ui,
                     crate::ui::top_bar::TopBarState {
                         can_edit: !self.import_preview_active && !self.file_transfer_in_progress,
-                        can_undo: true,
-                        can_redo: true,
+                        can_undo: self.runtime.can_undo(),
+                        can_redo: self.runtime.can_redo(),
                         settings_open: self.show_settings,
                         compact_phone: compact_mobile_layout,
                     },
