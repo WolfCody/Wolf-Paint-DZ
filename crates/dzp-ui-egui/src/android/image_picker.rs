@@ -18,8 +18,8 @@ use jni::{
 };
 use winit::platform::android::activity::AndroidApp;
 
-use crate::android_image_io::{argb_row_to_rgba, checked_rgba_bytes};
 use super::storage::{MAX_IMAGE_DECODED_BYTES, MAX_IMAGE_SOURCE_BYTES};
+use crate::android_image_io::{argb_row_to_rgba, checked_rgba_bytes};
 
 const MAX_IMAGE_DIMENSION: u32 = 32_768;
 const STAGING_IMAGE_NAME: &str = ".dzp-local-image-import.tmp";
@@ -415,4 +415,3 @@ fn decode_with_android_bitmap_factory(
         }
     }
 }
-
