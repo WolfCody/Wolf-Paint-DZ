@@ -46,7 +46,7 @@ pub(crate) fn encode(manager: &FloatingWindowManager) -> String {
         };
         let name = kind_name(kind);
         let rect = geometry.rect;
-        let collapsed = usize::from(window.collapsed);
+        let collapsed = if window.collapsed { 1 } else { 0 };
         let _ = writeln!(
             output,
             "{name} {} {} {} {} {collapsed}",
