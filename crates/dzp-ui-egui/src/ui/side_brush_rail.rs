@@ -451,7 +451,7 @@ mod tests {
         assert!(value_to_norm(5.0, 1.0, 10.0, false).is_finite());
     }
 }
- 
+
 #[cfg(test)]
 mod movable_rail_tests {
     use super::{
