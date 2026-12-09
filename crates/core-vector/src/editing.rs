@@ -602,10 +602,31 @@ fn point_line_distance(point: Point, start: Point, end: Point) -> f64 {
     let dx = end.x - start.x;
     let dy = end.y - start.y;
     let length = dx.hypot(dy);
+    if !length.is_finite() {
+        return f64::INFINITY;
+    }
     if length <= f64::EPSILON {
         return (point.x - start.x).hypot(point.y - start.y);
     }
-    (dy * point.x - dx * point.y + end.x * start.y - end.y * start.x).abs() / length
+
+    let relative_x = point.x - start.x;
+    let relative_y = point.y - start.y;
+    if !relative_x.is_finite() || !relative_y.is_finite() {
+        return f64::INFINITY;
+    }
+    let unit_x = dx / length;
+    let unit_y = dy / length;
+    let projection = relative_x * unit_x + relative_y * unit_y;
+    if !projection.is_finite() {
+        return f64::INFINITY;
+    }
+    if projection <= 0.0 {
+        return relative_x.hypot(relative_y);
+    }
+    if projection >= length {
+        return (point.x - end.x).hypot(point.y - end.y);
+    }
+    (relative_x * unit_y - relative_y * unit_x).abs()
 }
 
 fn flatten_quadratic(
