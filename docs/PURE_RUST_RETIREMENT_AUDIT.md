@@ -60,7 +60,7 @@ The project has an active Rust Android frontend and Rust-owned editing engine. T
 
 ## Java adapter method inventory — 2026-12-09
 
-The remaining source is one 572-line file at the start of this audit update: `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. This count is a source snapshot and should be refreshed after adapter changes.
+The remaining source is one 574-line file at the start of this audit update: `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. This count is a source snapshot and should be refreshed after adapter changes.
 
 | Java responsibility | Current methods | Rust replacement path | Constraint |
 |---|---|---|---|
