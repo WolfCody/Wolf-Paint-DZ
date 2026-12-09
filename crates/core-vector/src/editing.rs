@@ -682,21 +682,36 @@ fn point_in_rings<'a>(
             let start = ring[index];
             let end = ring[(index + 1) % ring.len()];
 
-            let (distance, _) = segment_distance(point, start, end)?;
-            if distance <= tolerance {
-                return Ok(true);
+            if distance_to_segment(point, start, end) <= tolerance {
+                return true;
             }
 
-            // Avoid direct cross products and x-intersection division on unscaled
-            // f64 coordinates: finite inputs can still overflow those intermediates.
-            let orientation = scaled_orientation(start, end, point);
-            if (start.y > point.y) != (end.y > point.y) {
-                let crosses_right = if end.y > start.y {
-                    orientation > 0.0
-                } else {
-                    orientation < 0.0
-                };
-                if crosses_right {
+            // Normalize each orientation calculation before multiplying. Finite
+            // f64 coordinates can still overflow cross products when their
+            // magnitudes are large; the common positive scale preserves signs
+            // and ray-crossing order while keeping all intermediates bounded.
+            let scale = coordinate_scale(point, start, end);
+            let point_x = point.x / scale;
+            let point_y = point.y / scale;
+            let start_x = start.x / scale;
+            let start_y = start.y / scale;
+            let end_x = end.x / scale;
+            let end_y = end.y / scale;
+
+            let cross = (end_x - start_x) * (point_y - start_y)
+                - (point_x - start_x) * (end_y - start_y);
+            if start_y <= point_y {
+                if end_y > point_y && cross > 0.0 {
+                    winding_number += 1;
+                }
+            } else if end_y <= point_y && cross < 0.0 {
+                winding_number -= 1;
+            }
+
+            if (start_y > point_y) != (end_y > point_y) {
+                let intersection_x = start_x
+                    + (point_y - start_y) * (end_x - start_x) / (end_y - start_y);
+                if intersection_x > point_x {
                     crossings = !crossings;
                     if end.y > start.y {
                         winding_number += 1;
@@ -714,21 +729,41 @@ fn point_in_rings<'a>(
     })
 }
 
-/// Returns the signed orientation using normalized deltas, keeping products bounded.
-fn scaled_orientation(start: Point, end: Point, point: Point) -> f64 {
-    let dx = end.x * 0.5 - start.x * 0.5;
-    let dy = end.y * 0.5 - start.y * 0.5;
-    let px = point.x * 0.5 - start.x * 0.5;
-    let py = point.y * 0.5 - start.y * 0.5;
-    let scale = dx.abs().max(dy.abs()).max(px.abs()).max(py.abs());
-    if scale == 0.0 {
-        return 0.0;
-    }
-    let dx = dx / scale;
-    let dy = dy / scale;
-    let px = px / scale;
-    let py = py / scale;
-    dx.mul_add(py, -(dy * px))
+fn coordinate_scale(point: Point, start: Point, end: Point) -> f64 {
+    point
+        .x
+        .abs()
+        .max(point.y.abs())
+        .max(start.x.abs())
+        .max(start.y.abs())
+        .max(end.x.abs())
+        .max(end.y.abs())
+        .max(1.0)
+}
+
+fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
+    // Scale coordinates before subtraction/squaring so finite but extreme input
+    // cannot turn the projection into Inf/Inf (NaN), which previously caused
+    // boundary tests to silently miss.
+    let scale = coordinate_scale(point, start, end);
+    let point = Point::new(point.x / scale, point.y / scale);
+    let start = Point::new(start.x / scale, start.y / scale);
+    let end = Point::new(end.x / scale, end.y / scale);
+
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let length_squared = dx * dx + dy * dy;
+    let normalized_distance = if length_squared <= f64::EPSILON {
+        (point.x - start.x).hypot(point.y - start.y)
+    } else {
+        let projection =
+            (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared)
+                .clamp(0.0, 1.0);
+        let nearest_x = start.x + projection * dx;
+        let nearest_y = start.y + projection * dy;
+        (point.x - nearest_x).hypot(point.y - nearest_y)
+    };
+    normalized_distance * scale
 }
 
 #[cfg(test)]

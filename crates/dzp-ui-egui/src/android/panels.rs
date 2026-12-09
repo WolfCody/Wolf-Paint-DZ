@@ -233,6 +233,22 @@ impl DzpApp {
         changed |= ui
             .add(egui::Slider::new(&mut settings.flow, 0.0..=1.0).text("Flow"))
             .changed();
+        ui.label("Stylus pressure response");
+        let mut pressure_curve = settings.pressure_curve;
+        let mut pressure_curve_changed = false;
+        pressure_curve_changed |= ui
+            .add(egui::Slider::new(&mut pressure_curve.low, 0.0..=pressure_curve.mid).text("Light pressure"))
+            .changed();
+        pressure_curve_changed |= ui
+            .add(egui::Slider::new(&mut pressure_curve.mid, pressure_curve.low..=pressure_curve.high).text("Medium pressure"))
+            .changed();
+        pressure_curve_changed |= ui
+            .add(egui::Slider::new(&mut pressure_curve.high, pressure_curve.mid..=1.0).text("Firm pressure"))
+            .changed();
+        if pressure_curve_changed {
+            settings.pressure_curve = pressure_curve;
+            changed = true;
+        }
         if settings.tip == core_brush::BrushTip::Chisel {
             changed |= ui
                 .add(
