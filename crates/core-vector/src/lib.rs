@@ -10,6 +10,9 @@ use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU64;
 
+mod editing;
+pub use editing::{Bounds, SelectionTarget, VectorHit, VectorSelection};
+
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
 pub const MAX_VECTOR_NODES: usize = 100_000;
 pub const MAX_GROUP_DEPTH: usize = 64;
