@@ -120,11 +120,11 @@ impl HistoryEntry {
                 tiles,
                 upper_snapshot,
                 ..
-            } => tiles.cost_bytes().saturating_add(
-                upper_snapshot
-                    .as_ref()
-                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
-            ),
+            } => tiles
+                .cost_bytes()
+                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
+                    snapshot.store.len().saturating_mul(TILE_BYTES)
+                })),
         }
     }
 
@@ -604,21 +604,23 @@ impl History {
             return false;
         };
         if !valid || upper_snapshot.is_none() {
-            let cost = tiles.cost_bytes().saturating_add(
-                upper_snapshot
-                    .as_ref()
-                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
-            );
+            let cost =
+                tiles
+                    .cost_bytes()
+                    .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
+                        snapshot.store.len().saturating_mul(TILE_BYTES)
+                    }));
             self.past_used = self.past_used.saturating_sub(cost);
             self.shared_budget.release(cost);
             return false;
         }
 
-        let previous_cost = tiles.cost_bytes().saturating_add(
-            upper_snapshot
-                .as_ref()
-                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
-        );
+        let previous_cost =
+            tiles
+                .cost_bytes()
+                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
+                    snapshot.store.len().saturating_mul(TILE_BYTES)
+                }));
         if document
             .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
             .is_err()
@@ -634,7 +636,10 @@ impl History {
         }
         let Some(inverse) = swap_tiles(&tiles, document) else {
             let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
-            debug_assert!(rollback.is_ok(), "merge Undo rollback must be allocation-free");
+            debug_assert!(
+                rollback.is_ok(),
+                "merge Undo rollback must be allocation-free"
+            );
             self.past.push_back(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
@@ -646,11 +651,12 @@ impl History {
         };
 
         tiles = inverse;
-        let next_cost = tiles.cost_bytes().saturating_add(
-            upper_snapshot
-                .as_ref()
-                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
-        );
+        let next_cost =
+            tiles
+                .cost_bytes()
+                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
+                    snapshot.store.len().saturating_mul(TILE_BYTES)
+                }));
         debug_assert!(
             next_cost <= previous_cost,
             "Undo of Merge Down must not increase retained snapshot cost"
@@ -741,7 +747,10 @@ impl History {
         }
         let Some(inverse) = swap_tiles(&tiles, document) else {
             let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
-            debug_assert!(rollback.is_ok(), "merge Redo rollback must restore the layer");
+            debug_assert!(
+                rollback.is_ok(),
+                "merge Redo rollback must restore the layer"
+            );
             let _ = self.shared_budget.try_replace(next_cost, previous_cost);
             self.future.push(HistoryEntry::MergedLayer {
                 lower_layer,
@@ -754,11 +763,12 @@ impl History {
         };
 
         tiles = inverse;
-        let committed_cost = tiles.cost_bytes().saturating_add(
-            upper_snapshot
-                .as_ref()
-                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
-        );
+        let committed_cost =
+            tiles
+                .cost_bytes()
+                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
+                    snapshot.store.len().saturating_mul(TILE_BYTES)
+                }));
         self.future_used = self.future_used.saturating_sub(previous_cost);
         self.past_used = self.past_used.saturating_add(committed_cost);
         debug_assert_eq!(committed_cost, next_cost);

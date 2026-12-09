@@ -356,8 +356,7 @@ impl DzpApp {
         let bottom_px = (content.bottom as f32).clamp(0.0, window_height_px);
         let native_content_rect = (right_px > left_px && bottom_px > top_px).then(|| {
             egui::Rect::from_min_max(
-                screen_rect.min
-                    + egui::vec2(left_px / pixels_per_point, top_px / pixels_per_point),
+                screen_rect.min + egui::vec2(left_px / pixels_per_point, top_px / pixels_per_point),
                 screen_rect.min
                     + egui::vec2(right_px / pixels_per_point, bottom_px / pixels_per_point),
             )

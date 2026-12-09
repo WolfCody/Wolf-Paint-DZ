@@ -271,16 +271,14 @@ impl DrawingSession {
         let lower_store = document.layer_store(lower_layer).ok_or_else(|| {
             RpxError::Internal("Merge Down destination tile store is missing".into())
         })?;
-        let upper_store = document.layer_store(upper_layer).ok_or_else(|| {
-            RpxError::Internal("Merge Down source tile store is missing".into())
+        let upper_store = document
+            .layer_store(upper_layer)
+            .ok_or_else(|| RpxError::Internal("Merge Down source tile store is missing".into()))?;
+        let coordinates = lower_store.try_union_coords(upper_store).map_err(|error| {
+            RpxError::Internal(format!(
+                "unable to reserve Merge Down tile coordinate list: {error}"
+            ))
         })?;
-        let coordinates = lower_store
-            .try_union_coords(upper_store)
-            .map_err(|error| {
-                RpxError::Internal(format!(
-                    "unable to reserve Merge Down tile coordinate list: {error}"
-                ))
-            })?;
         let mut tile_snapshots = Vec::new();
         tile_snapshots
             .try_reserve_exact(coordinates.len())

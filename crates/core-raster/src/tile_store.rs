@@ -359,8 +359,7 @@ impl TileStore {
                     let destination = self.pixel(x, y);
                     let source = over.pixel(x, y);
                     let source_alpha = f32::from(source[3]) / 255.0 * source_opacity;
-                    let destination_alpha = f32::from(destination[3]) / 255.0
-                        * destination_opacity;
+                    let destination_alpha = f32::from(destination[3]) / 255.0 * destination_opacity;
                     let inverse_source = 1.0 - source_alpha;
                     let alpha = source_alpha + destination_alpha * inverse_source;
 
@@ -670,7 +669,10 @@ mod tests {
         let before_source = source.pixel(TILE_SIZE, 0);
 
         let result = destination.try_composite_over(&source, 1.0, 1.0);
-        assert!(matches!(result, Err(TileStoreMutationError::BudgetExceeded(_))));
+        assert!(matches!(
+            result,
+            Err(TileStoreMutationError::BudgetExceeded(_))
+        ));
         assert_eq!(destination.pixel(0, 0), before_destination);
         assert_eq!(source.pixel(TILE_SIZE, 0), before_source);
         assert_eq!(budget.used_bytes(), TILE_BYTES * 2);
