@@ -20,14 +20,13 @@ use jni::{
 };
 use winit::platform::android::activity::AndroidApp;
 
+use crate::saf_transfer::{MAX_PROJECT_TRANSFER_BYTES, MAX_RASTER_EXPORT_BYTES};
+
 const REQUEST_OPEN_PROJECT: i32 = 0xD30;
 const REQUEST_SAVE_PROJECT: i32 = 0xD31;
 const REQUEST_EXPORT_PNG: i32 = 0xD32;
 const REQUEST_EXPORT_JPEG: i32 = 0xD33;
 const REQUEST_EXPORT_WEBP: i32 = 0xD34;
-
-const MAX_PROJECT_TRANSFER_BYTES: u64 = crate::saf_transfer::MAX_PROJECT_TRANSFER_BYTES;
-const MAX_RASTER_EXPORT_BYTES: u64 = crate::saf_transfer::MAX_RASTER_EXPORT_BYTES;
 
 const STAGING_RPX_NAME: &str = ".dzp-saf-export.rpx";
 const STAGING_PNG_NAME: &str = ".dzp-saf-export.png";
