@@ -106,7 +106,7 @@ pub(crate) fn request_image_permission(app: &AndroidApp) {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
         let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
             jni::bind_java_type! {
-                AndroidActivity => "android/app/Activity"
+                AndroidActivity => "android.app.Activity"
             }
             let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
             let activity =
@@ -216,7 +216,7 @@ pub(crate) fn export_path(
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
     vm.attach_current_thread(|env| -> Result<String, StorageError> {
         jni::bind_java_type! {
-            AndroidActivity => "android/app/Activity"
+            AndroidActivity => "android.app.Activity"
         }
         let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
         let activity = unsafe {
@@ -385,7 +385,8 @@ pub(crate) fn export_path(
             )
             .and_then(|value| value.l())
             .map_err(StorageError::from)?;
-        let uri_string = jni::objects::JString::from(uri_object)
+        let uri_string = jni::objects::JString::cast_local(env, uri_object)
+            .map_err(StorageError::from)?
             .try_to_string(env)
             .map_err(StorageError::from)?;
         Ok(uri_string)

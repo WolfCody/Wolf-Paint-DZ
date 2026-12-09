@@ -593,7 +593,6 @@ impl DzpApp {
         }
 
         let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
-        let drawer_width = (safe_area_rect.width() * 0.72).clamp(220.0, 360.0);
         // Keep phone drawer sizing independent of saved/rendered window geometry.
         // This prevents a short first-frame drawer from shrinking its own content.
         let (phone_drawer_width, rotated_drawer_width, phone_drawer_height) =
