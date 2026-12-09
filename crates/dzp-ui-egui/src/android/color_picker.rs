@@ -7,6 +7,25 @@ use eframe::egui::{
 const HUE_SEGMENTS: usize = 180;
 const SV_STEPS: usize = 64;
 
+const QUICK_SWATCHES: [(&str, [u8; 3]); 16] = [
+    ("Black", [0, 0, 0]),
+    ("Charcoal", [48, 52, 58]),
+    ("Gray", [128, 128, 128]),
+    ("Silver", [192, 192, 192]),
+    ("White", [255, 255, 255]),
+    ("Red", [229, 57, 53]),
+    ("Orange", [251, 140, 0]),
+    ("Yellow", [253, 216, 53]),
+    ("Lime", [124, 179, 66]),
+    ("Green", [67, 160, 71]),
+    ("Cyan", [0, 172, 193]),
+    ("Blue", [30, 136, 229]),
+    ("Indigo", [57, 73, 171]),
+    ("Purple", [142, 36, 170]),
+    ("Magenta", [216, 27, 96]),
+    ("Brown", [109, 76, 65]),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Hsv {
     h: f32,
@@ -95,6 +114,10 @@ fn hsv_to_rgb(hsv: Hsv) -> [u8; 3] {
         ((g + m) * 255.0).round() as u8,
         ((b + m) * 255.0).round() as u8,
     ]
+}
+
+fn apply_quick_swatch(rgba: &mut [u8; 4], rgb: [u8; 3]) {
+    rgba[..3].copy_from_slice(&rgb);
 }
 
 fn hue_color(h: f32) -> Color32 {
@@ -303,6 +326,7 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
     let state_id = ui.id().with("hsv-square-picker-state");
     let stored = ui.ctx().data(|data| data.get_temp::<PickerState>(state_id));
     let mut hsv = restore_picker_hsv(stored, rgb);
+    let mut selected_swatch = None;
 
     ui.horizontal(|ui| {
         ui.label("Current");
@@ -320,6 +344,41 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
             Color32::from_rgba_unmultiplied(previous[0], previous[1], previous[2], previous[3]),
         );
     });
+
+    ui.add_space(8.0);
+    ui.label("Quick colors");
+    ui.horizontal_wrapped(|ui| {
+        for (name, swatch) in QUICK_SWATCHES {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
+            let center = rect.center();
+            let selected = [rgba[0], rgba[1], rgba[2]] == swatch;
+            ui.painter().circle_filled(center, 16.0, Color32::BLACK);
+            ui.painter().circle_filled(
+                center,
+                13.0,
+                Color32::from_rgb(swatch[0], swatch[1], swatch[2]),
+            );
+            ui.painter().circle_stroke(
+                center,
+                13.0,
+                Stroke::new(1.0, Color32::WHITE),
+            );
+            if selected {
+                ui.painter().circle_stroke(
+                    center,
+                    19.0,
+                    Stroke::new(2.0, Color32::from_rgb(92, 161, 255)),
+                );
+            }
+            if response.on_hover_text(name).clicked() {
+                selected_swatch = Some(swatch);
+            }
+        }
+    });
+    if let Some(swatch) = selected_swatch {
+        apply_quick_swatch(rgba, swatch);
+        hsv = rgb_to_hsv(swatch);
+    }
 
     ui.add_space(8.0);
     let available = ui.available_width().max(180.0);
@@ -429,6 +488,27 @@ pub fn show(ui: &mut Ui, rgba: &mut [u8; 4], previous: [u8; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_palette_contains_unique_named_colors() {
+        assert_eq!(QUICK_SWATCHES.len(), 16);
+        for (index, (name, rgb)) in QUICK_SWATCHES.iter().enumerate() {
+            assert!(!name.is_empty());
+            assert!(
+                !QUICK_SWATCHES[..index]
+                    .iter()
+                    .any(|(_, previous)| previous == rgb),
+                "duplicate quick color: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn applying_quick_swatch_preserves_alpha() {
+        let mut rgba = [12, 34, 56, 97];
+        apply_quick_swatch(&mut rgba, [0, 0, 0]);
+        assert_eq!(rgba, [0, 0, 0, 97]);
+    }
 
     #[test]
     fn sv_texture_image_matches_hsv_square_corners() {
