@@ -87,7 +87,9 @@ pub fn android_safe_content_rect(screen_rect: Rect, native_content_rect: Option<
         0.0
     };
     let top = candidate.top().max(screen_rect.top() + fallback_top);
-    let bottom = candidate.bottom().min(screen_rect.bottom() - fallback_bottom);
+    let bottom = candidate
+        .bottom()
+        .min(screen_rect.bottom() - fallback_bottom);
 
     if bottom <= top {
         candidate
