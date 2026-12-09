@@ -3,9 +3,9 @@
 > **Historical plan:** this document describes the former Kotlin/Compose editor. The active frontend is now the Pure Rust egui/eframe application. Use [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) for its current layout and [STAGE3_UI_ACCEPTANCE_2026-12-09.md](STAGE3_UI_ACCEPTANCE_2026-12-09.md) for the current layers/colour-panel implementation and acceptance status. The “Stage 3” heading below is the old UI-stage label, not the separate vector/SVG Stage 3 in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 
-> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+> **Current source snapshot:** see [FUNCTION_IMPLEMENTATION_STATUS.md](FUNCTION_IMPLEMENTATION_STATUS.md), [PURE_RUST_MIGRATION.md](PURE_RUST_MIGRATION.md) and [CI.md](CI.md). The dated status refreshes below are historical records, not current-main acceptance evidence.
 
-The original plan was written for the Kotlin/Compose editor. The active editor UI has since moved to egui. The legacy Android app remains a compatibility fallback; the one Java NativeActivity adapter still provides Android framework callbacks. Do not reintroduce a second drawing engine or remove the fallback/platform adapter as part of editor UI work.
+The original plan was written for the Kotlin/Compose editor. The Kotlin/Compose application, Gradle project, legacy `core-ffi` bridge and custom Java Activity have since been retired. The active application is Pure Rust egui/eframe on the system `android.app.NativeActivity`; Winit owns NDK lifecycle, input, focus and inset events, while Rust JNI calls the required Android framework APIs. There is no Java/Kotlin compatibility frontend or Activity-result/SAF picker. The built-in file browser respects Android scoped-storage access, and exports use MediaStore. Do not reintroduce a second drawing engine or a legacy Android application layer.
 
 ## Design reading
 
@@ -16,7 +16,7 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 ## Safe migration rules
 
 1. Rust remains the source of truth for documents, raster pixels, layers, brushes, history, viewport transforms, project I/O and editor operations.
-2. egui is the active editor UI. Keep Android lifecycle, SAF, native pointer metadata and insets in the narrow platform adapter; do not move drawing or document state into a second Android-side engine.
+2. egui is the active editor UI. Keep lifecycle, native pointer metadata, focus and insets on the system NativeActivity/Winit NDK path; call Android framework APIs through Rust JNI only where required. Do not reintroduce a Java Activity or SAF Activity-result bridge, and do not move drawing or document state into a second Android-side engine.
 3. Keep `CanvasInputGate`, the native stylus router and the Rust input/session ordering. A pointer that starts on a UI panel must not become a canvas stroke when it crosses the panel edge.
 4. Add controls only when they invoke a real runtime operation. A visual placeholder is not an implemented feature.
 5. Keep the app offline. Do not add INTERNET permission, network clients, online brush feeds, analytics or cloud sync.
@@ -27,7 +27,7 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 
 ### Stage 1 — navigation and document context
 
-**Current implementation:** the egui editor provides a compact top action bar, document/gallery navigation, Undo/Redo, project open/save, image import, PNG/JPEG/WebP export, touch/handedness controls and optional diagnostics. Actions are connected to the Rust runtime or Android platform adapter; do not add status labels that imply a file was saved before the save operation succeeds.
+**Current implementation:** the egui editor provides a compact top action bar, document/gallery navigation, Undo/Redo, project open/save, image import, PNG/JPEG/WebP export, touch/handedness controls and optional diagnostics. Actions are connected to the Rust runtime, NativeActivity/Winit callbacks or bounded Rust JNI calls; do not add status labels that imply a file was saved before the save operation succeeds.
 
 ### Stage 2 — tool rail and brush controls
 
