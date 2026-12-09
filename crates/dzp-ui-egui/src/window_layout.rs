@@ -200,7 +200,12 @@ mod tests {
         ] {
             assert!(!restored.window(kind).unwrap().rotated);
         }
-        assert!(restored.window(FloatingWindowKind::Color).unwrap().collapsed);
+        assert!(
+            restored
+                .window(FloatingWindowKind::Color)
+                .unwrap()
+                .collapsed
+        );
     }
 
     #[test]
