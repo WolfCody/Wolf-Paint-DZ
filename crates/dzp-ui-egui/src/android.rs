@@ -836,13 +836,10 @@ impl DzpApp {
 
         if self.show_settings {
             let mut reset_panel_layout = false;
-            let close_requested = crate::ui::floating_drawers::show_settings_sheet(
-                ui.ctx(),
-                safe_area_rect,
-                |ui| {
+            let close_requested =
+                crate::ui::floating_drawers::show_settings_sheet(ui.ctx(), safe_area_rect, |ui| {
                     reset_panel_layout = self.show_editor_settings_panel(ui);
-                },
-            );
+                });
             if close_requested {
                 self.show_settings = false;
             }
