@@ -150,7 +150,6 @@ impl Flattener {
         arc: Arc,
         start_angle: f64,
         end_angle: f64,
-        start: Point,
         end: Point,
         depth: usize,
         output: &mut Vec<Point>,
@@ -178,16 +177,8 @@ impl Flattener {
 
         let middle_angle = midpoint_scalar(start_angle, end_angle);
         let middle = arc.point(middle_angle)?;
-        self.flatten_arc(
-            arc,
-            start_angle,
-            middle_angle,
-            start,
-            middle,
-            depth + 1,
-            output,
-        )?;
-        self.flatten_arc(arc, middle_angle, end_angle, middle, end, depth + 1, output)
+        self.flatten_arc(arc, start_angle, middle_angle, middle, depth + 1, output)?;
+        self.flatten_arc(arc, middle_angle, end_angle, end, depth + 1, output)
     }
 }
 
@@ -291,7 +282,6 @@ pub fn flatten_path(path: &PathGeometry, options: FlattenOptions) -> Result<Vec<
                         arc,
                         arc.start_angle,
                         arc.start_angle + arc.sweep_angle,
-                        from,
                         *to,
                         0,
                         &mut points,
