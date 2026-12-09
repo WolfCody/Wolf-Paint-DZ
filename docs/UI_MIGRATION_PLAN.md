@@ -49,9 +49,9 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 
 ### Stage 4 — stabilization and stylus response
 
-**Current implementation:** the Rust input path has One-Euro filtering and receives native pointer metadata including pressure, tilt, orientation, buttons and tool classification. Pressure is used by the brush pipeline. The brush exposes an editable, monotonic three-anchor pressure response curve (light, medium and firm) and applies it in the core stroke raster path.
+**Source implementation in the current Stage 4 slice:** native pressure and stylus axes travel from the Android MotionEvent queue through the Rust router, EditorRuntime and DrawingSession into the active StrokeState and production StrokeBuffer. Pressure uses the existing user-editable monotonic three-anchor response curve. Optional tilt dynamics generate a bounded, direction-aligned elliptical footprint; inclination and orientation interpolate for resampled dabs, including the +/-PI wrap boundary. Tilt geometry is disabled by default, has a validated minimum-width ratio and invalid samples/settings fall back safely. The mobile Brush panel exposes the tilt toggle and minimum footprint width. See [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md).
 
-**Remaining:** tilt-sensitive brush geometry and device-calibrated palm rejection/pressure behaviour. Tilt and orientation are transported through the Android input bridge but are not yet applied to dab shape. Verify supported axes and ranges, eraser/button behaviour, hover, pressure response and latency on the target physical stylus device before claiming full stylus parity.
+**Remaining acceptance:** exact-head formatting, workspace tests, strict Clippy, Android ARM64/APK packaging and supply-chain gates must pass for the implementation commit. Physical-device calibration and acceptance remain mandatory: measure actual pressure/tilt ranges and latency; verify pen orientation, barrel buttons, eraser, hover, ACTION_CANCEL, multi-pointer ownership, palm rejection/cooldown, rotation and sustained drawing on supported Android stylus devices. Do not claim full stylus parity or device acceptance from host tests/CI alone.
 
 ### Stage 5 — persistence and file workflows
 
