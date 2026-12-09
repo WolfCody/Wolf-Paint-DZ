@@ -105,7 +105,7 @@ enum HistoryEntry {
     MergedLayer {
         lower_layer: LayerId,
         upper_layer: LayerId,
-        tiles: StrokeEntry,
+        lower_snapshot: Option<DocumentLayerSnapshot>,
         upper_snapshot: Option<DocumentLayerSnapshot>,
         valid: bool,
     },
@@ -117,14 +117,17 @@ impl HistoryEntry {
             Self::Tiles(entry) => entry.cost_bytes(),
             Self::CreatedLayer(layer) => layer.store.len().saturating_mul(TILE_BYTES),
             Self::MergedLayer {
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 ..
-            } => tiles
-                .cost_bytes()
-                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
-                    snapshot.store.len().saturating_mul(TILE_BYTES)
-                })),
+            } => lower_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES))
+                .saturating_add(
+                    upper_snapshot
+                        .as_ref()
+                        .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+                ),
         }
     }
 
@@ -139,18 +142,20 @@ impl HistoryEntry {
             Self::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             } => {
-                tiles.remove_layer(layer);
                 if *lower_layer == layer || *upper_layer == layer {
                     *valid = false;
                 }
-                if let Some(snapshot) = upper_snapshot
-                    && snapshot.metadata.id == layer
+                if lower_snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.metadata.id == layer)
+                    || upper_snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.metadata.id == layer)
                 {
-                    snapshot.metadata.id = LayerId(0);
                     *valid = false;
                 }
             }
@@ -406,10 +411,12 @@ impl History {
         &mut self,
         lower_layer: LayerId,
         upper_layer: LayerId,
-        tiles: StrokeEntry,
+        lower_snapshot: DocumentLayerSnapshot,
         upper_snapshot: DocumentLayerSnapshot,
     ) -> Result<(), HistoryPushError> {
-        if upper_snapshot.metadata.id != upper_layer {
+        if lower_snapshot.metadata.id != lower_layer
+            || upper_snapshot.metadata.id != upper_layer
+        {
             return Err(HistoryPushError {
                 requested_bytes: usize::MAX,
                 budget_bytes: self.budget,
@@ -418,7 +425,7 @@ impl History {
         let entry = HistoryEntry::MergedLayer {
             lower_layer,
             upper_layer,
-            tiles,
+            lower_snapshot: Some(lower_snapshot),
             upper_snapshot: Some(upper_snapshot),
             valid: true,
         };
@@ -595,7 +602,7 @@ impl History {
         let HistoryEntry::MergedLayer {
             lower_layer,
             upper_layer,
-            mut tiles,
+            mut lower_snapshot,
             mut upper_snapshot,
             valid,
         } = entry
@@ -603,72 +610,106 @@ impl History {
             self.past.push_back(entry);
             return false;
         };
-        if !valid || upper_snapshot.is_none() {
-            let cost =
-                tiles
-                    .cost_bytes()
-                    .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
-                        snapshot.store.len().saturating_mul(TILE_BYTES)
-                    }));
-            self.past_used = self.past_used.saturating_sub(cost);
-            self.shared_budget.release(cost);
+        let previous_cost = lower_snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES))
+            .saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            );
+        if !valid || lower_snapshot.is_none() || upper_snapshot.is_none() {
+            self.past_used = self.past_used.saturating_sub(previous_cost);
+            self.shared_budget.release(previous_cost);
             return false;
         }
 
-        let previous_cost =
-            tiles
-                .cost_bytes()
-                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
-                    snapshot.store.len().saturating_mul(TILE_BYTES)
-                }));
-        if document
-            .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
-            .is_err()
-        {
+        // Undo restores both complete layer snapshots, including layer metadata.
+        // The merged lower store is the one snapshot retained for the Redo branch.
+        let Some(merged_lower) = document.layer_store(lower_layer) else {
             self.past.push_back(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
-                upper_snapshot,
-                valid,
-            });
-            return false;
-        }
-        let Some(inverse) = swap_tiles(&tiles, document) else {
-            let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
-            debug_assert!(
-                rollback.is_ok(),
-                "merge Undo rollback must be allocation-free"
-            );
-            self.past.push_back(HistoryEntry::MergedLayer {
-                lower_layer,
-                upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             });
             return false;
         };
+        if document.layer_store(upper_layer).is_some() {
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                lower_snapshot,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+        let next_cost = merged_lower.len().saturating_mul(TILE_BYTES);
+        if next_cost > self.budget
+            || self.future_used.saturating_add(next_cost) > self.budget
+            || !self.shared_budget.try_replace(previous_cost, next_cost)
+        {
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                lower_snapshot,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
 
-        tiles = inverse;
-        let next_cost =
-            tiles
-                .cost_bytes()
-                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
-                    snapshot.store.len().saturating_mul(TILE_BYTES)
-                }));
-        debug_assert!(
-            next_cost <= previous_cost,
-            "Undo of Merge Down must not increase retained snapshot cost"
-        );
+        if document
+            .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
+            .is_err()
+        {
+            let _ = self.shared_budget.try_replace(next_cost, previous_cost);
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                lower_snapshot,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+        if document
+            .exchange_layer_snapshot(lower_layer, &mut lower_snapshot)
+            .is_err()
+        {
+            let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
+            debug_assert!(
+                rollback.is_ok(),
+                "Merge Down Undo must restore the removed upper layer"
+            );
+            let _ = self.shared_budget.try_replace(next_cost, previous_cost);
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                lower_snapshot,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+
+        let actual_cost = lower_snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES))
+            .saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            );
+        debug_assert_eq!(actual_cost, next_cost);
         self.past_used = self.past_used.saturating_sub(previous_cost);
-        self.future_used = self.future_used.saturating_add(next_cost);
-        self.shared_budget
-            .release(previous_cost.saturating_sub(next_cost));
+        self.future_used = self.future_used.saturating_add(actual_cost);
         self.future.push(HistoryEntry::MergedLayer {
             lower_layer,
             upper_layer,
-            tiles,
+            lower_snapshot,
             upper_snapshot,
             valid,
         });
@@ -685,7 +726,7 @@ impl History {
         let HistoryEntry::MergedLayer {
             lower_layer,
             upper_layer,
-            mut tiles,
+            mut lower_snapshot,
             mut upper_snapshot,
             valid,
         } = entry
@@ -693,30 +734,49 @@ impl History {
             self.future.push(entry);
             return false;
         };
-        if !valid || upper_snapshot.is_some() {
+        let previous_cost = lower_snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES))
+            .saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            );
+        if !valid || lower_snapshot.is_none() || upper_snapshot.is_some() {
             self.future.push(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             });
             return false;
         }
 
-        let previous_cost = tiles.cost_bytes();
-        let Some(upper_store) = document.layer_store(upper_layer) else {
+        let Some(lower) = document.layer_store(lower_layer) else {
             self.future.push(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             });
             return false;
         };
-        let upper_snapshot_cost = upper_store.len().saturating_mul(TILE_BYTES);
-        let next_cost = previous_cost.saturating_add(upper_snapshot_cost);
+        let Some(upper) = document.layer_store(upper_layer) else {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                lower_snapshot,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+        let next_cost = lower_snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES))
+            .saturating_add(upper.len().saturating_mul(TILE_BYTES));
         if next_cost > self.budget
             || self.past_used.saturating_add(next_cost) > self.budget
             || !self.shared_budget.try_replace(previous_cost, next_cost)
@@ -724,13 +784,15 @@ impl History {
             self.future.push(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             });
             return false;
         }
 
+        // These exchanges replace live layers in-place, so their metadata and tile
+        // stores are restored without allocating new pixel payloads.
         if document
             .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
             .is_err()
@@ -739,43 +801,47 @@ impl History {
             self.future.push(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             });
             return false;
         }
-        let Some(inverse) = swap_tiles(&tiles, document) else {
+        if document
+            .exchange_layer_snapshot(lower_layer, &mut lower_snapshot)
+            .is_err()
+        {
             let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
             debug_assert!(
                 rollback.is_ok(),
-                "merge Redo rollback must restore the layer"
+                "Merge Down Redo must restore the live upper layer"
             );
             let _ = self.shared_budget.try_replace(next_cost, previous_cost);
             self.future.push(HistoryEntry::MergedLayer {
                 lower_layer,
                 upper_layer,
-                tiles,
+                lower_snapshot,
                 upper_snapshot,
                 valid,
             });
             return false;
-        };
+        }
 
-        tiles = inverse;
-        let committed_cost =
-            tiles
-                .cost_bytes()
-                .saturating_add(upper_snapshot.as_ref().map_or(0, |snapshot| {
-                    snapshot.store.len().saturating_mul(TILE_BYTES)
-                }));
+        let actual_cost = lower_snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES))
+            .saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            );
+        debug_assert_eq!(actual_cost, next_cost);
         self.future_used = self.future_used.saturating_sub(previous_cost);
-        self.past_used = self.past_used.saturating_add(committed_cost);
-        debug_assert_eq!(committed_cost, next_cost);
+        self.past_used = self.past_used.saturating_add(actual_cost);
         self.past.push_back(HistoryEntry::MergedLayer {
             lower_layer,
             upper_layer,
-            tiles,
+            lower_snapshot,
             upper_snapshot,
             valid,
         });
