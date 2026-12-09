@@ -1,6 +1,6 @@
 use core_vector::{
-    Color, FlattenOptions, PathCommand, PathGeometry, Point, StrokeCap, StrokeJoin, StrokeStyle,
-    VectorError, flatten_path, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS,
+    Color, FlattenOptions, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS, PathCommand,
+    PathGeometry, Point, StrokeCap, StrokeJoin, StrokeStyle, VectorError, flatten_path,
 };
 
 fn path(commands: Vec<PathCommand>) -> PathGeometry {
@@ -95,8 +95,7 @@ fn caller_segment_budget_is_enforced_before_unbounded_output_growth() {
     ]);
     assert!(matches!(
         flatten_path(&source, opts(0.001, 1)),
-        Err(VectorError::TooManyFlattenedSegments)
-            | Err(VectorError::FlatteningDepthExceeded)
+        Err(VectorError::TooManyFlattenedSegments) | Err(VectorError::FlatteningDepthExceeded)
     ));
     assert!(matches!(
         flatten_path(&source, opts(0.25, MAX_FLATTENED_SEGMENTS + 1)),
@@ -158,7 +157,10 @@ fn generated_finite_cubics_are_repeatable_and_respect_the_segment_cap() {
             .iter()
             .map(|subpath| subpath.points.len().saturating_sub(1))
             .sum();
-        assert!(segment_count <= 4096, "segment cap exceeded for seed {seed}");
+        assert!(
+            segment_count <= 4096,
+            "segment cap exceeded for seed {seed}"
+        );
         assert!(first.iter().flat_map(|s| &s.points).all(|p| p.is_finite()));
     }
 }
