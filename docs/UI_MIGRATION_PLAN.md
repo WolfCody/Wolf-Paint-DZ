@@ -1,66 +1,93 @@
-# Wolf Paint DZ — editor UI migration plan
+# Wolf Paint DZ — editor UI and feature migration plan
 
-> **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
+**Current audited source:** `main` at `725361c98e60c7f2ad2669abf600cc35c5650a01` (checked 2026-12-09).  
+**Active Android UI:** `crates/dzp-ui-egui` — Pure Rust egui/eframe NativeActivity application.  
+**Current implementation audit:** [FUNCTION_IMPLEMENTATION_STATUS.md](FUNCTION_IMPLEMENTATION_STATUS.md).  
+**Mobile UI details:** [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) and [FLOATING_EDITOR_WINDOWS.md](FLOATING_EDITOR_WINDOWS.md).
 
-**Base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129).  
-**Visual sources:** owner-supplied workspace and brush-library references in [EDITOR_UI_REFERENCE.md](EDITOR_UI_REFERENCE.md).
+The original plan was written for the Kotlin/Compose editor. The active editor UI has since moved to egui. The legacy Android app remains a compatibility fallback; the one Java NativeActivity adapter still provides Android framework callbacks. Do not reintroduce a second drawing engine or remove the fallback/platform adapter as part of editor UI work.
 
 ## Design reading
 
-The primary reference is a dark, compact drawing workspace: a persistent canvas, short top navigation, tool access to the left, layer and colour panels to the right, and brush controls close to the bottom. The brush-library reference is a separate catalogue screen/panel: search and category tabs, brush previews, and editable size/opacity values.
+The visual target is a dark, compact drawing workspace: a persistent canvas, short top navigation, tool access near the screen edge, layer and colour controls close to the canvas, and brush parameters that remain reachable on phones. The brush-library reference is a separate local catalogue with search, category tabs, brush previews and editable parameters.
 
-The present app already has the dark workspace/page treatment, a top action bar, a two-tool Brush/Eraser rail, a bottom brush-control area, and a mobile layer/brush panel workflow. PR #129 adds the layer/colour dock for workspaces at least 560 dp wide. The screenshot is therefore a target, not a list of controls that should all be drawn immediately.
+The screenshot is a functional reference, not a requirement to copy third-party branding or to expose unfinished tools. Every visible control must call a real Rust runtime operation.
 
 ## Safe migration rules
 
-1. Rust remains the source of truth for document pixels, layers, strokes, history, and viewport transforms. Kotlin/Compose owns presentation and Android lifecycle.
-2. Keep `CanvasSurfaceView`, `InputDispatcher`, the FIFO native command queue and the existing `EditorViewModel` action methods. UI work must not replace the SurfaceView with Compose Canvas or move drawing into Kotlin.
-3. Add controls only when they call a real engine/ViewModel operation. A visual placeholder is not an implemented feature.
-4. Keep the app offline. Do not add network permissions, online brush feeds, analytics or cloud sync.
-5. Every UI iteration must preserve the white document page, gray workspace, transparent raster layers, stylus priority and viewport-coordinate mapping.
-6. Require Kotlin unit tests, Rust tests/Android target checks, APK/R8 verification and relevant emulator presentation tests. Physical Android-device acceptance remains separate.
+1. Rust remains the source of truth for documents, raster pixels, layers, brushes, history, viewport transforms, project I/O and editor operations.
+2. egui is the active editor UI. Keep Android lifecycle, SAF, native pointer metadata and insets in the narrow platform adapter; do not move drawing or document state into a second Android-side engine.
+3. Keep `CanvasInputGate`, the native stylus router and the Rust input/session ordering. A pointer that starts on a UI panel must not become a canvas stroke when it crosses the panel edge.
+4. Add controls only when they invoke a real runtime operation. A visual placeholder is not an implemented feature.
+5. Keep the app offline. Do not add INTERNET permission, network clients, online brush feeds, analytics or cloud sync.
+6. Preserve the transparent document model and presentation-only page/workspace background. UI panels must respect Android safe insets and must not intercept contacts intended for the canvas.
+7. Run formatting, workspace tests, strict Clippy, Android target checks and the exact-head Pure Rust Android workflow. CI success does not replace physical Android-device acceptance.
 
 ## Migration stages
 
-### Stage 1 — top navigation and document context
+### Stage 1 — navigation and document context
 
-**Current state:** Back, Undo, Redo, Brush settings, finger draw/pan and Layers already work. PR #116/#118 supply the compact dark top bar.
-
-**This iteration:** show the open document name returned by `NativeEngine.documentName(handle)` instead of a generic title, and replace the generic brush-settings glyph with a small swatch of the current `BrushState` colour. The swatch remains the same button and opens the existing brush panel. If the native handle cannot provide a name, use the localized fallback title.
-
-**Explicitly excluded:** Save/Autosave, a “saved” status, zoom percentage, Raster/Vector toggle and settings buttons that do not yet have working backends. Documents are currently in-memory only.
+**Current implementation:** the egui editor provides a compact top action bar, document/gallery navigation, Undo/Redo, project open/save, image import, PNG/JPEG/WebP export, touch/handedness controls and optional diagnostics. Actions are connected to the Rust runtime or Android platform adapter; do not add status labels that imply a file was saved before the save operation succeeds.
 
 ### Stage 2 — tool rail and brush controls
 
-**Implemented baseline:** Brush and Eraser are the only real tools on the canvas rail. Size, hardness, opacity, flow and RGB colour are connected to the brush state.
+**Current implementation:** the edge rail exposes brush size and opacity controls; the bottom dock provides Brush/Eraser, Color, Layers and additional actions. The local brush library contains 64 built-in recipes in eight categories, with search, previews and editable size, hardness, opacity, flow, colour and tip angle. Nine procedural tip families are implemented in the Rust brush engine, and the One-Euro input stabilizer has a 0–10 control.
 
-**Next:** refine the compact selector, keep touch targets accessible, and then build a local brush catalogue with search, category tabs, preview, user brushes and brush-specific parameters. Keep catalogue data local. Do not claim ibis Paint QR or Photoshop ABR import until parsers are validated against genuine sample files.
+**Explicit limits:** the presets are local procedural recipes, not imported ibisPaint or Photoshop brushes. Custom texture-tip import, ibisPaint `.ipcfg`/QR parsing, Photoshop ABR import, user-saved brush collections, user-defined pressure curves, tilt-shaped dabs and wet-pigment mixing are not claimed as implemented.
 
 ### Stage 3 — layers and colour panels
 
-**Implemented on wide layouts by PR #129:** right dock with active-layer selection, visibility, lock/unlock, opacity, add/manage actions, a hue/saturation/value picker, hex readout and fixed colour swatches.
+**Source implementation complete on the audited main:**
 
-**Remaining:** adapt these controls for narrow phones without blocking the canvas or intercepting stylus input; add panel collapse/drag/docking only after a persisted HUD-layout model exists. Layer locking is Rust-backed and is serialized with pointer input; keep that command ordering.
+- The Layers panel is connected to Rust document/session APIs for add, remove, select, rename, reorder, visibility, opacity, lock/unlock and duplicate. Reordering uses an explicit drag grip or directional controls; layer controls do not act as a drawing surface.
+- The Color panel edits the active Rust brush colour. It provides a hue strip, saturation/value square, alpha control, current/previous colour preview and hexadecimal readout. Hue is retained while selecting black or gray; the saturation/value field uses a cached texture with an allocation-fallible mesh fallback.
+- At widths below 600 dp, Brush, Layers and Color are compact foreground drawers. The canvas remains visible, and input routing rejects contacts that begin inside a drawer while allowing canvas contacts outside it. A canvas stroke temporarily hides open drawers and restores them after the stroke.
+- At 600 dp and above, the panels use independent egui windows. The floating-window geometry model clamps positions and sizes to the safe content rectangle, handles overlap/z-order and reclamps after viewport changes.
+- The phone drawer header supports a deliberate long-press drag and collapse/expand. Tablet windows support native egui move/resize/collapse interactions. These positions are editor-session state; they are **not** persisted across application restarts and must not be described as a persistent customizable HUD.
+
+**Remaining Stage 3 gate:** physical phone/tablet acceptance is still required. The current CI workflow verifies source/build/package properties but does not prove Android touch ergonomics, stylus pass-through or rotation behaviour on physical hardware. Persistent HUD profiles, cross-restart panel geometry and a generalized docking/layout editor are separate future work, not claimed by this stage.
 
 ### Stage 4 — stabilization and stylus response
 
-The reference contains a stabilization slider and a pressure toggle. These should not be added as decorative controls. First define the data contract and tests for stabilization/resampling and pressure curves, implement the behavior in the Rust brush/input path, pass pressure/tilt/button data through the existing JNI input pipeline, and then expose the settings in Compose. Measure on the physical stylus device.
+**Current implementation:** the Rust input path has One-Euro filtering and receives native pointer metadata including pressure, tilt, orientation, buttons and tool classification. Pressure is used by the brush pipeline.
+
+**Remaining:** user-editable pressure response curves, tilt-sensitive brush geometry and device-calibrated palm rejection/pressure behaviour. Verify supported axes and ranges, eraser/button behaviour, hover and latency on the target physical stylus device before claiming full stylus parity.
 
 ### Stage 5 — persistence and file workflows
 
-Implement local save/reopen and the versioned `.rpx` format in Rust before displaying Save, Autosave or Saved indicators. Use atomic/crash-safe writes, a verified import/export boundary and Android SAF file descriptors. Keep the presentation-only white page out of transparent image exports.
+**Current implementation:** the Rust document model supports RPX v1 project save/open, atomic writes, app-private recovery snapshots and WAL-based recovery. The Android UI connects SAF project/image selection and bounded image decoding to the Rust import pipeline, with transform preview and transactional Apply. Flattened PNG, JPEG and lossless WebP exports are available.
 
-### Stage 6 — advanced tools and vector mode
+**Remaining acceptance:** exercise provider compatibility, interruption/fault recovery, rotation/resume and repeated open/save/export on physical Android devices. Do not describe project recovery as fully device-qualified until these tests are performed.
 
-Implement operations in Rust first, with tests, before adding buttons for selection/masks, fill, smudge, eyedropper, shapes, text, filters, animation or timelapse. The current Vector mode flag is not an editable vector editor; build a separate scene graph and serialization path before presenting it as a working mode.
+### Stage 6 — advanced raster tools, vector mode and animation
 
-## First-iteration acceptance checklist
+Implement each operation in Rust first, with deterministic tests, before adding a tool button. Selection/lasso masks, bucket fill, rulers/symmetry, general transform tools, shapes, gradients, text, production filters/materials, advanced blend modes, editable vector scene graph/SVG interoperability, animation timeline, onion skin and timelapse are not implied by the current UI.
 
-- The title is the current document name from the native engine; an unavailable/empty name falls back to the localized editor title.
-- The brush swatch reflects the current RGB values and updates when colour is changed in the right dock or brush panel.
-- Tapping the swatch opens the existing brush settings flow.
-- Back, Undo, Redo, touch mode and Layers retain their existing callbacks and test tags.
-- No new native drawing path, JNI method, dependency, network access or document-pixel mutation is introduced.
-- Existing SurfaceView/PixelCopy and stroke-order tests remain unchanged and pass.
+The Vector document flag is not an editable vector editor. The vector roadmap requires a separate editable scene graph, stable object IDs, serialization and SVG import/export that preserves unknown elements. Do not present the vector mode as functional until that work is complete.
+
+## Stage 3 source-level verification
+
+The audited source includes targeted tests for:
+
+- Layer display-order mapping and safe top/bottom reorder bounds.
+- Floating-window edge clamping, minimum/maximum dimensions, viewport changes, z-order, topmost hit-testing, canvas pass-through and collapse/expand.
+- Canvas pointer-origin ownership remaining latched until release/cancel.
+- HSV conversion, square/hue coordinate mapping, drag clamping and retaining hue for black/gray selections.
+
+The exact main build [run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623) passed workspace formatting, tests, strict Clippy, Android ARM64 compilation and APK manifest/ELF/ZIP alignment checks on the audited head. This is source/CI evidence, not physical-device acceptance.
+
+## Stage 3 physical-device acceptance checklist
+
+- [ ] On a narrow phone in portrait, open Brush, Layers and Color independently from the editor controls; verify that each panel fits inside the safe area and remains scrollable.
+- [ ] Open and overlap multiple panels where supported; verify correct foreground ordering, close and collapse/expand behaviour.
+- [ ] Drag a phone drawer by its title area and verify its content controls remain independently clickable. Confirm the position remains clamped after rotation and window resizing.
+- [ ] Tap and draw outside a panel. Confirm the canvas still receives the contact; confirm a stroke that starts inside a panel never leaks into the canvas.
+- [ ] With a physical stylus, draw both inside and outside panel bounds. Verify stylus priority, panel hit-testing and release/cancel ownership.
+- [ ] Change hue, saturation, value and alpha. Verify the preview, hex readout and brush colour agree, including black/gray selections and transparent colours.
+- [ ] Add, select, rename, duplicate, reorder, hide/show, lock/unlock, change opacity and remove layers. Verify that the final layer cannot be removed and that locking the active layer prevents subsequent drawing.
+- [ ] On a wide tablet layout, move, resize, collapse and reopen panels; rotate the device and verify all windows remain inside the safe area.
+- [ ] Repeat drawing, Undo/Redo and panel interactions after background/resume.
+
+Do not mark Stage 3 device-accepted until this checklist has been executed on the target Android phone and a wide-layout device. CI cannot substitute for these checks.
 
 🐾
