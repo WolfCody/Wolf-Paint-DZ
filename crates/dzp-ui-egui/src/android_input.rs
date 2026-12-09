@@ -264,7 +264,6 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     }
 }
 
-
 #[cfg(test)]
 mod sample_validation_tests {
     use super::*;
@@ -309,7 +308,16 @@ mod sample_validation_tests {
             assert_eq!(sample.action, PointerAction::Cancel);
             assert_eq!(sample.pointer_id, -1);
             assert!(sample.tool.is_stylus());
-            assert_eq!([sample.x, sample.y, sample.pressure, sample.tilt, sample.orientation], [0.0; 5]);
+            assert_eq!(
+                [
+                    sample.x,
+                    sample.y,
+                    sample.pressure,
+                    sample.tilt,
+                    sample.orientation
+                ],
+                [0.0; 5]
+            );
             assert_eq!(sample.event_time_nanos, 0);
         }
     }
