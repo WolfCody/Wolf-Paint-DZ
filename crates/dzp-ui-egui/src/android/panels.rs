@@ -264,34 +264,11 @@ impl DzpApp {
 
         ui.separator();
         ui.label("Stylus tilt geometry");
-        changed |= ui.checkbox(
-            &mut settings.tilt_dynamics.enabled,
-            "Use pen tilt to shape the brush footprint",
-        ).changed();
-        if settings.tilt_dynamics.enabled {
-            changed |= ui.add(
-                egui::Slider::new(
-                    &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
-                    core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
-                )
-                .text("Minimum footprint width"),
-            ).changed();
-            ui.small("The long axis follows the pen direction; a flatter pen creates a narrower footprint.");
-        }
-
-        if settings.tip == core_brush::BrushTip::Chisel {
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0)
-                        .text("Tip angle"),
-                )
-                .changed();
-        }
-
-        ui.separator();
-        ui.label("Stylus tilt shaping");
         changed |= ui
-            .checkbox(&mut settings.tilt_dynamics.enabled, "Enable tilt-sensitive footprint")
+            .checkbox(
+                &mut settings.tilt_dynamics.enabled,
+                "Use pen tilt to shape the brush footprint",
+            )
             .changed();
         if settings.tilt_dynamics.enabled {
             changed |= ui
@@ -300,7 +277,17 @@ impl DzpApp {
                         &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
                         core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
                     )
-                    .text("Minimum width ratio"),
+                    .text("Minimum footprint width"),
+                )
+                .changed();
+            ui.small("The long axis follows the pen direction; a flatter pen creates a narrower footprint.");
+        }
+
+        if settings.tip == core_brush::BrushTip::Chisel {
+            changed |= ui
+                .add(
+                    egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0)
+                        .text("Tip angle"),
                 )
                 .changed();
         }
