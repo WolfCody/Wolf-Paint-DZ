@@ -7,6 +7,7 @@
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod android_image_io;
 
+#[cfg(any(target_os = "android", test))]
 pub(crate) mod bounded_stream;
 
 pub mod floating_windows;
