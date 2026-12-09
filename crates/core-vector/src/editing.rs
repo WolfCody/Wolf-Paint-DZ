@@ -9,7 +9,6 @@ use crate::{
     VectorError, VectorLayerId, VectorNode, find_node_mut, flatten_path, remove_node_from,
     validate_node_shallow, validate_point,
 };
-use crate::{FillRule, FlattenOptions, flatten_path};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
