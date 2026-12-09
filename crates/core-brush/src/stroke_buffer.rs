@@ -1337,6 +1337,27 @@ mod tests {
     }
 
     #[test]
+    fn smudge_source_colours_are_averaged_by_added_coverage() {
+        let mut tile = CoverageTile::default();
+        tile.ensure_smudge_colors().unwrap();
+
+        let previous = tile.coverage(7);
+        tile.accumulate(7, 1_000).unwrap();
+        let current = tile.coverage(7);
+        tile.accumulate_smudge_color(7, previous, current, [255, 0, 0]);
+
+        let previous = current;
+        tile.accumulate(7, 1_000).unwrap();
+        let current = tile.coverage(7);
+        tile.accumulate_smudge_color(7, previous, current, [0, 0, 255]);
+
+        let colour = tile.smudge_color(7).unwrap();
+        assert!((120..=135).contains(&colour[0]));
+        assert_eq!(colour[1], 0);
+        assert!((120..=135).contains(&colour[2]));
+    }
+
+    #[test]
     fn sparse_coverage_tiles_store_only_touched_pixels() {
         let mut tile = CoverageTile::default();
         for index in [0u16, 255, 256, 4095, 65_535] {
