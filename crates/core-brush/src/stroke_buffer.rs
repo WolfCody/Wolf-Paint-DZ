@@ -1260,10 +1260,59 @@ mod tests {
     }
 
     #[test]
-    fn smudge_tip_keeps_safe_round_coverage_until_colour_accumulation_is_supported() {
-        let store = render_tip_preview(BrushTip::Smudge);
-        assert!(store.pixel(32, 32)[3] > 0);
-        assert!(store.pixel(39, 32)[3] > 0);
+    fn smudge_tip_commits_sampled_canvas_colour_instead_of_brush_colour() {
+        let mut store = TileStore::new();
+        store.set_pixel(32, 32, [128, 0, 0, 128]);
+        store.set_pixel(33, 32, [0, 128, 0, 128]);
+        let brush = Brush {
+            tip: BrushTip::Smudge,
+            color: [0, 0, 255, 255],
+            size: 4.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0)
+            .expect("smudge dab should render");
+        assert!(buffer.resident_bytes() >= SMUDGE_COLOR_TILE_RESERVATION_BYTES);
+        buffer
+            .commit(&mut store, &brush)
+            .expect("smudge colour should commit");
+
+        let target = store.pixel(33, 32);
+        assert!(target[0] > 0, "target should receive sampled red");
+        assert_eq!(target[2], 0, "configured blue must not replace sampled red");
+    }
+
+    #[test]
+    fn smudge_color_plane_reservation_failure_does_not_mutate_the_canvas() {
+        let mut store = TileStore::new();
+        store.set_pixel(32, 32, [128, 0, 0, 128]);
+        let before = store.pixel(32, 32);
+        let brush = Brush {
+            tip: BrushTip::Smudge,
+            size: 4.0,
+            ..Brush::default()
+        };
+        let base_reservation =
+            COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let mut buffer = StrokeBuffer::with_budget(
+            base_reservation + SMUDGE_COLOR_TILE_RESERVATION_BYTES - 1,
+        );
+
+        let result = buffer.accumulate_dab_and_preview(
+            &mut store,
+            64,
+            64,
+            &brush,
+            32.0,
+            32.0,
+            1.0,
+        );
+        assert!(matches!(result, Err(StrokeError::MemoryBudgetExceeded { .. })));
+        buffer.cancel(&mut store);
+        assert_eq!(store.pixel(32, 32), before);
     }
 
     #[test]
