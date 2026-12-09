@@ -1345,6 +1345,58 @@ mod tests {
     }
 
     #[test]
+    fn enabled_stylus_tilt_uses_orientation_and_narrows_the_minor_axis() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            tilt_dynamics: TiltDynamics {
+                enabled: true,
+                minimum_minor_axis_ratio: 0.2,
+            },
+            ..Brush::default()
+        };
+        let stylus = StylusInput {
+            tilt_radians: MAX_STYLUS_TILT_RADIANS,
+            orientation_radians: std::f32::consts::FRAC_PI_2,
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store, 64, 64, &brush, 32.0, 32.0, 1.0, stylus,
+            )
+            .expect("tilt-shaped dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0, "stylus orientation points right");
+        assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should be narrow");
+    }
+
+    #[test]
+    fn disabled_stylus_tilt_preserves_the_selected_round_footprint() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let stylus = StylusInput {
+            tilt_radians: MAX_STYLUS_TILT_RADIANS,
+            orientation_radians: std::f32::consts::FRAC_PI_2,
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store, 64, 64, &brush, 32.0, 32.0, 1.0, stylus,
+            )
+            .expect("default round dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0);
+        assert!(store.pixel(32, 37)[3] > 0);
+    }
+
+    #[test]
     fn spray_tip_uses_stable_canvas_anchored_sparse_particles() {
         let first = render_tip_preview(BrushTip::Spray);
         let second = render_tip_preview(BrushTip::Spray);
