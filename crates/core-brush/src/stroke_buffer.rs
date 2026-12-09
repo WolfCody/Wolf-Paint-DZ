@@ -496,17 +496,20 @@ impl StrokeBuffer {
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
-        let soft_start = radius * hardness;
-        let soft_start_squared = soft_start * soft_start;
-        let soft_edge_width = radius - soft_start;
+        let soft_start_squared = (radius * hardness).powi(2);
+        let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
+            brush.angle_degrees.to_radians().sin_cos()
+        } else {
+            (0.0, 1.0)
+        };
+        let chisel_minor_radius = (radius * 0.28).max(0.5);
         let Some(tile_range) = TileRange::covering(clip) else {
             return Ok(());
         };
 
         let clip_end_x = clip.x + clip.width;
         let clip_end_y = clip.y + clip.height;
-        // Color alpha and eraser mode are constant for the entire dab; do not
-        // branch on the brush kind or divide the color alpha for every pixel.
+        // Color alpha and eraser mode are constant for the entire dab.
         let source_alpha = if erase {
             1.0
         } else {
@@ -539,15 +542,119 @@ impl StrokeBuffer {
                         let dx = px as f32 - cx;
                         let dy = py as f32 - cy;
                         let distance_squared = dx * dx + dy * dy;
-                        if distance_squared > radius_squared {
-                            continue;
-                        }
+                        let normalized_distance = match brush.tip {
+                            BrushTip::Chisel => {
+                                let rotated_x = dx * angle_cos + dy * angle_sin;
+                                let rotated_y = -dx * angle_sin + dy * angle_cos;
+                                let ellipse = rotated_x * rotated_x / radius_squared
+                                    + rotated_y * rotated_y
+                                        / (chisel_minor_radius * chisel_minor_radius);
+                                if ellipse > 1.0 {
+                                    continue;
+                                }
+                                ellipse.sqrt()
+                            }
+                            BrushTip::Airbrush
+                            | BrushTip::Pencil
+                            | BrushTip::Watercolor
+                            | BrushTip::Spray
+                            | BrushTip::DryBrush
+                            | BrushTip::Marker => {
+                                if distance_squared > radius_squared {
+                                    continue;
+                                }
+                                distance_squared.sqrt() / radius
+                            }
+                            BrushTip::Round | BrushTip::Smudge => {
+                                if distance_squared > radius_squared {
+                                    continue;
+                                }
+                                if distance_squared <= soft_start_squared {
+                                    0.0
+                                } else {
+                                    distance_squared.sqrt() / radius
+                                }
+                            }
+                        };
 
-                        let edge_alpha = if distance_squared <= soft_start_squared {
-                            1.0
+                        // Grain is anchored to document pixels, not dab timing, so
+                        // replay and live preview remain deterministic.
+                        let grain = if matches!(
+                            brush.tip,
+                            BrushTip::Pencil
+                                | BrushTip::Watercolor
+                                | BrushTip::Spray
+                                | BrushTip::DryBrush
+                        ) {
+                            let (grain_x, grain_y) = if brush.tip == BrushTip::DryBrush {
+                                (px / 3, py / 3)
+                            } else {
+                                (px, py)
+                            };
+                            let grain_hash = (grain_x.wrapping_mul(0x9E37_79B9)
+                                ^ grain_y.wrapping_mul(0x85EB_CA6B))
+                            .rotate_left(13);
+                            (grain_hash >> 24) as f32 / 255.0
                         } else {
-                            let distance = distance_squared.sqrt();
-                            1.0 - (distance - soft_start) / (soft_edge_width + 1e-6)
+                            0.0
+                        };
+                        let edge_alpha = match brush.tip {
+                            BrushTip::Airbrush => {
+                                let falloff = 1.0 - normalized_distance;
+                                falloff * falloff
+                            }
+                            BrushTip::Pencil => {
+                                let base = if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                };
+                                base * (0.72 + grain * 0.28)
+                            }
+                            BrushTip::Watercolor => {
+                                let base = if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                };
+                                base * (0.82 + grain * 0.18)
+                            }
+                            BrushTip::Spray => {
+                                if grain < 0.68 {
+                                    0.0
+                                } else {
+                                    let falloff = 1.0 - normalized_distance;
+                                    falloff * falloff * (0.55 + grain * 0.45)
+                                }
+                            }
+                            BrushTip::DryBrush => {
+                                let base = if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                };
+                                let broken_coverage = if grain < 0.30 {
+                                    0.06
+                                } else {
+                                    0.52 + grain * 0.48
+                                };
+                                base * broken_coverage
+                            }
+                            BrushTip::Marker => {
+                                let marker_hardness = hardness.max(0.72);
+                                if normalized_distance <= marker_hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - marker_hardness + 1e-6)
+                                }
+                            }
+                            BrushTip::Round | BrushTip::Chisel | BrushTip::Smudge => {
+                                if normalized_distance <= hardness {
+                                    1.0
+                                } else {
+                                    (1.0 - normalized_distance) / (1.0 - hardness + 1e-6)
+                                }
+                            }
                         };
                         let edge_alpha = edge_alpha.clamp(0.0, 1.0);
                         if edge_alpha <= 0.0 {
@@ -936,6 +1043,100 @@ mod tests {
 
         assert!(buffer.tiles.is_empty());
         assert!(store.is_empty());
+    }
+
+    fn render_tip_preview(tip: BrushTip) -> TileStore {
+        let mut store = TileStore::new();
+        if tip == BrushTip::Smudge {
+            store.set_pixel(32, 32, [128, 0, 0, 128]);
+        }
+        let brush = Brush {
+            tip,
+            size: 20.0,
+            hardness: 0.75,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0)
+            .expect("procedural tip should render");
+        store
+    }
+
+    #[test]
+    fn every_procedural_tip_is_used_by_the_high_precision_stroke_buffer() {
+        let tips = [
+            BrushTip::Round,
+            BrushTip::Chisel,
+            BrushTip::Pencil,
+            BrushTip::Airbrush,
+            BrushTip::Watercolor,
+            BrushTip::Spray,
+            BrushTip::DryBrush,
+            BrushTip::Marker,
+        ];
+
+        for tip in tips {
+            let first = render_tip_preview(tip);
+            let second = render_tip_preview(tip);
+            let first_center = first.pixel(32, 32);
+            assert!(
+                first_center[3] > 0,
+                "{tip:?} should produce visible coverage at the dab center"
+            );
+            assert_eq!(
+                first_center,
+                second.pixel(32, 32),
+                "{tip:?} must be deterministic for identical canvas input"
+            );
+        }
+    }
+
+    #[test]
+    fn chisel_tip_uses_its_rotated_elliptical_footprint_in_strokes() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Chisel,
+            angle_degrees: 0.0,
+            size: 20.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0)
+            .expect("chisel dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0, "major axis should be covered");
+        assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should stay narrow");
+    }
+
+    #[test]
+    fn smudge_tip_keeps_safe_round_coverage_until_colour_accumulation_is_supported() {
+        let store = render_tip_preview(BrushTip::Smudge);
+        assert!(store.pixel(32, 32)[3] > 0);
+        assert!(store.pixel(39, 32)[3] > 0);
+    }
+
+    #[test]
+    fn spray_tip_uses_stable_canvas_anchored_sparse_particles() {
+        let first = render_tip_preview(BrushTip::Spray);
+        let second = render_tip_preview(BrushTip::Spray);
+        assert!(first.pixel(32, 32)[3] > 0);
+        assert_eq!(
+            first.pixel(35, 32)[3],
+            0,
+            "the deterministic grain should leave a hole"
+        );
+        for y in 22..=42 {
+            for x in 22..=42 {
+                assert_eq!(
+                    first.pixel(x, y),
+                    second.pixel(x, y),
+                    "spray output changed at ({x}, {y})"
+                );
+            }
+        }
     }
 
     #[test]
