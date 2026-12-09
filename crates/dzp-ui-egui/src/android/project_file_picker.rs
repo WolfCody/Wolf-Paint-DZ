@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+use crate::saf_transfer::{close_owned_fd, copy_path_to_owned_fd, stage_from_owned_fd};
 use eframe::egui::Context;
 use jni::vm::JavaVM;
 use jni::{
@@ -15,7 +16,6 @@ use jni::{
     jni_sig, jni_str,
     objects::{JClass, JString},
 };
-use crate::saf_transfer::{close_owned_fd, copy_path_to_owned_fd, stage_from_owned_fd};
 use winit::platform::android::activity::AndroidApp;
 
 const REQUEST_OPEN_PROJECT: i32 = 0xD30;
