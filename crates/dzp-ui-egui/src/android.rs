@@ -52,6 +52,32 @@ struct ImportDragState {
     corner: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileBrowserMode {
+    Project,
+    Image,
+}
+
+#[derive(Debug, Clone)]
+struct FileBrowserState {
+    mode: FileBrowserMode,
+    root_label: String,
+    root_path: PathBuf,
+    current_dir: PathBuf,
+}
+
+impl FileBrowserState {
+    fn new(mode: FileBrowserMode, label: impl Into<String>, path: PathBuf) -> Self {
+        Self {
+            mode,
+            root_label: label.into(),
+            root_path: path.clone(),
+            current_dir: path,
+        }
+    }
+}
+
+
 struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
@@ -104,6 +130,7 @@ struct DzpApp {
     new_canvas_height: String,
     android_app: AndroidApp,
     file_transfer_in_progress: bool,
+    file_browser: Option<FileBrowserState>,
     import_preview_active: bool,
     import_display_name: String,
     import_layer_name: String,
@@ -206,6 +233,7 @@ impl DzpApp {
             new_canvas_height: "2048".to_owned(),
             android_app,
             file_transfer_in_progress: false,
+            file_browser: None,
             import_preview_active: false,
             import_display_name: String::new(),
             import_layer_name: String::new(),
@@ -372,11 +400,13 @@ impl DzpApp {
         match self.screen {
             AppScreen::Welcome => {
                 self.show_welcome(ui);
+                self.show_file_browser_window(ui.ctx());
                 self.process_autosave(ui.ctx());
                 return;
             }
             AppScreen::Gallery => {
                 self.show_gallery(ui);
+                self.show_file_browser_window(ui.ctx());
                 self.process_autosave(ui.ctx());
                 return;
             }
@@ -417,7 +447,7 @@ impl DzpApp {
                         }
                         Action::SaveAs => export_rpx = true,
                         Action::OpenProject => self.begin_open_project_from_device(),
-                        Action::ImportImage => image_picker::launch(&self.android_app),
+                        Action::ImportImage => self.begin_import_image(),
                         Action::ExportPng => self.export_active_canvas_as_png(),
                         Action::ExportJpeg => self.export_active_canvas_as_jpeg(),
                         Action::ExportWebp => self.export_active_canvas_as_webp(),
@@ -525,7 +555,7 @@ impl DzpApp {
                     self.runtime.set_viewport_zoom(1.0);
                     ui.ctx().request_repaint();
                 }
-                DockAction::ImportImage => image_picker::launch(&self.android_app),
+                DockAction::ImportImage => self.begin_import_image(),
                 DockAction::ExportPng => self.export_active_canvas_as_png(),
                 DockAction::ToggleDebugHud => self.debug_hud = !self.debug_hud,
             }
@@ -548,6 +578,7 @@ impl DzpApp {
         }
 
         self.render_save_dialog(ui.ctx());
+        self.show_file_browser_window(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
 
         if let Some(windows) = &mut self.floating_windows {
