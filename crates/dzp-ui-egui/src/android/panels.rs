@@ -261,6 +261,23 @@ impl DzpApp {
             settings.pressure_curve = pressure_curve;
             changed = true;
         }
+        changed |= ui
+            .checkbox(
+                &mut settings.tilt_dynamics.enabled,
+                "Use stylus tilt shaping",
+            )
+            .changed();
+        if settings.tilt_dynamics.enabled {
+            changed |= ui
+                .add(
+                    egui::Slider::new(
+                        &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
+                        core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
+                    )
+                    .text("Tilt footprint width"),
+                )
+                .changed();
+        }
         if settings.tip == core_brush::BrushTip::Chisel {
             changed |= ui
                 .add(
