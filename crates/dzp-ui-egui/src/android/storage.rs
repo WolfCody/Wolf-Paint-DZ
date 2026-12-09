@@ -138,9 +138,7 @@ pub(crate) fn request_image_permission(app: &AndroidApp) {
             Ok(())
         });
         if let Err(error) = result {
-            set_event(ExportEvent::Failed(format!(
-                "Unable to request image-library access: {error}"
-            )));
+            log::error!("Unable to request image-library access: {error}");
         }
     }));
 }
