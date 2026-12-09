@@ -486,15 +486,15 @@ impl DzpApp {
                     ))
                     .inner_margin(egui::Margin::same(4));
                 let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        // Only the explicit grip starts a reorder drag. Buttons and
-                        // layer-name selection retain ordinary click semantics.
+                    ui.horizontal(|ui| {
+                        // Keep reorder ownership on its own grip; tapping the layer
+                        // name or its quick controls must never start a canvas drag.
                         ui.dnd_drag_source(
                             egui::Id::new(("dzp-layer-drag-handle", layer.id)),
                             layer.id,
                             |ui| {
                                 icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
-                                    .on_hover_text("Drag this handle to reorder the layer");
+                                    .on_hover_text("Drag to reorder this layer");
                             },
                         );
 
@@ -509,18 +509,10 @@ impl DzpApp {
                             true,
                             44.0,
                         )
-                        .on_hover_text(if layer.visible {
-                            "Hide layer"
-                        } else {
-                            "Show layer"
-                        })
+                        .on_hover_text(if layer.visible { "Hide layer" } else { "Show layer" })
                         .clicked()
                         {
                             visibility_change = Some((layer.id, !layer.visible));
-                        }
-
-                        if ui.selectable_label(layer.active, &layer.name).clicked() {
-                            activate_layer = Some(layer.id);
                         }
 
                         if icon_button_sized(
@@ -534,71 +526,87 @@ impl DzpApp {
                             true,
                             44.0,
                         )
-                        .on_hover_text(if layer.locked {
-                            "Unlock layer"
-                        } else {
-                            "Lock layer"
-                        })
+                        .on_hover_text(if layer.locked { "Unlock layer" } else { "Lock layer" })
                         .clicked()
                         {
                             lock_change = Some((layer.id, !layer.locked));
                         }
 
-                        if icon_button_sized(ui, VectorIcon::MoveUp, false, display_index > 0, 44.0)
-                            .on_hover_text("Move layer up")
+                        let name_width = (ui.available_width() - 56.0).max(72.0);
+                        if ui
+                            .add_sized(
+                                vec2(name_width, 44.0),
+                                egui::Button::selectable(layer.active, &layer.name),
+                            )
                             .clicked()
                         {
-                            reorder =
-                                adjacent_layer_document_index(layers.len(), display_index, -1)
-                                    .map(|index| (layer.id, index));
+                            activate_layer = Some(layer.id);
                         }
 
-                        if icon_button_sized(
-                            ui,
-                            VectorIcon::MoveDown,
-                            false,
-                            display_index + 1 < layers.len(),
-                            44.0,
-                        )
-                        .on_hover_text("Move layer down")
-                        .clicked()
-                        {
-                            reorder = adjacent_layer_document_index(layers.len(), display_index, 1)
+                        ui.menu_button("⋯", |ui| {
+                            if ui
+                                .add_enabled(display_index > 0, egui::Button::new("Move up"))
+                                .clicked()
+                            {
+                                reorder = adjacent_layer_document_index(
+                                    layers.len(),
+                                    display_index,
+                                    -1,
+                                )
                                 .map(|index| (layer.id, index));
-                        }
-
-                        if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
-                            .on_hover_text("Duplicate layer")
-                            .clicked()
-                        {
-                            duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
-                        }
-
-                        if icon_button_sized(ui, VectorIcon::Rename, false, true, 44.0)
-                            .on_hover_text("Rename layer")
-                            .clicked()
-                        {
-                            rename_start = Some((layer.id, layer.name.clone()));
-                        }
-
-                        if icon_button_sized(ui, VectorIcon::Delete, false, layers.len() > 1, 44.0)
-                            .on_hover_text("Remove layer")
-                            .clicked()
-                        {
-                            remove_layer = Some(layer.id);
-                        }
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    display_index + 1 < layers.len(),
+                                    egui::Button::new("Move down"),
+                                )
+                                .clicked()
+                            {
+                                reorder = adjacent_layer_document_index(
+                                    layers.len(),
+                                    display_index,
+                                    1,
+                                )
+                                .map(|index| (layer.id, index));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Duplicate layer").clicked() {
+                                duplicate_layer =
+                                    Some((layer.id, format!("{} copy", layer.name)));
+                                ui.close();
+                            }
+                            if ui.button("Rename layer").clicked() {
+                                rename_start = Some((layer.id, layer.name.clone()));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    layers.len() > 1,
+                                    egui::Button::new("Remove layer"),
+                                )
+                                .clicked()
+                            {
+                                remove_layer = Some(layer.id);
+                                ui.close();
+                            }
+                        });
                     });
 
-                    let mut opacity = layer.opacity;
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut opacity, 0.0..=1.0)
-                                .show_value(false)
-                                .text("Opacity"),
-                        )
-                        .changed()
-                    {
-                        opacity_change = Some((layer.id, opacity));
+                    // Opacity is a contextual property of the selected layer.
+                    // Showing one slider avoids repeating controls on every row.
+                    if layer.active {
+                        let mut opacity = layer.opacity;
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut opacity, 0.0..=1.0)
+                                    .text("Opacity"),
+                            )
+                            .changed()
+                        {
+                            opacity_change = Some((layer.id, opacity));
+                        }
                     }
                 });
                 if let Some(dragged_id) = dropped {
