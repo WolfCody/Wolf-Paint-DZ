@@ -33,20 +33,6 @@ struct RailDragState {
     start_pointer: egui::Pos2,
 }
 
-const PHONE_SHELF_HEIGHT: f32 = 184.0;
-const PHONE_SHELF_GAP: f32 = 8.0;
-
-fn default_phone_shelf_position(safe_rect: Rect, width: f32, left_side: bool) -> egui::Pos2 {
-    let x = if left_side {
-        safe_rect.left() + PHONE_SHELF_GAP
-    } else {
-        safe_rect.right() - width - PHONE_SHELF_GAP
-    };
-    let y = (safe_rect.bottom() - PHONE_SHELF_HEIGHT - PHONE_SHELF_GAP)
-        .max(safe_rect.top() + PHONE_SHELF_GAP);
-    pos2(x, y)
-}
-
 fn clamp_rail_position(
     position: egui::Pos2,
     panel_rect: Rect,
@@ -100,7 +86,7 @@ fn update_rail_drag(ctx: &egui::Context, position: &mut egui::Pos2, response: &R
     }
 }
 
-/// Resets the movable phone Size/Opacity shelf to its default position and expanded state.
+/// Resets the edge-anchored Size/Opacity rail to its default position and expanded state.
 pub fn reset_rail_position(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.remove::<egui::Pos2>(egui::Id::new("dzp-side-brush-rail-position"));
@@ -111,7 +97,7 @@ pub fn reset_rail_position(ctx: &egui::Context) {
     });
 }
 
-/// Draws the Size/Opacity controls as a movable shelf on phones and a movable sidebar on tablets.
+/// Draws the Size/Opacity controls as a narrow, edge-anchored vertical rail.
 pub fn show_side_brush_rail(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -131,7 +117,7 @@ pub fn show_side_brush_rail(
         148.0
     };
     let width = 64.0;
-    let height = 80.0 + slider_height * 2.0;
+    let height = 184.0 + slider_height * 2.0;
     let position_id = egui::Id::new("dzp-side-brush-sidebar-v2-position");
     let default_x = if state.left_side {
         safe_rect.left() + 6.0
@@ -372,33 +358,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod movable_rail_tests {
-    use super::{
-        PHONE_SHELF_GAP, PHONE_SHELF_HEIGHT, clamp_rail_position, default_phone_shelf_position,
-    };
-    use eframe::egui::{Rect, pos2, vec2};
-
-    #[test]
-    fn default_phone_shelf_stays_clear_of_the_reserved_bottom_dock() {
-        let safe_rect = Rect::from_min_size(pos2(0.0, 64.0), vec2(460.0, 820.0));
-        let position = default_phone_shelf_position(safe_rect, 340.0, true);
-        let estimated_bottom = position.y + PHONE_SHELF_HEIGHT;
-        assert!(position.x >= safe_rect.left());
-        assert!(position.y >= safe_rect.top());
-        assert!(estimated_bottom <= safe_rect.bottom() - PHONE_SHELF_GAP);
-    }
-
-    #[test]
-    fn moved_shelf_is_clamped_inside_the_safe_area() {
-        let safe_rect = Rect::from_min_size(pos2(8.0, 52.0), vec2(440.0, 820.0));
-        let oversized_rect = Rect::from_min_size(pos2(900.0, -200.0), vec2(340.0, 164.0));
-        let position = clamp_rail_position(pos2(900.0, -200.0), oversized_rect, safe_rect);
-        assert_eq!(position, pos2(108.0, 52.0));
-    }
-}
-
-#[cfg(test)]
-mod tests {
+mod rail_layout_tests {
     use eframe::egui::{Pos2, Rect, vec2};
 
     use super::clamp_rail_position;
@@ -412,8 +372,8 @@ mod tests {
         let right = clamp_rail_position(Pos2::new(8.0, 500.0), panel, safe, false);
         assert_eq!(left.x, 6.0);
         assert_eq!(right.x, 330.0);
-        assert_eq!(left.y, 452.0);
-        assert_eq!(right.y, 452.0);
+        assert_eq!(left.y, 460.0);
+        assert_eq!(right.y, 460.0);
     }
 
     #[test]
