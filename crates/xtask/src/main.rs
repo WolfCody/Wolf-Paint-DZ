@@ -110,6 +110,9 @@ fn check_manifest(apk: &Path, aapt2: &Path) -> Result<(), String> {
         ));
     }
     let xml_text = String::from_utf8_lossy(&xmltree.stdout);
+    if !xml_text.contains("android.app.NativeActivity") {
+        return Err("launcher activity is not the framework android.app.NativeActivity".into());
+    }
     if xml_text.lines().any(|line| {
         line.contains("android:debuggable")
             && (line.contains("true") || line.contains("0xffffffff"))
@@ -119,6 +122,11 @@ fn check_manifest(apk: &Path, aapt2: &Path) -> Result<(), String> {
 
     println!("Manifest verified: package present, no INTERNET permission, not debuggable");
     Ok(())
+}
+
+fn is_dex_entry(name: &str) -> bool {
+    let filename = name.rsplit('/').next().unwrap_or(name);
+    filename.starts_with("classes") && filename.ends_with(".dex")
 }
 
 fn check_apk(path: &Path) -> Result<(), String> {
@@ -137,6 +145,12 @@ fn check_apk(path: &Path) -> Result<(), String> {
     );
 
     let entries = zip_entries(&bytes)?;
+    if let Some(entry) = entries.iter().find(|entry| is_dex_entry(&entry.name)) {
+        return Err(format!(
+            "APK contains DEX bytecode ({}); zero-Java NativeActivity APK must not package classes.dex",
+            entry.name
+        ));
+    }
     let mut packaged_abis = Vec::new();
     let mut found_main = false;
     let mut library_count = 0usize;
@@ -432,6 +446,19 @@ fn check_project(root: &Path) -> Result<(), String> {
         }
     }
 
+    let android_manifest = root.join("crates/dzp-ui-egui/Cargo.toml");
+    let android_manifest_text = fs::read_to_string(&android_manifest).map_err(|error| {
+        format!("cannot read {}: {error}", android_manifest.display())
+    })?;
+    if android_manifest_text.contains("java_sources")
+        || android_manifest_text.contains("WolfPaintNativeActivity")
+    {
+        errors.push("Android package metadata still references custom Java source or Activity".into());
+    }
+    if !android_manifest_text.contains("name = \"android.app.NativeActivity\"") {
+        errors.push("Android launcher must use android.app.NativeActivity".into());
+    }
+
     let workflow_dir = root.join(".github/workflows");
     let mut workflows = fs::read_dir(&workflow_dir)
         .map_err(|error| format!("cannot read {}: {error}", workflow_dir.display()))?
@@ -541,6 +568,16 @@ mod tests {
         data[104..112].copy_from_slice(&0u64.to_le_bytes());
         data[112..120].copy_from_slice(&alignment.to_le_bytes());
         data
+    }
+
+    #[test]
+    fn detects_dex_classes_in_apks() {
+        assert!(is_dex_entry("classes.dex"));
+        assert!(is_dex_entry("classes2.dex"));
+        assert!(is_dex_entry("classes12.dex"));
+        assert!(is_dex_entry("nested/classes.dex"));
+        assert!(!is_dex_entry("assets/classes.dex.txt"));
+        assert!(!is_dex_entry("lib/arm64-v8a/libmain.so"));
     }
 
     #[test]
