@@ -261,6 +261,24 @@ impl DzpApp {
             settings.pressure_curve = pressure_curve;
             changed = true;
         }
+
+        ui.separator();
+        ui.label("Stylus tilt geometry");
+        changed |= ui.checkbox(
+            &mut settings.tilt_dynamics.enabled,
+            "Use pen tilt to shape the brush footprint",
+        ).changed();
+        if settings.tilt_dynamics.enabled {
+            changed |= ui.add(
+                egui::Slider::new(
+                    &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
+                    core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
+                )
+                .text("Minimum footprint width"),
+            ).changed();
+            ui.small("The long axis follows the pen direction; a flatter pen creates a narrower footprint.");
+        }
+
         if settings.tip == core_brush::BrushTip::Chisel {
             changed |= ui
                 .add(
@@ -309,7 +327,7 @@ impl DzpApp {
                 "Smudge tip · samples and redistributes colour under the dab"
             }
         });
-        ui.small("Wet pigment mixing, pressure tilt and additive glow are not simulated yet.");
+        ui.small("Wet pigment mixing and additive glow are not simulated.");
     }
 
     pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
