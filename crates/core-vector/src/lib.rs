@@ -814,7 +814,7 @@ impl VectorDocument {
         let destination_parent_depth = match new_parent {
             Some(parent_id) => {
                 let parent = find_node(&layer.nodes, parent_id).ok_or(VectorError::MissingNode)?;
-                if !matches!(parent.kind, NodeKind::Group { .. }) {
+                if !matches!(&parent.kind, NodeKind::Group { .. }) {
                     return Err(VectorError::InvalidReparentTarget);
                 }
                 find_node_depth(&layer.nodes, parent_id, 1).ok_or(VectorError::MissingNode)?
@@ -1371,7 +1371,16 @@ mod tests {
                 children: vec![inner],
             },
         );
+        let plain_id = document.allocate_node_id().expect("plain node id");
+        let plain = VectorNode::new(
+            plain_id,
+            NodeKind::Circle(CircleGeometry {
+                center: Point::new(10.0, 10.0),
+                radius: 2.0,
+            }),
+        );
         document.add_node(layer, 0, outer).expect("insert tree");
+        document.add_node(layer, 1, plain).expect("insert plain node");
         let before = document.node_count();
 
         assert_eq!(
@@ -1379,7 +1388,7 @@ mod tests {
             Err(VectorError::InvalidReparentTarget)
         );
         assert_eq!(
-            document.reparent_node(layer, leaf_id, Some(outer_id), 0),
+            document.reparent_node(layer, leaf_id, Some(plain_id), 0),
             Err(VectorError::InvalidReparentTarget)
         );
         assert_eq!(
@@ -1387,7 +1396,7 @@ mod tests {
             Err(VectorError::InvalidReparentTarget)
         );
         assert_eq!(
-            document.reparent_node(layer, leaf_id, None, 2),
+            document.reparent_node(layer, leaf_id, None, 3),
             Err(VectorError::InvalidIndex)
         );
         assert_eq!(document.node_count(), before);
@@ -1409,7 +1418,9 @@ mod tests {
                 },
             );
             nested = Some(node);
-            deepest_group = Some(id);
+            if deepest_group.is_none() {
+                deepest_group = Some(id);
+            }
         }
         let deep_root = nested.expect("deep root");
         let source = VectorNode::new(
