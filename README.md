@@ -17,7 +17,7 @@ Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-0
 | Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor both update only the accumulated dirty rectangle; GLES uses `glTexSubImage2D` |
 | Gallery | Durable local `.rpx` project list plus in-memory open-document sessions; create/list/select/close, custom canvas name/dimensions, lazy visible-row thumbnails and 32-entry texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock |
-| Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable size/hardness/opacity/flow/colour controls, Brush/Eraser mode |
+| Brushes | 64 built-in recipes in eight categories, nine procedural tip families, editable size/hardness/opacity/flow/colour and pressure-response controls, optional tilt-shaped footprints, Brush/Eraser mode |
 | Image import | NativeActivity SAF picker, bounded 64 MiB RGBA8 decode, transform preview, corner/move and two-touch transforms, Cancel and transactional Apply to a new raster layer as one Undo/Redo action |
 | Input | Finger-drawing toggle, egui touch force when supplied, One-Euro pointer stabilisation, NativeActivity system-bar/cutout/IME insets with a safe-area-aware egui layout and window-space pointer coordinates, historical/current MotionEvent tool metadata, stylus pressure/tilt/buttons, ambiguous-gesture palm classification, two-touch pan/zoom/rotation and focus-loss cancellation; physical Android 15 hardware verification remains pending |
 | Persistence | Versioned `.rpx` v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, debounced full-RPX checkpoints, append-only `DZPWAL01` transaction journal with checkpoint fingerprint/sequence/CRC, torn-tail truncation and corrupt-record fallback; startup recovers the latest valid state |
@@ -29,7 +29,7 @@ Reviewed source: `main` at `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-0
 - R/C/S phase timing HUD and full render/presentation memory diagnostics.
 - Physical Android 15 acceptance and measured sustained drawing/stylus results.
 - Further UI module separation; `android.rs` is still a large UI/controller source file.
-- NativeActivity now mirrors Android MotionEvent tool type, historical coordinates, pressure, tilt, orientation and button state into a bounded Rust input queue; Rust routes pen samples and suppresses finger strokes during pen hover/contact plus a 450 ms cooldown. Physical-device verification of tool mapping, pressure accuracy and palm rejection on Android 15 remains outstanding; tilt-sensitive brush geometry is not yet implemented. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
+- NativeActivity mirrors Android MotionEvent tool type, historical coordinates, pressure, tilt, orientation and button state into a bounded Rust input queue. The Stage 4 implementation routes native axes through the active Rust stroke and offers opt-in tilt-shaped brush footprints; stylus-first pointer suppression/cooldown remains in place. Physical-device verification of tool mapping, pressure accuracy, palm rejection, tilt response and latency on Android 15 is still outstanding. RPX SAF Open/Save As and flattened PNG/JPEG/lossless-WebP exports are connected through NativeActivity; WAL recovery is implemented and covered by host integration tests.
 
 ## Build source of truth
 

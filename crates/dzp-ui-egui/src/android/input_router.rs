@@ -102,10 +102,12 @@ impl DzpApp {
                 self.stroke_filter.reset();
                 let dt = self.native_pointer_dt(sample.event_time_nanos);
                 let _ = self.stroke_filter.filter([canvas_x, canvas_y], dt);
-                match self
-                    .runtime
-                    .stroke_begin_with_stylus_input(canvas_x, canvas_y, pressure, stylus_input)
-                {
+                match self.runtime.stroke_begin_with_stylus_input(
+                    canvas_x,
+                    canvas_y,
+                    pressure,
+                    stylus_input,
+                ) {
                     Ok(()) => {
                         self.active_pointer_tool = Some(sample.tool);
                         self.active_native_pointer_id = Some(sample.pointer_id);
@@ -134,10 +136,7 @@ impl DzpApp {
                 let result = self
                     .stroke_filter
                     .filter([canvas_x, canvas_y], dt)
-                    .map_or(Ok(()), |[x, y]| {
-                        self.runtime
-                            .stroke_move_with_stylus_input(x, y, pressure, stylus_input)
-                    });
+                    .map_or(Ok(()), |[x, y]| self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input));
                 if let Err(error) = result {
                     self.last_error = Some(error.to_string());
                     self.cancel_canvas_pointer_stroke();
@@ -170,10 +169,7 @@ impl DzpApp {
                     let finish_sample = self
                         .stroke_filter
                         .filter([canvas_x, canvas_y], dt)
-                        .map_or(Ok(()), |[x, y]| {
-                        self.runtime
-                            .stroke_move_with_stylus_input(x, y, pressure, stylus_input)
-                    });
+                        .map_or(Ok(()), |[x, y]| self.runtime.stroke_move_with_stylus_input(x, y, pressure, stylus_input));
                     finish_sample.and_then(|()| self.runtime.stroke_end())
                 } else {
                     self.runtime.stroke_cancel();

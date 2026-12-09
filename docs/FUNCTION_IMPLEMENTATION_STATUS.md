@@ -632,3 +632,36 @@ This closeout patch restores the fixed quick-colour palette required by the orig
 **Still not device-accepted:** physical phone/tablet tests for touch ergonomics, stylus priority/pass-through, safe-area behaviour after rotation, sustained drawing and lifecycle/resume. The current Pure Rust workflow does not run a physical device. Panel geometry/visibility/collapse state is session-local, not a persisted customizable HUD profile. Compact phone drawers are not edge-resizable. Advanced layer features such as thumbnails, Alpha Lock, clipping masks, Merge Down and advanced blend modes are outside Stage 3 and remain unimplemented.
 
 The exact-main APK packaging run before this patch is [run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623). It passed Rust formatting/tests/Clippy, Android ARM64 compilation and APK manifest/16 KiB ELF/ZIP alignment checks. This evidence does not substitute for the new patch's exact-head CI or physical-device acceptance.
+
+
+## Stage 4 stylus implementation audit — 2026-12-09
+
+**Implementation branch:** `feat/stage4-stylus-tilt-geometry-2026-12-09`. This addendum describes the source on that branch and supersedes earlier Stage 4 rows above when they say that pressure curves or tilt-shaped geometry are not implemented. It does not change the historical main-SHA or CI evidence recorded in older sections.
+
+### Source-level state
+
+| Area | State on this branch | Qualification |
+|---|---|---|
+| Pressure response | Implemented | The existing monotonic light / medium / firm `PressureCurve` remains user-editable and feeds the production dab pipeline. |
+| Native stylus metadata | End-to-end connected | Pressure, tilt and screen-relative orientation are passed through DOWN, MOVE and the final UP sample into the active Rust stroke. Existing pointer IDs, tool types, buttons, event time, eraser restoration and cancellation remain routed by the native adapter. |
+| Tilt-shaped footprint | Implemented behind an opt-in setting | A bounded ellipse follows the reported pen axis and narrows as the pen approaches flat. Default is off; default minimum minor-axis ratio is 0.35, configurable from 0.2 to 1.0. |
+| Resampling | Implemented | Tilt inclination and shortest-arc orientation are interpolated with position/pressure for each generated dab, including wraparound across +/-PI. |
+| Invalid input/settings | Safe fallback | Non-finite axes are sanitized; invalid tilt settings disable tilt geometry rather than corrupting raster state. |
+| Brush UI | Implemented | The mobile Brush panel exposes the tilt-dynamics switch and minimum footprint width. |
+| Palm and pointer arbitration | Existing implementation retained | Stylus-first ownership, finger suppression/cooldown, unrelated-pointer-Up protection, eraser restoration and cancel paths remain in the input router. Physical accuracy is not yet accepted. |
+| Procedural brush tips | Eight families connected to the production high-precision stroke buffer | Round, Chisel, Pencil, Airbrush, Watercolor, Spray, DryBrush and Marker use their real production coverage. Smudge deliberately remains a round-coverage fallback; true colour redistribution needs source-colour accumulation and must not be claimed complete. |
+
+### Targeted regression tests added
+
+- Invalid/non-finite stylus axes sanitize to a neutral sample and valid angles are bounded.
+- Orientation interpolation uses the shortest arc across the +/-PI boundary.
+- Tilt dynamics default to disabled and validate the minimum-axis ratio.
+- Disabled tilt produces pixel-identical coverage to the legacy round dab, even when a maximally tilted sample is supplied.
+- Maximum tilt creates a bounded ellipse aligned with the native stylus axis.
+- Invalid tilt configuration falls back to the pre-existing brush-tip geometry.
+
+### Verification still required
+
+The exact-head GitHub Actions workflow for this branch must pass formatting, the full locked workspace test suite, strict Clippy, Android ARM64 compilation, offline and dependency-policy checks, release APK creation, manifest checks and 16 KiB ELF/ZIP alignment. A red or pending run must not be described as green.
+
+Physical Android stylus acceptance remains open. Execute [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md) on real supported hardware before marking Stage 4 device-accepted. Host tests/CI cannot establish digitizer calibration, hardware button semantics, actual palm rejection or perceived input latency.
