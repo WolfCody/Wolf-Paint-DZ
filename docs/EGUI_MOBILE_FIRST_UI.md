@@ -7,7 +7,7 @@
 ```text
 src/ui/
 ├── top_bar.rs          # one-row icon toolbar and typed action output
-├── side_brush_rail.rs  # movable Size/Opacity sidebar and phone shelf
+├── side_brush_rail.rs  # edge-anchored vertical Size/Opacity rail
 ├── floating_drawers.rs # tool drawers plus a safe-area settings sheet
 ├── compact_hud.rs      # two-line lower-left diagnostics
 ├── icon.rs             # egui Painter vector icons and touch-sized targets
