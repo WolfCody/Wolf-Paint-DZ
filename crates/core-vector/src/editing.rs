@@ -1013,7 +1013,7 @@ mod tests {
             Err(VectorError::TreeTooDeep)
         );
         assert_eq!(document.validate(), Ok(()));
-    } 
+    }
     #[test]
     fn miter_stroke_bounds_include_the_configured_miter_extension() {
         let mut document = document();
@@ -1039,5 +1039,4 @@ mod tests {
         assert_eq!(bounds.min(), Point::new(4.0, 14.0));
         assert_eq!(bounds.max(), Point::new(46.0, 46.0));
     }
-
 }
