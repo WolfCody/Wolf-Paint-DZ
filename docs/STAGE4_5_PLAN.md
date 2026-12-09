@@ -22,6 +22,8 @@ Stage 4.5 is an owner-requested extension; the existing roadmap does not define 
 
 ## 4.5.3 Android platform retirement
 
+- [x] Move bounded SAF input/output byte transfer to Rust via detached `ParcelFileDescriptor` descriptors; Java now only hands descriptors to Rust.
+- [ ] Move Android image decoding and display-name metadata lookup to Rust/JNI.
 - [ ] Replace the final Java `NativeActivity` adapter without losing SAF open/save, URI permission persistence, MotionEvent metadata or system inset delivery.
 - [ ] Add exact-head tests for file import/export, lifecycle, pointer cancellation and Android packaging after the replacement.
 - [ ] Remove the final `.java` source only after the replacement is proven end-to-end and the project's zero-Java gate passes.
