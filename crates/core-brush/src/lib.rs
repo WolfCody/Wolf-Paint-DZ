@@ -7,7 +7,7 @@ pub mod stylus_guard;
 
 pub use brush::{
     BUILTIN_BRUSH_PRESETS, Brush, BrushKind, BrushPreset, BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE,
-    PressureCurve,
+    MAX_STYLUS_TILT_RADIANS, MIN_TILT_MINOR_AXIS_RATIO, PressureCurve, StylusInput, TiltDynamics,
 };
 pub use input_filter::{OneEuroConfig, OneEuroFilter2D};
 pub use stroke::StrokeState;
