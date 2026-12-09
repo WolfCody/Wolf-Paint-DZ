@@ -5,14 +5,9 @@ use std::process::{Command, ExitCode};
 
 const PAGE_SIZE: u64 = 16 * 1024;
 
-const NON_RUST_SOURCE_EXTENSIONS: &[&str] = &[
-    "java", "kt", "kts", "py", "js", "jsx", "mjs", "cjs", "ts", "tsx", "c", "h", "cc", "hh",
-    "cpp", "hpp", "cxx", "hxx", "m", "mm", "go", "swift", "cs", "fs", "fsx", "vb", "rb", "php",
-    "pl", "pm", "lua", "dart", "scala", "sc", "groovy", "gradle", "sh", "bash", "zsh", "fish",
-    "ps1", "bat", "cmd", "sql", "r", "jl", "ex", "exs", "erl", "hrl", "hs", "lhs", "clj", "cljs",
-    "cljc", "elm", "vue", "svelte", "html", "htm", "css", "scss", "sass", "less", "wasm", "proto",
-    "graphql", "bzl", "cmake", "mk", "make", "ipynb", "class", "jar", "dex", "apk", "so", "a",
-    "o", "dylib", "dll", "exe",
+const ALLOWED_NON_RUST_EXTENSIONS: &[&str] = &[
+    "lock", "toml", "md", "yml", "yaml", "xml", "webp", "png", "jpg", "jpeg", "gif", "svg", "ico",
+    "json", "txt", "rst",
 ];
 const MAX_APK_BYTES: u64 = 48 * 1024 * 1024;
 
@@ -428,25 +423,19 @@ fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
 fn is_non_rust_source_file(relative: &str) -> bool {
     let lower = relative.to_ascii_lowercase();
     let path = Path::new(&lower);
-    let extension = path.extension().and_then(|value| value.to_str());
-    let has_non_rust_extension =
-        extension.is_some_and(|extension| NON_RUST_SOURCE_EXTENSIONS.contains(&extension));
     let file_name = path.file_name().and_then(|value| value.to_str()).unwrap_or_default();
-    let is_non_rust_build_file = matches!(
-        file_name,
-        "makefile"
-            | "gnumakefile"
-            | "cmakelists.txt"
-            | "dockerfile"
-            | "justfile"
-            | "meson.build"
-            | "build"
-            | "build.bazel"
-            | "workspace"
-            | "workspace.bazel"
-    );
 
-    has_non_rust_extension || is_non_rust_build_file
+    if path.extension().is_some_and(|extension| extension == "rs") {
+        return false;
+    }
+
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) => !ALLOWED_NON_RUST_EXTENSIONS.contains(&extension),
+        None => !matches!(
+            file_name,
+            ".gitignore" | ".gitattributes" | "license" | "copying" | "notice"
+        ),
+    }
 }
 
 fn check_project(root: &Path) -> Result<(), String> {
@@ -462,7 +451,7 @@ fn check_project(root: &Path) -> Result<(), String> {
         let lower = relative.to_ascii_lowercase();
         if is_non_rust_source_file(&relative) {
             errors.push(format!(
-                "non-Rust source or compiled code remains: {relative}"
+                "non-Rust source or unapproved file remains: {relative}"
             ));
         }
         if matches!(
@@ -598,6 +587,9 @@ mod tests {
             "tools/release.sh",
             "module.wasm",
             "classes.dex",
+            "unknown-language.pas",
+            "Makefile",
+            "Dockerfile",
         ] {
             assert!(
                 is_non_rust_source_file(path),
@@ -616,6 +608,8 @@ mod tests {
             "android/resources/values/colors.xml",
             "README.md",
             "android/resources/drawable-nodpi/icon.webp",
+            ".gitignore",
+            ".gitattributes",
             "LICENSE",
         ] {
             assert!(
