@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use core_brush::BrushTip;
+use core_brush::{BrushTip, PressureCurve};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
@@ -96,6 +96,7 @@ pub struct BrushSettings {
     pub color: [u8; 4],
     pub tip: BrushTip,
     pub angle_degrees: f32,
+    pub pressure_curve: PressureCurve,
     pub eraser: bool,
 }
 
@@ -1308,6 +1309,7 @@ impl EditorRuntime {
             color: brush.color,
             tip: brush.tip,
             angle_degrees: brush.angle_degrees,
+            pressure_curve: brush.pressure_curve,
             eraser: matches!(brush.kind, core_brush::BrushKind::Eraser),
         }
     }
@@ -1323,6 +1325,7 @@ impl EditorRuntime {
             || !(0.0..=1.0).contains(&settings.flow)
             || !settings.angle_degrees.is_finite()
             || !(-180.0..=180.0).contains(&settings.angle_degrees)
+            || !settings.pressure_curve.is_valid()
         {
             return Err(RpxError::InvalidArgument(
                 "brush settings are outside supported ranges".into(),
@@ -1338,6 +1341,7 @@ impl EditorRuntime {
         brush.color = settings.color;
         brush.tip = settings.tip;
         brush.angle_degrees = settings.angle_degrees;
+        brush.pressure_curve = settings.pressure_curve;
         brush.kind = if settings.eraser {
             core_brush::BrushKind::Eraser
         } else {
