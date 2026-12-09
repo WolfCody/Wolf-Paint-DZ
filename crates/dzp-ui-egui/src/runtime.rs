@@ -2435,6 +2435,10 @@ mod tests {
 
         let mut initial = runtime.brush_settings();
         initial.size = 73.0;
+        initial.tilt_dynamics = TiltDynamics {
+            enabled: true,
+            minimum_minor_axis_ratio: 0.25,
+        };
         runtime.set_brush_settings(initial).unwrap();
 
         let expected = [
@@ -2454,6 +2458,7 @@ mod tests {
             assert_eq!(settings.hardness, hardness);
             assert_eq!(settings.flow, flow);
             assert_eq!(settings.opacity, opacity);
+            assert_eq!(settings.tilt_dynamics, initial.tilt_dynamics);
             assert!(!settings.eraser);
         }
         assert!(runtime.apply_brush_profile(5).is_err());
@@ -2465,8 +2470,16 @@ mod tests {
         settings.flow = 0.3;
         settings.color = [20, 40, 60, 255];
         settings.eraser = true;
+        settings.tilt_dynamics = TiltDynamics {
+            enabled: true,
+            minimum_minor_axis_ratio: 0.3,
+        };
         runtime.set_brush_settings(settings).unwrap();
         assert_eq!(runtime.brush_settings(), settings);
+
+        settings.tilt_dynamics.minimum_minor_axis_ratio = 0.1;
+        assert!(runtime.set_brush_settings(settings).is_err());
+        settings.tilt_dynamics = TiltDynamics::default();
 
         // Preserve the legacy editor's full 1–1000 px brush-size range.
         settings.size = 1000.0;
