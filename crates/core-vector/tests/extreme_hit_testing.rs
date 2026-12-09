@@ -1,7 +1,5 @@
 use core_model::CanvasSize;
-use core_vector::{
-    HitTestOptions, NodeKind, Point, VectorDocument, VectorNode,
-};
+use core_vector::{HitTestOptions, NodeKind, Point, VectorDocument, VectorNode};
 
 #[test]
 fn extreme_finite_polygon_coordinates_do_not_silently_miss_the_fill() {
@@ -20,7 +18,9 @@ fn extreme_finite_polygon_coordinates_do_not_silently_miss_the_fill() {
             ],
         },
     );
-    document.add_node(layer, 0, polygon).expect("insert polygon");
+    document
+        .add_node(layer, 0, polygon)
+        .expect("insert polygon");
 
     let fill_hits = document
         .hit_test_fills(Point::new(0.0, 0.0), 0.0)
@@ -29,10 +29,7 @@ fn extreme_finite_polygon_coordinates_do_not_silently_miss_the_fill() {
     assert_eq!(fill_hits[0].node_id(), id);
 
     let exact_hits = document
-        .hit_test(
-            Point::new(0.0, 0.0),
-            HitTestOptions::new(0.0, 0.25),
-        )
+        .hit_test(Point::new(0.0, 0.0), HitTestOptions::new(0.0, 0.25))
         .expect("exact hit test should not overflow");
     assert_eq!(exact_hits.len(), 1);
     assert_eq!(exact_hits[0].node_id(), id);
