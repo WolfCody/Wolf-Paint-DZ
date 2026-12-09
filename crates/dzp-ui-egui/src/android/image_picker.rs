@@ -11,8 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use eframe::egui::Context;
 use jni::vm::JavaVM;
 use jni::{
-    Env,
-    EnvUnowned,
+    Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     jni_sig, jni_str,
     objects::{JClass, JIntArray, JString, JValue},
@@ -285,7 +284,7 @@ fn decode_with_android_bitmap_factory(
         let mut row_pixels = Vec::new();
         if row_pixels.try_reserve_exact(width as usize).is_err() {
             return Ok(Err(
-                "Not enough memory to decode the image row into Rust".to_owned(),
+                "Not enough memory to decode the image row into Rust".to_owned()
             ));
         }
         row_pixels.resize(width as usize, 0_i32);
@@ -293,7 +292,7 @@ fn decode_with_android_bitmap_factory(
         let mut row_rgba = Vec::new();
         if row_rgba.try_reserve_exact(width as usize * 4).is_err() {
             return Ok(Err(
-                "Not enough memory to convert the decoded image row".to_owned(),
+                "Not enough memory to convert the decoded image row".to_owned()
             ));
         }
         row_rgba.resize(width as usize * 4, 0_u8);
@@ -370,9 +369,7 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
 
         let destination = directory.join(STAGING_IMAGE_NAME);
         staging_path = Some(destination.clone());
-        if let Err(error) =
-            stage_from_owned_fd(descriptor, &destination, MAX_IMAGE_SOURCE_BYTES)
-        {
+        if let Err(error) = stage_from_owned_fd(descriptor, &destination, MAX_IMAGE_SOURCE_BYTES) {
             set_event(ImagePickerEvent::Failed(format!(
                 "Image source could not be staged: {error}"
             )));
@@ -423,4 +420,3 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
 ) {
     set_event(ImagePickerEvent::Cancelled);
 }
-
