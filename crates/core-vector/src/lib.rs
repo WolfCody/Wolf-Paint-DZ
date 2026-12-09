@@ -810,7 +810,7 @@ impl VectorDocument {
     ///
     /// target_index is the final index after the source node has been removed.
     /// Moving a group into itself or any of its descendants is rejected.
-    pub fn reparent_node(
+    pub fn move_node_between_layers(
         &mut self,
         source_layer_id: VectorLayerId,
         node_id: NodeId,
@@ -835,7 +835,7 @@ impl VectorDocument {
 
         let source_nodes = &self.layers[source_layer_index].nodes;
         let source_parent_id =
-            find_parent_of(source_nodes, node_id).ok_or(VectorError::MissingNode)?;
+            find_node_parent(source_nodes, node_id, None).ok_or(VectorError::MissingNode)?;
         let moving_node = find_node(source_nodes, node_id).ok_or(VectorError::MissingNode)?;
 
         if let Some(parent_id) = target_parent_id {
@@ -844,9 +844,26 @@ impl VectorDocument {
             if !matches!(parent.kind, NodeKind::Group { .. }) {
                 return Err(VectorError::NodeNotGroup);
             }
-            if node_contains_id(moving_node, parent_id) {
+            if contains_node_id(moving_node, parent_id) {
                 return Err(VectorError::ReparentCycle);
             }
+        }
+
+        let target_parent_depth = match target_parent_id {
+            Some(parent_id) => find_node_depth(
+                &self.layers[target_layer_index].nodes,
+                parent_id,
+                1,
+            )
+            .ok_or(VectorError::MissingNode)?,
+            None => 0,
+        };
+        let source_depth = subtree_depth(moving_node);
+        if target_parent_depth
+            .checked_add(source_depth)
+            .is_none_or(|depth| depth > MAX_GROUP_DEPTH)
+        {
+            return Err(VectorError::TreeTooDeep);
         }
 
         let target_siblings = find_siblings(&self.layers[target_layer_index].nodes, target_parent_id)
@@ -865,7 +882,7 @@ impl VectorDocument {
         // Reserve destination capacity before detaching the source node. This
         // prevents an allocation failure from leaving the document half-mutated.
         if !same_sibling_list {
-            let target_siblings = find_siblings_mut(
+            let target_siblings = find_parent_nodes_mut(
                 &mut self.layers[target_layer_index].nodes,
                 target_parent_id,
             )
@@ -877,7 +894,7 @@ impl VectorDocument {
 
         let moved = remove_node_from(&mut self.layers[source_layer_index].nodes, node_id)
             .ok_or(VectorError::MissingNode)?;
-        let target_siblings = find_siblings_mut(
+        let target_siblings = find_parent_nodes_mut(
             &mut self.layers[target_layer_index].nodes,
             target_parent_id,
         )
@@ -898,10 +915,9 @@ impl VectorDocument {
             .iter()
             .position(|layer| layer.id == layer_id)
             .ok_or(VectorError::MissingLayer)?;
-        let parent_id =
-            find_parent_of(&self.layers[layer_index].nodes, node_id)
-                .ok_or(VectorError::MissingNode)?;
-        self.reparent_node(layer_id, node_id, layer_id, parent_id, target_index)
+        let parent_id = find_node_parent(&self.layers[layer_index].nodes, node_id, None)
+            .ok_or(VectorError::MissingNode)?;
+        self.reparent_node(layer_id, node_id, parent_id, target_index)
     }
 
     pub fn remove_node(&mut self, layer_id: VectorLayerId, id: NodeId) -> Result<VectorNode> {
@@ -917,29 +933,6 @@ impl VectorDocument {
             .ok_or(VectorError::MissingNode)?;
         remove_subtree_ids(&removed, &mut self.node_ids, &mut self.node_count);
         Ok(removed)
-    }
-
-    /// Moves a node to a new z-order index within its current parent group or layer.
-    ///
-    /// The index is the final index after the move. Node and descendant IDs remain stable.
-    pub fn move_node(
-        &mut self,
-        layer_id: VectorLayerId,
-        id: NodeId,
-        target_index: usize,
-    ) -> Result<()> {
-        let parent = {
-            let layer = self
-                .layers
-                .iter()
-                .find(|layer| layer.id == layer_id)
-                .ok_or(VectorError::MissingLayer)?;
-            if layer.locked {
-                return Err(VectorError::LayerLocked);
-            }
-            find_node_parent(&layer.nodes, id, None).ok_or(VectorError::MissingNode)?
-        };
-        self.reparent_node(layer_id, id, parent, target_index)
     }
 
     /// Reparents a node within a layer without changing its stable identity.
@@ -1355,20 +1348,6 @@ fn remove_node_from(nodes: &mut Vec<VectorNode>, id: NodeId) -> Option<VectorNod
     None
 }
 
-fn find_node(nodes: &[VectorNode], id: NodeId) -> Option<&VectorNode> {
-    for node in nodes {
-        if node.id == id {
-            return Some(node);
-        }
-        if let NodeKind::Group { children } = &node.kind
-            && let Some(found) = find_node(children, id)
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
 fn find_siblings(nodes: &[VectorNode], parent_id: Option<NodeId>) -> Option<&[VectorNode]> {
     match parent_id {
         None => Some(nodes),
@@ -1376,45 +1355,6 @@ fn find_siblings(nodes: &[VectorNode], parent_id: Option<NodeId>) -> Option<&[Ve
             NodeKind::Group { children } => Some(children),
             _ => None,
         },
-    }
-}
-
-fn find_siblings_mut(
-    nodes: &mut Vec<VectorNode>,
-    parent_id: Option<NodeId>,
-) -> Option<&mut Vec<VectorNode>> {
-    match parent_id {
-        None => Some(nodes),
-        Some(parent_id) => match &mut find_node_mut(nodes, parent_id)?.kind {
-            NodeKind::Group { children } => Some(children),
-            _ => None,
-        },
-    }
-}
-
-fn find_parent_of(nodes: &[VectorNode], id: NodeId) -> Option<Option<NodeId>> {
-    for node in nodes {
-        if node.id == id {
-            return Some(None);
-        }
-        if let NodeKind::Group { children } = &node.kind {
-            match find_parent_of(children, id) {
-                Some(Some(parent_id)) => return Some(Some(parent_id)),
-                Some(None) => return Some(Some(node.id)),
-                None => {}
-            }
-        }
-    }
-    None
-}
-
-fn node_contains_id(node: &VectorNode, id: NodeId) -> bool {
-    if node.id == id {
-        return true;
-    }
-    match &node.kind {
-        NodeKind::Group { children } => children.iter().any(|child| node_contains_id(child, id)),
-        _ => false,
     }
 }
 
@@ -1765,7 +1705,7 @@ mod tests {
 
         assert_eq!(document.node_count(), 3);
         document
-            .reparent_node(
+            .move_node_between_layers(
                 source_layer,
                 child_id,
                 target_layer,
@@ -1798,7 +1738,7 @@ mod tests {
         let before = document.layers()[0].nodes().to_vec();
 
         assert_eq!(
-            document.reparent_node(layer, parent_id, layer, Some(child_id), 0),
+            document.move_node_between_layers(layer, parent_id, layer, Some(child_id), 0),
             Err(VectorError::ReparentCycle)
         );
         assert_eq!(document.layers()[0].nodes(), before);
@@ -1848,7 +1788,7 @@ mod tests {
             Err(VectorError::NodeNotGroup)
         );
         assert_eq!(
-            document.reparent_node(layer, node_id, layer, Some(parent_id), 0),
+            document.move_node_between_layers(layer, node_id, layer, Some(parent_id), 0),
             Err(VectorError::NodeNotGroup)
         );
         assert_eq!(
@@ -1871,7 +1811,7 @@ mod tests {
         document.set_layer_locked(target_layer, true).expect("lock target");
         let before_source = document.layers()[0].nodes().to_vec();
         assert_eq!(
-            document.reparent_node(source_layer, node_id, target_layer, None, 0),
+            document.move_node_between_layers(source_layer, node_id, target_layer, None, 0),
             Err(VectorError::LayerLocked)
         );
         assert_eq!(document.layers()[0].nodes(), before_source);
