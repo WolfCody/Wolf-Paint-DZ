@@ -167,11 +167,7 @@ pub(crate) fn stage_from_owned_fd(
 
 /// Takes ownership of a detached Android/Unix descriptor and writes a staged file to it.
 #[cfg(unix)]
-pub(crate) fn copy_path_to_owned_fd(
-    source: &Path,
-    fd: i32,
-    maximum_bytes: u64,
-) -> io::Result<u64> {
+pub(crate) fn copy_path_to_owned_fd(source: &Path, fd: i32, maximum_bytes: u64) -> io::Result<u64> {
     let mut writer = owned_file_from_fd(fd)?;
     copy_path_to_writer(source, &mut writer, maximum_bytes)
 }
