@@ -309,7 +309,7 @@ impl DzpApp {
                 "Smudge tip · samples and redistributes colour under the dab"
             }
         });
-        ui.small("Wet pigment mixing, pressure tilt and additive glow are not simulated yet.");
+        ui.small("Tilt shaping uses the native stylus axes. Wet pigment mixing and additive glow are not simulated yet.");
     }
 
     pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
