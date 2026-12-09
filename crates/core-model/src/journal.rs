@@ -852,6 +852,84 @@ mod tests {
     }
 
     #[test]
+    fn every_truncated_record_section_preserves_the_last_committed_transaction() {
+        let (directory, base, wal) = paths("torn-record-sections");
+        let mut document = base_document();
+        crate::rpx::save_document(&document, &base).unwrap();
+        let layer = document.layer_ids()[0];
+
+        let initial = RecoverySnapshot::capture(&document).unwrap();
+        document.set_pixel(layer.0, 10, 12, 0xffff_0000).unwrap();
+        let committed_snapshot = RecoverySnapshot::capture(&document).unwrap();
+        let committed_delta = initial.encode_delta(&committed_snapshot).unwrap().unwrap();
+
+        document.set_pixel(layer.0, 300, 12, 0xff00_ff00).unwrap();
+        let uncommitted_snapshot = RecoverySnapshot::capture(&document).unwrap();
+        let uncommitted_delta = committed_snapshot
+            .encode_delta(&uncommitted_snapshot)
+            .unwrap()
+            .unwrap();
+
+        RecoveryJournal::reset(&wal, &base, 45).unwrap();
+        assert_eq!(
+            RecoveryJournal::append(&wal, 45, &committed_delta).unwrap(),
+            1
+        );
+        let committed_journal = fs::read(&wal).unwrap();
+
+        let record_header = encode_record_header(2, &uncommitted_delta);
+        let mut record_footer = Vec::with_capacity(COMMIT_FOOTER_LEN);
+        record_footer.extend_from_slice(COMMIT_MAGIC);
+        put_u64(&mut record_footer, 2);
+        put_u32(
+            &mut record_footer,
+            transaction_crc(&record_header, &uncommitted_delta),
+        );
+
+        let mut uncommitted_record = Vec::new();
+        uncommitted_record.extend_from_slice(&record_header);
+        uncommitted_record.extend_from_slice(&uncommitted_delta);
+        uncommitted_record.extend_from_slice(&record_footer);
+
+        let truncated_lengths = [
+            3,
+            RECORD_HEADER_LEN + uncommitted_delta.len() / 2,
+            RECORD_HEADER_LEN + uncommitted_delta.len() + COMMIT_FOOTER_LEN / 2,
+        ];
+
+        for truncated_length in truncated_lengths {
+            let mut journal_bytes = committed_journal.clone();
+            journal_bytes.extend_from_slice(&uncommitted_record[..truncated_length]);
+            fs::write(&wal, journal_bytes).unwrap();
+
+            let mut restored =
+                crate::rpx::load_document(&base, Arc::new(TileMemoryBudget::new(8 * TILE_BYTES)))
+                    .unwrap();
+            assert_eq!(
+                RecoveryJournal::replay(&wal, &base, 45, &mut restored).unwrap(),
+                1
+            );
+            assert_eq!(
+                fs::metadata(&wal).unwrap().len(),
+                u64::try_from(committed_journal.len()).unwrap(),
+                "replay must truncate an uncommitted header, payload or footer"
+            );
+            let restored_store = restored.layer_store(layer).unwrap();
+            assert_eq!(
+                restored_store.pixel(10, 12),
+                document.layer_store(layer).unwrap().pixel(10, 12)
+            );
+            assert_eq!(
+                restored_store.pixel(300, 12),
+                [0, 0, 0, 0],
+                "an incomplete second transaction must never be published"
+            );
+        }
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn complete_transaction_with_corrupt_payload_is_rejected() {
         let (directory, base, wal) = paths("crc");
         let document = base_document();
