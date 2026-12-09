@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState};
+use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState, StylusInput};
 use core_history::{History, StrokeEntry, TileSnapshot};
 use core_model::raster_layer::LayerId;
 use core_model::{Document, DocumentMode, Result, RpxError};
@@ -559,6 +559,23 @@ impl DrawingSession {
         screen_y: f32,
         pressure: f32,
     ) -> Result<()> {
+        self.stroke_begin_with_stylus_input(
+            document,
+            screen_x,
+            screen_y,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    pub fn stroke_begin_with_stylus_input(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         if self.image_import_preview.is_some() {
             return Err(RpxError::InvalidArgument(
                 "painting is paused while an image-import preview is active".into(),
@@ -593,20 +610,22 @@ impl DrawingSession {
             return Ok(());
         };
         let state = match &self.active_stroke_memory_budget {
-            Some(budget) => StrokeState::begin_with_shared_budget(
+            Some(budget) => StrokeState::begin_with_shared_budget_and_stylus_input(
                 canvas_x,
                 canvas_y,
                 pressure,
+                stylus_input,
                 store,
                 canvas.width(),
                 canvas.height(),
                 &self.brush,
                 Arc::clone(budget),
             ),
-            None => StrokeState::begin(
+            None => StrokeState::begin_with_stylus_input(
                 canvas_x,
                 canvas_y,
                 pressure,
+                stylus_input,
                 store,
                 canvas.width(),
                 canvas.height(),
@@ -625,6 +644,23 @@ impl DrawingSession {
         screen_y: f32,
         pressure: f32,
     ) -> Result<()> {
+        self.stroke_move_with_stylus_input(
+            document,
+            screen_x,
+            screen_y,
+            pressure,
+            StylusInput::default(),
+        )
+    }
+
+    pub fn stroke_move_with_stylus_input(
+        &mut self,
+        document: &mut Document,
+        screen_x: f32,
+        screen_y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         if !screen_x.is_finite() || !screen_y.is_finite() || !pressure.is_finite() {
             return Ok(());
         }
@@ -637,9 +673,10 @@ impl DrawingSession {
             let Some(store) = document.layer_store_mut(stroke.layer) else {
                 return Ok(());
             };
-            stroke.state.move_to_with_zoom(
+            stroke.state.move_to_with_zoom_and_stylus_input(
                 [canvas_x, canvas_y],
                 pressure,
+                stylus_input,
                 store,
                 [canvas.width(), canvas.height()],
                 self.viewport.zoom,
