@@ -294,9 +294,9 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
                         local_path: destination,
                         display_name,
                     }),
-                    Err(error) => {
-                        set_event(ProjectFileEvent::Failed(format!("RPX import failed: {error}")))
-                    }
+                    Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                        "RPX import failed: {error}"
+                    ))),
                 }
             });
         if let Err(error) = spawn {
@@ -358,9 +358,9 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
                     kind.maximum_bytes(),
                 ) {
                     Ok(_) => set_event(kind.success_event(display_name)),
-                    Err(error) => {
-                        set_event(ProjectFileEvent::Failed(format!("Android file export failed: {error}")))
-                    }
+                    Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                        "Android file export failed: {error}"
+                    ))),
                 }
             });
         if let Err(error) = spawn {
