@@ -296,9 +296,11 @@ pub fn show_settings_sheet(
                 .corner_radius(16.0)
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
-                    ui.set_min_size(panel_size);
-                    ui.set_max_size(panel_size);
-                    ui.set_width(width);
+                    // Frame margins are part of the visible sheet size.
+                    let content_size = (panel_size - vec2(24.0, 24.0)).max(vec2(144.0, 120.0));
+                    ui.set_min_size(content_size);
+                    ui.set_max_size(content_size);
+                    ui.set_width(content_size.x);
 
                     ui.horizontal(|ui| {
                         ui.heading("Settings");
@@ -317,7 +319,7 @@ pub fn show_settings_sheet(
                     });
                     ui.separator();
 
-                    let scroll_height = (height - 92.0).max(88.0);
+                    let scroll_height = (content_size.y - 64.0).max(72.0);
                     ScrollArea::vertical()
                         .id_salt("dzp-editor-settings-scroll")
                         .max_height(scroll_height)
