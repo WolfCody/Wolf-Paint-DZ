@@ -25,6 +25,8 @@ const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 // in a dense u16 array. The dirty-index list is retained in both modes so commit never
 // scans all 65,536 entries for a tiny mark.
 const DENSE_COVERAGE_THRESHOLD: usize = 2048;
+/// Extra per-tile colour plane reserved only by Smudge strokes.
+const SMUDGE_COLOR_TILE_RESERVATION_BYTES: usize = TILE_PIXELS * std::mem::size_of::<[u8; 3]>();
 
 /// Default per-stroke reservation budget: 64 MiB.
 pub(crate) const DEFAULT_ACTIVE_STROKE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
@@ -133,6 +135,7 @@ impl Default for CoverageValues {
 #[derive(Clone, Default)]
 struct CoverageTile {
     values: CoverageValues,
+    smudge_colors: Option<Vec<[u8; 3]>>,
 }
 
 impl CoverageTile {
@@ -193,7 +196,7 @@ impl CoverageTile {
     /// Allocated payload/capacity estimate for this tile.
     /// Sparse-map bucket/control metadata and allocator headers are excluded.
     fn allocated_bytes(&self) -> usize {
-        match &self.values {
+        let coverage_bytes = match &self.values {
             CoverageValues::Sparse(values) => values
                 .capacity()
                 .saturating_mul(std::mem::size_of::<(u16, u16)>()),
@@ -201,7 +204,78 @@ impl CoverageTile {
                 .len()
                 .saturating_mul(std::mem::size_of::<u16>())
                 .saturating_add(dirty_bits.len().saturating_mul(std::mem::size_of::<u64>())),
+        };
+        coverage_bytes.saturating_add(
+            self.smudge_colors
+                .as_ref()
+                .map_or(0, |colors| colors.capacity().saturating_mul(std::mem::size_of::<[u8; 3]>())),
+        )
+    }
+
+    #[inline]
+    fn coverage(&self, index: u16) -> u16 {
+        match &self.values {
+            CoverageValues::Sparse(values) => values.get(&index).copied().unwrap_or(0),
+            CoverageValues::Dense { pixels, .. } => pixels[index as usize],
         }
+    }
+
+    #[inline]
+    fn has_smudge_colors(&self) -> bool {
+        self.smudge_colors.is_some()
+    }
+
+    fn ensure_smudge_colors(&mut self) -> Result<(), StrokeError> {
+        if self.smudge_colors.is_some() {
+            return Ok(());
+        }
+        let mut colors = Vec::new();
+        colors
+            .try_reserve_exact(TILE_PIXELS)
+            .map_err(|_| StrokeError::AllocationFailed)?;
+        colors.resize(TILE_PIXELS, [0; 3]);
+        self.smudge_colors = Some(colors);
+        Ok(())
+    }
+
+    fn accumulate_smudge_color(
+        &mut self,
+        index: u16,
+        previous_coverage: u16,
+        current_coverage: u16,
+        source_color: [u8; 3],
+    ) {
+        if current_coverage == 0 {
+            return;
+        }
+        let Some(colors) = self.smudge_colors.as_mut() else {
+            return;
+        };
+        let previous = previous_coverage as u64;
+        let current = current_coverage as u64;
+        let added = current.saturating_sub(previous);
+        if previous == 0 {
+            colors[index as usize] = source_color;
+            return;
+        }
+        if added == 0 {
+            return;
+        }
+        let old = colors[index as usize];
+        colors[index as usize] = std::array::from_fn(|channel| {
+            ((old[channel] as u64 * previous
+                + source_color[channel] as u64 * added
+                + current / 2)
+                / current)
+                .min(255) as u8
+        });
+    }
+
+    #[inline]
+    fn smudge_color(&self, index: usize) -> Option<[u8; 3]> {
+        self.smudge_colors
+            .as_ref()
+            .and_then(|colors| colors.get(index).copied())
     }
 
     fn promote_to_dense(&mut self) -> Result<(), StrokeError> {
@@ -330,15 +404,14 @@ impl StrokeBuffer {
     /// so the raster loop can keep a mutable coverage-tile reference alive without
     /// violating Rust's aliasing rules.
     #[inline]
-    fn reserve_tile_bytes(
+    fn reserve_bytes(
         reserved_bytes: &mut usize,
         budget_bytes: usize,
         shared_budget: Option<&Arc<StrokeMemoryBudget>>,
         shared_reservations: &mut Vec<StrokeMemoryReservation>,
+        bytes: usize,
     ) -> Result<(), StrokeError> {
-        let tile_reservation =
-            COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
-        let requested_bytes = (*reserved_bytes).saturating_add(tile_reservation);
+        let requested_bytes = (*reserved_bytes).saturating_add(bytes);
         if requested_bytes > budget_bytes {
             return Err(StrokeError::MemoryBudgetExceeded {
                 requested_bytes,
@@ -347,10 +420,10 @@ impl StrokeBuffer {
         }
 
         // Acquire the aggregate lease before mutating the local counter. On rejection,
-        // this tile is not mutated and the caller can roll back the entire live preview.
+        // the caller can roll back the complete live preview without partial accounting.
         let reservation = shared_budget
             .map(|budget| {
-                budget.reserve(tile_reservation).map_err(|error| {
+                budget.reserve(bytes).map_err(|error| {
                     StrokeError::EngineMemoryBudgetExceeded {
                         requested_bytes: error.requested_bytes,
                         budget_bytes: error.budget_bytes,
@@ -360,9 +433,6 @@ impl StrokeBuffer {
             .transpose()?;
 
         if let Some(reservation) = reservation {
-            // Reserve the owner slot before committing the local byte counter.
-            // If Vec growth fails, the uncommitted lease is dropped and neither
-            // accounting layer records memory that the stroke does not own.
             shared_reservations
                 .try_reserve(1)
                 .map_err(|_| StrokeError::AllocationFailed)?;
@@ -370,6 +440,24 @@ impl StrokeBuffer {
         }
         *reserved_bytes = requested_bytes;
         Ok(())
+    }
+
+    #[inline]
+    fn reserve_tile_bytes(
+        reserved_bytes: &mut usize,
+        budget_bytes: usize,
+        shared_budget: Option<&Arc<StrokeMemoryBudget>>,
+        shared_reservations: &mut Vec<StrokeMemoryReservation>,
+    ) -> Result<(), StrokeError> {
+        let tile_reservation =
+            COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
+        Self::reserve_bytes(
+            reserved_bytes,
+            budget_bytes,
+            shared_budget,
+            shared_reservations,
+            tile_reservation,
+        )
     }
 
     /// Capacity-based payload estimate for all coverage tiles.
