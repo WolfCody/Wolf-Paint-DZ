@@ -139,7 +139,6 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
 /// rather than wrapping into a second row or compressing touch targets.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
     let mut actions = Vec::new();
-    let phone_layout = ui.available_width() < 600.0;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
@@ -187,42 +186,15 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
         ui.add_space(4.0);
     };
 
-    if phone_layout {
-        egui::ScrollArea::horizontal()
-            .id_salt("dzp-phone-primary-tool-dock")
-            .auto_shrink([false, false])
-            .max_height(DOCK_ITEM_HEIGHT + 2.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| show_primary(ui));
-            });
-    } else {
-        ui.horizontal(|ui| {
-            show_primary(ui);
-            dock_item(ui, |ui| {
-                ui.menu_button("More", |ui| {
-                    if ui.button("Reset canvas zoom to 100%").clicked() {
-                        actions.push(BottomDockAction::ResetZoom);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Import image").clicked() {
-                        actions.push(BottomDockAction::ImportImage);
-                        ui.close();
-                    }
-                    if ui.button("Export PNG").clicked() {
-                        actions.push(BottomDockAction::ExportPng);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Toggle debug HUD").clicked() {
-                        actions.push(BottomDockAction::ToggleDebugHud);
-                        ui.close();
-                    }
-                });
-                ui.label(egui::RichText::new("More").size(10.0));
-            });
+    // The tool strip is deliberately a single horizontally scrollable row. It
+    // keeps all hit targets full-sized even on 320 dp-wide phones.
+    egui::ScrollArea::horizontal()
+        .id_salt("dzp-top-right-paint-tools")
+        .auto_shrink([false, false])
+        .max_height(DOCK_ITEM_HEIGHT + 2.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| show_primary(ui));
         });
-    }
 
     actions
 }
