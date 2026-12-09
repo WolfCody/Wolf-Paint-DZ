@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve, TiltDynamics};
+use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve, StylusInput, TiltDynamics};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
@@ -1003,6 +1003,16 @@ impl EditorRuntime {
     }
 
     pub fn stroke_begin(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.stroke_begin_with_stylus_input(x, y, pressure, StylusInput::default())
+    }
+
+    pub fn stroke_begin_with_stylus_input(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         self.stroke_cancel();
         self.last_pointer = Some((x, y));
         self.active_stroke_rect = None;
@@ -1011,7 +1021,13 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = self.session.stroke_begin(&mut document, x, y, pressure);
+        let result = self.session.stroke_begin_with_stylus_input(
+            &mut document,
+            x,
+            y,
+            pressure,
+            stylus_input,
+        );
         drop(document);
         if result.is_err() {
             self.last_pointer = None;
@@ -1021,6 +1037,16 @@ impl EditorRuntime {
     }
 
     pub fn stroke_move(&mut self, x: f32, y: f32, pressure: f32) -> Result<()> {
+        self.stroke_move_with_stylus_input(x, y, pressure, StylusInput::default())
+    }
+
+    pub fn stroke_move_with_stylus_input(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        stylus_input: StylusInput,
+    ) -> Result<()> {
         let previous = self.last_pointer.unwrap_or((x, y));
         self.mark_stroke_segment(previous, (x, y));
         self.last_pointer = Some((x, y));
@@ -1028,7 +1054,13 @@ impl EditorRuntime {
             .document
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = self.session.stroke_move(&mut document, x, y, pressure);
+        let result = self.session.stroke_move_with_stylus_input(
+            &mut document,
+            x,
+            y,
+            pressure,
+            stylus_input,
+        );
         drop(document);
         if result.is_err() {
             if let Some(rect) = self.active_stroke_rect.take() {

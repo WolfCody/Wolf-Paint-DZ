@@ -13,10 +13,7 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{
-    Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS, MIN_BRUSH_SIZE,
-    StylusInput, TiltDynamics,
-};
+use crate::brush::{Brush, BrushKind, BrushTip, StylusInput, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -574,6 +571,23 @@ impl StrokeBuffer {
         }
 
         let pressure = brush.pressure_curve.apply(pressure).clamp(0.01, 1.0);
+        let stylus_input = stylus_input.sanitized();
+        let tilt_dynamics_valid = brush.tilt_dynamics.is_valid();
+        let tilt_strength = if brush.tilt_dynamics.enabled && tilt_dynamics_valid {
+            (stylus_input.tilt_radians / MAX_STYLUS_TILT_RADIANS).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let use_stylus_ellipse = tilt_strength > f32::EPSILON;
+        let stylus_minor_axis_ratio = if use_stylus_ellipse {
+            1.0 - tilt_strength * (1.0 - brush.tilt_dynamics.minimum_minor_axis_ratio)
+        } else {
+            1.0
+        };
+        let (orientation_sin, orientation_cos) = stylus_input.orientation_radians.sin_cos();
+        // Android orientation 0 points up; +PI/2 points right in screen coordinates.
+        let stylus_axis = (orientation_sin, -orientation_cos);
+        let stylus_normal = (orientation_cos, orientation_sin);
         // Brush is a public core type, so callers outside the Android UI can
         // provide arbitrary finite sizes. Keep raster geometry inside the same
         // range enforced by EditorRuntime before converting it to integer bounds.
