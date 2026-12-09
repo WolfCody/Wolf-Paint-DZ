@@ -8,6 +8,9 @@ use crate::{PathCommand, PathGeometry, Point, Result, VectorError};
 /// Hard upper bound for emitted line segments in one flattening operation.
 pub const MAX_FLATTENED_SEGMENTS: usize = 1_000_000;
 
+/// Maximum number of disconnected subpaths emitted by one flattening operation.
+pub const MAX_FLATTENED_SUBPATHS: usize = 65_536;
+
 /// Maximum recursive subdivision depth for quadratic, cubic and elliptical arcs.
 pub const MAX_FLATTENING_DEPTH: usize = 16;
 
@@ -153,10 +156,18 @@ impl Flattener {
         output: &mut Vec<Point>,
     ) -> Result<()> {
         let angle_span = (end_angle - start_angle).abs();
-        let middle_angle = midpoint_scalar(start_angle, end_angle);
-        let middle = arc.point(middle_angle)?;
+        let max_radius = arc.radius_x.max(arc.radius_y);
+        // The ellipse's second derivative is bounded by max_radius. The linear
+        // interpolation error over an angular interval is therefore bounded by
+        // M * h² / 8, independent of the ellipse's rotation or eccentricity.
+        let error_bound = max_radius * angle_span * angle_span / 8.0;
+        if !error_bound.is_finite() {
+            return Err(VectorError::InvalidGeometry(
+                "elliptical arc flattening error bound overflowed",
+            ));
+        }
         let flat_enough = angle_span <= core::f64::consts::FRAC_PI_2
-            && distance_to_segment(middle, start, end)? <= self.tolerance;
+            && error_bound <= self.tolerance;
         if flat_enough {
             self.append(output, end)?;
             return Ok(());
@@ -165,6 +176,8 @@ impl Flattener {
             return Err(VectorError::FlatteningDepthExceeded);
         }
 
+        let middle_angle = midpoint_scalar(start_angle, end_angle);
+        let middle = arc.point(middle_angle)?;
         self.flatten_arc(
             arc,
             start_angle,
@@ -232,26 +245,20 @@ pub fn flatten_path(
                 closed = false;
             }
             PathCommand::LineTo(to) => {
-                let from = current.ok_or(VectorError::InvalidGeometry(
+                current.ok_or(VectorError::InvalidGeometry(
                     "line command has no current point",
                 ))?;
                 if flattener.append(&mut points, *to)? {
                     closed = false;
                 }
                 current = Some(*to);
-                if from == *to {
-                    // A zero-length line does not reopen a previously closed subpath.
-                }
             }
             PathCommand::QuadTo { control, to } => {
                 let from = current.ok_or(VectorError::InvalidGeometry(
                     "quadratic command has no current point",
                 ))?;
-                if flattener.flatten_quad(from, *control, *to, 0, &mut points).is_ok() {
-                    closed = false;
-                } else {
-                    return Err(VectorError::FlatteningDepthExceeded);
-                }
+                flattener.flatten_quad(from, *control, *to, 0, &mut points)?;
+                closed = false;
                 current = Some(*to);
             }
             PathCommand::CubicTo {
@@ -333,6 +340,9 @@ fn finish_subpath(
 ) -> Result<()> {
     if points.is_empty() {
         return Ok(());
+    }
+    if output.len() >= MAX_FLATTENED_SUBPATHS {
+        return Err(VectorError::TooManyFlattenedSubpaths);
     }
     output
         .try_reserve(1)
@@ -625,6 +635,30 @@ mod tests {
         ]);
         let flat = flatten_path(&source, options(0.1)).unwrap();
         assert_eq!(flat[0].points, vec![Point::new(2.0, 3.0)]);
+    }
+
+    #[test]
+    fn quadratic_segment_budget_error_is_preserved() {
+        let source = path(vec![
+            PathCommand::MoveTo(Point::new(0.0, 0.0)),
+            PathCommand::QuadTo {
+                control: Point::new(5.0, 20.0),
+                to: Point::new(10.0, 0.0),
+            },
+        ]);
+        let result = flatten_path(&source, FlattenOptions::new(0.01, 1));
+        assert_eq!(result, Err(VectorError::TooManyFlattenedSegments));
+    }
+
+    #[test]
+    fn excessive_subpath_count_is_bounded() {
+        let mut commands = Vec::new();
+        for index in 0..=MAX_FLATTENED_SUBPATHS {
+            commands.push(PathCommand::MoveTo(Point::new(index as f64, 0.0)));
+        }
+        let source = path(commands);
+        let result = flatten_path(&source, options(0.1));
+        assert_eq!(result, Err(VectorError::TooManyFlattenedSubpaths));
     }
 
     #[test]
