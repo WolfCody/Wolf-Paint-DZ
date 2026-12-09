@@ -11,7 +11,9 @@ use std::fmt;
 use std::num::NonZeroU64;
 
 mod editing;
+mod flatten;
 pub use editing::{Bounds, SelectionTarget, VectorHit, VectorSelection};
+pub use flatten::{FlattenedPath, FlattenedSubpath};
 
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
 pub const MAX_VECTOR_NODES: usize = 100_000;
