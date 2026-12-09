@@ -395,27 +395,25 @@ impl<T: 'static> EventLoop<T> {
                 // events. This preserves stylus metadata and historical samples
                 // without a Java dispatchTouchEvent subclass.
                 let action = motion_event.action();
-                let action_code: u32 = action.into();
                 let button_state = motion_event.button_state().0;
-                let pointers: Box<
-                    dyn Iterator<Item = android_activity::input::Pointer<'_>>,
-                > = match action {
-                    MotionAction::Down
-                    | MotionAction::Up
-                    | MotionAction::PointerDown
-                    | MotionAction::PointerUp => Box::new(std::iter::once(
-                        motion_event.pointer_at_index(motion_event.pointer_index()),
-                    )),
-                    _ => Box::new(motion_event.pointers()),
-                };
-                for pointer in pointers {
+                let action_index = motion_event.pointer_index();
+                for pointer in motion_event.pointers() {
+                    let pointer_action = match action {
+                        MotionAction::PointerDown | MotionAction::PointerUp
+                            if pointer.pointer_index() != action_index =>
+                        {
+                            MotionAction::Move
+                        }
+                        _ => action,
+                    };
+                    let action_code: u32 = pointer_action.into();
                     let pointer_id = pointer.pointer_id();
                     let tool_type: u32 = pointer.tool_type().into();
-                    if action == MotionAction::Move {
+                    if matches!(action, MotionAction::Move | MotionAction::HoverMove) {
                         for historical in pointer.history() {
                             crate::platform::android::dispatch_native_motion_sample(
                                 crate::platform::android::NativeMotionSample {
-                                    action: action_code,
+                                    action: MotionAction::Move.into(),
                                     pointer_id,
                                     tool_type,
                                     x: historical.x(),
