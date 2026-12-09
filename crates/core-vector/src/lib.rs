@@ -28,6 +28,8 @@ pub enum VectorError {
     DuplicateNodeId,
     MissingLayer,
     MissingNode,
+    NodeNotGroup,
+    ReparentCycle,
     LayerLocked,
     LastLayer,
     InvalidIndex,
@@ -54,6 +56,8 @@ impl fmt::Display for VectorError {
             Self::DuplicateNodeId => f.write_str("duplicate vector node ID"),
             Self::MissingLayer => f.write_str("vector layer was not found"),
             Self::MissingNode => f.write_str("vector node was not found"),
+            Self::NodeNotGroup => f.write_str("target vector node is not a group"),
+            Self::ReparentCycle => f.write_str("a vector node cannot be moved into its own subtree"),
             Self::LayerLocked => f.write_str("vector layer is locked"),
             Self::LastLayer => f.write_str("a vector document must retain at least one layer"),
             Self::InvalidIndex => f.write_str("vector insertion or reorder index is out of range"),
@@ -686,9 +690,31 @@ impl VectorDocument {
         Ok(())
     }
 
+    /// Inserts a new node at the root of a vector layer.
     pub fn add_node(
         &mut self,
         layer_id: VectorLayerId,
+        index: usize,
+        node: VectorNode,
+    ) -> Result<()> {
+        self.insert_node_at(layer_id, None, index, node)
+    }
+
+    /// Inserts a new node into an existing group without changing its stable ID.
+    pub fn add_node_to_group(
+        &mut self,
+        layer_id: VectorLayerId,
+        parent_id: NodeId,
+        index: usize,
+        node: VectorNode,
+    ) -> Result<()> {
+        self.insert_node_at(layer_id, Some(parent_id), index, node)
+    }
+
+    fn insert_node_at(
+        &mut self,
+        layer_id: VectorLayerId,
+        parent_id: Option<NodeId>,
         index: usize,
         node: VectorNode,
     ) -> Result<()> {
@@ -700,7 +726,18 @@ impl VectorDocument {
         if self.layers[layer_index].locked {
             return Err(VectorError::LayerLocked);
         }
-        if index > self.layers[layer_index].nodes.len() {
+
+        if let Some(parent_id) = parent_id {
+            let parent = find_node(&self.layers[layer_index].nodes, parent_id)
+                .ok_or(VectorError::MissingNode)?;
+            if !matches!(parent.kind, NodeKind::Group { .. }) {
+                return Err(VectorError::NodeNotGroup);
+            }
+        }
+
+        let siblings = find_siblings(&self.layers[layer_index].nodes, parent_id)
+            .ok_or(VectorError::MissingNode)?;
+        if index > siblings.len() {
             return Err(VectorError::InvalidIndex);
         }
 
@@ -724,19 +761,121 @@ impl VectorDocument {
             .max()
             .ok_or(VectorError::InvalidNodeId)?;
         let next_node_id = max_id.checked_add(1).ok_or(VectorError::IdExhausted)?;
+
+        // Reserve both registries before mutation. The subsequent inserts cannot
+        // allocate, so an allocation failure leaves the document unchanged.
         self.node_ids
             .try_reserve(incoming_ids.len())
             .map_err(|_| VectorError::AllocationFailed)?;
-        self.layers[layer_index]
-            .nodes
+        let siblings = find_siblings_mut(&mut self.layers[layer_index].nodes, parent_id)
+            .ok_or(VectorError::MissingNode)?;
+        siblings
             .try_reserve(1)
             .map_err(|_| VectorError::AllocationFailed)?;
 
-        self.layers[layer_index].nodes.insert(index, node);
+        siblings.insert(index, node);
         self.node_ids.extend(incoming_ids);
         self.node_count = new_count;
         self.next_node_id = self.next_node_id.max(next_node_id);
         Ok(())
+    }
+
+    /// Moves an existing node to a root list or into a group, preserving every node ID.
+    ///
+    /// target_index is the final index after the source node has been removed.
+    /// Moving a group into itself or any of its descendants is rejected.
+    pub fn reparent_node(
+        &mut self,
+        source_layer_id: VectorLayerId,
+        node_id: NodeId,
+        target_layer_id: VectorLayerId,
+        target_parent_id: Option<NodeId>,
+        target_index: usize,
+    ) -> Result<()> {
+        let source_layer_index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == source_layer_id)
+            .ok_or(VectorError::MissingLayer)?;
+        let target_layer_index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == target_layer_id)
+            .ok_or(VectorError::MissingLayer)?;
+
+        if self.layers[source_layer_index].locked || self.layers[target_layer_index].locked {
+            return Err(VectorError::LayerLocked);
+        }
+
+        let source_nodes = &self.layers[source_layer_index].nodes;
+        let source_parent_id =
+            find_parent_of(source_nodes, node_id).ok_or(VectorError::MissingNode)?;
+        let moving_node = find_node(source_nodes, node_id).ok_or(VectorError::MissingNode)?;
+
+        if let Some(parent_id) = target_parent_id {
+            let parent = find_node(&self.layers[target_layer_index].nodes, parent_id)
+                .ok_or(VectorError::MissingNode)?;
+            if !matches!(parent.kind, NodeKind::Group { .. }) {
+                return Err(VectorError::NodeNotGroup);
+            }
+            if node_contains_id(moving_node, parent_id) {
+                return Err(VectorError::ReparentCycle);
+            }
+        }
+
+        let target_siblings = find_siblings(&self.layers[target_layer_index].nodes, target_parent_id)
+            .ok_or(VectorError::MissingNode)?;
+        let same_sibling_list = source_layer_id == target_layer_id
+            && source_parent_id == target_parent_id;
+        let maximum_index = if same_sibling_list {
+            target_siblings.len().saturating_sub(1)
+        } else {
+            target_siblings.len()
+        };
+        if target_index > maximum_index {
+            return Err(VectorError::InvalidIndex);
+        }
+
+        // Reserve destination capacity before detaching the source node. This
+        // prevents an allocation failure from leaving the document half-mutated.
+        if !same_sibling_list {
+            let target_siblings = find_siblings_mut(
+                &mut self.layers[target_layer_index].nodes,
+                target_parent_id,
+            )
+            .ok_or(VectorError::MissingNode)?;
+            target_siblings
+                .try_reserve(1)
+                .map_err(|_| VectorError::AllocationFailed)?;
+        }
+
+        let moved = remove_node_from(&mut self.layers[source_layer_index].nodes, node_id)
+            .ok_or(VectorError::MissingNode)?;
+        let target_siblings = find_siblings_mut(
+            &mut self.layers[target_layer_index].nodes,
+            target_parent_id,
+        )
+        .ok_or(VectorError::MissingNode)?;
+        target_siblings.insert(target_index, moved);
+        Ok(())
+    }
+
+    /// Reorders a node amongst its current siblings without changing its parent or ID.
+    pub fn reorder_node(
+        &mut self,
+        layer_id: VectorLayerId,
+        node_id: NodeId,
+        target_index: usize,
+    ) -> Result<()> {
+        let layer_index = self
+            .layers
+            .iter()
+            .position(|layer| layer.id == layer_id)
+            .ok_or(VectorError::MissingLayer)?;
+        let parent_id =
+            find_parent_of(&self.layers[layer_index].nodes, node_id)
+                .ok_or(VectorError::MissingNode)?;
+        self.reparent_node(layer_id, node_id, layer_id, parent_id, target_index)
     }
 
     pub fn remove_node(&mut self, layer_id: VectorLayerId, id: NodeId) -> Result<VectorNode> {
@@ -997,6 +1136,69 @@ fn remove_node_from(nodes: &mut Vec<VectorNode>, id: NodeId) -> Option<VectorNod
     None
 }
 
+fn find_node(nodes: &[VectorNode], id: NodeId) -> Option<&VectorNode> {
+    for node in nodes {
+        if node.id == id {
+            return Some(node);
+        }
+        if let NodeKind::Group { children } = &node.kind
+            && let Some(found) = find_node(children, id)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_siblings(nodes: &[VectorNode], parent_id: Option<NodeId>) -> Option<&[VectorNode]> {
+    match parent_id {
+        None => Some(nodes),
+        Some(parent_id) => match &find_node(nodes, parent_id)?.kind {
+            NodeKind::Group { children } => Some(children),
+            _ => None,
+        },
+    }
+}
+
+fn find_siblings_mut(
+    nodes: &mut Vec<VectorNode>,
+    parent_id: Option<NodeId>,
+) -> Option<&mut Vec<VectorNode>> {
+    match parent_id {
+        None => Some(nodes),
+        Some(parent_id) => match &mut find_node_mut(nodes, parent_id)?.kind {
+            NodeKind::Group { children } => Some(children),
+            _ => None,
+        },
+    }
+}
+
+fn find_parent_of(nodes: &[VectorNode], id: NodeId) -> Option<Option<NodeId>> {
+    for node in nodes {
+        if node.id == id {
+            return Some(None);
+        }
+        if let NodeKind::Group { children } = &node.kind {
+            match find_parent_of(children, id) {
+                Some(Some(parent_id)) => return Some(Some(parent_id)),
+                Some(None) => return Some(Some(node.id)),
+                None => {}
+            }
+        }
+    }
+    None
+}
+
+fn node_contains_id(node: &VectorNode, id: NodeId) -> bool {
+    if node.id == id {
+        return true;
+    }
+    match &node.kind {
+        NodeKind::Group { children } => children.iter().any(|child| node_contains_id(child, id)),
+        _ => false,
+    }
+}
+
 fn find_node_mut(nodes: &mut [VectorNode], id: NodeId) -> Option<&mut VectorNode> {
     for node in nodes {
         if node.id == id {
@@ -1113,6 +1315,173 @@ mod tests {
             Err(VectorError::DuplicateNodeId)
         );
         assert_eq!(document.node_count(), 0);
+    }
+
+    #[test]
+    fn nodes_can_be_inserted_directly_into_nested_groups() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let group_id = document.allocate_node_id().expect("group id");
+        let group = VectorNode::new(group_id, NodeKind::Group { children: Vec::new() });
+        document.add_node(layer, 0, group).expect("insert group");
+
+        let node = rect_node(&mut document, 3.0);
+        let node_id = node.id();
+        document
+            .add_node_to_group(layer, group_id, 0, node)
+            .expect("insert child");
+        assert_eq!(document.node_count(), 2);
+        assert_eq!(find_node(&document.layers()[0].nodes, node_id).map(VectorNode::id), Some(node_id));
+        assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn reparenting_preserves_ids_and_node_count_across_layers() {
+        let mut document = document();
+        let source_layer = document.layers()[0].id();
+        let target_layer = document.add_layer("Vectors 2").expect("target layer");
+
+        let child = rect_node(&mut document, 12.0);
+        let child_id = child.id();
+        let source_group_id = document.allocate_node_id().expect("source group id");
+        let source_group = VectorNode::new(
+            source_group_id,
+            NodeKind::Group { children: vec![child] },
+        );
+        document
+            .add_node(source_layer, 0, source_group)
+            .expect("insert source group");
+
+        let target_group_id = document.allocate_node_id().expect("target group id");
+        let target_group = VectorNode::new(
+            target_group_id,
+            NodeKind::Group { children: Vec::new() },
+        );
+        document
+            .add_node(target_layer, 0, target_group)
+            .expect("insert target group");
+
+        assert_eq!(document.node_count(), 3);
+        document
+            .reparent_node(
+                source_layer,
+                child_id,
+                target_layer,
+                Some(target_group_id),
+                0,
+            )
+            .expect("move child into target group");
+
+        assert_eq!(document.node_count(), 3);
+        assert!(find_node(&document.layers()[0].nodes, child_id).is_none());
+        assert!(find_node(&document.layers()[1].nodes, child_id).is_some());
+        assert_eq!(find_node(&document.layers()[1].nodes, child_id).map(VectorNode::id), Some(child_id));
+        assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn reparenting_rejects_cycles_without_mutating_the_document() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let child_id = document.allocate_node_id().expect("child id");
+        let child = VectorNode::new(child_id, NodeKind::Group { children: Vec::new() });
+        let parent_id = document.allocate_node_id().expect("parent id");
+        let parent = VectorNode::new(
+            parent_id,
+            NodeKind::Group {
+                children: vec![child],
+            },
+        );
+        document.add_node(layer, 0, parent).expect("insert parent");
+        let before = document.layers()[0].nodes().to_vec();
+
+        assert_eq!(
+            document.reparent_node(layer, parent_id, layer, Some(child_id), 0),
+            Err(VectorError::ReparentCycle)
+        );
+        assert_eq!(document.layers()[0].nodes(), before);
+        assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn reorder_node_uses_final_sibling_index_and_preserves_ids() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let first = rect_node(&mut document, 1.0);
+        let first_id = first.id();
+        let second = rect_node(&mut document, 2.0);
+        let second_id = second.id();
+        let third = rect_node(&mut document, 3.0);
+        let third_id = third.id();
+        document.add_node(layer, 0, first).expect("insert first");
+        document.add_node(layer, 1, second).expect("insert second");
+        document.add_node(layer, 2, third).expect("insert third");
+
+        document.reorder_node(layer, first_id, 2).expect("move first to end");
+        let ids = document.layers()[0]
+            .nodes()
+            .iter()
+            .map(VectorNode::id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec![second_id, third_id, first_id]);
+        assert_eq!(document.node_count(), 3);
+        assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn invalid_group_targets_and_indices_leave_the_document_unchanged() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let node = rect_node(&mut document, 1.0);
+        let node_id = node.id();
+        let parent = rect_node(&mut document, 2.0);
+        let parent_id = parent.id();
+        let child = rect_node(&mut document, 4.0);
+        document.add_node(layer, 0, node).expect("insert node");
+        document.add_node(layer, 1, parent).expect("insert non-group");
+        let before = document.layers()[0].nodes().to_vec();
+
+        assert_eq!(
+            document.add_node_to_group(layer, parent_id, 0, child),
+            Err(VectorError::NodeNotGroup)
+        );
+        assert_eq!(
+            document.reparent_node(layer, node_id, layer, Some(parent_id), 0),
+            Err(VectorError::NodeNotGroup)
+        );
+        assert_eq!(
+            document.reorder_node(layer, node_id, 2),
+            Err(VectorError::InvalidIndex)
+        );
+        assert_eq!(document.layers()[0].nodes(), before);
+        assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn reparenting_respects_locked_source_and_target_layers() {
+        let mut document = document();
+        let source_layer = document.layers()[0].id();
+        let target_layer = document.add_layer("Locked target").expect("target layer");
+        let node = rect_node(&mut document, 1.0);
+        let node_id = node.id();
+        document.add_node(source_layer, 0, node).expect("insert node");
+
+        document.set_layer_locked(target_layer, true).expect("lock target");
+        let before_source = document.layers()[0].nodes().to_vec();
+        assert_eq!(
+            document.reparent_node(source_layer, node_id, target_layer, None, 0),
+            Err(VectorError::LayerLocked)
+        );
+        assert_eq!(document.layers()[0].nodes(), before_source);
+
+        document.set_layer_locked(target_layer, false).expect("unlock target");
+        document.set_layer_locked(source_layer, true).expect("lock source");
+        assert_eq!(
+            document.reparent_node(source_layer, node_id, target_layer, None, 0),
+            Err(VectorError::LayerLocked)
+        );
+        assert_eq!(document.layers()[0].nodes(), before_source);
+        assert_eq!(document.validate(), Ok(()));
     }
 
     #[test]
