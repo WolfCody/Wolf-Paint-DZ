@@ -92,6 +92,19 @@ pub struct StrokeEntry {
     pub tiles: Vec<TileSnapshot>,
 }
 
+/// Layer presentation values baked into the raster pixels by Merge Down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayerPresentationState {
+    pub visible: bool,
+    pub opacity: f32,
+}
+
+impl LayerPresentationState {
+    fn is_valid(self) -> bool {
+        self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity)
+    }
+}
+
 /// Failure to reserve an atomic layer-creation history action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryPushError {
@@ -107,6 +120,8 @@ enum HistoryEntry {
         upper_layer: LayerId,
         tiles: StrokeEntry,
         upper_snapshot: Option<DocumentLayerSnapshot>,
+        lower_before: LayerPresentationState,
+        lower_after: LayerPresentationState,
         valid: bool,
     },
 }
@@ -142,6 +157,7 @@ impl HistoryEntry {
                 tiles,
                 upper_snapshot,
                 valid,
+                ..
             } => {
                 tiles.remove_layer(layer);
                 if *lower_layer == layer || *upper_layer == layer {
@@ -408,8 +424,13 @@ impl History {
         upper_layer: LayerId,
         tiles: StrokeEntry,
         upper_snapshot: DocumentLayerSnapshot,
+        lower_before: LayerPresentationState,
+        lower_after: LayerPresentationState,
     ) -> Result<(), HistoryPushError> {
-        if upper_snapshot.metadata.id != upper_layer {
+        if upper_snapshot.metadata.id != upper_layer
+            || !lower_before.is_valid()
+            || !lower_after.is_valid()
+        {
             return Err(HistoryPushError {
                 requested_bytes: usize::MAX,
                 budget_bytes: self.budget,
@@ -420,6 +441,8 @@ impl History {
             upper_layer,
             tiles,
             upper_snapshot: Some(upper_snapshot),
+            lower_before,
+            lower_after,
             valid: true,
         };
         let cost = entry.cost_bytes();
@@ -597,6 +620,8 @@ impl History {
             upper_layer,
             mut tiles,
             mut upper_snapshot,
+            lower_before,
+            lower_after,
             valid,
         } = entry
         else {
@@ -615,6 +640,22 @@ impl History {
             return false;
         }
 
+        if document.layer(lower_layer).is_none()
+            || !lower_before.is_valid()
+            || !lower_after.is_valid()
+        {
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                lower_before,
+                lower_after,
+                valid,
+            });
+            return false;
+        }
+
         let previous_cost =
             tiles
                 .cost_bytes()
@@ -630,6 +671,8 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
@@ -645,12 +688,19 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
         };
 
         tiles = inverse;
+        let lower_metadata = document
+            .layer_mut(lower_layer)
+            .expect("Merge Down destination layer must remain present during Undo");
+        lower_metadata.visible = lower_before.visible;
+        lower_metadata.opacity = lower_before.opacity;
         let next_cost =
             tiles
                 .cost_bytes()
@@ -670,6 +720,8 @@ impl History {
             upper_layer,
             tiles,
             upper_snapshot,
+            lower_before,
+            lower_after,
             valid,
         });
         true
@@ -687,6 +739,8 @@ impl History {
             upper_layer,
             mut tiles,
             mut upper_snapshot,
+            lower_before,
+            lower_after,
             valid,
         } = entry
         else {
@@ -699,6 +753,24 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
+                valid,
+            });
+            return false;
+        }
+
+        if document.layer(lower_layer).is_none()
+            || !lower_before.is_valid()
+            || !lower_after.is_valid()
+        {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
@@ -711,6 +783,8 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
@@ -726,6 +800,8 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
@@ -741,6 +817,8 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
@@ -757,12 +835,19 @@ impl History {
                 upper_layer,
                 tiles,
                 upper_snapshot,
+                lower_before,
+                lower_after,
                 valid,
             });
             return false;
         };
 
         tiles = inverse;
+        let lower_metadata = document
+            .layer_mut(lower_layer)
+            .expect("Merge Down destination layer must remain present during Redo");
+        lower_metadata.visible = lower_after.visible;
+        lower_metadata.opacity = lower_after.opacity;
         let committed_cost =
             tiles
                 .cost_bytes()
@@ -777,6 +862,8 @@ impl History {
             upper_layer,
             tiles,
             upper_snapshot,
+            lower_before,
+            lower_after,
             valid,
         });
         true
