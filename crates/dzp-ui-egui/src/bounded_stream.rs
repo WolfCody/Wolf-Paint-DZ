@@ -31,6 +31,26 @@ pub(crate) fn copy_bounded<R, F, E>(
     source: &mut R,
     expected_bytes: u64,
     max_bytes: u64,
+    write_chunk: F,
+) -> Result<(), BoundedCopyError<E>>
+where
+    R: Read,
+    F: FnMut(&[u8]) -> Result<(), E>,
+{
+    copy_bounded_with_chunk_bytes(
+        source,
+        expected_bytes,
+        max_bytes,
+        STREAM_CHUNK_BYTES,
+        write_chunk,
+    )
+}
+
+fn copy_bounded_with_chunk_bytes<R, F, E>(
+    source: &mut R,
+    expected_bytes: u64,
+    max_bytes: u64,
+    chunk_bytes: usize,
     mut write_chunk: F,
 ) -> Result<(), BoundedCopyError<E>>
 where
@@ -46,9 +66,9 @@ where
 
     let mut buffer = Vec::new();
     buffer
-        .try_reserve_exact(STREAM_CHUNK_BYTES)
+        .try_reserve_exact(chunk_bytes)
         .map_err(|error| BoundedCopyError::Allocation(error.to_string()))?;
-    buffer.resize(STREAM_CHUNK_BYTES, 0);
+    buffer.resize(chunk_bytes, 0);
 
     let mut written = 0_u64;
     loop {
@@ -223,6 +243,55 @@ mod tests {
                 return Err(io::Error::from(io::ErrorKind::Interrupted));
             }
             self.inner.read(buffer)
+        }
+    }
+
+    struct FailsRead;
+
+    impl Read for FailsRead {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("simulated staging-file read failure"))
+        }
+    }
+
+    #[test]
+    fn reports_source_read_failures_without_writing_a_chunk() {
+        let mut source = FailsRead;
+        let mut wrote_anything = false;
+
+        let result = copy_bounded(&mut source, 1, 1, |_| {
+            wrote_anything = true;
+            Ok::<(), &'static str>(())
+        });
+
+        match result {
+            Err(BoundedCopyError::Io(error)) => {
+                assert_eq!(
+                    error.to_string(),
+                    "simulated staging-file read failure"
+                );
+            }
+            other => panic!("expected source I/O failure, got {other:?}"),
+        }
+        assert!(!wrote_anything);
+    }
+
+    #[test]
+    fn reports_fallible_chunk_buffer_allocation_errors() {
+        let mut source = Cursor::new(Vec::<u8>::new());
+        let result = copy_bounded_with_chunk_bytes(
+            &mut source,
+            0,
+            0,
+            usize::MAX,
+            |_| Ok::<(), &'static str>(()),
+        );
+
+        match result {
+            Err(BoundedCopyError::Allocation(message)) => {
+                assert!(!message.is_empty());
+            }
+            other => panic!("expected allocation failure, got {other:?}"),
         }
     }
 
