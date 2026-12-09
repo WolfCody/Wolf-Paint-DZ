@@ -10,6 +10,7 @@ pub enum VectorIcon {
     Eraser,
     Layers,
     Settings,
+    Eyedropper,
     Finger,
     Duplicate,
     Fullscreen,
@@ -202,6 +203,27 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                 };
                 painter.circle_filled(pos2(knob_x, y), 2.8, color);
             }
+        }
+        VectorIcon::Eyedropper => {
+            painter.line_segment(
+                [
+                    pos2(rect.left() + width * 0.18, rect.bottom() - height * 0.18),
+                    pos2(rect.right() - width * 0.28, rect.top() + height * 0.28),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    pos2(rect.right() - width * 0.40, rect.top() + height * 0.10),
+                    pos2(rect.right() - width * 0.10, rect.top() + height * 0.40),
+                ],
+                stroke,
+            );
+            painter.circle_stroke(
+                pos2(rect.left() + width * 0.18, rect.bottom() - height * 0.18),
+                width * 0.12,
+                stroke,
+            );
         }
         VectorIcon::Finger => {
             painter.circle_stroke(
