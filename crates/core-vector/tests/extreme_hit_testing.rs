@@ -33,4 +33,17 @@ fn extreme_finite_polygon_coordinates_do_not_silently_miss_the_fill() {
         .expect("exact hit test should not overflow");
     assert_eq!(exact_hits.len(), 1);
     assert_eq!(exact_hits[0].node_id(), id);
+
+    // The hit lies on the polygon's lower edge and takes the boundary fast path.
+    let boundary_hits = document
+        .hit_test_fills(Point::new(0.0, -extent), 0.0)
+        .expect("boundary hit should be a successful result");
+    assert_eq!(boundary_hits.len(), 1);
+    assert_eq!(boundary_hits[0].node_id(), id);
+
+    let exact_boundary_hits = document
+        .hit_test(Point::new(0.0, -extent), HitTestOptions::new(0.0, 0.25))
+        .expect("exact boundary hit should be a successful result");
+    assert_eq!(exact_boundary_hits.len(), 1);
+    assert_eq!(exact_boundary_hits[0].node_id(), id);
 }
