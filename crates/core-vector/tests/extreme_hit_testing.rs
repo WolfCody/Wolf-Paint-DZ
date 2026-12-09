@@ -1,6 +1,6 @@
 use core_model::CanvasSize;
 use core_vector::{
-    HitTestOptions, NodeKind, Point, PolygonGeometry, VectorDocument, VectorNode,
+    HitTestOptions, NodeKind, Point, VectorDocument, VectorNode,
 };
 
 #[test]
