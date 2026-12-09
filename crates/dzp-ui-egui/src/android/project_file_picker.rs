@@ -4,12 +4,10 @@
 //! selected ParcelFileDescriptor. All file copying, byte limits and app-private staging
 //! are implemented in Rust; Java no longer copies project/export payloads.
 
-use std::fs::File;
-use std::os::fd::FromRawFd;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::thread;
 
+use crate::saf_transfer::{close_owned_fd, copy_path_to_owned_fd, stage_from_owned_fd};
 use eframe::egui::Context;
 use jni::vm::JavaVM;
 use jni::{
@@ -248,8 +246,7 @@ pub(crate) fn launch_webp_export(app: &AndroidApp) {
     launch(app, Request::ExportWebp);
 }
 
-/// Receives a detached SAF read descriptor and stages the RPX file on a Rust worker.
-/// The Java bridge transfers descriptor ownership exactly once; File::drop closes it.
+/// Receives a detached SAF read descriptor and stages the RPX file in Rust.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnProjectPicked<
     'local,
@@ -259,57 +256,41 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     descriptor: i32,
     display_name: JString<'local>,
 ) {
-    let mut detached_file = (descriptor >= 0).then(|| {
-        // SAFETY: Java calls detachFd before crossing JNI and transfers ownership
-        // of this open descriptor to Rust. File closes it on every completion path.
-        unsafe { File::from_raw_fd(descriptor) }
-    });
-
+    let mut unclaimed_descriptor = Some(descriptor);
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
         let display_name = display_name.try_to_string(env)?;
-        let Some(file) = detached_file.take() else {
-            set_event(ProjectFileEvent::Failed(
-                "Android returned an invalid project file descriptor".to_owned(),
-            ));
-            return Ok(());
-        };
         let Some(directory) = project_directory() else {
             set_event(ProjectFileEvent::Failed(
                 "Project staging directory is not initialized".to_owned(),
             ));
             return Ok(());
         };
+        let Some(descriptor) = unclaimed_descriptor.take() else {
+            set_event(ProjectFileEvent::Failed(
+                "Android returned an invalid project file descriptor".to_owned(),
+            ));
+            return Ok(());
+        };
 
-        let spawn = thread::Builder::new()
-            .name("dzp-saf-project-import".to_owned())
-            .spawn(move || {
-                let destination = directory.join(STAGING_IMPORT_NAME);
-                let mut file = file;
-                match crate::saf_transfer::stage_bounded(
-                    &mut file,
-                    &destination,
-                    MAX_PROJECT_TRANSFER_BYTES,
-                ) {
-                    Ok(_) => set_event(ProjectFileEvent::Opened {
-                        local_path: destination,
-                        display_name,
-                    }),
-                    Err(error) => set_event(ProjectFileEvent::Failed(format!(
-                        "RPX import failed: {error}"
-                    ))),
-                }
-            });
-        if let Err(error) = spawn {
-            set_event(ProjectFileEvent::Failed(format!(
-                "Unable to start RPX import: {error}"
-            )));
+        let destination = directory.join(STAGING_IMPORT_NAME);
+        match stage_from_owned_fd(descriptor, &destination, MAX_PROJECT_TRANSFER_BYTES) {
+            Ok(_) => set_event(ProjectFileEvent::Opened {
+                local_path: destination,
+                display_name,
+            }),
+            Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                "RPX import failed: {error}"
+            ))),
         }
         Ok(())
     });
+    if let Some(descriptor) = unclaimed_descriptor.take() {
+        close_owned_fd(descriptor);
+    }
     outcome.resolve::<ThrowRuntimeExAndDefault>();
 }
 
-/// Receives a detached SAF write descriptor and streams the prepared Rust export into it.
+/// Receives a detached SAF write descriptor and streams the prepared export from Rust.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnFileExportDestination<
     'local,
@@ -320,23 +301,12 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     descriptor: i32,
     display_name: JString<'local>,
 ) {
-    let mut detached_file = (descriptor >= 0).then(|| {
-        // SAFETY: Java calls detachFd before crossing JNI and transfers ownership
-        // of this open SAF output descriptor to Rust.
-        unsafe { File::from_raw_fd(descriptor) }
-    });
-
+    let mut unclaimed_descriptor = Some(descriptor);
     let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
         let display_name = display_name.try_to_string(env)?;
         let Some(kind) = ExportKind::from_request_code(request_code) else {
             set_event(ProjectFileEvent::Failed(
                 "Android returned an unknown export request".to_owned(),
-            ));
-            return Ok(());
-        };
-        let Some(file) = detached_file.take() else {
-            set_event(ProjectFileEvent::Failed(
-                "Android returned an invalid export file descriptor".to_owned(),
             ));
             return Ok(());
         };
@@ -346,30 +316,25 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
             ));
             return Ok(());
         };
+        let Some(descriptor) = unclaimed_descriptor.take() else {
+            set_event(ProjectFileEvent::Failed(
+                "Android returned an invalid export file descriptor".to_owned(),
+            ));
+            return Ok(());
+        };
 
-        let spawn = thread::Builder::new()
-            .name("dzp-saf-export".to_owned())
-            .spawn(move || {
-                let source = directory.join(kind.staging_name());
-                let mut file = file;
-                match crate::saf_transfer::copy_path_to_writer(
-                    &source,
-                    &mut file,
-                    kind.maximum_bytes(),
-                ) {
-                    Ok(_) => set_event(kind.success_event(display_name)),
-                    Err(error) => set_event(ProjectFileEvent::Failed(format!(
-                        "Android file export failed: {error}"
-                    ))),
-                }
-            });
-        if let Err(error) = spawn {
-            set_event(ProjectFileEvent::Failed(format!(
-                "Unable to start Android file export: {error}"
-            )));
+        let source = directory.join(kind.staging_name());
+        match copy_path_to_owned_fd(&source, descriptor, kind.maximum_bytes()) {
+            Ok(_) => set_event(kind.success_event(display_name)),
+            Err(error) => set_event(ProjectFileEvent::Failed(format!(
+                "Android file export failed: {error}"
+            ))),
         }
         Ok(())
     });
+    if let Some(descriptor) = unclaimed_descriptor.take() {
+        close_owned_fd(descriptor);
+    }
     outcome.resolve::<ThrowRuntimeExAndDefault>();
 }
 

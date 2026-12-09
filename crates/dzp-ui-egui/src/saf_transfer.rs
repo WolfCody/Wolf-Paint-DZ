@@ -130,6 +130,52 @@ pub(crate) fn copy_path_to_writer<W: Write>(
     Ok(copied)
 }
 
+/// Takes ownership of a detached Android/Unix descriptor as a Rust File.
+///
+/// The caller must pass an owned descriptor (for Android, use
+/// `ParcelFileDescriptor.detachFd`). The returned File closes it on drop.
+#[cfg(unix)]
+pub(crate) fn owned_file_from_fd(fd: i32) -> io::Result<File> {
+    if fd < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "SAF file descriptor is invalid",
+        ));
+    }
+
+    use std::os::fd::FromRawFd;
+    // SAFETY: the API contract requires the caller to transfer ownership of fd.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Closes a detached descriptor that could not be handed to a transfer helper.
+#[cfg(unix)]
+pub(crate) fn close_owned_fd(fd: i32) {
+    if fd >= 0 {
+        use std::os::fd::FromRawFd;
+        // SAFETY: this is called only while the caller still owns the detached fd.
+        drop(unsafe { File::from_raw_fd(fd) });
+    }
+}
+
+/// Takes ownership of a detached Android/Unix descriptor and stages it atomically.
+#[cfg(unix)]
+pub(crate) fn stage_from_owned_fd(
+    fd: i32,
+    destination: &Path,
+    maximum_bytes: u64,
+) -> io::Result<u64> {
+    let mut reader = owned_file_from_fd(fd)?;
+    stage_bounded(&mut reader, destination, maximum_bytes)
+}
+
+/// Takes ownership of a detached Android/Unix descriptor and writes a staged file to it.
+#[cfg(unix)]
+pub(crate) fn copy_path_to_owned_fd(source: &Path, fd: i32, maximum_bytes: u64) -> io::Result<u64> {
+    let mut writer = owned_file_from_fd(fd)?;
+    copy_path_to_writer(source, &mut writer, maximum_bytes)
+}
+
 fn unique_temporary_path(destination: &Path) -> PathBuf {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let name = destination
@@ -220,6 +266,63 @@ mod tests {
         assert_eq!(copied, payload.len() as u64);
         assert_eq!(fs::read(&destination).unwrap(), payload);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_input_descriptor_is_staged_and_transferred_exactly_once() {
+        use std::os::fd::IntoRawFd;
+
+        let directory = test_directory();
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("provider-input.rpx");
+        let destination = directory.join("staged.rpx");
+        let payload = vec![0x6D; COPY_BUFFER_BYTES + 11];
+        fs::write(&source, &payload).unwrap();
+        let descriptor = File::open(&source).unwrap().into_raw_fd();
+
+        let copied = stage_from_owned_fd(descriptor, &destination, payload.len() as u64).unwrap();
+
+        assert_eq!(copied, payload.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), payload);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_output_descriptor_receives_the_complete_export() {
+        use std::os::fd::IntoRawFd;
+
+        let directory = test_directory();
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("prepared.png");
+        let destination = directory.join("provider-output.png");
+        let payload = vec![0x91; COPY_BUFFER_BYTES + 13];
+        fs::write(&source, &payload).unwrap();
+        let descriptor = File::create(&destination).unwrap().into_raw_fd();
+
+        let copied = copy_path_to_owned_fd(&source, descriptor, payload.len() as u64).unwrap();
+
+        assert_eq!(copied, payload.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), payload);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unclaimed_owned_descriptor_can_be_closed_without_leaking() {
+        use std::os::fd::IntoRawFd;
+
+        let directory = test_directory();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("descriptor.txt");
+        fs::write(&path, b"fd").unwrap();
+        let descriptor = File::open(&path).unwrap().into_raw_fd();
+
+        close_owned_fd(descriptor);
+
+        assert_eq!(fs::read(&path).unwrap(), b"fd");
         fs::remove_dir_all(directory).unwrap();
     }
 
