@@ -433,3 +433,115 @@ impl DzpApp {
         }
     }
 }
+
+const MAX_WINDOW_LAYOUT_FILE_BYTES: usize = 1024;
+const WINDOW_LAYOUT_SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn read_window_layout(path: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read as _;
+
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut limited = file.take((MAX_WINDOW_LAYOUT_FILE_BYTES + 1) as u64);
+    let mut bytes = Vec::with_capacity(MAX_WINDOW_LAYOUT_FILE_BYTES + 1);
+    limited.read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_WINDOW_LAYOUT_FILE_BYTES {
+        return Ok(None);
+    }
+
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
+fn write_window_layout_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let temporary = path.with_extension("tmp");
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&temporary)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+impl DzpApp {
+    pub(super) fn restore_floating_window_layout(
+        &mut self,
+        windows: &mut crate::floating_windows::FloatingWindowManager,
+    ) {
+        match read_window_layout(&self.window_layout_path) {
+            Ok(Some(snapshot)) if crate::window_layout::restore(windows, &snapshot) => {
+                self.window_layout_last_saved = crate::window_layout::encode(windows);
+            }
+            Ok(Some(_)) => {
+                log::warn!("Ignoring an invalid or unsupported floating-window layout file");
+                self.window_layout_last_saved = crate::window_layout::encode(windows);
+            }
+            Ok(None) => {
+                self.window_layout_last_saved = crate::window_layout::encode(windows);
+            }
+            Err(error) => {
+                log::warn!("Unable to read floating-window layout: {error}");
+                self.window_layout_last_saved = crate::window_layout::encode(windows);
+            }
+        }
+    }
+
+    pub(super) fn persist_floating_window_layout(&mut self, context: &egui::Context) {
+        let Some(windows) = &self.floating_windows else {
+            return;
+        };
+        let snapshot = crate::window_layout::encode(windows);
+        if snapshot == self.window_layout_last_saved {
+            self.window_layout_pending = None;
+            self.window_layout_dirty_since = None;
+            return;
+        }
+
+        if self.window_layout_pending.as_deref() != Some(snapshot.as_str()) {
+            self.window_layout_pending = Some(snapshot);
+            self.window_layout_dirty_since = Some(Instant::now());
+        }
+
+        let Some(dirty_since) = self.window_layout_dirty_since else {
+            return;
+        };
+        let elapsed = dirty_since.elapsed();
+        if elapsed < WINDOW_LAYOUT_SAVE_DEBOUNCE {
+            context.request_repaint_after(WINDOW_LAYOUT_SAVE_DEBOUNCE - elapsed);
+            return;
+        }
+
+        let Some(snapshot) = self.window_layout_pending.clone() else {
+            return;
+        };
+        match write_window_layout_atomic(&self.window_layout_path, &snapshot) {
+            Ok(()) => {
+                self.window_layout_last_saved = snapshot;
+                self.window_layout_pending = None;
+                self.window_layout_dirty_since = None;
+            }
+            Err(error) => {
+                log::warn!("Unable to persist floating-window layout: {error}");
+                self.window_layout_dirty_since = Some(Instant::now());
+                context.request_repaint_after(WINDOW_LAYOUT_SAVE_DEBOUNCE);
+            }
+        }
+    }
+}
