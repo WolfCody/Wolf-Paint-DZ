@@ -232,7 +232,6 @@ impl Default for HitTestOptions {
     }
 }
 
-
 impl VectorDocument {
     /// Replace a node's style after validating it, without changing its stable ID.
     pub fn set_node_style(
@@ -428,11 +427,7 @@ impl VectorDocument {
     ///
     /// Text uses its conservative font-metric bounds until text shaping/outlines are
     /// provided by the renderer. Opaque SVG fragments are intentionally not pickable.
-    pub fn hit_test(
-        &self,
-        point: Point,
-        options: HitTestOptions,
-    ) -> Result<Vec<VectorHit>> {
+    pub fn hit_test(&self, point: Point, options: HitTestOptions) -> Result<Vec<VectorHit>> {
         validate_point(point)?;
         let options = options.validate()?;
         let mut hits = Vec::new();
@@ -660,14 +655,7 @@ fn collect_exact_hits(
         let combined = node.transform.then(parent);
         match &node.kind {
             NodeKind::Group { children } => {
-                collect_exact_hits(
-                    children,
-                    layer_id,
-                    combined,
-                    world_point,
-                    options,
-                    hits,
-                )?;
+                collect_exact_hits(children, layer_id, combined, world_point, options, hits)?;
             }
             NodeKind::OpaqueSvg(_) => {}
             _ => {
@@ -789,10 +777,11 @@ fn inverse_point_and_scales(
         + inverse_c * inverse_c
         + inverse_d * inverse_d)
         .sqrt();
-    let max_scale =
-        (transform.a * transform.a + transform.b * transform.b + transform.c * transform.c
-            + transform.d * transform.d)
-            .sqrt();
+    let max_scale = (transform.a * transform.a
+        + transform.b * transform.b
+        + transform.c * transform.c
+        + transform.d * transform.d)
+        .sqrt();
     let local_tolerance = world_tolerance * inverse_scale;
     if !local.is_finite()
         || !inverse_scale.is_finite()
@@ -973,14 +962,14 @@ fn path_contains_fill(
             }
             let crosses = (start.y > point.y) != (end.y > point.y);
             if crosses {
-                let x_intersection = start.x
-                    + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
+                let x_intersection =
+                    start.x + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
                 if x_intersection > point.x {
                     even_odd_inside = !even_odd_inside;
                 }
             }
-            let is_left = (end.x - start.x) * (point.y - start.y)
-                - (point.x - start.x) * (end.y - start.y);
+            let is_left =
+                (end.x - start.x) * (point.y - start.y) - (point.x - start.x) * (end.y - start.y);
             if start.y <= point.y && end.y > point.y && is_left > 0.0 {
                 winding_number += 1;
             } else if start.y > point.y && end.y <= point.y && is_left < 0.0 {
@@ -1009,7 +998,9 @@ fn stroke_contains_point(
         for segment in subpath.points.windows(2) {
             let (distance, projection) = segment_distance(point, segment[0], segment[1])?;
             let length = (segment[1].x - segment[0].x).hypot(segment[1].y - segment[0].y);
-            if distance <= radius && dash_is_on(path_distance + projection * length, &stroke.dash_array)? {
+            if distance <= radius
+                && dash_is_on(path_distance + projection * length, &stroke.dash_array)?
+            {
                 return Ok(true);
             }
             path_distance += length;
@@ -1049,7 +1040,9 @@ fn segment_distance(point: Point, start: Point, end: Point) -> Result<(f64, f64)
     let dy = end.y - start.y;
     let length = dx.hypot(dy);
     if !length.is_finite() {
-        return Err(VectorError::InvalidGeometry("hit-test segment length overflowed"));
+        return Err(VectorError::InvalidGeometry(
+            "hit-test segment length overflowed",
+        ));
     }
     if length <= f64::EPSILON {
         let distance = (point.x - start.x).hypot(point.y - start.y);
@@ -1064,7 +1057,9 @@ fn segment_distance(point: Point, start: Point, end: Point) -> Result<(f64, f64)
     let relative_y = point.y - start.y;
     let projection = (relative_x * unit_x + relative_y * unit_y) / length;
     if !projection.is_finite() {
-        return Err(VectorError::InvalidGeometry("hit-test projection overflowed"));
+        return Err(VectorError::InvalidGeometry(
+            "hit-test projection overflowed",
+        ));
     }
     let projection = projection.clamp(0.0, 1.0);
     let closest = Point::new(start.x + dx * projection, start.y + dy * projection);
@@ -1272,13 +1267,33 @@ mod tests {
         document.add_node(layer, 0, node).unwrap();
 
         let options = HitTestOptions::new(0.0, 0.1);
-        assert_eq!(document.hit_test(Point::new(10.0, 10.0), options).unwrap().len(), 1);
-        assert!(document.hit_test(Point::new(50.0, 50.0), options).unwrap().is_empty());
+        assert_eq!(
+            document
+                .hit_test(Point::new(10.0, 10.0), options)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            document
+                .hit_test(Point::new(50.0, 50.0), options)
+                .unwrap()
+                .is_empty()
+        );
 
-        let mut style = find_node(&document.layers[0].nodes, id).unwrap().style.clone();
+        let mut style = find_node(&document.layers[0].nodes, id)
+            .unwrap()
+            .style
+            .clone();
         style.fill_rule = FillRule::NonZero;
         document.set_node_style(layer, id, style).unwrap();
-        assert_eq!(document.hit_test(Point::new(50.0, 50.0), options).unwrap().len(), 1);
+        assert_eq!(
+            document
+                .hit_test(Point::new(50.0, 50.0), options)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -1313,9 +1328,25 @@ mod tests {
             )
             .unwrap();
         let options = HitTestOptions::new(0.6, 0.1);
-        assert_eq!(document.hit_test(Point::new(12.0, 12.5), options).unwrap().len(), 1);
-        assert!(document.hit_test(Point::new(17.0, 10.0), options).unwrap().is_empty());
-        assert!(document.hit_test(Point::new(12.0, 13.0), options).unwrap().is_empty());
+        assert_eq!(
+            document
+                .hit_test(Point::new(12.0, 12.5), options)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            document
+                .hit_test(Point::new(17.0, 10.0), options)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            document
+                .hit_test(Point::new(12.0, 13.0), options)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1339,9 +1370,11 @@ mod tests {
                 .map(VectorHit::node_id),
             Some(child_id)
         );
-        assert!(document
-            .hit_test(Point::new(30.0, 30.0), HitTestOptions::new(-1.0, 0.1))
-            .is_err());
+        assert!(
+            document
+                .hit_test(Point::new(30.0, 30.0), HitTestOptions::new(-1.0, 0.1))
+                .is_err()
+        );
     }
 
     #[test]
