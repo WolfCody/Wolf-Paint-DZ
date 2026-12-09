@@ -4,9 +4,8 @@
 //! evaluation is a renderer-owned narrow phase and is kept out of this model crate.
 
 use crate::{
-    find_node_mut, remove_node_from, validate_node_shallow, AffineTransform, NodeId, NodeKind,
-    NodeStyle, Point, Result, VectorDocument, VectorError, VectorLayerId, VectorNode,
-    MAX_GROUP_DEPTH,
+    AffineTransform, MAX_GROUP_DEPTH, NodeId, NodeKind, NodeStyle, Point, Result, VectorDocument,
+    VectorError, VectorLayerId, VectorNode, find_node_mut, remove_node_from, validate_node_shallow,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,15 +22,30 @@ impl Bounds {
             || min_x > max_x
             || min_y > max_y
         {
-            return Err(VectorError::InvalidGeometry("bounds are non-finite or inverted"));
+            return Err(VectorError::InvalidGeometry(
+                "bounds are non-finite or inverted",
+            ));
         }
-        Ok(Self { min_x, min_y, max_x, max_y })
+        Ok(Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        })
     }
 
-    pub const fn min(self) -> Point { Point::new(self.min_x, self.min_y) }
-    pub const fn max(self) -> Point { Point::new(self.max_x, self.max_y) }
-    pub const fn width(self) -> f64 { self.max_x - self.min_x }
-    pub const fn height(self) -> f64 { self.max_y - self.min_y }
+    pub const fn min(self) -> Point {
+        Point::new(self.min_x, self.min_y)
+    }
+    pub const fn max(self) -> Point {
+        Point::new(self.max_x, self.max_y)
+    }
+    pub const fn width(self) -> f64 {
+        self.max_x - self.min_x
+    }
+    pub const fn height(self) -> f64 {
+        self.max_y - self.min_y
+    }
 
     pub fn union(self, other: Self) -> Result<Self> {
         Self::new(
@@ -44,7 +58,9 @@ impl Bounds {
 
     pub fn expanded(self, amount: f64) -> Result<Self> {
         if !amount.is_finite() || amount < 0.0 {
-            return Err(VectorError::InvalidGeometry("bounds expansion must be non-negative"));
+            return Err(VectorError::InvalidGeometry(
+                "bounds expansion must be non-negative",
+            ));
         }
         Self::new(
             self.min_x - amount,
@@ -74,7 +90,9 @@ impl Bounds {
         ] {
             builder.include(transform.transform_point(point))?;
         }
-        builder.finish().ok_or(VectorError::InvalidGeometry("empty transformed bounds"))
+        builder
+            .finish()
+            .ok_or(VectorError::InvalidGeometry("empty transformed bounds"))
     }
 }
 
@@ -86,9 +104,15 @@ pub struct VectorHit {
 }
 
 impl VectorHit {
-    pub const fn layer_id(self) -> VectorLayerId { self.layer_id }
-    pub const fn node_id(self) -> NodeId { self.node_id }
-    pub const fn bounds(self) -> Bounds { self.bounds }
+    pub const fn layer_id(self) -> VectorLayerId {
+        self.layer_id
+    }
+    pub const fn node_id(self) -> NodeId {
+        self.node_id
+    }
+    pub const fn bounds(self) -> Bounds {
+        self.bounds
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,8 +125,12 @@ impl SelectionTarget {
     pub const fn new(layer_id: VectorLayerId, node_id: NodeId) -> Self {
         Self { layer_id, node_id }
     }
-    pub const fn layer_id(self) -> VectorLayerId { self.layer_id }
-    pub const fn node_id(self) -> NodeId { self.node_id }
+    pub const fn layer_id(self) -> VectorLayerId {
+        self.layer_id
+    }
+    pub const fn node_id(self) -> NodeId {
+        self.node_id
+    }
 }
 
 /// Ephemeral selection state. It stores stable IDs rather than vector addresses.
@@ -112,12 +140,18 @@ pub struct VectorSelection {
 }
 
 impl VectorSelection {
-    pub const fn target(self) -> Option<SelectionTarget> { self.target }
+    pub const fn target(self) -> Option<SelectionTarget> {
+        self.target
+    }
 
-    pub fn clear(&mut self) { self.target = None; }
+    pub fn clear(&mut self) {
+        self.target = None;
+    }
 
     pub fn select(&mut self, document: &VectorDocument, target: SelectionTarget) -> Result<()> {
-        let layer = document.layers.iter()
+        let layer = document
+            .layers
+            .iter()
             .find(|layer| layer.id == target.layer_id)
             .ok_or(VectorError::MissingLayer)?;
         if find_node(&layer.nodes, target.node_id).is_none() {
@@ -141,11 +175,17 @@ impl VectorSelection {
 
     /// Clear the selected ID if its node or layer has since been removed.
     pub fn retain_valid(&mut self, document: &VectorDocument) -> bool {
-        let Some(target) = self.target else { return false; };
-        let valid = document.layers.iter()
+        let Some(target) = self.target else {
+            return false;
+        };
+        let valid = document
+            .layers
+            .iter()
             .find(|layer| layer.id == target.layer_id)
             .is_some_and(|layer| find_node(&layer.nodes, target.node_id).is_some());
-        if !valid { self.target = None; }
+        if !valid {
+            self.target = None;
+        }
         valid
     }
 }
@@ -160,7 +200,9 @@ impl VectorDocument {
     ) -> Result<()> {
         style.validate()?;
         let layer = self.layer_mut(layer_id)?;
-        if layer.locked { return Err(VectorError::LayerLocked); }
+        if layer.locked {
+            return Err(VectorError::LayerLocked);
+        }
         let node = find_node_mut(&mut layer.nodes, id).ok_or(VectorError::MissingNode)?;
         node.style = style;
         Ok(())
@@ -175,10 +217,16 @@ impl VectorDocument {
         geometry: NodeKind,
     ) -> Result<()> {
         let layer = self.layer_mut(layer_id)?;
-        if layer.locked { return Err(VectorError::LayerLocked); }
+        if layer.locked {
+            return Err(VectorError::LayerLocked);
+        }
         let node = find_node_mut(&mut layer.nodes, id).ok_or(VectorError::MissingNode)?;
-        if matches!(&node.kind, NodeKind::Group { .. }) || matches!(&geometry, NodeKind::Group { .. }) {
-            return Err(VectorError::InvalidGeometry("group structure cannot be replaced as leaf geometry"));
+        if matches!(&node.kind, NodeKind::Group { .. })
+            || matches!(&geometry, NodeKind::Group { .. })
+        {
+            return Err(VectorError::InvalidGeometry(
+                "group structure cannot be replaced as leaf geometry",
+            ));
         }
         let replacement = VectorNode {
             id: node.id,
@@ -203,14 +251,21 @@ impl VectorDocument {
         target_index: usize,
     ) -> Result<()> {
         let layer = self.layer_mut(layer_id)?;
-        if layer.locked { return Err(VectorError::LayerLocked); }
+        if layer.locked {
+            return Err(VectorError::LayerLocked);
+        }
         let old_parent = find_parent(&layer.nodes, id, None).ok_or(VectorError::MissingNode)?;
 
         if old_parent == new_parent {
             let list = siblings_mut(&mut layer.nodes, old_parent)
                 .ok_or(VectorError::InvalidGeometry("source group is missing"))?;
-            if target_index >= list.len() { return Err(VectorError::InvalidIndex); }
-            let old_index = list.iter().position(|node| node.id == id).ok_or(VectorError::MissingNode)?;
+            if target_index >= list.len() {
+                return Err(VectorError::InvalidIndex);
+            }
+            let old_index = list
+                .iter()
+                .position(|node| node.id == id)
+                .ok_or(VectorError::MissingNode)?;
             if old_index != target_index {
                 let moved = list.remove(old_index);
                 list.insert(target_index, moved);
@@ -226,24 +281,36 @@ impl VectorDocument {
                 return Err(VectorError::InvalidGeometry("new parent must be a group"));
             }
             if contains_node(source, parent_id) {
-                return Err(VectorError::InvalidGeometry("reparenting would create a cycle"));
+                return Err(VectorError::InvalidGeometry(
+                    "reparenting would create a cycle",
+                ));
             }
         }
         let parent_depth = match new_parent {
-            Some(parent_id) => node_depth(&layer.nodes, parent_id, 1).ok_or(VectorError::MissingNode)?,
+            Some(parent_id) => {
+                node_depth(&layer.nodes, parent_id, 1).ok_or(VectorError::MissingNode)?
+            }
             None => 0,
         };
-        if parent_depth.checked_add(height).is_none_or(|depth| depth > MAX_GROUP_DEPTH) {
+        if parent_depth
+            .checked_add(height)
+            .is_none_or(|depth| depth > MAX_GROUP_DEPTH)
+        {
             return Err(VectorError::TreeTooDeep);
         }
 
         let destination_len = siblings(&layer.nodes, new_parent)
-            .ok_or(VectorError::InvalidGeometry("destination group is missing"))?.len();
-        if target_index > destination_len { return Err(VectorError::InvalidIndex); }
+            .ok_or(VectorError::InvalidGeometry("destination group is missing"))?
+            .len();
+        if target_index > destination_len {
+            return Err(VectorError::InvalidIndex);
+        }
         {
             let destination = siblings_mut(&mut layer.nodes, new_parent)
                 .ok_or(VectorError::InvalidGeometry("destination group is missing"))?;
-            destination.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
+            destination
+                .try_reserve(1)
+                .map_err(|_| VectorError::AllocationFailed)?;
         }
 
         let moved = remove_node_from(&mut layer.nodes, id).ok_or(VectorError::MissingNode)?;
@@ -255,7 +322,9 @@ impl VectorDocument {
 
     /// Conservative world-space AABB for a node; unsupported opaque SVG returns None.
     pub fn node_bounds(&self, layer_id: VectorLayerId, id: NodeId) -> Result<Option<Bounds>> {
-        let layer = self.layers.iter()
+        let layer = self
+            .layers
+            .iter()
             .find(|layer| layer.id == layer_id)
             .ok_or(VectorError::MissingLayer)?;
         find_world_bounds(&layer.nodes, id, AffineTransform::IDENTITY)
@@ -264,7 +333,9 @@ impl VectorDocument {
 
     /// Union of known geometry bounds in a layer, independent of layer visibility.
     pub fn layer_bounds(&self, layer_id: VectorLayerId) -> Result<Option<Bounds>> {
-        let layer = self.layers.iter()
+        let layer = self
+            .layers
+            .iter()
             .find(|layer| layer.id == layer_id)
             .ok_or(VectorError::MissingLayer)?;
         let mut result = None;
@@ -284,11 +355,15 @@ impl VectorDocument {
     pub fn hit_test_bounds(&self, point: Point, tolerance: f64) -> Result<Vec<VectorHit>> {
         validate_point(point)?;
         if !tolerance.is_finite() || tolerance < 0.0 {
-            return Err(VectorError::InvalidGeometry("hit tolerance must be finite and non-negative"));
+            return Err(VectorError::InvalidGeometry(
+                "hit tolerance must be finite and non-negative",
+            ));
         }
         let mut hits = Vec::new();
         for layer in self.layers.iter().rev() {
-            if !layer.visible || layer.opacity == 0 { continue; }
+            if !layer.visible || layer.opacity == 0 {
+                continue;
+            }
             collect_hits(
                 &layer.nodes,
                 layer.id,
@@ -317,7 +392,9 @@ impl BoundsBuilder {
         });
         Ok(())
     }
-    fn finish(self) -> Option<Bounds> { self.bounds }
+    fn finish(self) -> Option<Bounds> {
+        self.bounds
+    }
 }
 
 fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
@@ -329,19 +406,33 @@ fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
             builder.include(Point::new(rect.x + rect.width, rect.y + rect.height))?;
         }
         NodeKind::Circle(circle) => {
-            builder.include(Point::new(circle.center.x - circle.radius, circle.center.y - circle.radius))?;
-            builder.include(Point::new(circle.center.x + circle.radius, circle.center.y + circle.radius))?;
+            builder.include(Point::new(
+                circle.center.x - circle.radius,
+                circle.center.y - circle.radius,
+            ))?;
+            builder.include(Point::new(
+                circle.center.x + circle.radius,
+                circle.center.y + circle.radius,
+            ))?;
         }
         NodeKind::Ellipse(ellipse) => {
-            builder.include(Point::new(ellipse.center.x - ellipse.radius_x, ellipse.center.y - ellipse.radius_y))?;
-            builder.include(Point::new(ellipse.center.x + ellipse.radius_x, ellipse.center.y + ellipse.radius_y))?;
+            builder.include(Point::new(
+                ellipse.center.x - ellipse.radius_x,
+                ellipse.center.y - ellipse.radius_y,
+            ))?;
+            builder.include(Point::new(
+                ellipse.center.x + ellipse.radius_x,
+                ellipse.center.y + ellipse.radius_y,
+            ))?;
         }
         NodeKind::Line(line) => {
             builder.include(line.start)?;
             builder.include(line.end)?;
         }
         NodeKind::Polyline { points } | NodeKind::Polygon { points } => {
-            for point in points { builder.include(*point)?; }
+            for point in points {
+                builder.include(*point)?;
+            }
         }
         NodeKind::Path(path) => {
             let mut current = None;
@@ -362,13 +453,22 @@ fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
                         builder.include(*to)?;
                         current = Some(*to);
                     }
-                    crate::PathCommand::CubicTo { control1, control2, to } => {
+                    crate::PathCommand::CubicTo {
+                        control1,
+                        control2,
+                        to,
+                    } => {
                         builder.include(*control1)?;
                         builder.include(*control2)?;
                         builder.include(*to)?;
                         current = Some(*to);
                     }
-                    crate::PathCommand::ArcTo { radius_x, radius_y, to, .. } => {
+                    crate::PathCommand::ArcTo {
+                        radius_x,
+                        radius_y,
+                        to,
+                        ..
+                    } => {
                         if let Some(from) = current {
                             // Conservative envelope; the exact arc sweep is a later narrow phase.
                             let chord = (to.x - from.x).hypot(to.y - from.y);
@@ -393,16 +493,26 @@ fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
         }
         NodeKind::Text(text) => {
             let line_count = text.content.lines().count().max(1);
-            let max_chars = text.content.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+            let max_chars = text
+                .content
+                .lines()
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(0);
             let width = max_chars as f64 * text.font_size * 0.6;
-            builder.include(Point::new(text.position.x, text.position.y - text.font_size))?;
+            builder.include(Point::new(
+                text.position.x,
+                text.position.y - text.font_size,
+            ))?;
             builder.include(Point::new(
                 text.position.x + width,
                 text.position.y + line_count.saturating_sub(1) as f64 * text.font_size,
             ))?;
         }
     }
-    let Some(mut bounds) = builder.finish() else { return Ok(None); };
+    let Some(mut bounds) = builder.finish() else {
+        return Ok(None);
+    };
     if let Some(stroke) = &node.style.stroke {
         bounds = bounds.expanded(stroke.width * 0.5)?;
     }
@@ -412,7 +522,9 @@ fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
 fn world_bounds(node: &VectorNode, parent: AffineTransform) -> Result<Option<Bounds>> {
     let combined = node.transform.then(parent);
     if !combined.is_finite() {
-        return Err(VectorError::InvalidGeometry("combined transform is non-finite"));
+        return Err(VectorError::InvalidGeometry(
+            "combined transform is non-finite",
+        ));
     }
     match &node.kind {
         NodeKind::Group { children } => {
@@ -427,7 +539,9 @@ fn world_bounds(node: &VectorNode, parent: AffineTransform) -> Result<Option<Bou
             }
             Ok(result)
         }
-        _ => local_bounds(node)?.map(|bounds| bounds.transformed(combined)).transpose(),
+        _ => local_bounds(node)?
+            .map(|bounds| bounds.transformed(combined))
+            .transpose(),
     }
 }
 
@@ -437,7 +551,9 @@ fn find_world_bounds(
     parent: AffineTransform,
 ) -> Option<Result<Option<Bounds>>> {
     for node in nodes {
-        if node.id == id { return Some(world_bounds(node, parent)); }
+        if node.id == id {
+            return Some(world_bounds(node, parent));
+        }
         if let NodeKind::Group { children } = &node.kind
             && let Some(found) = find_world_bounds(children, id, node.transform.then(parent))
         {
@@ -460,14 +576,26 @@ fn collect_hits(
         match &node.kind {
             NodeKind::Group { children } => {
                 if bounds.is_some_and(|value| value.contains(point, tolerance)) {
-                    collect_hits(children, layer_id, node.transform.then(parent), point, tolerance, hits)?;
+                    collect_hits(
+                        children,
+                        layer_id,
+                        node.transform.then(parent),
+                        point,
+                        tolerance,
+                        hits,
+                    )?;
                 }
             }
             NodeKind::OpaqueSvg(_) => {}
             _ => {
                 if let Some(bounds) = bounds.filter(|value| value.contains(point, tolerance)) {
-                    hits.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
-                    hits.push(VectorHit { layer_id, node_id: node.id, bounds });
+                    hits.try_reserve(1)
+                        .map_err(|_| VectorError::AllocationFailed)?;
+                    hits.push(VectorHit {
+                        layer_id,
+                        node_id: node.id,
+                        bounds,
+                    });
                 }
             }
         }
@@ -477,7 +605,9 @@ fn collect_hits(
 
 fn find_node(nodes: &[VectorNode], id: NodeId) -> Option<&VectorNode> {
     for node in nodes {
-        if node.id == id { return Some(node); }
+        if node.id == id {
+            return Some(node);
+        }
         if let NodeKind::Group { children } = &node.kind
             && let Some(found) = find_node(children, id)
         {
@@ -489,7 +619,9 @@ fn find_node(nodes: &[VectorNode], id: NodeId) -> Option<&VectorNode> {
 
 fn find_parent(nodes: &[VectorNode], id: NodeId, parent: Option<NodeId>) -> Option<Option<NodeId>> {
     for node in nodes {
-        if node.id == id { return Some(parent); }
+        if node.id == id {
+            return Some(parent);
+        }
         if let NodeKind::Group { children } = &node.kind
             && let Some(found) = find_parent(children, id, Some(node.id))
         {
@@ -509,7 +641,10 @@ fn siblings(nodes: &[VectorNode], parent: Option<NodeId>) -> Option<&[VectorNode
     }
 }
 
-fn siblings_mut(nodes: &mut Vec<VectorNode>, parent: Option<NodeId>) -> Option<&mut Vec<VectorNode>> {
+fn siblings_mut(
+    nodes: &mut Vec<VectorNode>,
+    parent: Option<NodeId>,
+) -> Option<&mut Vec<VectorNode>> {
     match parent {
         None => Some(nodes),
         Some(parent_id) => match &mut find_node_mut(nodes, parent_id)?.kind {
@@ -520,7 +655,9 @@ fn siblings_mut(nodes: &mut Vec<VectorNode>, parent: Option<NodeId>) -> Option<&
 }
 
 fn contains_node(root: &VectorNode, target: NodeId) -> bool {
-    if root.id == target { return true; }
+    if root.id == target {
+        return true;
+    }
     match &root.kind {
         NodeKind::Group { children } => children.iter().any(|child| contains_node(child, target)),
         _ => false,
@@ -536,7 +673,9 @@ fn node_height(node: &VectorNode) -> usize {
 
 fn node_depth(nodes: &[VectorNode], target: NodeId, depth: usize) -> Option<usize> {
     for node in nodes {
-        if node.id == target { return Some(depth); }
+        if node.id == target {
+            return Some(depth);
+        }
         if let NodeKind::Group { children } = &node.kind
             && let Some(found) = node_depth(children, target, depth + 1)
         {
@@ -549,18 +688,30 @@ fn node_depth(nodes: &[VectorNode], target: NodeId, depth: usize) -> Option<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CircleGeometry, Color, FillRule, PathCommand, PathGeometry, RectGeometry, StrokeCap, StrokeJoin, StrokeStyle};
+    use crate::{
+        CircleGeometry, Color, FillRule, PathCommand, PathGeometry, RectGeometry, StrokeCap,
+        StrokeJoin, StrokeStyle,
+    };
     use core_model::CanvasSize;
 
     fn document() -> VectorDocument {
-        VectorDocument::new("Editing", CanvasSize::new(512, 512).expect("canvas")).expect("document")
+        VectorDocument::new("Editing", CanvasSize::new(512, 512).expect("canvas"))
+            .expect("document")
     }
 
     fn rectangle(document: &mut VectorDocument, x: f64, y: f64) -> VectorNode {
         let id = document.allocate_node_id().expect("node ID");
-        VectorNode::new(id, NodeKind::Rect(RectGeometry {
-            x, y, width: 30.0, height: 20.0, radius_x: 0.0, radius_y: 0.0,
-        }))
+        VectorNode::new(
+            id,
+            NodeKind::Rect(RectGeometry {
+                x,
+                y,
+                width: 30.0,
+                height: 20.0,
+                radius_x: 0.0,
+                radius_y: 0.0,
+            }),
+        )
     }
 
     fn group(document: &mut VectorDocument, children: Vec<VectorNode>) -> VectorNode {
@@ -595,17 +746,23 @@ mod tests {
         let top_id = top.id;
         document.add_node(layer, 0, bottom).expect("bottom");
         document.add_node(layer, 1, top).expect("top");
-        let hits = document.hit_test_bounds(Point::new(15.0, 10.0), 0.0).unwrap();
+        let hits = document
+            .hit_test_bounds(Point::new(15.0, 10.0), 0.0)
+            .unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].node_id(), top_id);
         assert_eq!(hits[1].node_id(), bottom_id);
 
         let mut selection = VectorSelection::default();
         assert_eq!(
-            selection.select_at(&document, Point::new(15.0, 10.0), 0.0).unwrap(),
+            selection
+                .select_at(&document, Point::new(15.0, 10.0), 0.0)
+                .unwrap(),
             Some(SelectionTarget::new(layer, top_id))
         );
-        document.remove_node(layer, top_id).expect("remove selected node");
+        document
+            .remove_node(layer, top_id)
+            .expect("remove selected node");
         assert!(!selection.retain_valid(&document));
         assert_eq!(selection.target(), None);
     }
@@ -625,7 +782,9 @@ mod tests {
 
         document.move_node(layer, a_id, Some(group_id), 0).unwrap();
         let group_node = find_node(&document.layers()[0].nodes, group_id).unwrap();
-        let NodeKind::Group { children } = &group_node.kind else { unreachable!() };
+        let NodeKind::Group { children } = &group_node.kind else {
+            unreachable!()
+        };
         assert_eq!(children[0].id, a_id);
         assert!(matches!(
             document.move_node(layer, group_id, Some(a_id), 0),
@@ -645,14 +804,35 @@ mod tests {
         let b_id = b.id;
         let first_id = document.allocate_node_id().unwrap();
         let second_id = document.allocate_node_id().unwrap();
-        document.add_node(layer, 0, VectorNode::new(first_id, NodeKind::Group { children: vec![a, b] })).unwrap();
-        document.add_node(layer, 1, VectorNode::new(second_id, NodeKind::Group { children: vec![] })).unwrap();
+        document
+            .add_node(
+                layer,
+                0,
+                VectorNode::new(
+                    first_id,
+                    NodeKind::Group {
+                        children: vec![a, b],
+                    },
+                ),
+            )
+            .unwrap();
+        document
+            .add_node(
+                layer,
+                1,
+                VectorNode::new(second_id, NodeKind::Group { children: vec![] }),
+            )
+            .unwrap();
         document.move_node(layer, a_id, Some(second_id), 0).unwrap();
 
         let first = find_node(&document.layers()[0].nodes, first_id).unwrap();
         let second = find_node(&document.layers()[0].nodes, second_id).unwrap();
-        let NodeKind::Group { children: left } = &first.kind else { unreachable!() };
-        let NodeKind::Group { children: right } = &second.kind else { unreachable!() };
+        let NodeKind::Group { children: left } = &first.kind else {
+            unreachable!()
+        };
+        let NodeKind::Group { children: right } = &second.kind else {
+            unreachable!()
+        };
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, b_id);
         assert_eq!(right.len(), 1);
@@ -675,7 +855,11 @@ mod tests {
         document.add_node(layer, 2, c).unwrap();
         document.move_node(layer, c_id, None, 0).unwrap();
         assert_eq!(
-            document.layers()[0].nodes().iter().map(VectorNode::id).collect::<Vec<_>>(),
+            document.layers()[0]
+                .nodes()
+                .iter()
+                .map(VectorNode::id)
+                .collect::<Vec<_>>(),
             vec![c_id, a_id, b_id]
         );
         assert_eq!(document.validate(), Ok(()));
@@ -704,15 +888,28 @@ mod tests {
         document.set_node_style(layer, id, style.clone()).unwrap();
         let invalid_style = NodeStyle {
             fill: None,
-            stroke: Some(StrokeStyle { width: f64::NAN, ..style.stroke.clone().unwrap() }),
+            stroke: Some(StrokeStyle {
+                width: f64::NAN,
+                ..style.stroke.clone().unwrap()
+            }),
             fill_rule: FillRule::NonZero,
         };
         assert!(document.set_node_style(layer, id, invalid_style).is_err());
-        assert_eq!(find_node(&document.layers()[0].nodes, id).unwrap().style, style);
+        assert_eq!(
+            find_node(&document.layers()[0].nodes, id).unwrap().style,
+            style
+        );
 
-        document.set_node_geometry(layer, id, NodeKind::Circle(CircleGeometry {
-            center: Point::new(20.0, 20.0), radius: 5.0,
-        })).unwrap();
+        document
+            .set_node_geometry(
+                layer,
+                id,
+                NodeKind::Circle(CircleGeometry {
+                    center: Point::new(20.0, 20.0),
+                    radius: 5.0,
+                }),
+            )
+            .unwrap();
         let updated = find_node(&document.layers()[0].nodes, id).unwrap();
         assert_eq!(updated.id, id);
         assert!(matches!(&updated.kind, NodeKind::Circle(_)));
@@ -726,12 +923,27 @@ mod tests {
         let node = rectangle(&mut document, 1.0, 2.0);
         let id = node.id;
         document.add_node(layer, 0, node).unwrap();
-        assert!(document.set_node_geometry(layer, id, NodeKind::Circle(CircleGeometry {
-            center: Point::new(f64::NAN, 1.0), radius: 4.0,
-        })).is_err());
-        assert!(matches!(&find_node(&document.layers()[0].nodes, id).unwrap().kind, NodeKind::Rect(_)));
+        assert!(
+            document
+                .set_node_geometry(
+                    layer,
+                    id,
+                    NodeKind::Circle(CircleGeometry {
+                        center: Point::new(f64::NAN, 1.0),
+                        radius: 4.0,
+                    })
+                )
+                .is_err()
+        );
+        assert!(matches!(
+            &find_node(&document.layers()[0].nodes, id).unwrap().kind,
+            NodeKind::Rect(_)
+        ));
         document.set_layer_locked(layer, true).unwrap();
-        assert_eq!(document.move_node(layer, id, None, 0), Err(VectorError::LayerLocked));
+        assert_eq!(
+            document.move_node(layer, id, None, 0),
+            Err(VectorError::LayerLocked)
+        );
         assert_eq!(document.validate(), Ok(()));
     }
 
@@ -740,15 +952,19 @@ mod tests {
         let mut document = document();
         let layer = document.layers()[0].id();
         let id = document.allocate_node_id().unwrap();
-        let path = PathGeometry { commands: vec![
-            PathCommand::MoveTo(Point::new(0.0, 0.0)),
-            PathCommand::CubicTo {
-                control1: Point::new(10.0, 20.0),
-                control2: Point::new(20.0, 20.0),
-                to: Point::new(30.0, 0.0),
-            },
-        ] };
-        document.add_node(layer, 0, VectorNode::new(id, NodeKind::Path(path))).unwrap();
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(0.0, 0.0)),
+                PathCommand::CubicTo {
+                    control1: Point::new(10.0, 20.0),
+                    control2: Point::new(20.0, 20.0),
+                    to: Point::new(30.0, 0.0),
+                },
+            ],
+        };
+        document
+            .add_node(layer, 0, VectorNode::new(id, NodeKind::Path(path)))
+            .unwrap();
         let bounds = document.node_bounds(layer, id).unwrap().unwrap();
         assert_eq!(bounds.min(), Point::new(0.0, 0.0));
         assert_eq!(bounds.max(), Point::new(30.0, 20.0));
@@ -764,7 +980,11 @@ mod tests {
         let id = node.id;
         document.add_node(layer, 0, node).unwrap();
         assert!(document.node_bounds(layer, id).is_err());
-        assert!(document.hit_test_bounds(Point::new(1.0, 1.0), f64::NAN).is_err());
+        assert!(
+            document
+                .hit_test_bounds(Point::new(1.0, 1.0), f64::NAN)
+                .is_err()
+        );
     }
 
     #[test]
