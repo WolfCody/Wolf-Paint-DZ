@@ -510,7 +510,11 @@ impl DzpApp {
                             true,
                             44.0,
                         )
-                        .on_hover_text(if layer.visible { "Hide layer" } else { "Show layer" })
+                        .on_hover_text(if layer.visible {
+                            "Hide layer"
+                        } else {
+                            "Show layer"
+                        })
                         .clicked()
                         {
                             visibility_change = Some((layer.id, !layer.visible));
@@ -540,12 +544,9 @@ impl DzpApp {
                                 .add_enabled(display_index > 0, egui::Button::new("Move up"))
                                 .clicked()
                             {
-                                reorder = adjacent_layer_document_index(
-                                    layers.len(),
-                                    display_index,
-                                    -1,
-                                )
-                                .map(|index| (layer.id, index));
+                                reorder =
+                                    adjacent_layer_document_index(layers.len(), display_index, -1)
+                                        .map(|index| (layer.id, index));
                                 ui.close();
                             }
                             if ui
@@ -555,18 +556,14 @@ impl DzpApp {
                                 )
                                 .clicked()
                             {
-                                reorder = adjacent_layer_document_index(
-                                    layers.len(),
-                                    display_index,
-                                    1,
-                                )
-                                .map(|index| (layer.id, index));
+                                reorder =
+                                    adjacent_layer_document_index(layers.len(), display_index, 1)
+                                        .map(|index| (layer.id, index));
                                 ui.close();
                             }
                             ui.separator();
                             if ui.button("Duplicate layer").clicked() {
-                                duplicate_layer =
-                                    Some((layer.id, format!("{} copy", layer.name)));
+                                duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
                                 ui.close();
                             }
                             if ui.button("Rename layer").clicked() {
@@ -574,10 +571,7 @@ impl DzpApp {
                                 ui.close();
                             }
                             if ui
-                                .add_enabled(
-                                    layers.len() > 1,
-                                    egui::Button::new("Remove layer"),
-                                )
+                                .add_enabled(layers.len() > 1, egui::Button::new("Remove layer"))
                                 .clicked()
                             {
                                 remove_layer = Some(layer.id);
@@ -591,10 +585,7 @@ impl DzpApp {
                     if layer.active {
                         let mut opacity = layer.opacity;
                         if ui
-                            .add(
-                                egui::Slider::new(&mut opacity, 0.0..=1.0)
-                                    .text("Opacity"),
-                            )
+                            .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("Opacity"))
                             .changed()
                         {
                             opacity_change = Some((layer.id, opacity));
