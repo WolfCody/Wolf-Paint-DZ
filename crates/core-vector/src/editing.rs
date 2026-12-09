@@ -1476,23 +1476,49 @@ fn stroke_contains_point(
     if !radius.is_finite() {
         return Err(VectorError::InvalidStyle("stroke hit radius overflowed"));
     }
+
+    // Accumulated path length is only needed when the stroke has a dash pattern.
+    // Solid strokes can still be tested segment-by-segment even when the total
+    // length of a very large path is not representable as f64.
+    let is_dashed = !stroke.dash_array.is_empty();
     for subpath in subpaths {
         let mut path_distance = 0.0;
         for segment in subpath.points.windows(2) {
             let (distance, projection) = segment_distance(point, segment[0], segment[1])?;
             let length = (segment[1].x - segment[0].x).hypot(segment[1].y - segment[0].y);
-            if distance <= radius
-                && dash_is_on(path_distance + projection * length, &stroke.dash_array)?
-            {
-                return Ok(true);
+
+            if distance <= radius {
+                if !is_dashed {
+                    return Ok(true);
+                }
+                let dash_distance = path_distance + projection * length;
+                if !dash_distance.is_finite() {
+                    return Err(VectorError::InvalidGeometry(
+                        "stroke hit-test path distance overflowed",
+                    ));
+                }
+                if dash_is_on(dash_distance, &stroke.dash_array)? {
+                    return Ok(true);
+                }
             }
-            path_distance += length;
+
+            if is_dashed {
+                path_distance += length;
+                if !path_distance.is_finite() {
+                    return Err(VectorError::InvalidGeometry(
+                        "stroke hit-test path length overflowed",
+                    ));
+                }
+            }
         }
     }
     Ok(false)
 }
 
 fn dash_is_on(distance: f64, dash_array: &[f64]) -> Result<bool> {
+    if !distance.is_finite() {
+        return Err(VectorError::InvalidGeometry("stroke dash distance is non-finite"));
+    }
     if dash_array.is_empty() {
         return Ok(true);
     }
@@ -2162,4 +2188,48 @@ mod tests {
         assert_eq!(bounds.min(), Point::new(4.0, 14.0));
         assert_eq!(bounds.max(), Point::new(46.0, 46.0));
     }
+    #[test]
+    fn dashed_stroke_rejects_cumulative_path_distance_overflow() {
+        let subpaths = [crate::FlattenedSubpath {
+            points: vec![
+                Point::new(1.0e307, 1.0e307),
+                Point::new(9.0e307, 1.0e307),
+                Point::new(9.0e307, 9.0e307),
+                Point::new(1.0e307, 9.0e307),
+                Point::new(1.0e307, 1.0e307),
+                Point::new(0.0, 0.0),
+            ],
+            closed: false,
+        }];
+        let stroke = |dash_array| StrokeStyle {
+            color: Color::BLACK,
+            width: 2.0,
+            cap: StrokeCap::Butt,
+            join: StrokeJoin::Miter,
+            miter_limit: 4.0,
+            dash_array,
+        };
+
+        // Solid strokes do not depend on the accumulated path distance.
+        assert!(
+            stroke_contains_point(&subpaths, Point::new(0.0, 0.0), &stroke(Vec::new()), 0.0)
+                .expect("solid stroke hit test should remain valid")
+        );
+
+        // The total distance of the finite segments exceeds f64::MAX.
+        assert!(matches!(
+            stroke_contains_point(
+                &subpaths,
+                Point::new(0.0, 0.0),
+                &stroke(vec![1.0, 1.0]),
+                0.0,
+            ),
+            Err(VectorError::InvalidGeometry(_))
+        ));
+        assert!(matches!(
+            dash_is_on(f64::INFINITY, &[1.0, 1.0]),
+            Err(VectorError::InvalidGeometry(_))
+        ));
+    }
+
 }
