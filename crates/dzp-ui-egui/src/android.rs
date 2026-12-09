@@ -434,6 +434,7 @@ impl DzpApp {
                         Action::OpenSettings => {
                             self.show_settings = !self.show_settings;
                             if self.show_settings {
+                                self.settings_collapsed = false;
                                 self.show_brush = false;
                                 self.show_layers = false;
                                 self.show_color_picker = false;
