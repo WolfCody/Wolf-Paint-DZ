@@ -1147,6 +1147,20 @@ impl EditorRuntime {
         self.last_pointer.is_some()
     }
 
+    /// Whether Undo can change the editor state right now.
+    ///
+    /// A live stroke is undoable because Undo first cancels its preview. An image
+    /// import preview is a separate transient transaction and blocks history actions.
+    pub fn can_undo(&self) -> bool {
+        !self.session.has_image_import_preview()
+            && (self.has_active_stroke() || self.session.history.can_undo())
+    }
+
+    /// Whether a committed action is available on the Redo stack.
+    pub fn can_redo(&self) -> bool {
+        !self.session.has_image_import_preview() && self.session.history.can_redo()
+    }
+
     pub fn undo(&mut self) -> bool {
         self.mark_full_frame_dirty();
         let mut document = self
@@ -1862,6 +1876,33 @@ mod tests {
         assert!(runtime.has_active_stroke());
         runtime.stroke_end().unwrap();
         assert!(!runtime.has_active_stroke());
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn toolbar_history_availability_tracks_active_strokes_and_redo_state() {
+        let work_dir = temp_work_dir("history-availability");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+
+        assert!(!runtime.can_undo());
+        assert!(!runtime.can_redo());
+
+        runtime.stroke_begin(64.0, 64.0, 1.0).unwrap();
+        assert!(runtime.can_undo(), "Undo cancels an unfinished preview");
+        assert!(!runtime.can_redo());
+        runtime.stroke_end().unwrap();
+
+        assert!(runtime.can_undo());
+        assert!(!runtime.can_redo());
+        assert!(runtime.undo());
+        assert!(!runtime.can_undo());
+        assert!(runtime.can_redo());
+
+        assert!(runtime.redo());
+        assert!(runtime.can_undo());
+        assert!(!runtime.can_redo());
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
