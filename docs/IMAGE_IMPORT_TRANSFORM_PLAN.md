@@ -1,17 +1,28 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status on main 8840998b8e5bf7b2409f6c826307e7dadd409706 (2026-12-08):** projective geometry, bounded Android image decode, the framework NativeActivity `ACTION_OPEN_DOCUMENT` picker, Rust-owned transform preview, move/scale/rotate, perspective-corner editing, transactional Apply into one sparse raster layer/Undo operation, and non-destructive Cancel are implemented. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. User-selected RPX SAF Open/Save As and flattened PNG export are now implemented through NativeActivity; flattened JPEG/WebP remain unimplemented.
+**Current status on main (2026-12-09):** image import uses the built-in egui file browser over Android-accessible locations, bounded local-file staging, Android BitmapFactory through Rust JNI, Rust-owned transform preview, move/scale/rotate, perspective-corner editing and transactional Apply into one sparse raster layer/Undo operation. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. RPX exports use MediaStore Downloads; PNG/JPEG/lossless-WebP exports use MediaStore Images. The custom Java Activity and SAF Activity-result flow have been retired. Historical SAF milestones below remain for provenance only and are superseded by the current implementation addendum.
+
+## Current zero-Java Android file flow — 2026-12-09
+
+This addendum supersedes the historical SAF and Java-adapter milestones below.
+
+- The launcher is the Android framework `android.app.NativeActivity`; no project-owned Java/Kotlin source or `onActivityResult` callback remains.
+- The egui file browser opens RPX files and images in locations that Android makes accessible to the app. Image sources are size-checked and staged atomically into the app-private directory before bounded BitmapFactory decoding through Rust JNI.
+- The existing Rust image transform preview, Cancel, transactional Apply, sparse raster layer creation and single Undo operation remain the authoritative import pipeline.
+- RPX is exported to MediaStore Downloads at `Download/WolfPaint`. PNG/JPEG/lossless-WebP are exported to MediaStore Images at `Pictures/WolfPaint`. The Rust encoders create bounded staging files; MediaStore streaming uses a reusable 64 KiB JNI buffer, `IS_PENDING`, byte-count verification and deletion of incomplete rows on error.
+- Android scoped storage is not bypassed: `READ_MEDIA_IMAGES` / `READ_MEDIA_VISUAL_USER_SELECTED` are image permissions, not generic access to third-party RPX files in Documents/Downloads. The browser reports inaccessible locations rather than promising unrestricted access.
+- The app remains offline-only; no INTERNET permission or MANAGE_EXTERNAL_STORAGE is requested.
 
 ## Product behavior
 
 The editor supports two distinct file operations:
 
-- **Import image:** choose one local image through Android's system document picker. The image enters the document as a new raster layer, not as a Compose decoration or a second canvas.
-- **Save/export:** save the editable project as .rpx; export a flattened copy as PNG, JPEG or WebP. These are different operations and must not overwrite one another.
+- **Import image:** choose one Android-accessible local image through the built-in egui browser. The image enters the document as a new raster layer, not as a UI decoration or a second canvas.
+- **Save/export:** save the editable project as .rpx; export a flattened copy as PNG, JPEG or WebP through MediaStore. These are different operations and must not overwrite one another.
 
 The import preview is a reversible editor mode. Its controls are a small non-modal panel so the Rust canvas remains available for pointer gestures:
 
-1. The user chooses an image from the system picker.
+1. The user chooses an image from the egui file browser; Android scoped storage determines which folders can be read.
 2. The app validates its decoded dimensions and memory cost before allocating native tiles.
 3. Rust creates an image-import session and returns an initial fit-to-canvas preview.
 4. The user can move, scale and rotate the image. A Perspective mode exposes four corner handles, matching the supplied reference interaction. Mesh deformation is a later extension, not a first-release promise.
@@ -20,13 +31,13 @@ The import preview is a reversible editor mode. Its controls are a small non-mod
 
 ## Architecture boundary
 
-- The framework NativeActivity adapter owns the system picker and bounded decode lifecycle; Rust/egui owns labels, transform controls and canvas interaction.
-- Kotlin must not draw the imported image over the SurfaceView using graphicsLayer, Image, Compose Canvas or a duplicate viewport transform.
+- The egui browser selects an Android-accessible local file; Rust stages it in the app-private directory and invokes the platform BitmapFactory API through JNI for bounded decode.
+- No Java/Kotlin Activity, Compose view or SAF Activity-result callback participates in image import.
 - Rust owns temporary image pixels, transform geometry, document-coordinate mapping, resampling, tile allocation, final layer pixels and undo/redo.
 - The current Rust Viewport remains the only authority for converting screen positions to document coordinates. Perspective corner edits are expressed in document coordinates after passing through the same viewport mapping.
 - CanvasSurfaceView continues to display only Rust frames. It may draw transient touch affordances only if those affordances are excluded from the document and export.
 - The CPU renderer remains the correctness oracle; this feature does not introduce wgpu, a Kotlin painting engine or a runtime network dependency.
-- No broad storage permission is required. Use ACTION_OPEN_DOCUMENT / ACTION_CREATE_DOCUMENT and content URIs through Storage Access Framework. The app remains offline-only.
+- The app requests only the scoped media read permissions needed for photo import. It does not request MANAGE_EXTERNAL_STORAGE or INTERNET. Android scoped storage may deny arbitrary third-party RPX files in Downloads/Documents.
 
 ## Native transform contract
 
@@ -58,13 +69,13 @@ This source cap is separate from the Engine tile-payload budget. Android decode 
 
 `ImageImportDecoder` is the Android-side decode primitive:
 
-- Reads a local `content://` SAF URI (or an app-private `file://` URI) through `ContentResolver`; no broad storage permission is added.
+- Reads a bounded app-private staging file created by the egui browser's local-file import path.
 - Runs `BitmapFactory` in bounds-only mode first. Invalid files, dimensions above **32,768 px** per side and RGBA source payloads above **64 MiB** are rejected before pixel decoding or transfer-buffer allocation.
 - Decodes to an sRGB `ARGB_8888` software bitmap without density scaling or alpha premultiplication.
 - Copies one row at a time using Android's non-premultiplied sRGB `getPixels` values into a single direct RGBA8 buffer. The returned buffer is direct, top-to-bottom, straight-alpha and positioned at byte zero.
 - Recycles the temporary bitmap on success and failure. It does not retain the bitmap or allocate a full-canvas secondary pixel array.
 
-This section defines the decoder primitive only; the picker integration is described in the Current SAF picker integration milestone below. The selected URI is consumed immediately and is not retained, so the UI does not request a persistable URI grant. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the 64 MiB byte cap matches `core-render::MAX_IMPORT_SOURCE_BYTES`.
+This section defines the platform decoder primitive. The current browser copies a selected local source into app-private staging using a bounded atomic file copy, then asks BitmapFactory for dimensions before allocating pixel buffers. The 32,768 side limit mirrors `core-model::MAX_CANVAS_DIMENSION`; the decoded RGBA buffer is capped at 64 MiB.
 
 ## Current SAF picker integration milestone
 
@@ -155,7 +166,7 @@ This section supersedes earlier milestone paragraphs above wherever they say tha
 - Apply rasterizes the preview into a new sparse raster layer and records exactly one created-layer history entry. Undo removes the import and Redo restores it (PR #243).
 - Layer/tile snapshot allocation is fallible; if a snapshot reservation or tile allocation cannot be completed, the operation returns an error without publishing a partial layer/history transition (PRs #244–#246).
 
-The bridge used by the image picker is a small Java/JNI platform adapter, not the legacy ViewModel-to-Rust raster command queue. It remains a known boundary if the final requirement is zero project-owned Java/JNI code.
+Historical note: the earlier image-picker bridge used a small Java/JNI Activity adapter. That adapter and its Activity-result callback path have since been removed; current code uses the egui browser and Rust JNI to call platform image decoding.
 
 ### Implementation sequence status
 
@@ -193,9 +204,9 @@ This section supersedes earlier statements above that the NativeActivity SAF shi
 - The JNI bridge invokes zero-argument Java picker methods, and Rust and Java staging files share the same app-private saved-projects directory/filenames.
 - Remaining export work: JPEG/WebP, user-configurable flattening/background/quality options, append-only WAL, and physical-device verification of SAF providers and large-file handling.
 
-## SAF descriptor ownership update — PRs #604 and #610 (2026-12-09)
+## Historical SAF descriptor ownership update — PRs #604 and #610 (2026-12-09)
 
-The earlier PR #289 paragraph above is historical where it describes Java performing bounded file streaming. Current main uses this flow:
+This section records the intermediate ownership migration immediately before the zero-Java retirement. It is historical; current main no longer uses SAF descriptors or the Java Activity.
 
 - Java still launches the Android system picker and receives its Activity result. It opens the selected SAF ParcelFileDescriptor, calls detachFd() and transfers the descriptor to the Rust JNI callback.
 - Rust saf_transfer.rs owns the detached descriptor through owned_file_from_fd, stage_from_owned_fd, copy_path_to_owned_fd and close_owned_fd. The helpers ensure the descriptor is closed exactly once, enforce transfer limits and stage incoming RPX bytes atomically.
