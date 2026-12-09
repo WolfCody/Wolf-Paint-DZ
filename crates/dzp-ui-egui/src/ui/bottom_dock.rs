@@ -6,7 +6,6 @@ use super::icon::{VectorIcon, icon_button_sized, paint_icon};
 pub enum BottomDockAction {
     ToolTap,
     OpenColorPicker,
-    ToggleEyedropper,
     ToggleLayers,
     OpenBrushSettings,
     ResetZoom,
@@ -17,7 +16,6 @@ pub enum BottomDockAction {
 
 pub struct BottomDockState<'a> {
     pub eraser_active: bool,
-    pub eyedropper_active: bool,
     pub brush_panel_open: bool,
     pub color_panel_open: bool,
     pub layers_panel_open: bool,
@@ -96,16 +94,6 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
             "Open brush library and brush settings",
         ) {
             actions.push(BottomDockAction::OpenBrushSettings);
-        }
-
-        if labeled_icon_button(
-            ui,
-            VectorIcon::Eyedropper,
-            state.eyedropper_active,
-            "Dropper",
-            "Pick a color from the canvas",
-        ) {
-            actions.push(BottomDockAction::ToggleEyedropper);
         }
 
         let mut color_clicked = false;
