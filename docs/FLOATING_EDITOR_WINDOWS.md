@@ -1,9 +1,10 @@
 # Floating editor windows
 
-The Android egui editor presents Brush settings, Layers and Color as independent foreground panels. The three panels can be open together, subject to available safe-area space.
+The Android egui editor presents Brush settings, Layers and Color as independent foreground tool panels. The app-wide Settings control opens a separate near-full-screen modal sheet; it is not part of the three-window geometry manager.
 
 ## Interaction
 
+- **App-wide Settings:** the top-bar gear opens a centered safe-area sheet with a fixed header and independent vertical scrolling. Its backdrop keeps canvas input from leaking through while it is open. The sheet is intentionally not draggable or collapsible; tool-specific controls remain in their Brush, Layers and Color panels.
 - **Open/close:** use the matching editor control. Each window has a stable egui ID; its position and size are retained while the editor context remains alive.
 - **Move:** tablet/desktop-style egui windows use native title-bar dragging. Compact phone drawers have a dedicated 44 dp corner grip for immediate drag, plus the existing 400 ms title hold as a second path. Panel content and buttons do not become a drag surface.
 - **Rotate:** the compact drawer header switches its geometry between portrait and landscape proportions (a 90° layout turn). Text and controls stay upright; this is not a free-angle rotation of the rendered widget tree.
@@ -18,7 +19,7 @@ The Android egui editor presents Brush settings, Layers and Color as independent
 ## Implementation
 
 - `crates/dzp-ui-egui/src/floating_windows.rs` is a platform-independent geometry/state model. It implements viewport clamping, bounded resizing, drag positioning, 90° portrait/landscape panel proportions, collapse/expand, visibility, z-order and topmost hit testing.
-- `crates/dzp-ui-egui/src/android.rs` seeds and tracks the three panels. The phone presentation uses `ui/floating_drawers.rs`; wide layouts use egui windows.
+- `crates/dzp-ui-egui/src/android.rs` seeds and tracks the three tool panels. The phone presentation uses `ui/floating_drawers.rs`; wide layouts use egui windows. The separate Settings sheet is rendered from the same Rust UI module but does not participate in saved tool-panel geometry.
 - `crates/dzp-ui-egui/src/android/input_router.rs` and `android/touch.rs` check panel ownership before accepting stylus/finger strokes or applying multi-touch gestures.
 - Panel position, size, collapsed state and portrait/landscape layout are stored in a bounded app-private snapshot. V2 adds the rotation bit while the reader remains compatible with V1 snapshots. This is not a freeform HUD-layout profile.
 
