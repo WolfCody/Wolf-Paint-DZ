@@ -20,7 +20,5 @@ mod android_input;
 pub(crate) mod image_export;
 pub(crate) mod png_export;
 pub(crate) mod project_paths;
-#[cfg(any(target_os = "android", test))]
-pub(crate) mod saf_transfer;
 #[cfg(target_os = "android")]
 pub mod ui;
