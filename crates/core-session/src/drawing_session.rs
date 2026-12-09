@@ -268,40 +268,14 @@ impl DrawingSession {
         let lower_layer = document.layer_ids()[upper_index - 1];
         let prepared = document.prepare_layer_merge(lower_layer, upper_layer)?;
 
-        let lower_store = document.layer_store(lower_layer).ok_or_else(|| {
-            RpxError::Internal("Merge Down destination tile store is missing".into())
-        })?;
-        let upper_store = document
-            .layer_store(upper_layer)
-            .ok_or_else(|| RpxError::Internal("Merge Down source tile store is missing".into()))?;
-        let coordinates = lower_store.try_union_coords(upper_store).map_err(|error| {
-            RpxError::Internal(format!(
-                "unable to reserve Merge Down tile coordinate list: {error}"
-            ))
-        })?;
-        let mut tile_snapshots = Vec::new();
-        tile_snapshots
-            .try_reserve_exact(coordinates.len())
-            .map_err(|error| {
-                RpxError::Internal(format!(
-                    "unable to reserve Merge Down Undo snapshots: {error}"
-                ))
-            })?;
-        for coord in coordinates {
-            tile_snapshots.push(TileSnapshot {
-                layer: lower_layer,
-                coord,
-                before: lower_store.shared_tile(coord).cloned(),
-            });
-        }
-
+        // Retain complete pre-merge snapshots for both layers. Besides pixels, this
+        // preserves names, visibility, lock state and opacity for exact Undo/Redo.
+        let lower_snapshot = document.snapshot_layer(lower_layer)?;
         let upper_snapshot = document.snapshot_layer(upper_layer)?;
         if let Err(error) = self.history.push_merged_layer(
             lower_layer,
             upper_layer,
-            StrokeEntry {
-                tiles: tile_snapshots,
-            },
+            lower_snapshot,
             upper_snapshot,
         ) {
             return Err(RpxError::ResourceLimit {
