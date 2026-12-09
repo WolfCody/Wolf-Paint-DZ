@@ -1,82 +1,82 @@
-# Pure Rust retirement audit
+# Pure Rust source-retirement audit
 
-**Audit branch:** `migration/pure-rust-cleanup`  
-**Audited baseline:** `main` at the start of this migration branch  
-**Status:** current-main source-retirement audit. The legacy Kotlin/Compose/Gradle/Python app stack is already absent; one Java NativeActivity framework adapter remains.
+**Audit date:** 2026-12-09  
+**Scope:** current `feat/zero-java-native-retirement` branch  
+**Android launcher:** framework `android.app.NativeActivity`
 
-This document records what must be replaced before the repository can honestly claim a source-only Pure Rust Android build. A successful Rust APK build is not, by itself, proof that the remaining Android and CI support code is redundant.
+## Current source inventory
 
-## Current-main inventory — 2026-12-09
+The migration branch removes the last custom Android Java Activity and the SAF Activity-result bridge.
 
-The historical inventory below describes the migration branch before the Pure Rust Android frontend was completed; it is not a count of the current `main` tree. The current source tree has one Java file, no Kotlin source files, no Python source files, and no legacy Gradle application/wrapper paths. The remaining Java source is the NativeActivity framework adapter at `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. Project/export file bytes are transferred in Rust through detached ParcelFileDescriptor ownership; Java still supplies picker result delivery, BitmapFactory image decode, MotionEvent forwarding and insets/focus callbacks.
+| Inventory item | Current branch |
+|---|---:|
+| Java source (`.java`) | 0 |
+| Kotlin source (`.kt`) | 0 |
+| Gradle application/wrapper paths | 0 |
+| Custom NativeActivity subclass | 0 |
+| Java source directory in Cargo metadata | 0 |
+| Framework launcher Activity | `android.app.NativeActivity` |
+| Android distributable target | ARM64 / `aarch64-linux-android` |
 
-## Repository inventory
+The legacy Kotlin/Compose `app/` project, Gradle wrapper/configuration, old `core-ffi` bridge and Python `scripts/` tooling were retired earlier. The source gate in `cargo xtask check-project` rejects Java/Kotlin/Python files and legacy Gradle/application paths, and now also verifies that the Android package does not declare `java_sources` or the removed custom Activity and that the launcher names the framework NativeActivity.
 
-The baseline contains:
+The APK validator rejects DEX entries (including `classes.dex` and multidex variants). This is a build-time acceptance condition; it must be verified against the exact final APK rather than inferred from the source inventory.
 
-- 38 Kotlin source files (`.kt`).
-- 1 Java source file (`.java`), located at `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`.
-- 22 Python files (`.py`), including CI policy checks and their regression tests.
-- A legacy Gradle project and wrapper under `app/`, `gradle/`, and the repository root.
-- Three workflows: `android.yml`, `pure-rust-android.yml`, and `pure-rust.yml`.
+## Replaced Android framework glue
 
-## Active Java bridge: not safe to delete yet
+### Entry and lifecycle
 
-The Java source is part of the current `dzp-ui-egui` Android packaging metadata (`java_sources = "android/java"`) and the declared launcher activity. It is not the old Compose app.
+`android.app.NativeActivity` is provided by the Android framework and is declared directly in Cargo Android application metadata. The Rust `android_main` entry and Winit event loop own the application lifecycle. There is no custom Activity class or application Java source.
 
-It currently provides Android framework integration used by the Rust UI:
+### Window insets and focus
 
-- SAF document picker callbacks for image and RPX open/save, plus PNG/JPEG/WebP export.
-- Native callbacks carrying pointer/tool metadata, including stylus-related data.
-- System-bar, display-cutout and IME insets.
-- Bounded background file transfer and Android document-provider access.
+The app computes its safe area from `AndroidApp::content_rect()`. The pinned Winit Android backend now requests a redraw when NativeActivity content-rectangle or inset events are received; egui samples the updated native content rectangle on the next frame. Lost focus cancels active pointer input. This replaces the Java `WindowInsets` listener and focus callback.
 
-The Rust Android crate calls into this bridge. Removing the source without replacing these callbacks and re-running Android integration tests would remove working user-facing functionality. The bridge must be replaced by a verified Android framework integration design, or explicitly retained as a minimal platform adapter if the product's definition of “Pure Rust” permits framework glue. It must not be misrepresented as obsolete legacy fallback.
+The implementation uses Android's NDK NativeActivity content-rect/inset events, not a custom Java listener or a JNI `getRootWindowInsets` callback. Physical Android 15 testing is still required for IME, status/navigation bars, cutouts and orientation changes.
 
-## Python checks still used by the active Pure Rust workflow
+### MotionEvent and stylus input
 
-`.github/workflows/pure-rust-android.yml` currently invokes Python for:
+Winit already owns Android's input queue. The vendored Winit 0.30.13 patch exposes an opt-in Rust callback that receives NDK MotionEvent data during Winit's existing queue dispatch. It forwards pointer ID, action, tool type, coordinates, pressure, tilt, orientation, button state, event time and historical samples into the existing bounded Rust pointer queue. It does not read the queue a second time.
 
-- `scripts/tests` regression tests.
-- `scripts/check_lock_policy.py` for both Android target graphs.
-- `scripts/check_pure_rust_apk.py` for APK ABI, size and native-library validation.
+The existing Rust pointer router, stylus guard, pressure/tilt shaping, stroke state and focus-loss cancellation remain responsible for app behavior. Physical digitizer calibration and palm/latency acceptance remain open.
 
-Other scripts validate the legacy Gradle/JNI/R8 project and its workflows. They cannot all be deleted merely because the Pure Rust APK job passes. Each active check needs a Rust replacement with equivalent assertions and regression coverage before its Python implementation is removed. The active workflow also installs JDK 17 and compiles the Java Android bridge.
+### Open/import and export
 
-## Required migration sequence
+SAF was removed because standard NativeActivity does not expose the Java Activity-result trampoline required by `ACTION_OPEN_DOCUMENT` and `ACTION_CREATE_DOCUMENT`.
 
-1. **Freeze the contract.** List every active workflow command and every assertion performed by each Python script. Separate Pure Rust APK gates from legacy-only gates.
-2. **Port active policy checks.** Implement Rust `xtask` commands for Cargo lock/source policy and APK/ELF/ZIP validation. Keep the Python tests until Rust tests cover the same positive and negative cases.
-3. **Port workflow validation.** Replace active Python test invocations with `cargo xtask` commands. Keep Android SDK, NDK, signing, emulator, `cargo-rapk`, and `cargo-deny` checks intact.
-4. **Resolve Android framework glue.** Design and test replacements for SAF results, lifecycle/insets and pointer/stylus callbacks. Do not remove the Java bridge until all corresponding Android tests pass.
-5. **Retire the legacy application.** Only after feature parity and Android acceptance, remove `app/`, Gradle wrapper/configuration, legacy Kotlin sources and legacy-only workflow checks.
-6. **Enforce the final repository contract.** Add a Rust-based source-tree audit that fails on unapproved `.kt`, `.java`, `.py`, or Gradle files; run it in CI. Keep explicit allow-list entries only if the project deliberately retains minimal Android framework glue.
-7. **Verify before merge.** Require formatting, workspace tests, Clippy, both Android target checks, `cargo deny`, 16 KiB APK build/alignment checks, emulator smoke tests, and physical Android device acceptance for stylus, SAF and lifecycle behavior.
+The replacement workflow is:
 
-## Current completion statement
+- The built-in egui browser navigates app-private projects and shared-storage folders that Android exposes. RPX files are opened through the existing Rust validator. Images are copied to bounded app-private staging and decoded via Android's platform BitmapFactory API called from Rust JNI; transform preview and transactional Apply remain in Rust.
+- RPX exports are prepared through the existing atomic RPX save path and streamed to MediaStore Downloads at `Download/WolfPaint`.
+- PNG/JPEG/lossless-WebP exports use the existing Rust atomic encoders and are streamed to MediaStore Images at `Pictures/WolfPaint`.
+- MediaStore items remain pending during write. JNI streaming uses fixed-size reusable chunks, validates the byte count and deletes incomplete rows on failure.
 
-The project has an active Rust Android frontend and Rust-owned editing engine. The legacy Kotlin/Compose and Gradle application paths are absent from current main. The repository is not yet a zero-Java-source migration: the remaining NativeActivity adapter still supplies SAF Activity-result delivery, BitmapFactory image decoding, insets and raw stylus MotionEvent metadata. SAF byte streaming and image-import orchestration have moved into Rust. Rust stages the encoded image, applies byte/dimension limits, invokes the Android BitmapFactory codec through JNI and converts ARGB rows into RGBA. The Java source no longer decodes or converts pixels. The remaining Java code supplies Activity-result delivery, SAF intent launch, insets/focus and raw stylus MotionEvent metadata.
+Android scoped storage is an intentional product constraint. Image media permissions do not grant unrestricted read access to arbitrary RPX documents created by other apps in Downloads/Documents. The browser reports inaccessible paths; DZP does not request `MANAGE_EXTERNAL_STORAGE`. Public MediaStore export requires Android 10/API 29 or newer; app-private project save remains available.
 
+## Offline and artifact policy
 
-## Java adapter method inventory — 2026-12-09
+The APK must not request `android.permission.INTERNET` and runtime code must not use networking clients. Cargo dependencies are pinned and built with `--locked`. JDK 17 remains installed in CI for `keytool` signing utilities only; it is not used to compile app Java source.
 
-The remaining source is one 519-line file at the start of this audit update. `crates/dzp-ui-egui/android/java/com/dzekiwolf/wolfpaintdz/WolfPaintNativeActivity.java`. This count is a source snapshot and should be refreshed after adapter changes.
+The single Android workflow must enforce:
 
-| Java responsibility | Current methods | Rust replacement path | Constraint |
-|---|---|---|---|
-| Activity bootstrap and insets | `onCreate`, `installSystemBarInsets`, `onWindowFocusChanged` | Investigate NDK NativeActivity lifecycle/content-rect callbacks and the existing Rust Android event loop. | Must preserve Android 15 edge-to-edge, cutouts, IME and focus-loss cancellation. |
-| SAF intent launch/result | `launchImagePicker`, `launchProjectPicker`, `launchProjectSavePicker`, export launchers, `onActivityResult` | Intent construction can be moved behind Rust JNI calls; result dispatch needs an Activity callback. | **Hard blocker:** NDK `ANativeActivityCallbacks` has no `onActivityResult` callback. SAF cannot be retained by simply deleting this subclass. |
-| SAF byte transfer | `openProjectDescriptor`, `openExportDescriptor` (descriptor hand-off only) | **Moved to Rust:** Java detaches a `ParcelFileDescriptor`; Rust saf_transfer owns fd conversion/closure, byte ceilings, atomic project staging and bounded RPX/PNG/JPEG/WebP output. | Preserve URI grants, descriptor ownership, provider-pipe behaviour, cancellation and error semantics with Android instrumentation/device tests. |
-| Image decode and metadata | `decodeAndSend`, `queryDisplayName` | Read the granted URI into a bounded Rust stream, decode supported PNG/JPEG/WebP formats in Rust, and query metadata through JNI. | Preserve the 64 MiB input cap, dimension/pixel caps, alpha and EXIF/orientation behaviour. Verify format parity before deleting Android BitmapFactory code. |
-| Raw pointer/stylus side-channel | `dispatchTouchEvent`, `dispatchGenericMotionEvent`, `forwardPointerEvent`, `sendPointerSample`, tool helpers | Candidate: consume NDK `AInputEvent`/AInputQueue data in the Rust Android event loop or extend the winit backend. | Must preserve historical samples, pointer IDs, tool type, pressure, tilt, orientation, buttons, palm classification and terminal-event delivery. Do not remove the current path until parity tests pass. |
-| Error formatting | `safeMessage` | Rust error types and bounded user-facing error mapping. | Avoid leaking URI contents or sensitive provider paths into logs/UI. |
+1. Formatting, workspace tests and strict Clippy.
+2. `cargo xtask check-project` and `cargo xtask check-offline`.
+3. ARM64 Android target compilation and `cargo deny check bans licenses sources`.
+4. Release APK build through cargo-rapk with 16 KiB page-size configuration.
+5. Manifest checks for the framework NativeActivity launcher, absence of INTERNET and non-debuggable release.
+6. APK checks for no DEX entries, ARM64-only native code, ELF PT_LOAD alignment, ZIP alignment and the 48 MiB size ceiling.
 
-### Safe retirement sequence
+## Remaining acceptance gates
 
-1. **Completed in source:** port bounded SAF file transfer and image-import orchestration to Rust through detached `ParcelFileDescriptor` ownership. Rust validates image bounds and performs ARGB-to-RGBA conversion; Android BitmapFactory remains the codec called through JNI. Retain the Activity-result trampoline.
-2. Port insets/focus and raw stylus input to supported NDK callbacks/input queues; prove parity with Android instrumentation tests.
-3. Reduce Java to the minimum launcher/Activity-result bridge and keep it explicitly allow-listed if preserving SAF is a product requirement.
-4. If **zero Java source** is non-negotiable, replace in-app SAF Open/Save As with a different product flow (for example external ACTION_VIEW/ACTION_SEND import plus MediaStore/Downloads export) or change the Activity architecture. This is a user-visible file-workflow trade-off and must not be made silently.
-5. Only then remove the Java file, enable the zero-Java source gate in CI and run physical-device SAF/lifecycle/input acceptance.
+- [ ] Exact current branch head passes the complete Android workflow.
+- [ ] Final APK is generated and the DEX scan confirms no `classes*.dex` entries.
+- [ ] ARM64 ELF PT_LOAD segments and APK ZIP native-library offsets pass 16 KiB checks.
+- [ ] Install and launch on Android 15; verify orientation, resume/suspend, edge-to-edge insets, IME and sustained drawing.
+- [ ] Verify physical stylus tool type, pressure, tilt, eraser, buttons, pointer priority, palm rejection and latency.
+- [ ] Verify MediaStore exports, scoped image permission behavior and bounded local image import.
+- [ ] Verify RPX manifest/tile CRC validation, atomic save/open and WAL recovery on device.
+- [ ] Add an Android 15 emulator smoke test; current workflow builds only the distributable ARM64 target.
 
-Generated Java/Dex glue is not a genuine Rust replacement and must not be used to make the source scan appear green while preserving the same hidden dependency.
+## Audit conclusion
+
+The source-level Java retirement is implemented on this branch: zero Java/Kotlin source files, no custom Activity, no SAF Activity-result bridge, and a framework NativeActivity launcher. The build now contains explicit source-tree and DEX rejection gates. **This is not yet a release acceptance claim:** exact-head CI, final APK inspection and physical Android 15 testing must pass before the migration can be marked complete.
