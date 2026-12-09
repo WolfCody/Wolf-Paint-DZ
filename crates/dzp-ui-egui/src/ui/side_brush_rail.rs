@@ -76,15 +76,13 @@ pub fn show_side_brush_rail(
                             ui.label("Opacity");
                             let response = ui.add_sized(
                                 vec2((shelf_width - 150.0).max(64.0), 40.0),
-                                egui::Slider::new(&mut state.opacity, 0.0..=1.0)
-                                    .show_value(true),
+                                egui::Slider::new(&mut state.opacity, 0.0..=1.0).show_value(true),
                             );
                             result.opacity_changed = response.changed();
                             if response.dragged() {
                                 result.preview_size = Some(state.brush_size);
                             }
-                            if (state.zoom - 1.0).abs() > 0.01
-                                && ui.small_button("100%").clicked()
+                            if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked()
                             {
                                 result.action = Some(RailAction::ResetZoom);
                             }
