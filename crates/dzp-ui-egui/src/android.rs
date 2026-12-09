@@ -565,15 +565,17 @@ impl DzpApp {
 
         let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
         let drawer_width = (safe_area_rect.width() * 0.72).clamp(220.0, 360.0);
-        let phone_drawer_width = (safe_area_rect.width() * 0.88)
-            .clamp(220.0, 400.0)
-            .min((safe_area_rect.width() - 16.0).max(160.0));
-        let rotated_drawer_width = (safe_area_rect.height() * 0.68)
-            .clamp(220.0, 480.0)
-            .min((safe_area_rect.width() - 16.0).max(160.0));
-        // Leave the top toolbar and bottom dock usable; never feed the last
-        // rendered drawer height back into its own scroll-area constraint.
-        let phone_drawer_height = (safe_area_rect.height() - 152.0).clamp(180.0, 560.0);
+        // Keep phone drawer sizing independent of saved/rendered window geometry.
+        // This prevents a short first-frame drawer from shrinking its own content.
+        let (phone_drawer_width, rotated_drawer_width, phone_drawer_height) =
+            crate::floating_windows::phone_drawer_dimensions(
+                crate::floating_windows::WindowRect {
+                    x: safe_area_rect.min.x,
+                    y: safe_area_rect.min.y,
+                    width: safe_area_rect.width(),
+                    height: safe_area_rect.height(),
+                },
+            );
 
         // All three tool windows are independent. egui owns their interactive
         // chrome; the platform-independent model supplies tested geometry and
