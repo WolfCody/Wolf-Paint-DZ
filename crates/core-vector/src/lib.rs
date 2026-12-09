@@ -845,10 +845,11 @@ impl VectorDocument {
             }
         }
 
-        let target_siblings = find_siblings(&self.layers[target_layer_index].nodes, target_parent_id)
-            .ok_or(VectorError::MissingNode)?;
-        let same_sibling_list = source_layer_id == target_layer_id
-            && source_parent_id == target_parent_id;
+        let target_siblings =
+            find_siblings(&self.layers[target_layer_index].nodes, target_parent_id)
+                .ok_or(VectorError::MissingNode)?;
+        let same_sibling_list =
+            source_layer_id == target_layer_id && source_parent_id == target_parent_id;
         let maximum_index = if same_sibling_list {
             target_siblings.len().saturating_sub(1)
         } else {
@@ -861,11 +862,9 @@ impl VectorDocument {
         // Reserve destination capacity before detaching the source node. This
         // prevents an allocation failure from leaving the document half-mutated.
         if !same_sibling_list {
-            let target_siblings = find_siblings_mut(
-                &mut self.layers[target_layer_index].nodes,
-                target_parent_id,
-            )
-            .ok_or(VectorError::MissingNode)?;
+            let target_siblings =
+                find_siblings_mut(&mut self.layers[target_layer_index].nodes, target_parent_id)
+                    .ok_or(VectorError::MissingNode)?;
             target_siblings
                 .try_reserve(1)
                 .map_err(|_| VectorError::AllocationFailed)?;
@@ -873,11 +872,9 @@ impl VectorDocument {
 
         let moved = remove_node_from(&mut self.layers[source_layer_index].nodes, node_id)
             .ok_or(VectorError::MissingNode)?;
-        let target_siblings = find_siblings_mut(
-            &mut self.layers[target_layer_index].nodes,
-            target_parent_id,
-        )
-        .ok_or(VectorError::MissingNode)?;
+        let target_siblings =
+            find_siblings_mut(&mut self.layers[target_layer_index].nodes, target_parent_id)
+                .ok_or(VectorError::MissingNode)?;
         target_siblings.insert(target_index, moved);
         Ok(())
     }
@@ -894,9 +891,8 @@ impl VectorDocument {
             .iter()
             .position(|layer| layer.id == layer_id)
             .ok_or(VectorError::MissingLayer)?;
-        let parent_id =
-            find_parent_of(&self.layers[layer_index].nodes, node_id)
-                .ok_or(VectorError::MissingNode)?;
+        let parent_id = find_parent_of(&self.layers[layer_index].nodes, node_id)
+            .ok_or(VectorError::MissingNode)?;
         self.reparent_node(layer_id, node_id, layer_id, parent_id, target_index)
     }
 
@@ -1356,7 +1352,12 @@ mod tests {
         let mut document = document();
         let layer = document.layers()[0].id();
         let group_id = document.allocate_node_id().expect("group id");
-        let group = VectorNode::new(group_id, NodeKind::Group { children: Vec::new() });
+        let group = VectorNode::new(
+            group_id,
+            NodeKind::Group {
+                children: Vec::new(),
+            },
+        );
         document.add_node(layer, 0, group).expect("insert group");
 
         let node = rect_node(&mut document, 3.0);
@@ -1365,7 +1366,10 @@ mod tests {
             .add_node_to_group(layer, group_id, 0, node)
             .expect("insert child");
         assert_eq!(document.node_count(), 2);
-        assert_eq!(find_node(&document.layers()[0].nodes, node_id).map(VectorNode::id), Some(node_id));
+        assert_eq!(
+            find_node(&document.layers()[0].nodes, node_id).map(VectorNode::id),
+            Some(node_id)
+        );
         assert_eq!(document.validate(), Ok(()));
     }
 
@@ -1380,7 +1384,9 @@ mod tests {
         let source_group_id = document.allocate_node_id().expect("source group id");
         let source_group = VectorNode::new(
             source_group_id,
-            NodeKind::Group { children: vec![child] },
+            NodeKind::Group {
+                children: vec![child],
+            },
         );
         document
             .add_node(source_layer, 0, source_group)
@@ -1389,7 +1395,9 @@ mod tests {
         let target_group_id = document.allocate_node_id().expect("target group id");
         let target_group = VectorNode::new(
             target_group_id,
-            NodeKind::Group { children: Vec::new() },
+            NodeKind::Group {
+                children: Vec::new(),
+            },
         );
         document
             .add_node(target_layer, 0, target_group)
@@ -1409,7 +1417,10 @@ mod tests {
         assert_eq!(document.node_count(), 3);
         assert!(find_node(&document.layers()[0].nodes, child_id).is_none());
         assert!(find_node(&document.layers()[1].nodes, child_id).is_some());
-        assert_eq!(find_node(&document.layers()[1].nodes, child_id).map(VectorNode::id), Some(child_id));
+        assert_eq!(
+            find_node(&document.layers()[1].nodes, child_id).map(VectorNode::id),
+            Some(child_id)
+        );
         assert_eq!(document.validate(), Ok(()));
     }
 
@@ -1418,7 +1429,12 @@ mod tests {
         let mut document = document();
         let layer = document.layers()[0].id();
         let child_id = document.allocate_node_id().expect("child id");
-        let child = VectorNode::new(child_id, NodeKind::Group { children: Vec::new() });
+        let child = VectorNode::new(
+            child_id,
+            NodeKind::Group {
+                children: Vec::new(),
+            },
+        );
         let parent_id = document.allocate_node_id().expect("parent id");
         let parent = VectorNode::new(
             parent_id,
@@ -1451,7 +1467,9 @@ mod tests {
         document.add_node(layer, 1, second).expect("insert second");
         document.add_node(layer, 2, third).expect("insert third");
 
-        document.reorder_node(layer, first_id, 2).expect("move first to end");
+        document
+            .reorder_node(layer, first_id, 2)
+            .expect("move first to end");
         let ids = document.layers()[0]
             .nodes()
             .iter()
@@ -1472,7 +1490,9 @@ mod tests {
         let parent_id = parent.id();
         let child = rect_node(&mut document, 4.0);
         document.add_node(layer, 0, node).expect("insert node");
-        document.add_node(layer, 1, parent).expect("insert non-group");
+        document
+            .add_node(layer, 1, parent)
+            .expect("insert non-group");
         let before = document.layers()[0].nodes().to_vec();
 
         assert_eq!(
@@ -1498,9 +1518,13 @@ mod tests {
         let target_layer = document.add_layer("Locked target").expect("target layer");
         let node = rect_node(&mut document, 1.0);
         let node_id = node.id();
-        document.add_node(source_layer, 0, node).expect("insert node");
+        document
+            .add_node(source_layer, 0, node)
+            .expect("insert node");
 
-        document.set_layer_locked(target_layer, true).expect("lock target");
+        document
+            .set_layer_locked(target_layer, true)
+            .expect("lock target");
         let before_source = document.layers()[0].nodes().to_vec();
         assert_eq!(
             document.reparent_node(source_layer, node_id, target_layer, None, 0),
@@ -1508,8 +1532,12 @@ mod tests {
         );
         assert_eq!(document.layers()[0].nodes(), before_source);
 
-        document.set_layer_locked(target_layer, false).expect("unlock target");
-        document.set_layer_locked(source_layer, true).expect("lock source");
+        document
+            .set_layer_locked(target_layer, false)
+            .expect("unlock target");
+        document
+            .set_layer_locked(source_layer, true)
+            .expect("lock source");
         assert_eq!(
             document.reparent_node(source_layer, node_id, target_layer, None, 0),
             Err(VectorError::LayerLocked)
@@ -1614,7 +1642,6 @@ mod tests {
         };
         assert_eq!(element.source_xml, source);
     }
-
 
     #[test]
     fn vector_point_lists_are_bounded_before_document_mutation() {

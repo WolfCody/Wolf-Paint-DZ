@@ -514,7 +514,12 @@ fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
         return Ok(None);
     };
     if let Some(stroke) = &node.style.stroke {
-        bounds = bounds.expanded(stroke.width * 0.5)?;
+        let join_factor = if stroke.join == crate::StrokeJoin::Miter {
+            stroke.miter_limit
+        } else {
+            1.0
+        };
+        bounds = bounds.expanded(stroke.width * 0.5 * join_factor)?;
     }
     Ok(Some(bounds))
 }
@@ -1008,5 +1013,31 @@ mod tests {
             Err(VectorError::TreeTooDeep)
         );
         assert_eq!(document.validate(), Ok(()));
+    } 
+    #[test]
+    fn miter_stroke_bounds_include_the_configured_miter_extension() {
+        let mut document = document();
+        let layer = document.layers()[0].id();
+        let node = rectangle(&mut document, 10.0, 20.0)
+            .with_style(NodeStyle {
+                fill: None,
+                stroke: Some(StrokeStyle {
+                    color: Color::BLACK,
+                    width: 4.0,
+                    cap: StrokeCap::Butt,
+                    join: StrokeJoin::Miter,
+                    miter_limit: 3.0,
+                    dash_array: Vec::new(),
+                }),
+                fill_rule: FillRule::NonZero,
+            })
+            .expect("valid stroke style");
+        let id = node.id;
+        document.add_node(layer, 0, node).expect("insert rectangle");
+
+        let bounds = document.node_bounds(layer, id).unwrap().unwrap();
+        assert_eq!(bounds.min(), Point::new(4.0, 14.0));
+        assert_eq!(bounds.max(), Point::new(46.0, 46.0));
     }
+
 }
