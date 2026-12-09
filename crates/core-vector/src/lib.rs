@@ -14,8 +14,8 @@ mod editing;
 mod flatten;
 pub use editing::{Bounds, SelectionTarget, VectorHit, VectorSelection};
 pub use flatten::{
-    flatten_path, FlattenOptions, FlattenedSubpath, MAX_FLATTENED_SEGMENTS,
-    MAX_FLATTENED_SUBPATHS, MAX_FLATTENING_DEPTH,
+    FlattenOptions, FlattenedSubpath, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS,
+    MAX_FLATTENING_DEPTH, flatten_path,
 };
 
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
