@@ -33,14 +33,14 @@ Stage 4.5 is an owner-requested extension; the existing roadmap does not define 
 
 **Platform decision and limitation:** the standard NDK NativeActivity callback surface does not provide a Java `Activity.onActivityResult` trampoline. The migration therefore did not attempt to preserve the old ACTION_OPEN_DOCUMENT/ACTION_CREATE_DOCUMENT picker. It uses a built-in file browser over Android-accessible locations and MediaStore export instead. Under scoped storage, arbitrary third-party RPX files in Documents/Downloads may remain inaccessible; the app deliberately does not request `MANAGE_EXTERNAL_STORAGE`. This trade-off is documented in [PURE_RUST_MIGRATION.md](PURE_RUST_MIGRATION.md).
 
-## Verification gates
+## Verification gates — current-main acceptance
 
-- [x] `cargo fmt --all -- --check` on the exact merge candidate (workflow #969).
-- [x] `cargo test --locked --workspace` (workflow #969).
-- [x] `cargo clippy --locked --workspace --all-targets -- -D warnings` (workflow #969).
-- [x] Android ARM64 compile and target dependency policy checks (workflow #969).
-- [x] Release APK packaging, native ELF/ZIP 16 KiB alignment and non-debuggable verification (workflow #969).
-- [ ] Physical-device acceptance from [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md).
-- [x] Zero-Java/zero-Kotlin source scan and system-NativeActivity manifest policy are enforced by `cargo xtask check-project` in the active workflow. This is source/CI validation, not physical-device acceptance.
+- [ ] The exact candidate commit passes `cargo fmt --all -- --check`, `cargo test --locked --workspace` and strict workspace Clippy.
+- [ ] The exact candidate passes Android ARM64 dependency/compile checks and offline/dependency policy validation.
+- [ ] The release APK is built and passes manifest, DEX-free, ABI/size, native ELF and ZIP 16 KiB alignment checks.
+- [x] The tracked application tree has zero Java/Kotlin source files; `cargo xtask check-project` enforces the source and system-NativeActivity manifest policy.
+- [ ] Physical-device acceptance from [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md), plus rotation/resume, IME/cutout and repeated file import/export checks.
 
-A green host CI run does not prove stylus calibration, palm rejection, perceived latency or lifecycle behaviour on physical Android hardware. Stage 4.5 remains open until the combined regression matrix and physical-device checks pass; the zero-Java source migration is already implemented and enforced separately by CI.
+Workflow run #969 is retained as historical evidence for its source snapshot; it is not a substitute for checking the exact current candidate. The authoritative command sequence and APK gates are in [CI.md](CI.md).
+
+A green host CI run does not prove stylus calibration, palm rejection, perceived latency or lifecycle behaviour on physical Android hardware. Stage 4.5 remains open until the current-head CI and physical-device checks pass; the zero-Java source migration is already implemented and enforced separately by CI.
