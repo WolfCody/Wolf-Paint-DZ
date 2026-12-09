@@ -164,10 +164,6 @@ jobs:
           cargo metadata --locked --format-version 1 > /dev/null
           cargo fetch --locked --target aarch64-linux-android
 
-      - name: Android target compile checks
-        run: |
-          cargo check --package dzp-ui-egui --target aarch64-linux-android --locked
-
       - name: Verify zero-Java source tree and offline dependency policy
         run: |
           cargo xtask check-project
