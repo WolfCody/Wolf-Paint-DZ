@@ -11,9 +11,11 @@ use std::fmt;
 use std::num::NonZeroU64;
 
 mod editing;
-pub use editing::{
-    Bounds, FlattenedSubpath, MAX_FLATTENED_PATH_POINTS, MAX_PATH_FLATTEN_DEPTH,
-    SelectionTarget, VectorHit, VectorSelection,
+mod flatten;
+pub use editing::{Bounds, SelectionTarget, VectorHit, VectorSelection};
+pub use flatten::{
+    flatten_path, FlattenOptions, FlattenedSubpath, MAX_FLATTENED_SEGMENTS,
+    MAX_FLATTENED_SUBPATHS, MAX_FLATTENING_DEPTH,
 };
 
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
@@ -46,6 +48,9 @@ pub enum VectorError {
     InvalidGeometry(&'static str),
     InvalidStyle(&'static str),
     TreeTooDeep,
+    TooManyFlattenedSegments,
+    TooManyFlattenedSubpaths,
+    FlatteningDepthExceeded,
     TooManyLayers,
     TooManyNodes,
     TooManyPathCommands,
@@ -78,6 +83,15 @@ impl fmt::Display for VectorError {
             Self::InvalidGeometry(message) => write!(f, "invalid vector geometry: {message}"),
             Self::InvalidStyle(message) => write!(f, "invalid vector style: {message}"),
             Self::TreeTooDeep => f.write_str("vector group nesting exceeds the configured limit"),
+            Self::TooManyFlattenedSegments => {
+                f.write_str("flattened path exceeds the configured segment limit")
+            }
+            Self::TooManyFlattenedSubpaths => {
+                f.write_str("flattened path exceeds the configured subpath limit")
+            }
+            Self::FlatteningDepthExceeded => {
+                f.write_str("path flattening exceeded the configured subdivision depth")
+            }
             Self::TooManyLayers => f.write_str("vector layer count exceeds the configured limit"),
             Self::TooManyNodes => f.write_str("vector node count exceeds the configured limit"),
             Self::TooManyPathCommands => {
