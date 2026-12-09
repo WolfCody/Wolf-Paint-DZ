@@ -62,6 +62,25 @@ impl WindowRect {
     }
 }
 
+/// Returns phone drawer dimensions from the current safe viewport.
+///
+/// The returned values are independent of the previously rendered drawer
+/// rectangle. The maximum height must never be derived from the window's own
+/// measured height, or a small first frame can repeatedly shrink its scroll area.
+pub fn phone_drawer_dimensions(viewport: WindowRect) -> (f32, f32, f32) {
+    let available_width = finite_non_negative(viewport.width);
+    let available_height = finite_non_negative(viewport.height);
+    let safe_width = (available_width - 16.0).max(160.0);
+
+    let width = (available_width * 0.88).clamp(220.0, 400.0).min(safe_width);
+    let rotated_width = (available_height * 0.68)
+        .clamp(220.0, 480.0)
+        .min(safe_width);
+    let height = (available_height - 152.0).clamp(180.0, 560.0);
+
+    (width, rotated_width, height)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatingWindowState {
     pub rect: WindowRect,
@@ -407,6 +426,30 @@ mod tests {
         assert!(clamped.y.is_finite());
         assert!(clamped.width.is_finite());
         assert!(clamped.height.is_finite());
+    }
+
+    #[test]
+    fn phone_drawer_dimensions_are_bounded_by_safe_viewport() {
+        let (width, rotated_width, height) = phone_drawer_dimensions(WindowRect {
+            x: 0.0,
+            y: 0.0,
+            width: 360.0,
+            height: 640.0,
+        });
+        assert!((width - 316.8).abs() < 0.01);
+        assert!(rotated_width <= 344.0);
+        assert_eq!(height, 488.0);
+
+        let (small_width, small_rotated_width, small_height) =
+            phone_drawer_dimensions(WindowRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 240.0,
+            });
+        assert!(small_width <= 184.0);
+        assert!(small_rotated_width <= 184.0);
+        assert_eq!(small_height, 180.0);
     }
 
     #[test]
