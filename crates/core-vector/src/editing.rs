@@ -889,10 +889,7 @@ mod fill_hit_tests {
         assert_eq!(fill_hits[0].node_id(), id);
 
         let exact_hits = doc
-            .hit_test(
-                Point::new(0.0, 0.0),
-                HitTestOptions::new(0.0, 0.25),
-            )
+            .hit_test(Point::new(0.0, 0.0), HitTestOptions::new(0.0, 0.25))
             .expect("exact path hit testing must not overflow");
         assert!(exact_hits.iter().any(|hit| hit.node_id() == id));
     }
@@ -909,10 +906,7 @@ mod fill_hit_tests {
         assert_eq!(fill_hits[0].node_id(), id);
 
         let exact_hits = doc
-            .hit_test(
-                Point::new(0.0, 0.0),
-                HitTestOptions::new(0.0, 0.25),
-            )
+            .hit_test(Point::new(0.0, 0.0), HitTestOptions::new(0.0, 0.25))
             .expect("tiny non-degenerate path must remain selectable");
         assert!(exact_hits.iter().any(|hit| hit.node_id() == id));
     }
