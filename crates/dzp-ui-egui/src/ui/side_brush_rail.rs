@@ -228,10 +228,8 @@ pub fn vertical_brush_slider(
     height: f32,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) = ui.allocate_exact_size(
-        vec2(48.0, height.max(72.0)),
-        Sense::click_and_drag(),
-    );
+    let (rect, mut response) =
+        ui.allocate_exact_size(vec2(48.0, height.max(72.0)), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
