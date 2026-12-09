@@ -20,7 +20,8 @@ use jni::{
 use winit::platform::android::activity::AndroidApp;
 
 use crate::saf_transfer::{
-    MAX_IMAGE_DECODED_BYTES, MAX_IMAGE_SOURCE_BYTES, close_owned_fd, stage_from_owned_fd,
+    MAX_IMAGE_DECODED_BYTES, MAX_IMAGE_SOURCE_BYTES, argb_row_to_rgba, close_owned_fd,
+    stage_from_owned_fd,
 };
 
 const MAX_IMAGE_DIMENSION: u32 = 32_768;
@@ -129,25 +130,6 @@ pub(crate) fn launch(app: &AndroidApp) {
             )));
         }
     }));
-}
-
-fn argb_row_to_rgba(source: &[i32], destination: &mut [u8]) -> Result<(), &'static str> {
-    let expected = source
-        .len()
-        .checked_mul(4)
-        .ok_or("Decoded image row size overflowed")?;
-    if destination.len() != expected {
-        return Err("Decoded image row buffer has an invalid size");
-    }
-
-    for (argb, rgba) in source.iter().zip(destination.chunks_exact_mut(4)) {
-        let value = *argb as u32;
-        rgba[0] = ((value >> 16) & 0xff) as u8;
-        rgba[1] = ((value >> 8) & 0xff) as u8;
-        rgba[2] = (value & 0xff) as u8;
-        rgba[3] = ((value >> 24) & 0xff) as u8;
-    }
-    Ok(())
 }
 
 /// Uses Android's platform codecs from Rust through JNI. The first decode pass
@@ -461,25 +443,3 @@ pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_na
     set_event(ImagePickerEvent::Cancelled);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn argb_pixels_are_converted_to_rgba_without_losing_alpha() {
-        let source = [0x8040_2010_u32 as i32, 0xFF00_FF7F_u32 as i32];
-        let mut output = [0_u8; 8];
-
-        argb_row_to_rgba(&source, &mut output).unwrap();
-
-        assert_eq!(output, [0x40, 0x20, 0x10, 0x80, 0x00, 0xFF, 0x7F, 0xFF]);
-    }
-
-    #[test]
-    fn argb_conversion_rejects_mismatched_output_lengths() {
-        let source = [0xFF00_0000_u32 as i32];
-        let mut output = [0_u8; 3];
-
-        assert!(argb_row_to_rgba(&source, &mut output).is_err());
-    }
-}
