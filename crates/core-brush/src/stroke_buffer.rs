@@ -243,6 +243,7 @@ impl CoverageTile {
         index: u16,
         previous_coverage: u16,
         current_coverage: u16,
+        sample_coverage: u16,
         source_color: [u8; 3],
     ) {
         if current_coverage == 0 {
@@ -253,17 +254,16 @@ impl CoverageTile {
         };
         let previous = previous_coverage as u64;
         let current = current_coverage as u64;
-        let added = current.saturating_sub(previous);
-        if previous == 0 {
+        let sample = sample_coverage as u64;
+        let old_weight = previous * (COVERAGE_MAX as u64 - sample) / COVERAGE_MAX as u64;
+        if old_weight == 0 {
             colors[index as usize] = source_color;
-            return;
-        }
-        if added == 0 {
             return;
         }
         let old = colors[index as usize];
         colors[index as usize] = std::array::from_fn(|channel| {
-            ((old[channel] as u64 * previous + source_color[channel] as u64 * added + current / 2)
+            ((old[channel] as u64 * old_weight + source_color[channel] as u64 * sample
+                + current / 2)
                 / current)
                 .min(255) as u8
         });
@@ -830,6 +830,7 @@ impl StrokeBuffer {
                                     index as u16,
                                     previous_coverage,
                                     current_coverage,
+                                    sample_u16,
                                     source_color,
                                 );
                             }
@@ -1342,12 +1343,12 @@ mod tests {
         let previous = tile.coverage(7);
         tile.accumulate(7, 1_000).unwrap();
         let current = tile.coverage(7);
-        tile.accumulate_smudge_color(7, previous, current, [255, 0, 0]);
+        tile.accumulate_smudge_color(7, previous, current, 1_000, [255, 0, 0]);
 
         let previous = current;
         tile.accumulate(7, 1_000).unwrap();
         let current = tile.coverage(7);
-        tile.accumulate_smudge_color(7, previous, current, [0, 0, 255]);
+        tile.accumulate_smudge_color(7, previous, current, 1_000, [0, 0, 255]);
 
         let colour = tile.smudge_color(7).unwrap();
         assert!((120..=135).contains(&colour[0]));
