@@ -295,6 +295,47 @@ mod tests {
         }
     }
 
+    struct FailingReader;
+
+    impl Read for FailingReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::new(
+                io::ErrorKind::Other,
+                "source read failed",
+            ))
+        }
+    }
+
+    #[test]
+    fn preserves_source_read_errors() {
+        let mut source = FailingReader;
+        let result = copy_bounded(&mut source, 1, 1, |_| Ok::<(), &'static str>(()));
+
+        assert!(matches!(
+            result,
+            Err(BoundedCopyError::Io(error))
+                if error.kind() == io::ErrorKind::Other
+                    && error.to_string() == "source read failed"
+        ));
+    }
+
+    #[test]
+    fn reports_bounded_buffer_allocation_failure() {
+        let mut source = Cursor::new(Vec::<u8>::new());
+        let result = super::copy_bounded_with_chunk_bytes(
+            &mut source,
+            0,
+            0,
+            usize::MAX,
+            |_| Ok::<(), &'static str>(()),
+        );
+
+        assert!(matches!(
+            result,
+            Err(BoundedCopyError::Allocation(message)) if !message.is_empty()
+        ));
+    }
+
     #[test]
     fn retries_interrupted_source_reads_without_losing_bytes() {
         let data = vec![0xAB_u8; 128];
