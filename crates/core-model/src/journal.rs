@@ -911,7 +911,7 @@ mod tests {
             );
             assert_eq!(
                 fs::metadata(&wal).unwrap().len(),
-                committed_journal.len(),
+                u64::try_from(committed_journal.len()).unwrap(),
                 "replay must truncate an uncommitted header, payload or footer"
             );
             let restored_store = restored.layer_store(layer).unwrap();
