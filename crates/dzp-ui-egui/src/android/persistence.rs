@@ -271,6 +271,32 @@ impl DzpApp {
         project_file_picker::launch_open_project(&self.android_app);
     }
 
+    fn start_media_store_export(
+        &mut self,
+        source_path: PathBuf,
+        display_name: String,
+        mime_type: &'static str,
+        relative_path: &'static str,
+        max_bytes: u64,
+    ) {
+        self.file_transfer_in_progress = true;
+        self.last_error = None;
+        self.last_status = Some(format!("Saving {display_name}…"));
+        if let Err(error) = storage::launch_export(
+            &self.android_app,
+            source_path.clone(),
+            display_name,
+            mime_type.to_owned(),
+            relative_path.to_owned(),
+            max_bytes,
+        ) {
+            let _ = std::fs::remove_file(source_path);
+            self.file_transfer_in_progress = false;
+            self.last_status = None;
+            self.last_error = Some(error);
+        }
+    }
+
     pub(super) fn export_active_project_to_device(&mut self) {
         if self.file_transfer_in_progress || self.import_preview_active {
             return;
@@ -278,10 +304,17 @@ impl DzpApp {
         let destination = self.saf_rpx_staging_path();
         match self.runtime.save_active_document_rpx(&destination) {
             Ok(()) => {
-                self.file_transfer_in_progress = true;
-                self.last_error = None;
-                self.last_status = Some("Choose where to save the RPX project…".to_owned());
-                project_file_picker::launch_save_project(&self.android_app);
+                let filename = format!(
+                    "{}.rpx",
+                    safe_project_stem(&self.runtime.suggested_project_file_name())
+                );
+                self.start_media_store_export(
+                    destination,
+                    filename,
+                    "application/octet-stream",
+                    "Download/WolfPaint",
+                    crate::saf_transfer::MAX_PROJECT_TRANSFER_BYTES,
+                );
             }
             Err(error) => {
                 let _ = std::fs::remove_file(destination);
@@ -307,10 +340,17 @@ impl DzpApp {
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the PNG image…".to_owned());
-        project_file_picker::launch_png_export(&self.android_app);
+        let filename = format!(
+            "{}.png",
+            safe_project_stem(&self.runtime.suggested_project_file_name())
+        );
+        self.start_media_store_export(
+            destination,
+            filename,
+            "image/png",
+            "Pictures/WolfPaint",
+            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+        );
     }
 
     pub(super) fn export_active_canvas_as_jpeg(&mut self) {
@@ -331,10 +371,17 @@ impl DzpApp {
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the JPEG image…".to_owned());
-        project_file_picker::launch_jpeg_export(&self.android_app);
+        let filename = format!(
+            "{}.jpg",
+            safe_project_stem(&self.runtime.suggested_project_file_name())
+        );
+        self.start_media_store_export(
+            destination,
+            filename,
+            "image/jpeg",
+            "Pictures/WolfPaint",
+            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+        );
     }
 
     pub(super) fn export_active_canvas_as_webp(&mut self) {
@@ -355,13 +402,39 @@ impl DzpApp {
             return;
         }
 
-        self.file_transfer_in_progress = true;
-        self.last_error = None;
-        self.last_status = Some("Choose where to save the lossless WebP image…".to_owned());
-        project_file_picker::launch_webp_export(&self.android_app);
+        let filename = format!(
+            "{}.webp",
+            safe_project_stem(&self.runtime.suggested_project_file_name())
+        );
+        self.start_media_store_export(
+            destination,
+            filename,
+            "image/webp",
+            "Pictures/WolfPaint",
+            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+        );
     }
 
     pub(super) fn poll_project_file_events(&mut self) {
+        if let Some(event) = storage::take_event() {
+            match event {
+                storage::ExportEvent::Completed {
+                    display_name,
+                    relative_path,
+                } => {
+                    self.file_transfer_in_progress = false;
+                    self.last_error = None;
+                    self.last_status = Some(format!("Saved to {relative_path}/{display_name}"));
+                    self.thumbnail_cache.clear();
+                }
+                storage::ExportEvent::Failed(message) => {
+                    self.file_transfer_in_progress = false;
+                    self.last_error = Some(format!("MediaStore export failed: {message}"));
+                    self.last_status = None;
+                }
+            }
+        }
+
         let Some(event) = project_file_picker::take_event() else {
             return;
         };
