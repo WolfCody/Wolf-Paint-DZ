@@ -265,9 +265,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
 
         final Uri selectedUri = data.getData();
         if (requestCode == REQUEST_OPEN_PROJECT) {
-            openProjectDescriptor(selectedUri);
+            BACKGROUND_IO.execute(() -> openProjectDescriptor(selectedUri));
         } else {
-            openExportDescriptor(selectedUri, requestCode);
+            BACKGROUND_IO.execute(() -> openExportDescriptor(selectedUri, requestCode));
         }
     }
 
