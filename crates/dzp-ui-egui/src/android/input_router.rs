@@ -142,14 +142,11 @@ impl DzpApp {
                                 (pending.origin.x - response.rect.min.x) * pixels_per_point;
                             let origin_y =
                                 (pending.origin.y - response.rect.min.y) * pixels_per_point;
-                            let geometry = pending.stylus_input.unwrap_or([
-                                sample.tilt,
-                                sample.orientation,
-                            ]);
+                            let geometry = pending
+                                .stylus_input
+                                .unwrap_or([sample.tilt, sample.orientation]);
                             self.stroke_filter.reset();
-                            let _ = self
-                                .stroke_filter
-                                .filter([origin_x, origin_y], 1.0 / 120.0);
+                            let _ = self.stroke_filter.filter([origin_x, origin_y], 1.0 / 120.0);
                             match self.runtime.stroke_begin_with_stylus_input(
                                 origin_x,
                                 origin_y,
@@ -284,9 +281,10 @@ impl DzpApp {
                         native_tool: Some(sample.tool),
                         stylus_input: Some([sample.tilt, sample.orientation]),
                     });
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(
-                        u64::from(self.quick_eyedropper_delay_ms),
-                    ));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(u64::from(
+                            self.quick_eyedropper_delay_ms,
+                        )));
                     return;
                 }
 
@@ -794,14 +792,12 @@ impl DzpApp {
                     }
                 } else {
                     self.quick_eyedropper_press = Some(pending);
-                    let remaining_ms = ((delay_seconds - (now - pending.started_at))
-                        .max(0.0)
+                    let remaining_ms = ((delay_seconds - (now - pending.started_at)).max(0.0)
                         * 1_000.0)
                         .ceil() as u64;
                     if remaining_ms > 0 {
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(
-                            remaining_ms,
-                        ));
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(remaining_ms));
                     }
                     continue;
                 }
