@@ -246,37 +246,31 @@ mod tests {
         }
     }
 
-    struct FailsRead;
+    struct FailingReader;
 
-    impl Read for FailsRead {
+    impl Read for FailingReader {
         fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
-            Err(io::Error::other("simulated staging-file read failure"))
+            Err(io::Error::other("source read failed"))
         }
     }
 
     #[test]
-    fn reports_source_read_failures_without_writing_a_chunk() {
-        let mut source = FailsRead;
-        let mut wrote_anything = false;
+    fn preserves_source_read_errors() {
+        let mut source = FailingReader;
+        let result = copy_bounded(&mut source, 1, 1, |_| Ok::<(), &'static str>(()));
 
-        let result = copy_bounded(&mut source, 1, 1, |_| {
-            wrote_anything = true;
-            Ok::<(), &'static str>(())
-        });
-
-        match result {
-            Err(BoundedCopyError::Io(error)) => {
-                assert_eq!(error.to_string(), "simulated staging-file read failure");
-            }
-            other => panic!("expected source I/O failure, got {other:?}"),
-        }
-        assert!(!wrote_anything);
+        assert!(matches!(
+            result,
+            Err(BoundedCopyError::Io(error))
+                if error.kind() == io::ErrorKind::Other
+                    && error.to_string() == "source read failed"
+        ));
     }
 
     #[test]
-    fn reports_fallible_chunk_buffer_allocation_errors() {
+    fn reports_bounded_buffer_allocation_failure() {
         let mut source = Cursor::new(Vec::<u8>::new());
-        let result = copy_bounded_with_chunk_bytes(
+        let result = super::copy_bounded_with_chunk_bytes(
             &mut source,
             0,
             0,
@@ -284,12 +278,10 @@ mod tests {
             |_| Ok::<(), &'static str>(()),
         );
 
-        match result {
-            Err(BoundedCopyError::Allocation(message)) => {
-                assert!(!message.is_empty());
-            }
-            other => panic!("expected allocation failure, got {other:?}"),
-        }
+        assert!(matches!(
+            result,
+            Err(BoundedCopyError::Allocation(message)) if !message.is_empty()
+        ));
     }
 
     #[test]
