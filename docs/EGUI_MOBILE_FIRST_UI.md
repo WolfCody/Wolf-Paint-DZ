@@ -1,6 +1,6 @@
 # Pure Rust egui mobile-first editor UI
 
-**Scope:** `crates/dzp-ui-egui`; no Cargo dependency or lockfile changes.
+**Scope:** `crates/dzp-ui-egui`; no network access or additional runtime service.
 
 ## Component tree
 
@@ -8,34 +8,44 @@
 src/ui/
 ├── top_bar.rs          # one-row icon toolbar and typed action output
 ├── side_brush_rail.rs  # vertical Size/Opacity controls and quick actions
-├── floating_drawers.rs # compact phone drawers and outside-tap dismissal
+├── floating_drawers.rs # compact phone drawers with move/collapse/close
 ├── compact_hud.rs      # two-line lower-left diagnostics
-├── icon.rs             # egui Painter vector icons and 48 dp targets
+├── icon.rs             # egui Painter vector icons and touch-sized targets
 ├── brush_preview.rs    # translucent centered brush preview
 └── layout.rs           # shared 600 dp breakpoint
 ```
 
-The components remain presentation-only. Toolbar and rail actions use the existing `EditorRuntime`, project persistence, NativeActivity picker and export methods. The existing `CanvasInputGate` remains the authority for initial pointer ownership; UI-originated contacts stay UI-owned through release, and canvas-focus state restores drawers after the stroke ends.
+The components are presentation-only. Toolbar and rail actions call the existing `EditorRuntime`, project persistence, NativeActivity picker and export methods. The existing `CanvasInputGate` owns initial pointer arbitration: a contact that starts on a UI widget stays UI-owned through release/cancel, and a canvas stroke temporarily hides open drawers and restores them after the stroke ends.
 
 ## Layout behavior
 
-- The editor top bar is one 52 dp row. The document menu contains Save, Save As, Open, Import, PNG/JPEG/WebP export, Debug HUD and handedness.
-- The separate zoom row is removed. Pinch zoom remains in the viewport gesture path; the side rail exposes a conditional 100% reset.
-- Brush Size and Opacity are vertical drag sliders on the screen edge. Right-handed layout places the rail on the left; left-handed layout places it on the right.
-- The rail is visible on phones and tablets, and the centered translucent brush preview appears while either slider is dragged.
-- Below 600 dp, brush settings, layers and colour use compact foreground drawers. They have no full-screen modal scrim and dismiss on outside tap. A canvas-originating stroke temporarily hides and then restores an open drawer.
-- At 600 dp and above, brush and layer panels can dock as side panels.
+- The editor top bar is one 52 dp row. Its document menu contains Save, Save As, Open, Import, PNG/JPEG/WebP export, Debug HUD and handedness.
+- Pinch zoom remains in the viewport gesture path; the side rail exposes a conditional 100% reset.
+- Brush Size and Opacity are vertical drag sliders at the screen edge. Right-handed layout places the rail on the left; left-handed layout places it on the right.
+- The rail is visible on phones and tablets. A centered translucent brush preview appears while either slider is dragged.
+- Below 600 dp, Brush settings, Layers and Color use compact foreground drawers without a full-screen modal scrim. An outside contact is not automatically treated as a close command: the canvas remains available outside the drawer, and a canvas stroke temporarily hides then restores the open drawer. This is deliberate pass-through behaviour, not outside-tap dismissal.
+- Phone drawers can be moved from the header after a 400 ms hold and can be collapsed, expanded or closed. They are not edge-resizable in the compact phone presentation.
+- At 600 dp and above, the panels use independent egui windows with native move/resize/collapse chrome. Their geometry is clamped to the current safe content rectangle.
 - The debug HUD is off by default and uses two short lines at the lower-left of the canvas.
+
+## Input ownership
+
+The floating-window hit-test rejects canvas input that begins inside a visible window. Contacts that begin outside remain available to the canvas. The input gate latches the original owner until Up/Cancel, so dragging from a panel into the canvas cannot accidentally create a stroke. Stylus routing uses the same window ownership check before starting a stroke.
+
+## State and persistence boundary
+
+Panel visibility, position and collapsed state are retained for the active editor context. They are **not** persisted as a user HUD profile across an application process restart. The current implementation is not a customizable/persistent HUD layout system.
 
 ## Diagnostics qualification
 
-The HUD measures Rust frame rendering and GL texture transfer. eframe swaps the EGL surface after `App::ui` returns and does not expose a swap-completion callback, so S is shown as unavailable (`—`) rather than a fabricated zero. The current measurements are diagnostic phase durations, not a physical-device performance claim.
+The HUD measures Rust frame rendering and GL texture transfer. eframe swaps the EGL surface after `App::ui` returns and does not expose a swap-completion callback, so swap timing is shown as unavailable (`—`) rather than a fabricated zero. These measurements are diagnostic phase durations, not a physical-device performance claim.
 
 ## Preserved constraints
 
-- No new dependencies and no network access.
-- Android safe-area/insets, Rust runtime, raster engine, persistence, layers, undo/redo, import and exports remain intact.
+- No new dependencies, runtime networking or INTERNET permission.
+- Rust remains the source of truth for document, raster, layer, brush and history state.
+- Android safe-area/insets, project persistence, image import and exports remain intact.
 - The existing `CanvasInputGate` and stylus arbitration are retained.
 - `ControlFlow::Wait` is unchanged.
-- The legacy Kotlin/Compose/Gradle fallback is untouched.
-- Exact-head CI and physical Android input acceptance remain required.
+- The legacy Kotlin/Compose/Gradle application remains a compatibility fallback and is not the active editor UI.
+- Exact-head CI and physical Android input acceptance remain separate gates.
