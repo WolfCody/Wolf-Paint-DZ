@@ -56,6 +56,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int EXPORT_FORMAT_PNG = 1;
     private static final int EXPORT_FORMAT_JPEG = 2;
     private static final int EXPORT_FORMAT_WEBP = 3;
+    private static final String STAGING_DIRECTORY = "saved-projects";
     private static final String STAGING_RPX_NAME = ".dzp-saf-export.rpx";
     private static final String STAGING_PNG_NAME = ".dzp-saf-export.png";
     private static final String STAGING_JPEG_NAME = ".dzp-saf-export.jpg";
@@ -279,16 +280,16 @@ public final class WolfPaintNativeActivity extends NativeActivity {
             BACKGROUND_IO.execute(() -> copyProjectToStaging(selectedUri));
         } else if (requestCode == REQUEST_SAVE_PROJECT) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, ".dzp-saf-export.rpx", EXPORT_FORMAT_RPX));
+                    selectedUri, STAGING_RPX_NAME, EXPORT_FORMAT_RPX));
         } else if (requestCode == REQUEST_EXPORT_PNG) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, ".dzp-saf-export.png", EXPORT_FORMAT_PNG));
+                    selectedUri, STAGING_PNG_NAME, EXPORT_FORMAT_PNG));
         } else if (requestCode == REQUEST_EXPORT_JPEG) {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, ".dzp-saf-export.jpg", EXPORT_FORMAT_JPEG));
+                    selectedUri, STAGING_JPEG_NAME, EXPORT_FORMAT_JPEG));
         } else {
             BACKGROUND_IO.execute(() -> copyStagingToSaf(
-                    selectedUri, ".dzp-saf-export.webp", EXPORT_FORMAT_WEBP));
+                    selectedUri, STAGING_WEBP_NAME, EXPORT_FORMAT_WEBP));
         }
     }
 
@@ -330,7 +331,7 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     }
 
     private void copyStagingToSaf(Uri destination, String stagingName, int format) {
-        File source = new File(new File(getFilesDir(), "saved-projects"), stagingName);
+        File source = new File(new File(getFilesDir(), STAGING_DIRECTORY), stagingName);
         try {
             if (!source.isFile() || source.length() <= 0L) {
                 throw new IOException("The prepared export file is missing or empty");
