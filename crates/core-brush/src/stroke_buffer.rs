@@ -208,11 +208,11 @@ impl CoverageTile {
                 .saturating_mul(std::mem::size_of::<u16>())
                 .saturating_add(dirty_bits.len().saturating_mul(std::mem::size_of::<u64>())),
         };
-        coverage_bytes.saturating_add(
-            self.smudge_colors
-                .as_ref()
-                .map_or(0, |colors| colors.capacity().saturating_mul(std::mem::size_of::<[u8; 3]>())),
-        )
+        coverage_bytes.saturating_add(self.smudge_colors.as_ref().map_or(0, |colors| {
+            colors
+                .capacity()
+                .saturating_mul(std::mem::size_of::<[u8; 3]>())
+        }))
     }
 
     #[inline]
@@ -266,9 +266,7 @@ impl CoverageTile {
         }
         let old = colors[index as usize];
         colors[index as usize] = std::array::from_fn(|channel| {
-            ((old[channel] as u64 * previous
-                + source_color[channel] as u64 * added
-                + current / 2)
+            ((old[channel] as u64 * previous + source_color[channel] as u64 * added + current / 2)
                 / current)
                 .min(255) as u8
         });
@@ -426,12 +424,12 @@ impl StrokeBuffer {
         // the caller can roll back the complete live preview without partial accounting.
         let reservation = shared_budget
             .map(|budget| {
-                budget.reserve(bytes).map_err(|error| {
-                    StrokeError::EngineMemoryBudgetExceeded {
+                budget
+                    .reserve(bytes)
+                    .map_err(|error| StrokeError::EngineMemoryBudgetExceeded {
                         requested_bytes: error.requested_bytes,
                         budget_bytes: error.budget_bytes,
-                    }
-                })
+                    })
             })
             .transpose()?;
 
