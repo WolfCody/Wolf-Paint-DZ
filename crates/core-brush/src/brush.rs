@@ -139,11 +139,18 @@ impl StylusInput {
     pub fn interpolate(self, next: Self, t: f32) -> Self {
         let start = self.sanitized();
         let end = next.sanitized();
-        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
-        let orientation_delta = normalize_orientation(end.orientation_radians - start.orientation_radians);
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let orientation_delta =
+            normalize_orientation(end.orientation_radians - start.orientation_radians);
         Self {
             tilt_radians: start.tilt_radians + (end.tilt_radians - start.tilt_radians) * t,
-            orientation_radians: normalize_orientation(start.orientation_radians + orientation_delta * t),
+            orientation_radians: normalize_orientation(
+                start.orientation_radians + orientation_delta * t,
+            ),
         }
     }
 }
