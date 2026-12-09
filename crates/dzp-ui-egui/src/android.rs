@@ -556,7 +556,8 @@ impl DzpApp {
                         self.record_result(result);
                     }
                     if settings.tip == core_brush::BrushTip::Smudge {
-                        let fallback = if self.brush_profile < core_brush::BUILTIN_BRUSH_PRESETS.len()
+                        let fallback = if self.brush_profile
+                            < core_brush::BUILTIN_BRUSH_PRESETS.len()
                             && core_brush::BUILTIN_BRUSH_PRESETS[self.brush_profile].tip
                                 != core_brush::BrushTip::Smudge
                         {

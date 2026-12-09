@@ -63,7 +63,8 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
         let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
         if ui.is_rect_visible(rect) {
             let center = rect.center();
-            ui.painter().circle_filled(center, 15.0, state.current_color);
+            ui.painter()
+                .circle_filled(center, 15.0, state.current_color);
             ui.painter()
                 .circle_stroke(center, 15.0, Stroke::new(2.0, Color32::WHITE));
             let previous_center = pos2(rect.right() - 7.0, rect.bottom() - 7.0);

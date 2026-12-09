@@ -942,15 +942,7 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 104] = [
         0.0,
     ),
     // Ink — detail, broad sumi, comic and lettering profiles
-    preset(
-        "Sumi Detail",
-        "Ink",
-        BrushTip::Round,
-        0.86,
-        0.74,
-        0.90,
-        0.0,
-    ),
+    preset("Sumi Detail", "Ink", BrushTip::Round, 0.86, 0.74, 0.90, 0.0),
     preset(
         "Sumi Broad",
         "Ink",
@@ -960,15 +952,7 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 104] = [
         0.96,
         40.0,
     ),
-    preset(
-        "Comic Inker",
-        "Ink",
-        BrushTip::Round,
-        1.00,
-        0.94,
-        1.00,
-        0.0,
-    ),
+    preset("Comic Inker", "Ink", BrushTip::Round, 1.00, 0.94, 1.00, 0.0),
     preset(
         "Brush Lettering",
         "Ink",
@@ -978,15 +962,7 @@ pub const BUILTIN_BRUSH_PRESETS: [BrushPreset; 104] = [
         0.96,
         32.0,
     ),
-    preset(
-        "Contour Ink",
-        "Ink",
-        BrushTip::Round,
-        0.74,
-        0.76,
-        0.90,
-        0.0,
-    ),
+    preset("Contour Ink", "Ink", BrushTip::Round, 0.74, 0.76, 0.90, 0.0),
     // Texture — canvas grain, speckle, pastel, charcoal and bristle recipes
     preset(
         "Canvas Grain",
