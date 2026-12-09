@@ -6,8 +6,11 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
 
+use eframe::egui::Context;
 use jni::objects::{JByteArray, JObject, JValue};
 use jni::vm::JavaVM;
 use jni::{jni_sig, jni_str};
@@ -15,6 +18,85 @@ use winit::platform::android::activity::AndroidApp;
 
 const MEDIASTORE_API_LEVEL: i32 = 29;
 const JNI_CHUNK_BYTES: usize = 64 * 1024;
+
+#[derive(Debug)]
+pub(crate) enum ExportEvent {
+    Completed {
+        display_name: String,
+        relative_path: String,
+    },
+    Failed(String),
+}
+
+static EVENT: OnceLock<Mutex<Option<ExportEvent>>> = OnceLock::new();
+static UI_CONTEXT: OnceLock<Mutex<Option<Context>>> = OnceLock::new();
+
+fn set_event(event: ExportEvent) {
+    let slot = EVENT.get_or_init(|| Mutex::new(None));
+    match slot.lock() {
+        Ok(mut guard) => *guard = Some(event),
+        Err(poisoned) => *poisoned.into_inner() = Some(event),
+    }
+    let context = match UI_CONTEXT.get_or_init(|| Mutex::new(None)).lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    if let Some(context) = context {
+        context.request_repaint();
+    }
+}
+
+pub(crate) fn register_ui_context(context: Context) {
+    let slot = UI_CONTEXT.get_or_init(|| Mutex::new(None));
+    match slot.lock() {
+        Ok(mut guard) => *guard = Some(context),
+        Err(poisoned) => *poisoned.into_inner() = Some(context),
+    }
+}
+
+pub(crate) fn take_event() -> Option<ExportEvent> {
+    let slot = EVENT.get_or_init(|| Mutex::new(None));
+    match slot.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    }
+}
+
+/// Starts a bounded MediaStore export on a worker thread. The worker owns the
+/// AndroidApp reference and attaches to the VM itself; no JNI local reference
+/// crosses threads.
+pub(crate) fn launch_export(
+    app: &AndroidApp,
+    source_path: PathBuf,
+    display_name: String,
+    mime_type: String,
+    relative_path: String,
+    max_bytes: u64,
+) -> Result<(), String> {
+    let app = app.clone();
+    thread::Builder::new()
+        .name("dzp-mediastore-export".to_owned())
+        .spawn(move || {
+            let result = export_path(
+                &app,
+                &source_path,
+                &display_name,
+                &mime_type,
+                &relative_path,
+                max_bytes,
+            );
+            let _ = std::fs::remove_file(&source_path);
+            match result {
+                Ok(_) => set_event(ExportEvent::Completed {
+                    display_name,
+                    relative_path,
+                }),
+                Err(error) => set_event(ExportEvent::Failed(error)),
+            }
+        })
+        .map_err(|error| format!("unable to start MediaStore export worker: {error}"))?;
+    Ok(())
+}
 
 pub(crate) fn export_path(
     app: &AndroidApp,
