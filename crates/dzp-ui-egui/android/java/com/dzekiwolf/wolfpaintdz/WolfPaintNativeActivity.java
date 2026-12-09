@@ -52,6 +52,10 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     // Rust maps this negative value to PointerToolType::Palm.
     private static final int NATIVE_TOOL_TYPE_PALM = -1;
     private static final int MAX_DIMENSION = 32768;
+    // Mirror the authoritative Rust transfer caps for preflight before opening a
+    // destination descriptor; Rust repeats the check before writing any bytes.
+    private static final long MAX_RPX_TRANSFER_BYTES = 640L * 1024L * 1024L;
+    private static final long MAX_RASTER_TRANSFER_BYTES = 272L * 1024L * 1024L;
     private static final int EXPORT_FORMAT_RPX = 0;
     private static final int EXPORT_FORMAT_PNG = 1;
     private static final int EXPORT_FORMAT_JPEG = 2;
@@ -333,8 +337,11 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private void copyStagingToSaf(Uri destination, String stagingName, int format) {
         File source = new File(new File(getFilesDir(), STAGING_DIRECTORY), stagingName);
         try {
-            if (!source.isFile() || source.length() <= 0L) {
-                throw new IOException("The prepared export file is missing or empty");
+            long maximumBytes = format == EXPORT_FORMAT_RPX
+                    ? MAX_RPX_TRANSFER_BYTES : MAX_RASTER_TRANSFER_BYTES;
+            long sourceLength = source.length();
+            if (!source.isFile() || sourceLength <= 0L || sourceLength > maximumBytes) {
+                throw new IOException("The prepared export file is missing, empty or exceeds the transfer limit");
             }
 
             String fallbackName;
