@@ -921,6 +921,7 @@ impl DzpApp {
         // Draw this after movable floating controls so the Settings shortcut remains
         // reachable even when a user drags the Size/Opacity shelf near the top edge.
         if compact_mobile_layout
+            && !self.show_settings
             && crate::ui::top_bar::show_compact_settings_button(
                 ui.ctx(),
                 safe_area_rect,
