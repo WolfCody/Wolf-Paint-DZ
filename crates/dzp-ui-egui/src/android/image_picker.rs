@@ -335,7 +335,7 @@ fn decode_with_android_bitmap_factory(
         }
         Ok(result) => {
             recycle?;
-            result
+            Ok(result)
         }
     }
 }
