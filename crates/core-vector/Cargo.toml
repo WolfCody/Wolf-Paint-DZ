@@ -1,0 +1,12 @@
+[package]
+name = "core-vector"
+description = "Editable vector scene graph and geometry primitives for DZP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
