@@ -683,13 +683,13 @@ fn point_in_rings<'a>(
             let end = ring[(index + 1) % ring.len()];
 
             if distance_to_segment(point, start, end) <= tolerance {
-                return true;
+                return Ok(true);
             }
 
             // Normalize each orientation calculation before multiplying. Finite
             // f64 coordinates can still overflow cross products when their
             // magnitudes are large; the common positive scale preserves signs
-            // and ray-crossing order while keeping all intermediates bounded.
+            // while keeping all intermediate products bounded.
             let scale = coordinate_scale(point, start, end);
             let point_x = point.x / scale;
             let point_y = point.y / scale;
@@ -700,20 +700,15 @@ fn point_in_rings<'a>(
 
             let cross =
                 (end_x - start_x) * (point_y - start_y) - (point_x - start_x) * (end_y - start_y);
-            if start_y <= point_y {
-                if end_y > point_y && cross > 0.0 {
-                    winding_number += 1;
-                }
-            } else if end_y <= point_y && cross < 0.0 {
-                winding_number -= 1;
-            }
-
             if (start_y > point_y) != (end_y > point_y) {
-                let intersection_x =
-                    start_x + (point_y - start_y) * (end_x - start_x) / (end_y - start_y);
-                if intersection_x > point_x {
+                let crosses_right = if end_y > start_y {
+                    cross > 0.0
+                } else {
+                    cross < 0.0
+                };
+                if crosses_right {
                     crossings = !crossings;
-                    if end.y > start.y {
+                    if end_y > start_y {
                         winding_number += 1;
                     } else {
                         winding_number -= 1;
