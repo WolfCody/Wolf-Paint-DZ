@@ -92,7 +92,7 @@ The CPU document and raster model remain authoritative. GLES textures are presen
 | Smudge | Source-canvas colour sampling and per-pixel accumulation; not a wet-pigment simulation |
 | Custom texture-tip library/import | Not implemented |
 | ibisPaint `.ipcfg` import | Not implemented; binary format not yet established |
-| Advanced layers (merge, masks, advanced blend modes) | Not implemented |
+| Advanced layers | Merge Down is implemented with transactional Undo/Redo; selection/clipping masks and advanced blend modes are not implemented |
 
 Do not infer brush file structure from the `.ipcfg` extension or the IPCF header alone. The uploaded backup has not yet been fully decoded.
 
