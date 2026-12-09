@@ -400,6 +400,151 @@ impl History {
         Ok(())
     }
 
+    /// Retains the lower-layer tile delta and removed upper-layer snapshot as one action.
+    /// A failed reservation leaves the existing Undo/Redo stacks unchanged.
+    pub fn push_merged_layer(
+        &mut self,
+        lower_layer: LayerId,
+        upper_layer: LayerId,
+        tiles: StrokeEntry,
+        upper_snapshot: DocumentLayerSnapshot,
+    ) -> Result<(), HistoryPushError> {
+        if upper_snapshot.metadata.id != upper_layer {
+            return Err(HistoryPushError {
+                requested_bytes: usize::MAX,
+                budget_bytes: self.budget,
+            });
+        }
+        let entry = HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            tiles,
+            upper_snapshot: Some(upper_snapshot),
+            valid: true,
+        };
+        let cost = entry.cost_bytes();
+        if cost > self.budget {
+            return Err(HistoryPushError {
+                requested_bytes: cost,
+                budget_bytes: self.budget,
+            });
+        }
+
+        let future_release = self.future_used;
+        let mut past_release = 0usize;
+        let mut evict_count = 0usize;
+        while self
+            .past_used
+            .saturating_sub(past_release)
+            .saturating_add(cost)
+            > self.budget
+        {
+            let Some(candidate) = self.past.get(evict_count) else {
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: self.budget,
+                });
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        }
+
+        self.past.try_reserve(1).map_err(|_| HistoryPushError {
+            requested_bytes: cost,
+            budget_bytes: self.budget,
+        })?;
+
+        let shared_limit = self.shared_budget.budget_bytes();
+        let total_release = loop {
+            let Some(release) = future_release.checked_add(past_release) else {
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
+            };
+            let used = self.shared_budget.used_bytes();
+            let projected = used
+                .checked_sub(release)
+                .and_then(|base| base.checked_add(cost));
+            if projected.is_some_and(|next| next <= shared_limit) {
+                if self.shared_budget.try_replace(release, cost) {
+                    break release;
+                }
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
+            }
+            let Some(candidate) = self.past.get(evict_count) else {
+                return Err(HistoryPushError {
+                    requested_bytes: cost,
+                    budget_bytes: shared_limit,
+                });
+            };
+            past_release = past_release.saturating_add(candidate.cost_bytes());
+            evict_count += 1;
+        };
+
+        debug_assert_eq!(total_release, future_release.saturating_add(past_release));
+        self.future.clear();
+        self.future_used = 0;
+        for _ in 0..evict_count {
+            let _ = self.past.pop_front();
+        }
+        self.past_used = self.past_used.saturating_sub(past_release);
+        self.past_used = self.past_used.saturating_add(cost);
+        self.past.push_back(entry);
+        Ok(())
+    }
+
+    /// Discards the uncommitted tail entry if the model commit unexpectedly fails.
+    pub fn discard_last_merged_layer(
+        &mut self,
+        lower_layer: LayerId,
+        upper_layer: LayerId,
+    ) -> bool {
+        let matches = matches!(
+            self.past.back(),
+            Some(HistoryEntry::MergedLayer {
+                lower_layer: stored_lower,
+                upper_layer: stored_upper,
+                ..
+            }) if *stored_lower == lower_layer && *stored_upper == upper_layer
+        );
+        if !matches {
+            return false;
+        }
+        let Some(entry) = self.past.pop_back() else {
+            return false;
+        };
+        let cost = entry.cost_bytes();
+        self.past_used = self.past_used.saturating_sub(cost);
+        self.shared_budget.release(cost);
+        true
+    }
+
+    pub fn undo_merged_upper_layer_id(&self) -> Option<LayerId> {
+        match self.past.back()? {
+            HistoryEntry::MergedLayer {
+                upper_layer,
+                valid: true,
+                ..
+            } => Some(*upper_layer),
+            _ => None,
+        }
+    }
+
+    pub fn redo_merged_lower_layer_id(&self) -> Option<LayerId> {
+        match self.future.last()? {
+            HistoryEntry::MergedLayer {
+                lower_layer,
+                valid: true,
+                ..
+            } => Some(*lower_layer),
+            _ => None,
+        }
+    }
+
     pub fn undo_created_layer_id(&self) -> Option<LayerId> {
         match self.past.back()? {
             HistoryEntry::CreatedLayer(snapshot) if snapshot.metadata.id.0 != 0 => {
