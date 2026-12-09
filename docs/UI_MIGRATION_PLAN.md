@@ -40,7 +40,7 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 **Source implementation complete on the audited main:**
 
 - The Layers panel is connected to Rust document/session APIs for add, remove, select, rename, reorder, visibility, opacity, lock/unlock and duplicate. Reordering uses an explicit drag grip or directional controls; layer controls do not act as a drawing surface.
-- The Color panel edits the active Rust brush colour. It provides a hue strip, saturation/value square, alpha control, current/previous colour preview and hexadecimal readout. Hue is retained while selecting black or gray; the saturation/value field uses a cached texture with an allocation-fallible mesh fallback.
+- The Color panel edits the active Rust brush colour. It provides a hue strip, saturation/value square, alpha control, a 16-colour fixed quick palette, current/previous colour preview and hexadecimal readout. Quick swatches have 48 dp hit targets, update RGB without changing the current alpha, and synchronize the HSV selection. Hue is retained while selecting black or gray; the saturation/value field uses a cached texture with an allocation-fallible mesh fallback.
 - At widths below 600 dp, Brush, Layers and Color are compact foreground drawers. The canvas remains visible, and input routing rejects contacts that begin inside a drawer while allowing canvas contacts outside it. A canvas stroke temporarily hides open drawers and restores them after the stroke.
 - At 600 dp and above, the panels use independent egui windows. The floating-window geometry model clamps positions and sizes to the safe content rectangle, handles overlap/z-order and reclamps after viewport changes.
 - The phone drawer header supports a deliberate long-press drag and collapse/expand. Tablet windows support native egui move/resize/collapse interactions. These positions are editor-session state; they are **not** persisted across application restarts and must not be described as a persistent customizable HUD.
@@ -73,6 +73,7 @@ The audited source includes targeted tests for:
 - Floating-window edge clamping, minimum/maximum dimensions, viewport changes, z-order, topmost hit-testing, canvas pass-through and collapse/expand.
 - Canvas pointer-origin ownership remaining latched until release/cancel.
 - HSV conversion, square/hue coordinate mapping, drag clamping and retaining hue for black/gray selections.
+- The quick palette contains 16 unique named colours, and selecting a swatch preserves the current alpha channel.
 
 The exact main build [run #748](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48176599623) passed workspace formatting, tests, strict Clippy, Android ARM64 compilation and APK manifest/ELF/ZIP alignment checks on the audited head. This is source/CI evidence, not physical-device acceptance.
 
