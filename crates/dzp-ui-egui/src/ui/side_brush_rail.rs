@@ -47,12 +47,21 @@ fn default_phone_shelf_position(safe_rect: Rect, width: f32, left_side: bool) ->
     pos2(x, y)
 }
 
-fn clamp_rail_position(position: egui::Pos2, panel_rect: Rect, safe_rect: Rect) -> egui::Pos2 {
+fn clamp_rail_position(
+    position: egui::Pos2,
+    panel_rect: Rect,
+    safe_rect: Rect,
+    left_side: bool,
+) -> egui::Pos2 {
+    // Pin the rail to its chosen edge. The grip can move it up/down, but never
+    // drag a wide control surface into the working area of the canvas.
+    let x = if left_side {
+        safe_rect.left() + 6.0
+    } else {
+        (safe_rect.right() - panel_rect.width() - 6.0).max(safe_rect.left())
+    };
     pos2(
-        position.x.clamp(
-            safe_rect.left(),
-            (safe_rect.right() - panel_rect.width()).max(safe_rect.left()),
-        ),
+        x,
         position.y.clamp(
             safe_rect.top(),
             (safe_rect.bottom() - panel_rect.height()).max(safe_rect.top()),
@@ -80,7 +89,10 @@ fn update_rail_drag(ctx: &egui::Context, position: &mut egui::Pos2, response: &R
             response.interact_pointer_pos(),
             ctx.data(|data| data.get_temp::<RailDragState>(drag_id)),
         ) {
-            *position = state.start_position + (pointer - state.start_pointer);
+            *position = pos2(
+                state.start_position.x,
+                state.start_position.y + (pointer.y - state.start_pointer.y),
+            );
         }
     }
     if !response.is_pointer_button_down_on() {
@@ -93,6 +105,8 @@ pub fn reset_rail_position(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.remove::<egui::Pos2>(egui::Id::new("dzp-side-brush-rail-position"));
         data.remove::<bool>(egui::Id::new("dzp-side-brush-rail-collapsed"));
+        data.remove::<egui::Pos2>(egui::Id::new("dzp-side-brush-sidebar-v2-position"));
+        data.remove::<bool>(egui::Id::new("dzp-side-brush-sidebar-v2-collapsed"));
         data.remove::<RailDragState>(egui::Id::new("dzp-side-brush-rail-drag"));
     });
 }
@@ -105,119 +119,20 @@ pub fn show_side_brush_rail(
 ) -> RailResult {
     let mut result = RailResult::default();
 
-    // A compact two-row shelf is easier to reach on a phone, but it must remain
-    // above the bottom tool dock and must not be pinned there after every frame.
-    if safe_rect.width() < 720.0 {
-        let shelf_width = (safe_rect.width() - 16.0).clamp(180.0, 340.0);
-        let position_id = egui::Id::new("dzp-side-brush-rail-position");
-        let collapsed_id = egui::Id::new("dzp-side-brush-rail-collapsed");
-        let default_position =
-            default_phone_shelf_position(safe_rect, shelf_width, state.left_side);
-        let mut position = ctx
-            .data(|data| data.get_temp::<egui::Pos2>(position_id))
-            .unwrap_or(default_position);
-        let mut collapsed = ctx
-            .data(|data| data.get_temp::<bool>(collapsed_id))
-            .unwrap_or(false);
-
-        let area = egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(position)
-            .show(ctx, |ui| {
-                egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 244))
-                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(40)))
-                    .corner_radius(14.0)
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.set_width(shelf_width - 16.0);
-                        let mut toggle_collapsed = false;
-                        ui.horizontal(|ui| {
-                            let handle = ui
-                                .add_sized(
-                                    vec2(44.0, 44.0),
-                                    egui::Label::new("≡").sense(Sense::drag()),
-                                )
-                                .on_hover_text("Drag to move Size/Opacity controls");
-                            update_rail_drag(ctx, &mut position, &handle);
-                            ui.label("Brush controls");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let label = if collapsed { "▾" } else { "—" };
-                                    if ui
-                                        .add_sized(vec2(44.0, 44.0), egui::Button::new(label))
-                                        .on_hover_text(if collapsed {
-                                            "Expand controls"
-                                        } else {
-                                            "Collapse controls"
-                                        })
-                                        .clicked()
-                                    {
-                                        toggle_collapsed = true;
-                                    }
-                                },
-                            );
-                        });
-
-                        if toggle_collapsed {
-                            collapsed = !collapsed;
-                        }
-
-                        if !collapsed {
-                            ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                ui.label("Size");
-                                let response = ui.add_sized(
-                                    vec2((shelf_width - 150.0).max(56.0), 44.0),
-                                    egui::Slider::new(&mut state.brush_size, 1.0..=1000.0)
-                                        .logarithmic(true)
-                                        .show_value(true),
-                                );
-                                result.size_changed = response.changed();
-                                if response.dragged() {
-                                    result.preview_size = Some(state.brush_size);
-                                }
-                                if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
-                                    .on_hover_text("Toggle finger drawing")
-                                    .clicked()
-                                {
-                                    result.action = Some(RailAction::ToggleFingerDrawing);
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Opacity");
-                                let response = ui.add_sized(
-                                    vec2((shelf_width - 150.0).max(56.0), 44.0),
-                                    egui::Slider::new(&mut state.opacity, 0.0..=1.0)
-                                        .show_value(true),
-                                );
-                                result.opacity_changed = response.changed();
-                                if response.dragged() {
-                                    result.preview_size = Some(state.brush_size);
-                                }
-                                if (state.zoom - 1.0).abs() > 0.01 && ui.button("100%").clicked() {
-                                    result.action = Some(RailAction::ResetZoom);
-                                }
-                            });
-                        }
-                    })
-                    .response
-                    .rect
-            });
-
-        let panel_rect = area.inner;
-        position = clamp_rail_position(position, panel_rect, safe_rect);
-        ctx.data_mut(|data| {
-            data.insert_temp(position_id, position);
-            data.insert_temp(collapsed_id, collapsed);
-        });
-        return result;
-    }
-
+    // Phones use the same always-reachable side-rail model as tablets.
+    // A narrow vertical rail keeps Size/Opacity available without covering the
+    // center of the canvas with the old full-width floating shelf.
+    let phone_layout = safe_rect.width() < 720.0;
+    let slider_height = if safe_rect.height() < 480.0 {
+        88.0
+    } else if phone_layout {
+        112.0
+    } else {
+        148.0
+    };
     let width = 64.0;
-    let height = 376.0;
-    let position_id = egui::Id::new("dzp-side-brush-rail-position");
+    let height = 80.0 + slider_height * 2.0;
+    let position_id = egui::Id::new("dzp-side-brush-sidebar-v2-position");
     let default_x = if state.left_side {
         safe_rect.left() + 6.0
     } else {
@@ -230,8 +145,9 @@ pub fn show_side_brush_rail(
     let mut position = ctx
         .data(|data| data.get_temp::<egui::Pos2>(position_id))
         .unwrap_or(default_position);
+    let collapsed_id = egui::Id::new("dzp-side-brush-sidebar-v2-collapsed");
     let mut collapsed = ctx
-        .data(|data| data.get_temp::<bool>(egui::Id::new("dzp-side-brush-rail-collapsed")))
+        .data(|data| data.get_temp::<bool>(collapsed_id))
         .unwrap_or(false);
 
     let area = egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
@@ -267,6 +183,7 @@ pub fn show_side_brush_rail(
                                 1.0,
                                 1000.0,
                                 true,
+                                slider_height,
                                 Color32::from_rgb(86, 151, 230),
                             );
                             result.size_changed = size_changed;
@@ -282,6 +199,7 @@ pub fn show_side_brush_rail(
                                 0.0,
                                 1.0,
                                 false,
+                                slider_height,
                                 Color32::from_rgb(86, 151, 230),
                             );
                             result.opacity_changed = opacity_changed;
@@ -306,10 +224,10 @@ pub fn show_side_brush_rail(
                 .rect
         });
 
-    position = clamp_rail_position(position, area.inner, safe_rect);
+    position = clamp_rail_position(position, area.inner, safe_rect, state.left_side);
     ctx.data_mut(|data| {
         data.insert_temp(position_id, position);
-        data.insert_temp(egui::Id::new("dzp-side-brush-rail-collapsed"), collapsed);
+        data.insert_temp(collapsed_id, collapsed);
     });
     result
 }
@@ -321,9 +239,10 @@ pub fn vertical_brush_slider(
     min: f32,
     max: f32,
     logarithmic: bool,
+    height: f32,
     accent: Color32,
 ) -> (Response, bool) {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 148.0), Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, height.max(72.0)), Sense::click_and_drag());
     let mut changed = false;
     let mut normalized = value_to_norm(*value, min, max, logarithmic);
 
@@ -475,5 +394,35 @@ mod movable_rail_tests {
         let oversized_rect = Rect::from_min_size(pos2(900.0, -200.0), vec2(340.0, 164.0));
         let position = clamp_rail_position(pos2(900.0, -200.0), oversized_rect, safe_rect);
         assert_eq!(position, pos2(108.0, 52.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Pos2, Rect, vec2};
+
+    use super::clamp_rail_position;
+
+    #[test]
+    fn brush_rail_stays_on_its_selected_edge_when_dragged() {
+        let safe = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
+        let panel = Rect::from_min_size(Pos2::new(180.0, 200.0), vec2(64.0, 340.0));
+
+        let left = clamp_rail_position(Pos2::new(260.0, 500.0), panel, safe, true);
+        let right = clamp_rail_position(Pos2::new(8.0, 500.0), panel, safe, false);
+        assert_eq!(left.x, 6.0);
+        assert_eq!(right.x, 330.0);
+        assert_eq!(left.y, 452.0);
+        assert_eq!(right.y, 452.0);
+    }
+
+    #[test]
+    fn brush_rail_vertical_drag_is_clamped_to_the_safe_viewport() {
+        let safe = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
+        let panel = Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(64.0, 340.0));
+        let top = clamp_rail_position(Pos2::new(90.0, -500.0), panel, safe, true);
+        let bottom = clamp_rail_position(Pos2::new(90.0, 900.0), panel, safe, true);
+        assert_eq!(top.y, 0.0);
+        assert_eq!(bottom.y, 460.0);
     }
 }
