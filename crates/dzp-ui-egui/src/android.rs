@@ -147,7 +147,7 @@ impl DzpApp {
         });
 
         image_picker::register_ui_context(context.egui_ctx.clone());
-        project_file_picker::register_ui_context(context.egui_ctx.clone());
+        project_file_picker::register_ui_context(context.egui_ctx.clone(), project_dir.clone());
         android_input::register_ui_context(context.egui_ctx.clone());
         let previous_color = runtime.brush_settings().color;
         Ok(Self {
