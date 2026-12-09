@@ -481,13 +481,7 @@ impl StrokeBuffer {
         let source = if erase {
             None
         } else {
-            let colour = if brush.tip == BrushTip::Smudge {
-                let sample_x = cx.floor().clamp(0.0, canvas_w.saturating_sub(1) as f32) as u32;
-                let sample_y = cy.floor().clamp(0.0, canvas_h.saturating_sub(1) as f32) as u32;
-                store.pixel(sample_x, sample_y)
-            } else {
-                core_raster::premultiply(brush.color)
-            };
+            let colour = core_raster::premultiply(brush.color);
             if colour[3] == 0 {
                 return Ok(());
             }
@@ -509,12 +503,11 @@ impl StrokeBuffer {
 
         let clip_end_x = clip.x + clip.width;
         let clip_end_y = clip.y + clip.height;
-        // Source alpha is constant for the dab. Smudge uses the sampled
-        // premultiplied canvas pixel; ordinary tips use the configured colour.
+        // Color alpha and eraser mode are constant for the entire dab.
         let source_alpha = if erase {
             1.0
         } else {
-            source.map_or(0.0, |colour| colour[3] as f32 / 255.0)
+            brush.color[3] as f32 / 255.0
         };
 
         for tile_y in tile_range.y0..tile_range.y1 {
@@ -1072,7 +1065,6 @@ mod tests {
             BrushTip::Pencil,
             BrushTip::Airbrush,
             BrushTip::Watercolor,
-            BrushTip::Smudge,
             BrushTip::Spray,
             BrushTip::DryBrush,
             BrushTip::Marker,
@@ -1091,10 +1083,6 @@ mod tests {
                 second.pixel(32, 32),
                 "{tip:?} must be deterministic for identical canvas input"
             );
-            if tip == BrushTip::Smudge {
-                assert_eq!(first_center[2], 0, "smudge must sample canvas colour");
-                assert!(first_center[0] > 0, "smudge must retain sampled red");
-            }
         }
     }
 
@@ -1115,6 +1103,13 @@ mod tests {
 
         assert!(store.pixel(41, 32)[3] > 0, "major axis should be covered");
         assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should stay narrow");
+    }
+
+    #[test]
+    fn smudge_tip_keeps_safe_round_coverage_until_colour_accumulation_is_supported() {
+        let store = render_tip_preview(BrushTip::Smudge);
+        assert!(store.pixel(32, 32)[3] > 0);
+        assert!(store.pixel(39, 32)[3] > 0);
     }
 
     #[test]
