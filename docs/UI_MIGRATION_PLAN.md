@@ -33,7 +33,7 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 
 **Current implementation:** the edge rail exposes brush size and opacity controls; the bottom dock provides Brush/Eraser, Color, Layers and additional actions. The local brush library contains 64 built-in recipes in eight categories, with search, previews and editable size, hardness, opacity, flow, colour and tip angle. Nine procedural tip families are implemented in the Rust brush engine, and the One-Euro input stabilizer has a 0–10 control.
 
-**Explicit limits:** the presets are local procedural recipes, not imported ibisPaint or Photoshop brushes. Custom texture-tip import, ibisPaint `.ipcfg`/QR parsing, Photoshop ABR import, user-saved brush collections, user-defined pressure curves, tilt-shaped dabs and wet-pigment mixing are not claimed as implemented.
+**Explicit limits:** the presets are local procedural recipes, not imported ibisPaint or Photoshop brushes. Custom texture-tip import, ibisPaint `.ipcfg`/QR parsing, Photoshop ABR import, user-saved brush collections and wet-pigment mixing are not implemented. User-editable pressure response curves and opt-in tilt-shaped dabs are implemented in the Rust stroke path; physical-device acceptance remains pending.
 
 ### Stage 3 — layers and colour panels
 
@@ -49,9 +49,9 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 
 ### Stage 4 — stabilization and stylus response
 
-**Current implementation:** the Rust input path has One-Euro filtering and receives native pointer metadata including pressure, tilt, orientation, buttons and tool classification. Pressure is used by the brush pipeline. The brush exposes an editable, monotonic three-anchor pressure response curve (light, medium and firm) and applies it in the core stroke raster path.
+**Current implementation:** the Rust input path has One-Euro filtering and receives native pointer metadata including pressure, tilt, orientation, buttons and tool classification. Stylus input is passed through the Android router, EditorRuntime, DrawingSession, StrokeState and the production StrokeBuffer. The brush exposes an editable, monotonic three-anchor pressure response curve (light, medium and firm). Optional tilt dynamics use the sanitized orientation to shape an elliptical dab and are disabled by default.
 
-**Remaining:** tilt-sensitive brush geometry and device-calibrated palm rejection/pressure behaviour. Tilt and orientation are transported through the Android input bridge but are not yet applied to dab shape. Verify supported axes and ranges, eraser/button behaviour, hover, pressure response and latency on the target physical stylus device before claiming full stylus parity.
+**Remaining:** physical-device calibration and acceptance for palm rejection, pressure response, tilt mapping, eraser/buttons, hover, rotation, lifecycle and latency. Source-level tests and CI do not replace validation on supported Android stylus hardware.
 
 ### Stage 5 — persistence and file workflows
 
