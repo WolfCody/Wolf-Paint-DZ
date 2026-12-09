@@ -1122,7 +1122,11 @@ mod tests {
         let first = render_tip_preview(BrushTip::Spray);
         let second = render_tip_preview(BrushTip::Spray);
         assert!(first.pixel(32, 32)[3] > 0);
-        assert_eq!(first.pixel(35, 32)[3], 0, "the deterministic grain should leave a hole");
+        assert_eq!(
+            first.pixel(35, 32)[3],
+            0,
+            "the deterministic grain should leave a hole"
+        );
         for y in 22..=42 {
             for x in 22..=42 {
                 assert_eq!(
