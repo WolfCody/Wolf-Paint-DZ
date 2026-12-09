@@ -15,7 +15,7 @@ mod flatten;
 pub use editing::{Bounds, SelectionTarget, VectorHit, VectorSelection};
 pub use flatten::{
     flatten_path, FlattenOptions, FlattenedSubpath, MAX_FLATTENED_SEGMENTS,
-    MAX_FLATTENING_DEPTH,
+    MAX_FLATTENED_SUBPATHS, MAX_FLATTENING_DEPTH,
 };
 
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
@@ -49,6 +49,7 @@ pub enum VectorError {
     InvalidStyle(&'static str),
     TreeTooDeep,
     TooManyFlattenedSegments,
+    TooManyFlattenedSubpaths,
     FlatteningDepthExceeded,
     TooManyLayers,
     TooManyNodes,
@@ -84,6 +85,9 @@ impl fmt::Display for VectorError {
             Self::TreeTooDeep => f.write_str("vector group nesting exceeds the configured limit"),
             Self::TooManyFlattenedSegments => {
                 f.write_str("flattened path exceeds the configured segment limit")
+            }
+            Self::TooManyFlattenedSubpaths => {
+                f.write_str("flattened path exceeds the configured subpath limit")
             }
             Self::FlatteningDepthExceeded => {
                 f.write_str("path flattening exceeded the configured subdivision depth")
