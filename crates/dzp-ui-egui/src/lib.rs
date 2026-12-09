@@ -4,6 +4,9 @@
 //! raster-engine test suite remains lightweight while Android CI checks this
 //! crate for the pinned Android targets.
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android_image_io;
+
 pub mod floating_windows;
 pub mod runtime;
 #[cfg(any(target_os = "android", test))]
