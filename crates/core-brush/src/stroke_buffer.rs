@@ -13,7 +13,10 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind, BrushTip, StylusInput, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS};
+use crate::brush::{
+    Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MAX_STYLUS_TILT_RADIANS, MIN_BRUSH_SIZE,
+    StylusInput,
+};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -524,6 +527,7 @@ impl StrokeBuffer {
         self.tiles.len()
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // The dab hot path receives explicit geometry and brush inputs to avoid temporary allocations.
     pub(crate) fn accumulate_dab_and_preview(
         &mut self,
@@ -654,8 +658,7 @@ impl StrokeBuffer {
         } else {
             0.0
         };
-        let tilt_minor_ratio =
-            1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
+        let tilt_minor_ratio = 1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
         let use_ellipse = tilt_enabled || brush.tip == BrushTip::Chisel;
         let shape_angle = if tilt_enabled {
             // Android orientation is 0=up and +PI/2=right; convert to
@@ -1382,7 +1385,10 @@ mod tests {
             )
             .expect("tilt-shaped dab should render");
 
-        assert!(store.pixel(41, 32)[3] > 0, "stylus orientation points right");
+        assert!(
+            store.pixel(41, 32)[3] > 0,
+            "stylus orientation points right"
+        );
         assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should be narrow");
     }
 
