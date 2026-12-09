@@ -6,7 +6,7 @@
 
 **Exact-head CI:** [Pure Rust Android run #48263224258](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48263224258) is running on this exact source SHA. At this refresh, formatting, locked workspace tests, strict Clippy, Android SDK/NDK setup, ARM64 linker setup and dependency fetch have passed; ARM64 target compilation is in progress. APK packaging, manifest validation, ELF/ZIP 16 KiB checks and artifact upload are not yet verified on this SHA. The previous full candidate [run #969](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48259431394) passed on a different SHA and is not exact-main evidence.
 
-**Repository/source migration:** current main has one Java source, WolfPaintNativeActivity.java, and no Kotlin/Compose sources, Python validation tree or legacy Gradle app paths. The Java adapter still supplies SAF Activity-result delivery, bounded BitmapFactory decode, MotionEvent/stylus forwarding and insets/focus callbacks. SAF project/export byte streaming and detached-descriptor ownership are now Rust-owned (PRs #604/#610).
+**Repository/source migration (2026-12-09):** current main has zero Java source files and zero Kotlin source files, no Gradle application and no legacy Python validation tree. The custom Activity and SAF bridge have been removed. The launcher is the framework android.app.NativeActivity; Winit forwards NDK MotionEvent data to Rust; the egui browser opens Android-accessible files; MediaStore handles RPX and raster exports. Exact-head CI and physical Android 15 acceptance remain required.
 
 **Raster/brush implementation:** the Rust core uses sparse 256×256 premultiplied RGBA8 tiles and scoped budgets: 512 MiB unique live tile payloads, 128 MiB shared active-stroke reservations, 64 MiB per stroke and 256 MiB history per session. These are not total process-RSS caps. The production stroke path has nine procedural tips, editable validated pressure curves, opt-in tilt/orientation geometry and per-pixel Smudge source-colour accumulation with explicit auxiliary-memory reservation.
 
@@ -39,11 +39,11 @@ The older migration and implementation matrices below are retained for history; 
 
 | Area | Current state | Evidence / remaining gate |
 |---|---|---|
-| Android application/build | Rust editor/engine with a minimal Java NativeActivity platform adapter | Kotlin/Compose, the Gradle app and legacy engine JNI are removed; the Java adapter is limited to Android platform callbacks such as SAF, MotionEvent metadata and window insets. |
+| Android application/build | 100% Rust application source with framework NativeActivity | Kotlin/Compose, Gradle app, legacy engine JNI and custom Java Activity are removed; framework glue is invoked through Rust JNI and the patched Winit NDK input path. |
 | Legacy engine JNI | Removed | core-ffi and its old RustBridge JNI exports removed from the workspace and lockfile. |
 | CI pipeline | One workflow | Only pure-rust-android.yml; one ARM64 release APK, no x86_64 APK build and no Gradle build. Main SHA ec07779 passed the complete workflow in run #742; this PR head is validated separately. |
 | Python tooling | Removed | scripts/ and all Python checks/tests removed; Rust xtask now performs offline source, APK ABI/size/ELF and manifest checks; cargo-deny checks dependency policy. |
-| Remaining Java | One platform adapter | WolfPaintNativeActivity.java still provides SAF result callbacks, raw MotionEvent metadata and window insets. Zero-Java completion is not yet achieved. |
+| Java/Kotlin source | 0 Java / 0 Kotlin | `cargo xtask check-project` rejects Java/Kotlin sources and custom Java packaging metadata; APK validation rejects DEX entries. Exact-head CI still required. |
 | Raster drawing / eraser / Undo/Redo | Implemented in Rust | Shared Rust document/session/brush/history engine and egui runtime. If a committed stroke cannot fit the bounded history budget, stale Undo/Redo is cleared safely and the UI warns without rolling back the stroke. |
 | Gallery / RPX / autosave / recovery | Implemented in Rust | App-private projects, versioned RPX persistence, WAL recovery and multi-document UI. |
 | Layers | Implemented subset | Add/remove/select/rename/reorder/visibility/opacity/lock; duplicate/merge/masks/advanced blend modes remain unimplemented. |
@@ -52,7 +52,7 @@ The older migration and implementation matrices below are retained for history; 
 | Stylus and palm rejection | Native pointer ownership and foreign-Up protection implemented; device acceptance pending | MotionEvent data is routed to Rust; unrelated stylus Up events cannot release the active pointer's canvas capture. Physical Android 15 pressure, tilt, buttons and palm-filter accuracy remain unverified. Tilt-sensitive brush geometry and configurable pressure curves remain incomplete. |
 | Release packaging | Checks implemented | 16 KiB ELF/ZIP alignment, no INTERNET, ARM64-only and 48 MiB limit are enforced by workflow/xtask. CI status is scoped to the exact source SHA; physical-device installation and sustained-use acceptance remain separate. |
 
-Retirement is not yet 100% complete: the Java platform adapter is the remaining non-Rust source. The branch is intentionally not described as zero-Java or release-accepted until that adapter is replaced and the exact branch workflow passes.
+Source retirement is implemented in the current main source tree: zero Java/Kotlin source files, no custom Activity and no SAF Activity-result bridge. This is not a release-acceptance claim until exact-head Android CI and physical-device checks pass.
 
 
 > **Current source snapshot:** main `ec07779c9b459a73e09412896a453cd3f2f996a7` (2026-12-09, after PRs #485 and #486). The final implementation matrix at the end of this file supersedes all earlier dated status tables; earlier tables are preserved as historical audits.
@@ -61,7 +61,7 @@ Retirement is not yet 100% complete: the Java platform adapter is the remaining 
 **Validation policy:** Do not copy a transient Actions state into this document. Check the exact current `main` commit in GitHub Actions before describing the repository as CI-green or device-accepted.  
 **Detailed function wish-list:** [WOLF_PAINT_DZP_FUNCTION_CATALOG.md](WOLF_PAINT_DZP_FUNCTION_CATALOG.md)
 
-This is an implementation audit, not a claim that the full product specification has been completed. Status is based on the Rust/Kotlin source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
+This is an implementation audit, not a claim that the full product specification has been completed. The current Android frontend is Rust-only; remaining historical Kotlin/Compose milestone tables below describe retired implementations, not the active application. Status is based on source, tests, merged PRs and Actions results available at the audited commit. A planned screen, enum, document-mode flag, catalogue entry or roadmap item does not count as a working feature.
 
 ## Status key
 
