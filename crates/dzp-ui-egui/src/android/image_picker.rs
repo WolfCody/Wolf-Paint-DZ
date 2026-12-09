@@ -1,8 +1,8 @@
-//! Android image import bridge for the Pure Rust NativeActivity shell.
+//! Android image import for the Pure Rust NativeActivity shell.
 //!
-//! Rust stages the selected SAF descriptor, validates decoded dimensions, invokes
-//! Android's platform BitmapFactory through JNI and converts ARGB rows into an
-//! owned, bounded RGBA8 preview buffer.
+//! The egui browser selects an accessible local file. Rust stages it into the
+//! app-private directory, then invokes Android's platform BitmapFactory through
+//! JNI and converts bounded ARGB rows into an owned RGBA8 preview buffer.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -13,20 +13,18 @@ use std::thread;
 use eframe::egui::Context;
 use jni::vm::JavaVM;
 use jni::{
-    Env, EnvUnowned,
-    errors::ThrowRuntimeExAndDefault,
-    jni_sig, jni_str,
-    objects::{JClass, JIntArray, JString, JValue},
+    Env, jni_sig, jni_str,
+    objects::{JIntArray, JValue},
 };
 use winit::platform::android::activity::AndroidApp;
 
 use crate::saf_transfer::{
     MAX_IMAGE_DECODED_BYTES, MAX_IMAGE_SOURCE_BYTES, argb_row_to_rgba, checked_rgba_bytes,
-    close_owned_fd, stage_from_owned_fd,
+
 };
 
 const MAX_IMAGE_DIMENSION: u32 = 32_768;
-const STAGING_IMAGE_NAME: &str = ".dzp-saf-image-import.tmp";
+const STAGING_IMAGE_NAME: &str = ".dzp-local-image-import.tmp";
 
 #[derive(Debug)]
 pub(crate) enum ImagePickerEvent {
@@ -105,34 +103,6 @@ pub(crate) fn take_event() -> Option<ImagePickerEvent> {
         Err(poisoned) => poisoned.into_inner().take(),
     }
 }
-
-pub(crate) fn launch(app: &AndroidApp) {
-    let app = app.clone();
-    app.clone().run_on_java_main_thread(Box::new(move || {
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
-        let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-            jni::bind_java_type! {
-                WolfPaintActivity => "com.dzekiwolf.wolfpaintdz.WolfPaintNativeActivity"
-            }
-            let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
-            let activity =
-                unsafe { env.as_cast_raw::<jni::refs::Global<WolfPaintActivity>>(&activity_raw)? };
-            env.call_method(
-                activity.as_ref(),
-                jni_str!("launchImagePicker"),
-                jni_sig!(() -> void),
-                &[],
-            )?;
-            Ok(())
-        });
-        if let Err(error) = result {
-            set_event(ImagePickerEvent::Failed(format!(
-                "Unable to open Android image picker: {error}"
-            )));
-        }
-    }));
-}
-
 
 /// Decodes a file selected inside the Rust file browser. Source bytes are staged
 /// atomically into the app-private directory before JNI decoding, so the decoder
@@ -450,83 +420,3 @@ fn decode_with_android_bitmap_factory(
     }
 }
 
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnImageDescriptor<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    descriptor: i32,
-    display_name: JString<'local>,
-) {
-    let mut unclaimed_descriptor = Some(descriptor);
-    let mut staging_path: Option<PathBuf> = None;
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let display_name = display_name.try_to_string(env)?;
-        let Some(directory) = project_directory() else {
-            set_event(ImagePickerEvent::Failed(
-                "Image staging directory is not initialized".to_owned(),
-            ));
-            return Ok(());
-        };
-        let Some(descriptor) = unclaimed_descriptor.take() else {
-            set_event(ImagePickerEvent::Failed(
-                "Android returned an invalid image file descriptor".to_owned(),
-            ));
-            return Ok(());
-        };
-
-        let destination = directory.join(STAGING_IMAGE_NAME);
-        staging_path = Some(destination.clone());
-        if let Err(error) = stage_from_owned_fd(descriptor, &destination, MAX_IMAGE_SOURCE_BYTES) {
-            set_event(ImagePickerEvent::Failed(format!(
-                "Image source could not be staged: {error}"
-            )));
-            return Ok(());
-        }
-
-        match decode_with_android_bitmap_factory(env, &destination)? {
-            Ok(decoded) => set_event(ImagePickerEvent::Picked {
-                width: decoded.width,
-                height: decoded.height,
-                rgba: decoded.rgba,
-                display_name,
-            }),
-            Err(message) => set_event(ImagePickerEvent::Failed(message)),
-        }
-        Ok(())
-    });
-
-    if let Some(descriptor) = unclaimed_descriptor.take() {
-        close_owned_fd(descriptor);
-    }
-    if let Some(path) = staging_path {
-        let _ = fs::remove_file(path);
-    }
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnImageFailed<
-    'local,
->(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    message: JString<'local>,
-) {
-    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
-        let message = message.try_to_string(env)?;
-        set_event(ImagePickerEvent::Failed(message));
-        Ok(())
-    });
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_dzekiwolf_wolfpaintdz_WolfPaintNativeActivity_nativeOnImageCancelled(
-    _unowned_env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-) {
-    set_event(ImagePickerEvent::Cancelled);
-}
