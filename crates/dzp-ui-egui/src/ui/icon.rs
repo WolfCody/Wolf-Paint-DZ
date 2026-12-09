@@ -7,6 +7,7 @@ pub enum VectorIcon {
     Undo,
     Redo,
     Brush,
+    Smudge,
     Eraser,
     Layers,
     Settings,
@@ -110,6 +111,21 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                 pos2(rect.left(), rect.bottom() - height * 0.12),
             ];
             painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
+        }
+        VectorIcon::Smudge => {
+            let points = vec![
+                pos2(rect.left() + width * 0.10, rect.bottom() - height * 0.28),
+                pos2(rect.left() + width * 0.30, rect.top() + height * 0.28),
+                pos2(center.x, rect.bottom() - height * 0.28),
+                pos2(rect.right() - width * 0.30, rect.top() + height * 0.28),
+                pos2(rect.right() - width * 0.10, rect.bottom() - height * 0.28),
+            ];
+            painter.add(egui::Shape::line(points, stroke));
+            painter.circle_filled(
+                pos2(center.x, rect.top() + height * 0.18),
+                width * 0.07,
+                color,
+            );
         }
         VectorIcon::Undo | VectorIcon::Redo => {
             let direction = if icon == VectorIcon::Undo { -1.0 } else { 1.0 };
