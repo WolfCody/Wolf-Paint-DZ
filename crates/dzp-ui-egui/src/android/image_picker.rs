@@ -4,8 +4,10 @@
 //! Android's platform BitmapFactory through JNI and converts ARGB rows into an
 //! owned, bounded RGBA8 preview buffer.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::Context;
@@ -130,6 +132,114 @@ pub(crate) fn launch(app: &AndroidApp) {
         }
     }));
 }
+
+
+/// Decodes a file selected inside the Rust file browser. Source bytes are staged
+/// atomically into the app-private directory before JNI decoding, so the decoder
+/// never relies on a shared-storage path staying mounted during the operation.
+pub(crate) fn launch_local_file(
+    app: &AndroidApp,
+    source_path: PathBuf,
+    display_name: String,
+) -> Result<(), String> {
+    let Some(directory) = project_directory() else {
+        return Err("Image staging directory is not initialized".to_owned());
+    };
+    let staging_path = directory.join(STAGING_IMAGE_NAME);
+    stage_local_image_source(&source_path, &staging_path)?;
+
+    let app = app.clone();
+    let worker_path = staging_path.clone();
+    let worker = thread::Builder::new()
+        .name("dzp-local-image-decode".to_owned())
+        .spawn(move || {
+            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
+            let result = vm.attach_current_thread(
+                |env| -> jni::errors::Result<Result<DecodedImage, String>> {
+                    decode_with_android_bitmap_factory(env, &worker_path)
+                },
+            );
+            let _ = fs::remove_file(&worker_path);
+            match result {
+                Ok(Ok(Ok(decoded))) => set_event(ImagePickerEvent::Picked {
+                    width: decoded.width,
+                    height: decoded.height,
+                    rgba: decoded.rgba,
+                    display_name,
+                }),
+                Ok(Ok(Err(message))) => set_event(ImagePickerEvent::Failed(message)),
+                Ok(Err(error)) | Err(error) => set_event(ImagePickerEvent::Failed(format!(
+                    "Unable to decode selected image: {error}"
+                ))),
+            }
+        });
+    if let Err(error) = worker {
+        let _ = fs::remove_file(&staging_path);
+        return Err(format!("unable to start image decode worker: {error}"));
+    }
+    Ok(())
+}
+
+fn stage_local_image_source(source: &Path, destination: &Path) -> Result<(), String> {
+    let metadata = fs::metadata(source)
+        .map_err(|error| format!("cannot inspect selected image: {error}"))?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_SOURCE_BYTES {
+        return Err(format!(
+            "selected image size {} is outside the allowed range (1..={MAX_IMAGE_SOURCE_BYTES} bytes)",
+            metadata.len()
+        ));
+    }
+
+    let temporary = destination.with_extension("staging");
+    let _ = fs::remove_file(&temporary);
+    let result = (|| -> Result<(), String> {
+        let mut input = File::open(source)
+            .map_err(|error| format!("cannot open selected image: {error}"))?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| format!("cannot create image staging file: {error}"))?;
+        let mut buffer = [0_u8; 64 * 1024];
+        let mut copied = 0_u64;
+        loop {
+            let count = input
+                .read(&mut buffer)
+                .map_err(|error| format!("cannot read selected image: {error}"))?;
+            if count == 0 {
+                break;
+            }
+            copied = copied
+                .checked_add(count as u64)
+                .ok_or_else(|| "selected image size overflowed".to_owned())?;
+            if copied > MAX_IMAGE_SOURCE_BYTES {
+                return Err(format!(
+                    "selected image exceeds the {MAX_IMAGE_SOURCE_BYTES}-byte source limit"
+                ));
+            }
+            output
+                .write_all(&buffer[..count])
+                .map_err(|error| format!("cannot stage selected image: {error}"))?;
+        }
+        output
+            .flush()
+            .and_then(|()| output.sync_all())
+            .map_err(|error| format!("cannot flush staged image: {error}"))?;
+        if copied != metadata.len() {
+            return Err("selected image changed while it was being staged".to_owned());
+        }
+        drop(output);
+        fs::rename(&temporary, destination)
+            .map_err(|error| format!("cannot finalize image staging file: {error}"))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
 
 /// Uses Android's platform codecs from Rust through JNI. The first decode pass
 /// asks BitmapFactory for dimensions only; pixel allocation happens after limits pass.
