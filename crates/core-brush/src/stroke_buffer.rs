@@ -640,8 +640,7 @@ impl StrokeBuffer {
         } else {
             0.0
         };
-        let tilt_minor_ratio =
-            1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
+        let tilt_minor_ratio = 1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
         let use_ellipse = tilt_enabled || brush.tip == BrushTip::Chisel;
         let shape_angle = if tilt_enabled {
             // Android orientation is 0=up and +PI/2=right; convert to
@@ -1368,7 +1367,10 @@ mod tests {
             )
             .expect("tilt-shaped dab should render");
 
-        assert!(store.pixel(41, 32)[3] > 0, "stylus orientation points right");
+        assert!(
+            store.pixel(41, 32)[3] > 0,
+            "stylus orientation points right"
+        );
         assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should be narrow");
     }
 
