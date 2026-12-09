@@ -267,7 +267,10 @@ fn flatten_arc(
     tolerance: f64,
     builder: &mut FlattenBuilder,
 ) -> Result<()> {
-    if start == end || radius_x == 0.0 || radius_y == 0.0 {
+    if start == end {
+        return Ok(());
+    }
+    if radius_x == 0.0 || radius_y == 0.0 {
         return builder.push_endpoint(end);
     }
     if [start.x, start.y, end.x, end.y, radius_x, radius_y]
@@ -305,7 +308,7 @@ fn flatten_arc(
     let x_squared = x_prime * x_prime;
     let y_squared = y_prime * y_prime;
     let denominator = rx_squared * y_squared + ry_squared * x_squared;
-    if denominator <= f64::EPSILON {
+    if denominator == 0.0 {
         return builder.push_endpoint(end);
     }
     let numerator = (rx_squared * ry_squared
