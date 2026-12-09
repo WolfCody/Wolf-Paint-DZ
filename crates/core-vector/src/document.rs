@@ -482,7 +482,7 @@ impl VectorDocument {
         }
         let parent = find_object_mut(&mut self.layers[layer_index].objects, group_id)
             .ok_or(VectorError::ObjectNotFound)?;
-        if !matches!(parent.kind, VectorObjectKind::Group) {
+        if !matches!(&parent.kind, VectorObjectKind::Group) {
             return Err(VectorError::NotAGroup);
         }
         parent
