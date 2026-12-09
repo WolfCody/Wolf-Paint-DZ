@@ -262,7 +262,8 @@ impl CoverageTile {
         }
         let old = colors[index as usize];
         colors[index as usize] = std::array::from_fn(|channel| {
-            ((old[channel] as u64 * old_weight + source_color[channel] as u64 * sample
+            ((old[channel] as u64 * old_weight
+                + source_color[channel] as u64 * sample
                 + current / 2)
                 / current)
                 .min(255) as u8
