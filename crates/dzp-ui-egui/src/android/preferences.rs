@@ -71,12 +71,10 @@ fn decode(contents: &str) -> EditorPreferences {
     }
 
     match (enabled, delay_ms) {
-        (Some(quick_eyedropper_enabled), Some(quick_eyedropper_delay_ms)) => {
-            EditorPreferences {
-                quick_eyedropper_enabled,
-                quick_eyedropper_delay_ms,
-            }
-        }
+        (Some(quick_eyedropper_enabled), Some(quick_eyedropper_delay_ms)) => EditorPreferences {
+            quick_eyedropper_enabled,
+            quick_eyedropper_delay_ms,
+        },
         _ => EditorPreferences::default(),
     }
 }
@@ -115,7 +113,9 @@ pub(super) fn save(path: &Path, preferences: EditorPreferences) -> io::Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, encode, EditorPreferences, MAX_EYEDROPPER_DELAY_MS, MIN_EYEDROPPER_DELAY_MS};
+    use super::{
+        EditorPreferences, MAX_EYEDROPPER_DELAY_MS, MIN_EYEDROPPER_DELAY_MS, decode, encode,
+    };
 
     #[test]
     fn preferences_round_trip() {
@@ -130,9 +130,16 @@ mod tests {
     fn invalid_or_incomplete_snapshots_use_safe_defaults() {
         let default = EditorPreferences::default();
         assert_eq!(decode("unknown\nquick_eyedropper_enabled=1\n"), default);
-        assert_eq!(decode("DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=1\n"), default);
         assert_eq!(
-            decode("DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=2\nquick_eyedropper_delay_ms=600\n"),
+            decode(
+                "DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=1\n"
+            ),
+            default
+        );
+        assert_eq!(
+            decode(
+                "DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=2\nquick_eyedropper_delay_ms=600\n"
+            ),
             default
         );
     }
@@ -140,10 +147,14 @@ mod tests {
     #[test]
     fn delay_bounds_are_explicit_and_default_is_valid() {
         let default = EditorPreferences::default();
-        assert!((MIN_EYEDROPPER_DELAY_MS..=MAX_EYEDROPPER_DELAY_MS)
-            .contains(&default.quick_eyedropper_delay_ms));
+        assert!(
+            (MIN_EYEDROPPER_DELAY_MS..=MAX_EYEDROPPER_DELAY_MS)
+                .contains(&default.quick_eyedropper_delay_ms)
+        );
         assert_eq!(
-            decode("DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=1\nquick_eyedropper_delay_ms=1501\n"),
+            decode(
+                "DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=1\nquick_eyedropper_delay_ms=1501\n"
+            ),
             default
         );
     }
