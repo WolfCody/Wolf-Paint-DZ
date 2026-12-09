@@ -31,12 +31,12 @@
 - [x] Implement same-layer z-order changes and group reparenting with cycle, depth and allocation guards.
 - [x] Add conservative world-space bounds for primitives, paths, text and nested groups.
 - [x] Add topmost-first broad-phase AABB hit candidates and an ephemeral stable-ID selection holder.
-- [ ] Add exact fill/stroke narrow-phase hit testing with fill-rule and tolerance semantics.
+- [x] Add bounded exact fill/stroke narrow-phase hit testing with fill-rule and tolerance semantics, including extreme finite coordinates, tiny geometry, affine zoom and dash-distance overflow cases.
 - [x] Add deterministic local-coordinate path flattening for lines, quadratic/cubic curves and SVG endpoint arcs, with tolerance, depth and segment budgets.
 - [ ] Define undo/redo snapshots or deltas without duplicating unbounded scene payloads.
 - [ ] Add allocation-failure injection and transactional mutation tests for every tree operation.
 
-**Current scope note:** text bounds are font-metric estimates; path bounds use the control hull and a conservative arc envelope. Hit testing returns AABB candidates, not exact geometric hits. The new path flattener is local-coordinate geometry only: consumers must apply transforms, and it is not yet wired to fill/stroke hit-testing, rendering or editor selection. Selection is an ID holder and is not yet wired to the editor or history.
+**Current scope note:** text bounds are font-metric estimates; path bounds use the control hull and a conservative arc envelope. Hit testing uses AABBs as a broad phase and bounded exact fill/stroke checks for supported geometry; text and opaque SVG nodes do not have full glyph/element-level narrow-phase selection. Path flattening remains deterministic local-coordinate geometry; callers apply transforms, and it is used by exact path hit-testing but is not yet the vector renderer. Selection is an ID holder and is not yet wired to the editor or history.
 
 
 ### 3.3 Styling and rasterization

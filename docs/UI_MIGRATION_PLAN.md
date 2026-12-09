@@ -49,9 +49,9 @@ The screenshot is a functional reference, not a requirement to copy third-party 
 
 ### Stage 4 — stabilization and stylus response
 
-**Current implementation:** the Rust input path has One-Euro filtering and receives native pointer metadata including pressure, tilt, orientation, buttons and tool classification. Pressure is used by the brush pipeline.
+**Current implementation:** the Rust input path has One-Euro filtering and receives native pointer metadata including pressure, tilt, orientation, buttons and tool classification. Pressure is used by the brush pipeline. The brush exposes an editable, monotonic three-anchor pressure response curve (light, medium and firm) and applies it in the core stroke raster path.
 
-**Remaining:** user-editable pressure response curves, tilt-sensitive brush geometry and device-calibrated palm rejection/pressure behaviour. Verify supported axes and ranges, eraser/button behaviour, hover and latency on the target physical stylus device before claiming full stylus parity.
+**Remaining:** tilt-sensitive brush geometry and device-calibrated palm rejection/pressure behaviour. Tilt and orientation are transported through the Android input bridge but are not yet applied to dab shape. Verify supported axes and ranges, eraser/button behaviour, hover, pressure response and latency on the target physical stylus device before claiming full stylus parity.
 
 ### Stage 5 — persistence and file workflows
 
