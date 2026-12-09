@@ -1746,7 +1746,7 @@ mod tests {
                 .hit_test(Point::new(30.0, 30.0), HitTestOptions::default())
                 .unwrap()
                 .first()
-                .map(VectorHit::node_id),
+                .map(|hit| hit.node_id()),
             Some(child_id)
         );
         assert!(
