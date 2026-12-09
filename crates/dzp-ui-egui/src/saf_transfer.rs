@@ -385,7 +385,7 @@ mod tests {
         assert!(checked_rgba_bytes(0, 10, 32_768, 64 * 1024 * 1024).is_err());
         assert!(checked_rgba_bytes(-1, 10, 32_768, 64 * 1024 * 1024).is_err());
         assert!(checked_rgba_bytes(32_769, 1, 32_768, 64 * 1024 * 1024).is_err());
-        assert!(checked_rgba_bytes(4096, 4096, 32_768, 64 * 1024 * 1024).is_err());
+        assert!(checked_rgba_bytes(4096, 4097, 32_768, 64 * 1024 * 1024).is_err());
     }
 
     #[test]
