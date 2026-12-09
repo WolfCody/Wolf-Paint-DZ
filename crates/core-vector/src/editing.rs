@@ -534,7 +534,7 @@ fn world_bounds(node: &VectorNode, parent: AffineTransform) -> Result<Option<Bou
     }
     match &node.kind {
         NodeKind::Group { children } => {
-            let mut result = None;
+            let mut result: Option<Bounds> = None;
             for child in children {
                 if let Some(bounds) = world_bounds(child, combined)? {
                     result = Some(match result {
