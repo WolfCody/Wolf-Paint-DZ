@@ -599,12 +599,12 @@ fn local_fill_contains(
             let y = (point.y - ellipse.center.y) / ry;
             Ok(x * x + y * y <= 1.0)
         }
-        NodeKind::Polygon { points } => Ok(point_in_rings(
+        NodeKind::Polygon { points } => point_in_rings(
             std::iter::once(points.as_slice()),
             point,
             tolerance,
             node.style.fill_rule,
-        )),
+        ),
         NodeKind::Path(path) => {
             let local_scale = world_transform.a.abs()
                 + world_transform.b.abs()
@@ -617,12 +617,12 @@ fn local_fill_contains(
                 max_segments: 16_384,
             };
             let flattened = flatten_path(path, options)?;
-            Ok(point_in_rings(
+            point_in_rings(
                 flattened.iter().map(|subpath| subpath.points.as_slice()),
                 point,
                 tolerance,
                 node.style.fill_rule,
-            ))
+            )
         }
         NodeKind::Group { .. }
         | NodeKind::Line(_)
