@@ -354,17 +354,16 @@ impl DzpApp {
         let top_px = (content.top as f32).clamp(0.0, window_height_px);
         let right_px = (content.right as f32).clamp(0.0, window_width_px);
         let bottom_px = (content.bottom as f32).clamp(0.0, window_height_px);
+        let native_content_rect = (right_px > left_px && bottom_px > top_px).then(|| {
+            egui::Rect::from_min_max(
+                screen_rect.min
+                    + egui::vec2(left_px / pixels_per_point, top_px / pixels_per_point),
+                screen_rect.min
+                    + egui::vec2(right_px / pixels_per_point, bottom_px / pixels_per_point),
+            )
+        });
 
-        // An empty content rect can be reported during initial Activity startup.
-        // Fall back to the full window until NativeActivity publishes its layout.
-        if right_px <= left_px || bottom_px <= top_px {
-            return screen_rect;
-        }
-
-        egui::Rect::from_min_max(
-            screen_rect.min + egui::vec2(left_px / pixels_per_point, top_px / pixels_per_point),
-            screen_rect.min + egui::vec2(right_px / pixels_per_point, bottom_px / pixels_per_point),
-        )
+        crate::ui::layout::android_safe_content_rect(screen_rect, native_content_rect)
     }
 
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
