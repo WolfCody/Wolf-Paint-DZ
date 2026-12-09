@@ -33,7 +33,7 @@ Direct public-folder export uses MediaStore on Android 10+ (API 29+). App-privat
 
 ### Still awaiting acceptance
 
-- Exact-head CI must pass formatting, tests, strict Clippy, ARM64 Android compilation, offline/dependency policy, source-tree checks, APK DEX/manifest checks and 16 KiB packaging.
+- Exact-main commit `9604cd8ec302c1145e2155900115e60d336c662e` passed formatting, workspace tests, strict Clippy, ARM64 Android compilation, offline/dependency policy, zero-Java source checks, APK DEX/manifest checks and 16 KiB packaging in [run #48298938034](https://github.com/WolfCody/Wolf-Paint-DZ/actions/runs/48298938034). Every subsequent code change must pass the same exact-head workflow.
 - Physical Android 15 verification is still required for permission behavior, MediaStore publication, orientation/IME insets, stylus pressure/tilt/buttons, palm handling and sustained drawing.
 - R/C/S phase timing HUD and complete render/presentation memory diagnostics remain incomplete.
 - Merge Down is implemented with Undo/Redo. Selection/clipping masks and advanced blend modes, custom texture-tip import and ibisPaint `.ipcfg` import are not implemented.
