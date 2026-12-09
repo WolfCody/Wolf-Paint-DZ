@@ -9,10 +9,6 @@ pub enum BottomDockAction {
     SelectEraser,
     OpenColorPicker,
     ToggleLayers,
-    ResetZoom,
-    ImportImage,
-    ExportPng,
-    ToggleDebugHud,
 }
 
 pub struct BottomDockState<'a> {
@@ -185,47 +181,19 @@ fn show_primary_actions(
 }
 
 /// Five always-visible painting actions, ordered like a drawing-app tool strip:
-/// Brush, Smudge, Eraser, Layers and Color. On small phones the dock scrolls
-/// rather than wrapping into a second row or compressing touch targets.
+/// Brush, Smudge, Eraser, Layers and Color. The strip stays horizontally
+/// scrollable on narrow phones instead of wrapping or shrinking touch targets.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
     let mut actions = Vec::new();
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
-    if phone_layout {
-        egui::ScrollArea::horizontal()
-            .id_salt("dzp-phone-primary-tool-dock")
-            .auto_shrink([false, false])
-            .max_height(DOCK_ITEM_HEIGHT + 2.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| show_primary_actions(ui, &state, &mut actions));
-            });
-    } else {
-        ui.horizontal(|ui| {
-            show_primary_actions(ui, &state, &mut actions);
-            dock_item(ui, |ui| {
-                ui.menu_button("More", |ui| {
-                    if ui.button("Reset canvas zoom to 100%").clicked() {
-                        actions.push(BottomDockAction::ResetZoom);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Import image").clicked() {
-                        actions.push(BottomDockAction::ImportImage);
-                        ui.close();
-                    }
-                    if ui.button("Export PNG").clicked() {
-                        actions.push(BottomDockAction::ExportPng);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Toggle debug HUD").clicked() {
-                        actions.push(BottomDockAction::ToggleDebugHud);
-                        ui.close();
-                    }
-                });
-                ui.label(egui::RichText::new("More").size(10.0));
-            });
+    egui::ScrollArea::horizontal()
+        .id_salt("dzp-top-right-paint-tools")
+        .auto_shrink([false, false])
+        .max_height(DOCK_ITEM_HEIGHT + 2.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| show_primary_actions(ui, &state, &mut actions));
         });
 
     actions
