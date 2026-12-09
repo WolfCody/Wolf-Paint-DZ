@@ -456,7 +456,6 @@ impl VectorDocument {
 
 
 
-const MAX_HIT_TEST_SEGMENTS: usize = 16_384;
 const MAX_HIT_TEST_FLATNESS_WORLD: f64 = 0.2;
 
 impl VectorDocument {
@@ -533,7 +532,7 @@ fn collect_fill_hits(
                     // shape; they are not considered fill hits.
                     continue;
                 };
-                if local_fill_contains(node, local_point, local_tolerance)? {
+                if local_fill_contains(node, world_transform, local_point, local_tolerance)? {
                     hits.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
                     hits.push(VectorHit {
                         layer_id,
@@ -581,18 +580,14 @@ fn inverse_point_with_tolerance(
     Some((local, local_tolerance))
 }
 
-fn local_fill_contains(node: &VectorNode, point: Point, tolerance: f64) -> Result<bool> {
+fn local_fill_contains(
+    node: &VectorNode,
+    world_transform: AffineTransform,
+    point: Point,
+    tolerance: f64,
+) -> Result<bool> {
     match &node.kind {
-        NodeKind::Rect(rect) => Ok(point_in_rounded_rect(
-            point,
-            rect.x,
-            rect.y,
-            rect.width,
-            rect.height,
-            rect.radius_x,
-            rect.radius_y,
-            tolerance,
-        )),
+        NodeKind::Rect(rect) => Ok(point_in_rounded_rect(point, rect, tolerance)),
         NodeKind::Circle(circle) => {
             Ok((point.x - circle.center.x).hypot(point.y - circle.center.y)
                 <= circle.radius + tolerance)
@@ -614,10 +609,10 @@ fn local_fill_contains(node: &VectorNode, point: Point, tolerance: f64) -> Resul
             node.style.fill_rule,
         )),
         NodeKind::Path(path) => {
-            let local_scale = node.transform.a.abs()
-                + node.transform.b.abs()
-                + node.transform.c.abs()
-                + node.transform.d.abs();
+            let local_scale = world_transform.a.abs()
+                + world_transform.b.abs()
+                + world_transform.c.abs()
+                + world_transform.d.abs();
             let flat_tolerance = (MAX_HIT_TEST_FLATNESS_WORLD / local_scale.max(1.0))
                 .max(f64::EPSILON);
             let options = FlattenOptions { tolerance: flat_tolerance, max_segments: 16_384 };
@@ -637,16 +632,13 @@ fn local_fill_contains(node: &VectorNode, point: Point, tolerance: f64) -> Resul
     }
 }
 
-fn point_in_rounded_rect(
-    point: Point,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    radius_x: f64,
-    radius_y: f64,
-    tolerance: f64,
-) -> bool {
+fn point_in_rounded_rect(point: Point, rect: &crate::RectGeometry, tolerance: f64) -> bool {
+    let x = rect.x;
+    let y = rect.y;
+    let width = rect.width;
+    let height = rect.height;
+    let radius_x = rect.radius_x;
+    let radius_y = rect.radius_y;
     if point.x < x - tolerance
         || point.y < y - tolerance
         || point.x > x + width + tolerance
@@ -739,7 +731,8 @@ fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
 #[cfg(test)]
 mod fill_hit_tests {
     use super::*;
-    use crate::{CanvasSize, PathCommand, PathGeometry, VectorNode};
+    use crate::{PathCommand, PathGeometry, VectorNode};
+    use core_model::CanvasSize;
 
     fn document() -> VectorDocument {
         VectorDocument::new(
