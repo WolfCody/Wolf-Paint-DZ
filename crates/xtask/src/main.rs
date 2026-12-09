@@ -4,6 +4,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const PAGE_SIZE: u64 = 16 * 1024;
+
+const NON_RUST_SOURCE_EXTENSIONS: &[&str] = &[
+    "java", "kt", "kts", "py", "js", "jsx", "mjs", "cjs", "ts", "tsx", "c", "h", "cc", "hh",
+    "cpp", "hpp", "cxx", "hxx", "m", "mm", "go", "swift", "cs", "fs", "fsx", "vb", "rb", "php",
+    "pl", "pm", "lua", "dart", "scala", "sc", "groovy", "gradle", "sh", "bash", "zsh", "fish",
+    "ps1", "bat", "cmd", "sql", "r", "jl", "ex", "exs", "erl", "hrl", "hs", "lhs", "clj", "cljs",
+    "cljc", "elm", "vue", "svelte", "html", "htm", "css", "scss", "sass", "less", "wasm", "proto",
+    "graphql", "bzl", "cmake", "mk", "make", "ipynb", "class", "jar", "dex", "apk", "so", "a",
+    "o", "dylib", "dll", "exe",
+];
 const MAX_APK_BYTES: u64 = 48 * 1024 * 1024;
 
 fn main() -> ExitCode {
@@ -415,6 +425,30 @@ fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
     ))
 }
 
+fn is_non_rust_source_file(relative: &str) -> bool {
+    let lower = relative.to_ascii_lowercase();
+    let path = Path::new(&lower);
+    let extension = path.extension().and_then(|value| value.to_str());
+    let has_non_rust_extension =
+        extension.is_some_and(|extension| NON_RUST_SOURCE_EXTENSIONS.contains(&extension));
+    let file_name = path.file_name().and_then(|value| value.to_str()).unwrap_or_default();
+    let is_non_rust_build_file = matches!(
+        file_name,
+        "makefile"
+            | "gnumakefile"
+            | "cmakelists.txt"
+            | "dockerfile"
+            | "justfile"
+            | "meson.build"
+            | "build"
+            | "build.bazel"
+            | "workspace"
+            | "workspace.bazel"
+    );
+
+    has_non_rust_extension || is_non_rust_build_file
+}
+
 fn check_project(root: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(root, &mut files)?;
@@ -426,8 +460,10 @@ fn check_project(root: &Path) -> Result<(), String> {
             .to_string_lossy()
             .replace('\\', "/");
         let lower = relative.to_ascii_lowercase();
-        if lower.ends_with(".kt") || lower.ends_with(".java") || lower.ends_with(".py") {
-            errors.push(format!("legacy source file remains: {relative}"));
+        if is_non_rust_source_file(&relative) {
+            errors.push(format!(
+                "non-Rust source or compiled code remains: {relative}"
+            ));
         }
         if matches!(
             lower.as_str(),
@@ -549,6 +585,45 @@ fn check_offline(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_policy_rejects_non_rust_source_and_binary_extensions() {
+        for path in [
+            "MainActivity.java",
+            "Activity.kt",
+            "build.gradle.kts",
+            "script.py",
+            "frontend.tsx",
+            "native/renderer.cpp",
+            "tools/release.sh",
+            "module.wasm",
+            "classes.dex",
+        ] {
+            assert!(
+                is_non_rust_source_file(path),
+                "policy must reject {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn project_policy_allows_rust_and_declarative_project_files() {
+        for path in [
+            "crates/editor/src/lib.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            ".github/workflows/pure-rust-android.yml",
+            "android/resources/values/colors.xml",
+            "README.md",
+            "android/resources/drawable-nodpi/icon.webp",
+            "LICENSE",
+        ] {
+            assert!(
+                !is_non_rust_source_file(path),
+                "policy must allow declarative/resource file {path}"
+            );
+        }
+    }
 
     fn minimal_arm64_elf(alignment: u64) -> Vec<u8> {
         let mut data = vec![0u8; 64 + 56];
