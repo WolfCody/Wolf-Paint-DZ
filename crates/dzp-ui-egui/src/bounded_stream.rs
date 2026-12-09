@@ -250,13 +250,9 @@ mod tests {
     #[test]
     fn reports_bounded_buffer_allocation_failure() {
         let mut source = Cursor::new(Vec::<u8>::new());
-        let result = super::copy_bounded_with_chunk_bytes(
-            &mut source,
-            0,
-            0,
-            usize::MAX,
-            |_| Ok::<(), &'static str>(()),
-        );
+        let result = super::copy_bounded_with_chunk_bytes(&mut source, 0, 0, usize::MAX, |_| {
+            Ok::<(), &'static str>(())
+        });
 
         assert!(matches!(
             result,
