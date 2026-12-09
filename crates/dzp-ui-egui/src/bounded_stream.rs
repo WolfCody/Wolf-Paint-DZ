@@ -8,6 +8,7 @@ use std::io::{self, Read};
 pub(crate) const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
+#[derive(Debug)]
 pub(crate) enum BoundedCopyError<E> {
     Io(io::Error),
     LimitExceeded { expected_bytes: u64, max_bytes: u64 },
