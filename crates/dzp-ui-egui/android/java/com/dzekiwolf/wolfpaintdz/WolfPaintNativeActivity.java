@@ -4,14 +4,9 @@ import android.app.NativeActivity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.util.Log;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.WindowInsets;
 
 import java.io.IOException;
 import java.util.Locale;
@@ -21,17 +16,15 @@ import java.util.concurrent.Executors;
 /**
  * Minimal Android framework adapter for the Pure Rust UI.
  *
- * This class launches SAF intents and forwards Activity results, system insets and
- * raw MotionEvent metadata. It detaches selected ParcelFileDescriptors and transfers
- * ownership to Rust, where bounded project import and RPX/PNG/JPEG/WebP export run.
- * Bounded image staging, platform decoding and pixel conversion run from Rust through JNI.
- * No INTERNET permission is used.
+ * Temporary file-provider bridge for SAF. NativeActivity lifecycle, window insets,
+ * focus and MotionEvent metadata are handled by the Rust/NDK Winit backend; this
+ * adapter currently remains only for Activity-result delivery until the embedded
+ * file browser and MediaStore flow replace SAF. No INTERNET permission is used.
  */
 public final class WolfPaintNativeActivity extends NativeActivity {
     // NativeActivity loads android.app.lib_name for android_main, but that
     // dlopen alone does not register the library with this Java class loader
-    // for Java -> JNI method resolution. Load it explicitly before onCreate
-    // can deliver insets or pointer callbacks to the Rust exports.
+    // for Java -> JNI method resolution. Load it explicitly before SAF callbacks.
     static {
         System.loadLibrary("main");
     }
@@ -43,10 +36,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
     private static final int REQUEST_EXPORT_PNG = 0xD32;
     private static final int REQUEST_EXPORT_JPEG = 0xD33;
     private static final int REQUEST_EXPORT_WEBP = 0xD34;
-    // Application-only sentinel; Android MotionEvent has no TOOL_TYPE_PALM value.
-    // Rust maps this negative value to PointerToolType::Palm.
-    private static final int NATIVE_TOOL_TYPE_PALM = -1;
-
     private static final ExecutorService BACKGROUND_IO =
             Executors.newSingleThreadExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "wolf-paint-file-io");
@@ -54,103 +43,9 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 return thread;
             });
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        installSystemBarInsets();
-    }
-
-    /**
-     * Android 15 enforces edge-to-edge for targetSdk 35+. NativeActivity's
-     * surface must not place editor controls underneath status/navigation bars
-     * or display cutouts. Apply the current safe insets to the content container
-     * so Winit receives the actual usable surface dimensions.
-     */
-    @SuppressWarnings("deprecation")
-    private void installSystemBarInsets() {
-        final View content = findViewById(android.R.id.content);
-        if (content == null) {
-            Log.w(TAG, "NativeActivity content view is unavailable; using window-provided bounds");
-            return;
-        }
-
-        final int baseLeft = content.getPaddingLeft();
-        final int baseTop = content.getPaddingTop();
-        final int baseRight = content.getPaddingRight();
-        final int baseBottom = content.getPaddingBottom();
-
-        content.setOnApplyWindowInsetsListener((view, insets) -> {
-            int left;
-            int top;
-            int right;
-            int bottom;
-
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets safeInsets = insets.getInsets(
-                        WindowInsets.Type.systemBars()
-                                | WindowInsets.Type.displayCutout()
-                                | WindowInsets.Type.ime());
-                left = safeInsets.left;
-                top = safeInsets.top;
-                right = safeInsets.right;
-                bottom = safeInsets.bottom;
-            } else {
-                left = insets.getSystemWindowInsetLeft();
-                top = insets.getSystemWindowInsetTop();
-                right = insets.getSystemWindowInsetRight();
-                bottom = insets.getSystemWindowInsetBottom();
-
-                if (Build.VERSION.SDK_INT >= 28) {
-                    android.view.DisplayCutout cutout = insets.getDisplayCutout();
-                    if (cutout != null) {
-                        left = Math.max(left, cutout.getSafeInsetLeft());
-                        top = Math.max(top, cutout.getSafeInsetTop());
-                        right = Math.max(right, cutout.getSafeInsetRight());
-                        bottom = Math.max(bottom, cutout.getSafeInsetBottom());
-                    }
-                }
-            }
-
-            int paddingLeft = baseLeft + left;
-            int paddingTop = baseTop + top;
-            int paddingRight = baseRight + right;
-            int paddingBottom = baseBottom + bottom;
-            if (view.getPaddingLeft() != paddingLeft
-                    || view.getPaddingTop() != paddingTop
-                    || view.getPaddingRight() != paddingRight
-                    || view.getPaddingBottom() != paddingBottom) {
-                view.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom);
-            }
-
-            nativeOnWindowInsetsChanged();
-            if (Build.VERSION.SDK_INT >= 30) {
-                return WindowInsets.CONSUMED;
-            }
-            WindowInsets consumed = insets.consumeSystemWindowInsets();
-            if (Build.VERSION.SDK_INT >= 28) {
-                consumed = consumed.consumeDisplayCutout();
-            }
-            return consumed;
-        });
-        content.requestApplyInsets();
-    }
-
     private static native void nativeOnImageDescriptor(
             int detachedFileDescriptor, String displayName);
     private static native void nativeOnImageFailed(String message);
-    private static native void nativeOnPointerSample(
-            int action,
-            int pointerId,
-            int toolType,
-            float x,
-            float y,
-            float pressure,
-            float tilt,
-            float orientation,
-            int buttonState,
-            long eventTimeNanos);
-    private static native void nativeOnPointerFocusLost();
-    private static native void nativeOnWindowInsetsChanged();
     private static native void nativeOnImageCancelled();
     private static native void nativeOnProjectPicked(int detachedFileDescriptor, String displayName);
     private static native void nativeOnFileExportDestination(
@@ -358,132 +253,6 @@ public final class WolfPaintNativeActivity extends NativeActivity {
                 }
             }
         }
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus) {
-            nativeOnPointerFocusLost();
-        }
-    }
-
-    /**
-     * Mirror raw pointer data to Rust before forwarding the original MotionEvent.
-     * The NativeActivity/winit input path remains authoritative for UI routing;
-     * this side-channel only preserves Android-specific tool and stylus metadata.
-     */
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent event) {
-        forwardPointerEvent(event);
-        return super.dispatchTouchEvent(event);
-    }
-
-    /**
-     * Hover and stylus-button events are generic motion events rather than touch
-     * events on Android. Mirror pen/eraser events without consuming them.
-     */
-    @Override
-    public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (containsStylusTool(event)) {
-            forwardPointerEvent(event);
-        }
-        return super.dispatchGenericMotionEvent(event);
-    }
-
-    private static int normalizedToolType(MotionEvent event, int pointerIndex) {
-        int toolType = event.getToolType(pointerIndex);
-        // Android 10+ marks ambiguous contact gestures. Treat ambiguous finger
-        // contacts as non-drawing palm input; two-finger navigation is routed
-        // separately by egui before the finger drawing path.
-        if (toolType == MotionEvent.TOOL_TYPE_FINGER
-                && Build.VERSION.SDK_INT >= 29
-                && event.getClassification() == MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE) {
-            return NATIVE_TOOL_TYPE_PALM;
-        }
-        return toolType;
-    }
-
-    private static boolean containsStylusTool(MotionEvent event) {
-        for (int index = 0; index < event.getPointerCount(); index++) {
-            int toolType = event.getToolType(index);
-            if (toolType == MotionEvent.TOOL_TYPE_STYLUS
-                    || toolType == MotionEvent.TOOL_TYPE_ERASER) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void forwardPointerEvent(MotionEvent event) {
-        final int action = event.getActionMasked();
-        final int pointerCount = event.getPointerCount();
-        if (pointerCount <= 0) {
-            return;
-        }
-
-        // Android may batch several hardware samples into one UI frame. Forward
-        // every historical point in timestamp order before the current sample.
-        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
-            final int historySize = event.getHistorySize();
-            for (int history = 0; history < historySize; history++) {
-                final long eventTimeNanos = event.getHistoricalEventTime(history) * 1000000L;
-                for (int pointer = 0; pointer < pointerCount; pointer++) {
-                    sendPointerSample(
-                            MotionEvent.ACTION_MOVE,
-                            event.getPointerId(pointer),
-                            normalizedToolType(event, pointer),
-                            event.getHistoricalX(pointer, history),
-                            event.getHistoricalY(pointer, history),
-                            event.getHistoricalPressure(pointer, history),
-                            event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointer, history),
-                            event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pointer, history),
-                            event.getButtonState(),
-                            eventTimeNanos);
-                }
-            }
-        }
-
-        final int actionIndex = Math.min(event.getActionIndex(), pointerCount - 1);
-        final long eventTimeNanos = event.getEventTime() * 1000000L;
-        for (int pointer = 0; pointer < pointerCount; pointer++) {
-            int pointerAction = action;
-            if ((action == MotionEvent.ACTION_POINTER_DOWN
-                    || action == MotionEvent.ACTION_POINTER_UP)
-                    && pointer != actionIndex) {
-                pointerAction = MotionEvent.ACTION_MOVE;
-            }
-            sendPointerSample(
-                    pointerAction,
-                    event.getPointerId(pointer),
-                    normalizedToolType(event, pointer),
-                    event.getX(pointer),
-                    event.getY(pointer),
-                    event.getPressure(pointer),
-                    event.getAxisValue(MotionEvent.AXIS_TILT, pointer),
-                    event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pointer),
-                    event.getButtonState(),
-                    eventTimeNanos);
-        }
-    }
-
-    private static void sendPointerSample(
-            int action,
-            int pointerId,
-            int toolType,
-            float x,
-            float y,
-            float pressure,
-            float tilt,
-            float orientation,
-            int buttonState,
-            long eventTimeNanos) {
-        // Keep native samples in window-local physical pixels. egui positions
-        // its safe-area viewport in this same coordinate space using the
-        // NativeActivity content rect; do not subtract the insets here.
-        nativeOnPointerSample(
-                action, pointerId, toolType, x, y, pressure,
-                tilt, orientation, buttonState, eventTimeNanos);
     }
 
     private String queryDisplayName(Uri uri) {
