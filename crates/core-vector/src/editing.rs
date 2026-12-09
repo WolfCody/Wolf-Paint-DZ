@@ -1,7 +1,8 @@
-//! Vector scene editing, conservative geometry bounds and broad-phase selection.
+//! Vector scene editing, geometry bounds, selection and geometric hit testing.
 //!
-//! Hit testing in this module intentionally returns AABB candidates. Exact fill/stroke
-//! evaluation is a renderer-owned narrow phase and is kept out of this model crate.
+//! Fill-rule-aware path tests use the bounded local-coordinate flattener. Stroke tests use
+//! a geometric centerline/dash approximation; renderer-specific cap and join silhouettes
+//! remain owned by the rendering layer. Text selection uses conservative font-metric bounds.
 
 use crate::{
     AffineTransform, FillRule, FlattenOptions, MAX_FLATTENED_SEGMENTS, MAX_GROUP_DEPTH, NodeId,
@@ -9,7 +10,6 @@ use crate::{
     VectorError, VectorLayerId, VectorNode, find_node_mut, flatten_path, remove_node_from,
     validate_node_shallow, validate_point,
 };
-use crate::{FillRule, FlattenOptions, flatten_path};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
@@ -614,7 +614,9 @@ fn local_fill_contains(
             };
             let flattened = flatten_path(path, options)?;
             Ok(point_in_rings(
-                flattened.subpaths().iter().map(|subpath| subpath.points()),
+                flattened
+                    .iter()
+                    .map(|subpath| subpath.points.as_slice()),
                 point,
                 tolerance,
                 node.style.fill_rule,
