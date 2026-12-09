@@ -102,8 +102,6 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         actions.push(TopBarAction::ResetZoom);
                         ui.close();
                     }
-                    ui.separator();
-
                 });
 
                 if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
@@ -118,15 +116,9 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button_sized(
-                    ui,
-                    VectorIcon::Settings,
-                    state.settings_open,
-                    true,
-                    44.0,
-                )
-                .on_hover_text("Editor settings")
-                .clicked()
+                if icon_button_sized(ui, VectorIcon::Settings, state.settings_open, true, 44.0)
+                    .on_hover_text("Editor settings")
+                    .clicked()
                 {
                     actions.push(TopBarAction::OpenSettings);
                 }
