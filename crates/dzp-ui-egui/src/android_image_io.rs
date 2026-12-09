@@ -26,10 +26,7 @@ pub(crate) fn checked_rgba_bytes(
 }
 
 /// Converts Android BitmapFactory ARGB pixels into straight-alpha RGBA bytes.
-pub(crate) fn argb_row_to_rgba(
-    source: &[i32],
-    destination: &mut [u8],
-) -> Result<(), &'static str> {
+pub(crate) fn argb_row_to_rgba(source: &[i32], destination: &mut [u8]) -> Result<(), &'static str> {
     let expected = source
         .len()
         .checked_mul(4)
