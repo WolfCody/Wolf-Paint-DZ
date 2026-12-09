@@ -636,7 +636,7 @@ The exact-main APK packaging run before this patch is [run #748](https://github.
 
 ## Stage 4 stylus implementation audit — 2026-12-09
 
-**Implementation branch:** `feat/stage4-stylus-tilt-geometry-2026-12-09`. This addendum describes the source on that branch and supersedes earlier Stage 4 rows above when they say that pressure curves or tilt-shaped geometry are not implemented. It does not change the historical main-SHA or CI evidence recorded in older sections.
+**Implementation state:** the Stage 4 stylus and brush changes are now present on `main`. This addendum supersedes earlier Stage 4 rows above when they say pressure curves, tilt-shaped geometry or production Smudge are not implemented. It does not change the historical main-SHA or CI evidence recorded in older sections.
 
 ### Source-level state
 
@@ -649,19 +649,30 @@ The exact-main APK packaging run before this patch is [run #748](https://github.
 | Invalid input/settings | Safe fallback | Non-finite axes are sanitized; invalid tilt settings disable tilt geometry rather than corrupting raster state. |
 | Brush UI | Implemented | The mobile Brush panel exposes the tilt-dynamics switch and minimum footprint width. |
 | Palm and pointer arbitration | Existing implementation retained | Stylus-first ownership, finger suppression/cooldown, unrelated-pointer-Up protection, eraser restoration and cancel paths remain in the input router. Physical accuracy is not yet accepted. |
-| Procedural brush tips | Eight families connected to the production high-precision stroke buffer | Round, Chisel, Pencil, Airbrush, Watercolor, Spray, DryBrush and Marker use their real production coverage. Smudge deliberately remains a round-coverage fallback; true colour redistribution needs source-colour accumulation and must not be claimed complete. |
+| Procedural brush tips | All nine families connected to the production high-precision stroke buffer | Round, Chisel, Pencil, Airbrush, Watercolor, Spray, DryBrush and Marker use their production coverage. Smudge samples the live canvas, accumulates per-pixel unpremultiplied source colour using source-over weighting, and commits through a lazily allocated, memory-budgeted colour plane. |
 
 ### Targeted regression tests added
 
 - Invalid/non-finite stylus axes sanitize to a neutral sample and valid angles are bounded.
 - Orientation interpolation uses the shortest arc across the +/-PI boundary.
 - Tilt dynamics default to disabled and validate the minimum-axis ratio.
-- Disabled tilt produces pixel-identical coverage to the legacy round dab, even when a maximally tilted sample is supplied.
+- Disabled tilt preserves the existing round footprint even when a maximally tilted sample is supplied.
 - Maximum tilt creates a bounded ellipse aligned with the native stylus axis.
 - Invalid tilt configuration falls back to the pre-existing brush-tip geometry.
+- Smudge commits sampled canvas colour rather than the configured brush colour.
+- Overlapping Smudge samples use source-over weighted colour accumulation.
+- Smudge colour-plane budget failures roll back the live preview without mutating the document.
+- BrushSettings round-trip and reject invalid tilt ratios.
 
 ### Verification still required
 
 The exact-head GitHub Actions workflow for this branch must pass formatting, the full locked workspace test suite, strict Clippy, Android ARM64 compilation, offline and dependency-policy checks, release APK creation, manifest checks and 16 KiB ELF/ZIP alignment. A red or pending run must not be described as green.
 
 Physical Android stylus acceptance remains open. Execute [STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md](STAGE4_STYLUS_ACCEPTANCE_2026-12-09.md) on real supported hardware before marking Stage 4 device-accepted. Host tests/CI cannot establish digitizer calibration, hardware button semantics, actual palm rejection or perceived input latency.
+
+
+## Stage 4.5 production brush and stylus addendum — 2026-12-09
+
+The main branch now routes native stylus axes through the Android pointer router, EditorRuntime, DrawingSession, StrokeState and StrokeBuffer. Tilt-shaped dabs are opt-in and the default retains the existing footprint. Pressure response curves are user-editable. All nine procedural tip families are connected to the high-precision stroke path, including per-pixel Smudge source-colour accumulation with explicit memory reservation and rollback tests.
+
+**Still not accepted:** physical Android device behaviour (digitizer calibration, pressure/tilt accuracy, palm rejection, buttons, hover and perceived latency), and zero-Java retirement. The final Java NativeActivity adapter remains necessary for the current SAF Activity-result bridge; do not delete it until an end-to-end replacement preserves document open/save/export and lifecycle behaviour. See `STAGE4_5_PLAN.md` and `PURE_RUST_MIGRATION.md`.
