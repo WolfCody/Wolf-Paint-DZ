@@ -5,6 +5,8 @@ use super::*;
 impl DzpApp {
     pub(super) fn poll_image_picker_events(&mut self) {
         if let Some(event) = image_picker::take_event() {
+            self.file_transfer_in_progress = false;
+            self.last_status = None;
             match event {
                 ImagePickerEvent::Picked {
                     width,
