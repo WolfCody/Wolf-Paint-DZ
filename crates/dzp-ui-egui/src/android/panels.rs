@@ -758,10 +758,9 @@ impl DzpApp {
     /// Returns true when the user requests a reset of floating panel geometry.
     pub(super) fn show_editor_settings_panel(&mut self, ui: &mut egui::Ui) -> bool {
         let mut reset_panel_layout = false;
+        let mut preferences_changed = false;
 
-        ui.heading("Editor settings");
-        ui.label("Interface and input");
-
+        ui.heading("Interface");
         ui.checkbox(&mut self.left_handed, "Left-handed interface");
         ui.checkbox(&mut self.finger_drawing, "Draw with finger");
         ui.checkbox(
@@ -776,13 +775,55 @@ impl DzpApp {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
-
         ui.add(
-            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"),
+            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0)
+                .text("Floating panel opacity"),
         );
 
         ui.separator();
-        ui.label("Drawing feel");
+        ui.heading("Gestures");
+        let mut quick_eyedropper = self.quick_eyedropper_enabled;
+        if ui
+            .checkbox(&mut quick_eyedropper, "Quick eyedropper")
+            .changed()
+        {
+            self.quick_eyedropper_enabled = quick_eyedropper;
+            preferences_changed = true;
+        }
+
+        let mut delay_ms = self.quick_eyedropper_delay_ms;
+        if ui
+            .add_enabled(
+                self.quick_eyedropper_enabled,
+                egui::Slider::new(
+                    &mut delay_ms,
+                    preferences::MIN_EYEDROPPER_DELAY_MS
+                        ..=preferences::MAX_EYEDROPPER_DELAY_MS,
+                )
+                .text("Activation delay"),
+            )
+            .changed()
+        {
+            self.quick_eyedropper_delay_ms = delay_ms;
+            preferences_changed = true;
+        }
+        ui.small(format!(
+            "Hold on the canvas for {:.2} s, then release to sample the color. A second finger cancels the gesture.",
+            f32::from(self.quick_eyedropper_delay_ms) / 1_000.0
+        ));
+
+        if preferences_changed {
+            let snapshot = preferences::EditorPreferences {
+                quick_eyedropper_enabled: self.quick_eyedropper_enabled,
+                quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
+            };
+            if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
+                self.last_error = Some(format!("Unable to save editor preferences: {error}"));
+            }
+        }
+
+        ui.separator();
+        ui.heading("Drawing");
         let mut stabilizer = self.stabilizer_level;
         if ui
             .add(egui::Slider::new(&mut stabilizer, 0..=10).text("Stroke stabilizer"))
@@ -800,17 +841,17 @@ impl DzpApp {
         });
 
         ui.separator();
-        ui.label("Workspace");
+        ui.heading("Workspace");
         if ui
             .button("Reset brush, color and layer panel positions")
             .clicked()
         {
             reset_panel_layout = true;
         }
-        ui.small("Use the panel handle to move a panel. Its menu contains rotation and collapse options.");
+        ui.small("Move a tool panel with its handle. Its panel menu contains rotation and collapse options.");
 
         ui.separator();
-        ui.label("Project files and image export");
+        ui.heading("Files and export");
         ui.small(
             "Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.",
         );

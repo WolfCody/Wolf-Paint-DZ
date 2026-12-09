@@ -24,6 +24,7 @@ mod input_router;
 mod lifecycle;
 mod panels;
 mod persistence;
+mod preferences;
 mod presentation;
 mod storage;
 use crate::touch;
@@ -48,6 +49,18 @@ struct ImportDragState {
     pointer_start: [f32; 2],
     base_quad: [f32; 8],
     corner: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct QuickEyedropperPress {
+    started_at: f64,
+    origin: egui::Pos2,
+    last_position: egui::Pos2,
+    pressure: f32,
+    activated: bool,
+    native_pointer_id: Option<i32>,
+    native_tool: Option<PointerToolType>,
+    stylus_input: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +92,7 @@ struct DzpApp {
     runtime: EditorRuntime,
     project_dir: PathBuf,
     window_layout_path: PathBuf,
+    editor_preferences_path: PathBuf,
     legacy_project_dir: PathBuf,
     project_paths: HashMap<u64, PathBuf>,
     show_saved_projects: bool,
@@ -94,7 +108,9 @@ struct DzpApp {
     panel_opacity: f32,
     finger_drawing: bool,
     show_color_picker: bool,
-    eyedropper_mode: bool,
+    quick_eyedropper_enabled: bool,
+    quick_eyedropper_delay_ms: u16,
+    quick_eyedropper_press: Option<QuickEyedropperPress>,
     previous_color: [u8; 4],
     floating_windows: Option<crate::floating_windows::FloatingWindowManager>,
     window_layout_last_saved: String,
@@ -117,8 +133,6 @@ struct DzpApp {
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
     show_settings: bool,
-    settings_collapsed: bool,
-    settings_rotated: bool,
     show_brush_rail: bool,
     brush_profile: usize,
     show_new_document_dialog: bool,
@@ -151,6 +165,8 @@ impl DzpApp {
         let legacy_project_dir = work_dir.join("projects");
         let project_dir = work_dir.join("saved-projects");
         let window_layout_path = work_dir.join("editor-window-layout-v1.txt");
+        let editor_preferences_path = work_dir.join("editor-preferences-v1.txt");
+        let editor_preferences = preferences::load(&editor_preferences_path);
         std::fs::create_dir_all(&project_dir).map_err(|error| {
             core_model::RpxError::Io(format!(
                 "unable to create app-private saved-project directory: {error}"
@@ -182,6 +198,7 @@ impl DzpApp {
             runtime,
             project_dir,
             window_layout_path,
+            editor_preferences_path,
             legacy_project_dir,
             project_paths: HashMap::new(),
             show_saved_projects: false,
@@ -196,8 +213,10 @@ impl DzpApp {
             gl_texture_size: [0, 0],
             panel_opacity: DEFAULT_PANEL_OPACITY,
             finger_drawing: true,
+            quick_eyedropper_enabled: editor_preferences.quick_eyedropper_enabled,
+            quick_eyedropper_delay_ms: editor_preferences.quick_eyedropper_delay_ms,
+            quick_eyedropper_press: None,
             show_color_picker: false,
-            eyedropper_mode: false,
             previous_color,
             floating_windows: None,
             window_layout_last_saved: String::new(),
@@ -219,8 +238,6 @@ impl DzpApp {
             rename_layer: None,
             show_brush: false,
             show_settings: false,
-            settings_collapsed: false,
-            settings_rotated: false,
             show_brush_rail: true,
             brush_profile: 1,
             show_new_document_dialog: false,
@@ -462,11 +479,11 @@ impl DzpApp {
                         Action::OpenSettings => {
                             self.show_settings = !self.show_settings;
                             if self.show_settings {
-                                self.settings_collapsed = false;
                                 self.show_brush = false;
                                 self.show_layers = false;
                                 self.show_color_picker = false;
-                                self.eyedropper_mode = false;
+                                self.quick_eyedropper_press = None;
+                                self.canvas_input_gate.finish();
                             }
                         }
                     }
@@ -489,7 +506,6 @@ impl DzpApp {
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
                         eraser_active: dock_brush.eraser,
-                        eyedropper_active: self.eyedropper_mode,
                         current_color: Color32::from_rgba_unmultiplied(
                             dock_brush.color[0],
                             dock_brush.color[1],
@@ -515,15 +531,6 @@ impl DzpApp {
                 DockAction::ToolTap => {
                     let eraser = !self.runtime.brush_settings().eraser;
                     self.runtime.set_eraser_enabled(eraser);
-                }
-                DockAction::ToggleEyedropper => {
-                    self.show_settings = false;
-                    self.eyedropper_mode = !self.eyedropper_mode;
-                    if self.eyedropper_mode {
-                        self.show_brush = false;
-                        self.show_layers = false;
-                        self.show_color_picker = false;
-                    }
                 }
                 DockAction::OpenColorPicker => {
                     self.show_settings = false;
@@ -828,59 +835,17 @@ impl DzpApp {
         }
 
         if self.show_settings {
-            let mut open = self.show_settings;
             let mut reset_panel_layout = false;
-            let settings_width = if phone_layout {
-                if self.settings_rotated {
-                    rotated_drawer_width
-                } else {
-                    phone_drawer_width
-                }
-            } else {
-                (safe_area_rect.width() * 0.48)
-                    .clamp(320.0, 520.0)
-                    .min((safe_area_rect.width() - 16.0).max(180.0))
-            };
-            let settings_height = if phone_layout {
-                if self.settings_rotated {
-                    (safe_area_rect.height() * 0.62)
-                        .clamp(180.0, 520.0)
-                        .min(phone_drawer_height)
-                } else {
-                    phone_drawer_height
-                }
-            } else {
-                (safe_area_rect.height() - 120.0).clamp(220.0, 560.0)
-            };
-            let settings_position =
-                egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0);
-            let (_rect, action) = crate::ui::floating_drawers::show_floating_drawer(
+            let close_requested = crate::ui::floating_drawers::show_settings_sheet(
                 ui.ctx(),
                 safe_area_rect,
-                "dzp-editor-settings-window",
-                "Settings",
-                settings_position,
-                settings_width,
-                settings_height,
-                self.settings_collapsed,
                 |ui| {
                     reset_panel_layout = self.show_editor_settings_panel(ui);
                 },
             );
-            match action {
-                crate::ui::floating_drawers::DrawerAction::Close => open = false,
-                crate::ui::floating_drawers::DrawerAction::Collapse => {
-                    self.settings_collapsed = true;
-                }
-                crate::ui::floating_drawers::DrawerAction::Expand => {
-                    self.settings_collapsed = false;
-                }
-                crate::ui::floating_drawers::DrawerAction::Rotate => {
-                    self.settings_rotated = !self.settings_rotated;
-                }
-                crate::ui::floating_drawers::DrawerAction::None => {}
+            if close_requested {
+                self.show_settings = false;
             }
-            self.show_settings = open;
 
             if reset_panel_layout {
                 if let Some(viewport) = self
@@ -892,8 +857,6 @@ impl DzpApp {
                         crate::floating_windows::FloatingWindowManager::new(viewport),
                     );
                     crate::ui::floating_drawers::reset_floating_drawer_positions(ui.ctx());
-                    self.settings_collapsed = false;
-                    self.settings_rotated = false;
                     self.window_layout_pending = None;
                     self.window_layout_dirty_since = Some(Instant::now());
                     ui.ctx().request_repaint();
