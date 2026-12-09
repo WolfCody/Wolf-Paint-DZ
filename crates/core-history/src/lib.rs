@@ -585,7 +585,197 @@ impl History {
             .release(previous_used.saturating_sub(self.resident_bytes()));
     }
 
+    fn undo_merged_layer(&mut self, document: &mut Document) -> bool {
+        if self.future.try_reserve(1).is_err() {
+            return false;
+        }
+        let Some(entry) = self.past.pop_back() else {
+            return false;
+        };
+        let HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            mut tiles,
+            mut upper_snapshot,
+            valid,
+        } = entry
+        else {
+            self.past.push_back(entry);
+            return false;
+        };
+        if !valid || upper_snapshot.is_none() {
+            let cost = tiles.cost_bytes().saturating_add(
+                upper_snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+            );
+            self.past_used = self.past_used.saturating_sub(cost);
+            self.shared_budget.release(cost);
+            return false;
+        }
+
+        let previous_cost = tiles.cost_bytes().saturating_add(
+            upper_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+        );
+        if document
+            .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
+            .is_err()
+        {
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+        let Some(inverse) = swap_tiles(&tiles, document) else {
+            let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
+            debug_assert!(rollback.is_ok(), "merge Undo rollback must be allocation-free");
+            self.past.push_back(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+
+        tiles = inverse;
+        let next_cost = tiles.cost_bytes().saturating_add(
+            upper_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+        );
+        debug_assert!(
+            next_cost <= previous_cost,
+            "Undo of Merge Down must not increase retained snapshot cost"
+        );
+        self.past_used = self.past_used.saturating_sub(previous_cost);
+        self.future_used = self.future_used.saturating_add(next_cost);
+        self.shared_budget
+            .release(previous_cost.saturating_sub(next_cost));
+        self.future.push(HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            tiles,
+            upper_snapshot,
+            valid,
+        });
+        true
+    }
+
+    fn redo_merged_layer(&mut self, document: &mut Document) -> bool {
+        if self.past.try_reserve(1).is_err() {
+            return false;
+        }
+        let Some(entry) = self.future.pop() else {
+            return false;
+        };
+        let HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            mut tiles,
+            mut upper_snapshot,
+            valid,
+        } = entry
+        else {
+            self.future.push(entry);
+            return false;
+        };
+        if !valid || upper_snapshot.is_some() {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+
+        let previous_cost = tiles.cost_bytes();
+        let Some(upper_store) = document.layer_store(upper_layer) else {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+        let upper_snapshot_cost = upper_store.len().saturating_mul(TILE_BYTES);
+        let next_cost = previous_cost.saturating_add(upper_snapshot_cost);
+        if next_cost > self.budget
+            || self.past_used.saturating_add(next_cost) > self.budget
+            || !self.shared_budget.try_replace(previous_cost, next_cost)
+        {
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+
+        if document
+            .exchange_layer_snapshot(upper_layer, &mut upper_snapshot)
+            .is_err()
+        {
+            let _ = self.shared_budget.try_replace(next_cost, previous_cost);
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        }
+        let Some(inverse) = swap_tiles(&tiles, document) else {
+            let rollback = document.exchange_layer_snapshot(upper_layer, &mut upper_snapshot);
+            debug_assert!(rollback.is_ok(), "merge Redo rollback must restore the layer");
+            let _ = self.shared_budget.try_replace(next_cost, previous_cost);
+            self.future.push(HistoryEntry::MergedLayer {
+                lower_layer,
+                upper_layer,
+                tiles,
+                upper_snapshot,
+                valid,
+            });
+            return false;
+        };
+
+        tiles = inverse;
+        let committed_cost = tiles.cost_bytes().saturating_add(
+            upper_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.store.len().saturating_mul(TILE_BYTES)),
+        );
+        self.future_used = self.future_used.saturating_sub(previous_cost);
+        self.past_used = self.past_used.saturating_add(committed_cost);
+        debug_assert_eq!(committed_cost, next_cost);
+        self.past.push_back(HistoryEntry::MergedLayer {
+            lower_layer,
+            upper_layer,
+            tiles,
+            upper_snapshot,
+            valid,
+        });
+        true
+    }
+
     pub fn undo(&mut self, document: &mut Document) -> bool {
+        if matches!(self.past.back(), Some(HistoryEntry::MergedLayer { .. })) {
+            return self.undo_merged_layer(document);
+        }
         if let Some(layer_id) = self.undo_created_layer_id() {
             // Reserve the destination stack before mutating the document.
             if self.future.try_reserve(1).is_err() {
@@ -638,6 +828,9 @@ impl History {
     }
 
     pub fn redo(&mut self, document: &mut Document) -> bool {
+        if matches!(self.future.last(), Some(HistoryEntry::MergedLayer { .. })) {
+            return self.redo_merged_layer(document);
+        }
         if let Some(layer_id) = self.redo_created_layer_id() {
             // Reserve the destination stack before restoring the layer.
             if self.past.try_reserve(1).is_err() {
