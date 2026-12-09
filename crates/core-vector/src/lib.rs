@@ -12,7 +12,7 @@ use std::num::NonZeroU64;
 
 mod editing;
 mod flatten;
-pub use editing::{Bounds, SelectionTarget, VectorHit, VectorSelection};
+pub use editing::{Bounds, HitTestOptions, SelectionTarget, VectorHit, VectorSelection};
 pub use flatten::{
     FlattenOptions, FlattenedSubpath, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS,
     MAX_FLATTENING_DEPTH, flatten_path,
