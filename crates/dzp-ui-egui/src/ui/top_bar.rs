@@ -13,12 +13,9 @@ pub enum TopBarAction {
     ExportJpeg,
     ExportWebp,
     ResetZoom,
-    ToggleDebugHud,
-    ToggleHandedness,
     Undo,
     Redo,
-    ToggleFingerDrawing,
-    ToggleFullscreen,
+    OpenSettings,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -26,10 +23,7 @@ pub struct TopBarState {
     pub can_edit: bool,
     pub can_undo: bool,
     pub can_redo: bool,
-    pub debug_hud: bool,
-    pub left_handed: bool,
-    pub finger_drawing: bool,
-    pub fullscreen: bool,
+    pub settings_open: bool,
 }
 
 /// Compact single-row toolbar. Drawing tools and panels live in the bottom dock.
@@ -109,19 +103,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                         ui.close();
                     }
                     ui.separator();
-                    let mut debug_hud = state.debug_hud;
-                    if ui.checkbox(&mut debug_hud, "Debug HUD").changed() {
-                        actions.push(TopBarAction::ToggleDebugHud);
-                        ui.close();
-                    }
-                    let mut left_handed = state.left_handed;
-                    if ui
-                        .checkbox(&mut left_handed, "Left-handed layout")
-                        .changed()
-                    {
-                        actions.push(TopBarAction::ToggleHandedness);
-                        ui.close();
-                    }
+
                 });
 
                 if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
@@ -136,17 +118,17 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button_sized(ui, VectorIcon::Finger, state.finger_drawing, true, 44.0)
-                    .on_hover_text("Draw with finger")
-                    .clicked()
+                if icon_button_sized(
+                    ui,
+                    VectorIcon::Settings,
+                    state.settings_open,
+                    true,
+                    44.0,
+                )
+                .on_hover_text("Editor settings")
+                .clicked()
                 {
-                    actions.push(TopBarAction::ToggleFingerDrawing);
-                }
-                if icon_button_sized(ui, VectorIcon::Fullscreen, state.fullscreen, true, 44.0)
-                    .on_hover_text("Toggle fullscreen")
-                    .clicked()
-                {
-                    actions.push(TopBarAction::ToggleFullscreen);
+                    actions.push(TopBarAction::OpenSettings);
                 }
             });
         });
