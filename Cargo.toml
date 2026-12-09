@@ -52,3 +52,8 @@ incremental = false
 # Keep unwinding enabled so the NativeActivity entry point can log and contain
 # Rust panics instead of unwinding across the Android native boundary.
 panic = "unwind"
+
+
+# Local Android backend patch: exposes NDK stylus metadata and inset redraws.
+[patch.crates-io]
+winit = { path = "vendor/winit" }
