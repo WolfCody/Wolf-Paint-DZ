@@ -61,9 +61,9 @@ impl From<BoundedCopyError<StorageError>> for StorageError {
                 "export staging file changed while streaming: read {actual_bytes} of {expected_bytes} bytes"
             )),
             BoundedCopyError::Sink(error) => error,
-            BoundedCopyError::Allocation(message) => {
-                Self::Message(format!("unable to reserve bounded export buffer: {message}"))
-            }
+            BoundedCopyError::Allocation(message) => Self::Message(format!(
+                "unable to reserve bounded export buffer: {message}"
+            )),
         }
     }
 }
@@ -429,11 +429,9 @@ fn stream_file_to_java(
     let chunk = JByteArray::new(env, STREAM_CHUNK_BYTES)?;
     copy_bounded(&mut file, expected_bytes, max_bytes, |bytes| {
         let mut signed = Vec::<jni::sys::jbyte>::new();
-        signed
-            .try_reserve_exact(bytes.len())
-            .map_err(|error| {
-                StorageError::Message(format!("unable to reserve JNI export chunk: {error}"))
-            })?;
+        signed.try_reserve_exact(bytes.len()).map_err(|error| {
+            StorageError::Message(format!("unable to reserve JNI export chunk: {error}"))
+        })?;
         signed.extend(bytes.iter().map(|byte| *byte as jni::sys::jbyte));
         chunk.set_region(env, 0, &signed)?;
         env.call_method(
