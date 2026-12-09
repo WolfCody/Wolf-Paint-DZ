@@ -8,11 +8,16 @@ use std::io::{self, Read};
 pub(crate) const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
-#[derive(Debug)]
 pub(crate) enum BoundedCopyError<E> {
     Io(io::Error),
-    LimitExceeded { expected_bytes: u64, max_bytes: u64 },
-    LengthMismatch { expected_bytes: u64, actual_bytes: u64 },
+    LimitExceeded {
+        expected_bytes: u64,
+        max_bytes: u64,
+    },
+    LengthMismatch {
+        expected_bytes: u64,
+        actual_bytes: u64,
+    },
     Sink(E),
     Allocation(String),
 }
@@ -57,12 +62,13 @@ where
             break;
         }
 
-        let next_written = written
-            .checked_add(count as u64)
-            .ok_or(BoundedCopyError::LengthMismatch {
-                expected_bytes,
-                actual_bytes: u64::MAX,
-            })?;
+        let next_written =
+            written
+                .checked_add(count as u64)
+                .ok_or(BoundedCopyError::LengthMismatch {
+                    expected_bytes,
+                    actual_bytes: u64::MAX,
+                })?;
         if next_written > expected_bytes {
             return Err(BoundedCopyError::LengthMismatch {
                 expected_bytes,
