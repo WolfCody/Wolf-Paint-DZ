@@ -554,15 +554,7 @@ fn inverse_point_with_tolerance(
     point: Point,
     world_tolerance: f64,
 ) -> Option<(Point, f64)> {
-    let determinant = transform.a * transform.d - transform.b * transform.c;
-    if !determinant.is_finite() || determinant == 0.0 {
-        return None;
-    }
-
-    let inv_a = transform.d / determinant;
-    let inv_b = -transform.b / determinant;
-    let inv_c = -transform.c / determinant;
-    let inv_d = transform.a / determinant;
+    let (inv_a, inv_b, inv_c, inv_d) = inverse_linear_components(transform)?;
     let dx = point.x - transform.e;
     let dy = point.y - transform.f;
     let local = Point::new(inv_a * dx + inv_c * dy, inv_b * dx + inv_d * dy);
@@ -570,7 +562,7 @@ fn inverse_point_with_tolerance(
         return None;
     }
 
-    let inverse_norm = (inv_a * inv_a + inv_b * inv_b + inv_c * inv_c + inv_d * inv_d).sqrt();
+    let inverse_norm = inv_a.hypot(inv_b).hypot(inv_c).hypot(inv_d);
     let local_tolerance = world_tolerance * inverse_norm;
     if !local_tolerance.is_finite() {
         return None;
@@ -725,15 +717,15 @@ fn point_in_rings<'a>(
 }
 
 fn coordinate_scale(point: Point, start: Point, end: Point) -> f64 {
-    point
+    let scale = point
         .x
         .abs()
         .max(point.y.abs())
         .max(start.x.abs())
         .max(start.y.abs())
         .max(end.x.abs())
-        .max(end.y.abs())
-        .max(1.0)
+        .max(end.y.abs());
+    if scale > 0.0 { scale } else { 1.0 }
 }
 
 fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
@@ -867,6 +859,62 @@ mod fill_hit_tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    fn add_triangle_path(document: &mut VectorDocument, extent: f64) -> crate::NodeId {
+        let layer = document.layers()[0].id();
+        let id = document.allocate_node_id().expect("node ID");
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(-extent, -extent)),
+                PathCommand::LineTo(Point::new(extent, -extent)),
+                PathCommand::LineTo(Point::new(0.0, extent)),
+            ],
+        };
+        document
+            .add_node(layer, 0, VectorNode::new(id, NodeKind::Path(path)))
+            .expect("insert triangle path");
+        id
+    }
+
+    #[test]
+    fn exact_path_fill_remains_selectable_at_extreme_finite_coordinates() {
+        let mut doc = document();
+        let id = add_triangle_path(&mut doc, f64::MAX / 4.0);
+
+        let fill_hits = doc
+            .hit_test_fills(Point::new(0.0, 0.0), 0.0)
+            .expect("extreme finite path coordinates must be normalized");
+        assert_eq!(fill_hits.len(), 1);
+        assert_eq!(fill_hits[0].node_id(), id);
+
+        let exact_hits = doc
+            .hit_test(
+                Point::new(0.0, 0.0),
+                HitTestOptions::new(0.0, 0.25),
+            )
+            .expect("exact path hit testing must not overflow");
+        assert!(exact_hits.iter().any(|hit| hit.node_id() == id));
+    }
+
+    #[test]
+    fn exact_path_fill_preserves_tiny_non_degenerate_geometry() {
+        let mut doc = document();
+        let id = add_triangle_path(&mut doc, 1.0e-200);
+
+        let fill_hits = doc
+            .hit_test_fills(Point::new(0.0, 0.0), 0.0)
+            .expect("tiny finite path coordinates must be normalized relatively");
+        assert_eq!(fill_hits.len(), 1);
+        assert_eq!(fill_hits[0].node_id(), id);
+
+        let exact_hits = doc
+            .hit_test(
+                Point::new(0.0, 0.0),
+                HitTestOptions::new(0.0, 0.25),
+            )
+            .expect("tiny non-degenerate path must remain selectable");
+        assert!(exact_hits.iter().any(|hit| hit.node_id() == id));
     }
 }
 
@@ -1174,43 +1222,29 @@ fn inverse_point_and_scales(
     point: Point,
     world_tolerance: f64,
 ) -> Result<Option<(Point, f64, f64)>> {
-    let determinant = transform.a * transform.d - transform.b * transform.c;
-    if !determinant.is_finite() {
-        return Err(VectorError::InvalidGeometry(
-            "hit-test transform determinant is non-finite",
-        ));
-    }
-    if determinant.abs() <= f64::EPSILON {
-        // Singular transforms have no well-defined inverse. They remain visible in
-        // conservative bounds but are not considered an exact geometric hit.
+    let Some((inverse_a, inverse_b, inverse_c, inverse_d)) =
+        inverse_linear_components(transform)
+    else {
+        // Singular or unrepresentable inverses cannot produce an exact hit.
         return Ok(None);
-    }
-
-    let inverse_a = transform.d / determinant;
-    let inverse_b = -transform.b / determinant;
-    let inverse_c = -transform.c / determinant;
-    let inverse_d = transform.a / determinant;
+    };
     let relative_x = point.x - transform.e;
     let relative_y = point.y - transform.f;
     let local = Point::new(
         inverse_a * relative_x + inverse_c * relative_y,
         inverse_b * relative_x + inverse_d * relative_y,
     );
-    let inverse_scale = (inverse_a * inverse_a
-        + inverse_b * inverse_b
-        + inverse_c * inverse_c
-        + inverse_d * inverse_d)
-        .sqrt();
-    let max_scale = (transform.a * transform.a
-        + transform.b * transform.b
-        + transform.c * transform.c
-        + transform.d * transform.d)
-        .sqrt();
+    let inverse_scale = inverse_a.hypot(inverse_b).hypot(inverse_c).hypot(inverse_d);
+    let max_scale = transform
+        .a
+        .hypot(transform.b)
+        .hypot(transform.c)
+        .hypot(transform.d);
     let local_tolerance = world_tolerance * inverse_scale;
     if !local.is_finite()
         || !inverse_scale.is_finite()
         || !max_scale.is_finite()
-        || max_scale <= f64::EPSILON
+        || max_scale == 0.0
         || !local_tolerance.is_finite()
     {
         return Err(VectorError::InvalidGeometry(
@@ -1218,6 +1252,44 @@ fn inverse_point_and_scales(
         ));
     }
     Ok(Some((local, local_tolerance, max_scale)))
+}
+
+/// Inverts the 2×2 linear part after normalization. Using the raw determinant
+/// underflows for tiny zooms and overflows for large zooms even when the inverse
+/// itself is representable. The normalized determinant avoids both failure modes.
+fn inverse_linear_components(
+    transform: AffineTransform,
+) -> Option<(f64, f64, f64, f64)> {
+    if !transform.is_finite() {
+        return None;
+    }
+    let scale = transform
+        .a
+        .abs()
+        .max(transform.b.abs())
+        .max(transform.c.abs())
+        .max(transform.d.abs());
+    if scale == 0.0 {
+        return None;
+    }
+
+    let a = transform.a / scale;
+    let b = transform.b / scale;
+    let c = transform.c / scale;
+    let d = transform.d / scale;
+    let determinant = a * d - b * c;
+    if !determinant.is_finite() || determinant == 0.0 {
+        return None;
+    }
+
+    let inverse_a = (d / determinant) / scale;
+    let inverse_b = (-b / determinant) / scale;
+    let inverse_c = (-c / determinant) / scale;
+    let inverse_d = (a / determinant) / scale;
+    [inverse_a, inverse_b, inverse_c, inverse_d]
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some((inverse_a, inverse_b, inverse_c, inverse_d))
 }
 
 fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
@@ -1370,9 +1442,19 @@ fn subpath_has_non_collinear_area(points: &[Point]) -> bool {
     let Some(axis) = points.iter().copied().find(|point| *point != origin) else {
         return false;
     };
+
     points.iter().copied().any(|point| {
-        let cross =
-            (axis.x - origin.x) * (point.y - origin.y) - (axis.y - origin.y) * (point.x - origin.x);
+        // Scale before subtracting/multiplying: valid f64 coordinates can still
+        // overflow a raw cross product and make a real area look degenerate.
+        let scale = coordinate_scale(origin, axis, point);
+        let origin_x = origin.x / scale;
+        let origin_y = origin.y / scale;
+        let axis_x = axis.x / scale;
+        let axis_y = axis.y / scale;
+        let point_x = point.x / scale;
+        let point_y = point.y / scale;
+        let cross = (axis_x - origin_x) * (point_y - origin_y)
+            - (axis_y - origin_y) * (point_x - origin_x);
         cross.is_finite() && cross != 0.0
     })
 }
@@ -1383,44 +1465,15 @@ fn path_contains_fill(
     fill_rule: FillRule,
     tolerance: f64,
 ) -> Result<bool> {
-    let mut even_odd_inside = false;
-    let mut winding_number = 0i64;
-    for subpath in subpaths {
+    // Keep the exact-path API on the same overflow-safe edge and winding logic
+    // as polygon fill testing. Degenerate open lines have no fill area, even
+    // when tolerance is non-zero; they remain selectable through a stroke.
+    let rings = subpaths.iter().filter_map(|subpath| {
         let points = &subpath.points;
-        if points.len() < 3 || !subpath_has_non_collinear_area(points) {
-            // Degenerate open lines have no fill area, even when the fill tolerance
-            // is non-zero. They remain selectable through an explicit stroke.
-            continue;
-        }
-        // Fill closes every subpath implicitly, including subpaths without Close.
-        for index in 0..points.len() {
-            let start = points[index];
-            let end = points[(index + 1) % points.len()];
-            let (distance, _) = segment_distance(point, start, end)?;
-            if distance <= tolerance {
-                return Ok(true);
-            }
-            let crosses = (start.y > point.y) != (end.y > point.y);
-            if crosses {
-                let x_intersection =
-                    start.x + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
-                if x_intersection > point.x {
-                    even_odd_inside = !even_odd_inside;
-                }
-            }
-            let is_left =
-                (end.x - start.x) * (point.y - start.y) - (point.x - start.x) * (end.y - start.y);
-            if start.y <= point.y && end.y > point.y && is_left > 0.0 {
-                winding_number += 1;
-            } else if start.y > point.y && end.y <= point.y && is_left < 0.0 {
-                winding_number -= 1;
-            }
-        }
-    }
-    Ok(match fill_rule {
-        FillRule::EvenOdd => even_odd_inside,
-        FillRule::NonZero => winding_number != 0,
-    })
+        (points.len() >= 3 && subpath_has_non_collinear_area(points))
+            .then_some(points.as_slice())
+    });
+    point_in_rings(rings, point, tolerance, fill_rule)
 }
 
 fn stroke_contains_point(

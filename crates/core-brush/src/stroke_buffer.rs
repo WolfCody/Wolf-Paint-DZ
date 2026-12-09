@@ -13,7 +13,7 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind, BrushTip};
+use crate::brush::{Brush, BrushKind, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
@@ -460,13 +460,19 @@ impl StrokeBuffer {
         }
 
         let pressure = brush.pressure_curve.apply(pressure).clamp(0.01, 1.0);
-        let radius = (brush.size * 0.5 * pressure).max(0.5);
-        let radius_ceil = radius.ceil() as i32;
+        // Brush is a public core type, so callers outside the Android UI can
+        // provide arbitrary finite sizes. Keep raster geometry inside the same
+        // range enforced by EditorRuntime before converting it to integer bounds.
+        let brush_size = brush.size.clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
+        let radius = (brush_size * 0.5 * pressure).max(0.5);
+        let radius_ceil = radius.ceil() as u32;
         let rect = PixelRect {
-            x: (cx - radius).floor() as i32 - 1,
-            y: (cy - radius).floor() as i32 - 1,
-            width: radius_ceil as u32 * 2 + 2,
-            height: radius_ceil as u32 * 2 + 2,
+            // Float-to-int casts saturate, but subtracting the one-pixel margin
+            // from i32::MIN would still overflow in debug builds.
+            x: ((cx - radius).floor() as i32).saturating_sub(1),
+            y: ((cy - radius).floor() as i32).saturating_sub(1),
+            width: radius_ceil.saturating_mul(2).saturating_add(2),
+            height: radius_ceil.saturating_mul(2).saturating_add(2),
         };
         let Some(clip) = clip_to_canvas(rect, canvas_w, canvas_h) else {
             return Ok(());

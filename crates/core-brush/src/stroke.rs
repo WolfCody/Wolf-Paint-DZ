@@ -322,6 +322,35 @@ mod tests {
     use core_raster::TileCoord;
 
     #[test]
+    fn finite_extreme_negative_coordinates_do_not_overflow_pixel_rect_origin() {
+        let mut store = TileStore::new();
+        let brush = Brush::default();
+
+        let stroke = StrokeState::begin(-f32::MAX, -f32::MAX, 1.0, &mut store, 64, 64, &brush)
+            .expect("finite coordinates outside the canvas should be ignored safely");
+
+        assert!(store.is_empty());
+        stroke.cancel(&mut store);
+    }
+
+    #[test]
+    fn oversized_finite_brush_is_clamped_before_integer_bounds_are_built() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            size: f32::MAX,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+
+        let stroke = StrokeState::begin(32.0, 32.0, 1.0, &mut store, 64, 64, &brush)
+            .expect("finite oversized brush should be bounded safely");
+
+        assert_eq!(store.pixel(32, 32)[3], 255);
+        stroke.cancel(&mut store);
+        assert!(store.is_empty());
+    }
+
+    #[test]
     fn zoom_out_keeps_dab_spacing_at_least_half_a_screen_pixel() {
         let brush = Brush {
             size: 1.0,
