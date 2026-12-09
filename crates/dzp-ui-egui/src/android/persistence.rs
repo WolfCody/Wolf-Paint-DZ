@@ -588,7 +588,7 @@ impl DzpApp {
                     filename,
                     "application/octet-stream",
                     "Download/WolfPaint",
-                    crate::saf_transfer::MAX_PROJECT_TRANSFER_BYTES,
+                    storage::MAX_PROJECT_TRANSFER_BYTES,
                 );
             }
             Err(error) => {
@@ -624,7 +624,7 @@ impl DzpApp {
             filename,
             "image/png",
             "Pictures/WolfPaint",
-            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+            storage::MAX_RASTER_EXPORT_BYTES,
         );
     }
 
@@ -655,7 +655,7 @@ impl DzpApp {
             filename,
             "image/jpeg",
             "Pictures/WolfPaint",
-            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+            storage::MAX_RASTER_EXPORT_BYTES,
         );
     }
 
@@ -686,7 +686,7 @@ impl DzpApp {
             filename,
             "image/webp",
             "Pictures/WolfPaint",
-            crate::saf_transfer::MAX_RASTER_EXPORT_BYTES,
+            storage::MAX_RASTER_EXPORT_BYTES,
         );
     }
 
