@@ -988,10 +988,10 @@ fn remove_node_from(nodes: &mut Vec<VectorNode>, id: NodeId) -> Option<VectorNod
         return Some(nodes.remove(index));
     }
     for node in nodes {
-        if let NodeKind::Group { children } = &mut node.kind {
-            if let Some(removed) = remove_node_from(children, id) {
-                return Some(removed);
-            }
+        if let NodeKind::Group { children } = &mut node.kind
+            && let Some(removed) = remove_node_from(children, id)
+        {
+            return Some(removed);
         }
     }
     None
@@ -1002,10 +1002,10 @@ fn find_node_mut(nodes: &mut [VectorNode], id: NodeId) -> Option<&mut VectorNode
         if node.id == id {
             return Some(node);
         }
-        if let NodeKind::Group { children } = &mut node.kind {
-            if let Some(found) = find_node_mut(children, id) {
-                return Some(found);
-            }
+        if let NodeKind::Group { children } = &mut node.kind
+            && let Some(found) = find_node_mut(children, id)
+        {
+            return Some(found);
         }
     }
     None
