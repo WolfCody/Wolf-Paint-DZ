@@ -440,6 +440,7 @@ impl DzpApp {
                         can_undo: true,
                         can_redo: true,
                         settings_open: self.show_settings,
+                        compact_phone: phone_layout,
                     },
                 );
 
@@ -489,6 +490,25 @@ impl DzpApp {
                     }
                 }
             });
+
+        // On phones, keep a dedicated gear pinned to the safe-area corner.
+        // This shortcut is independent of the horizontally scrollable toolbar.
+        if phone_layout
+            && crate::ui::top_bar::show_compact_settings_button(
+                ui.ctx(),
+                safe_area_rect,
+                self.show_settings,
+            )
+        {
+            self.show_settings = !self.show_settings;
+            if self.show_settings {
+                self.show_brush = false;
+                self.show_layers = false;
+                self.show_color_picker = false;
+                self.quick_eyedropper_press = None;
+                self.canvas_input_gate.finish();
+            }
+        }
 
         let dock_layers = self.runtime.layers();
         let active_layer_label = dock_layers
@@ -599,7 +619,6 @@ impl DzpApp {
             );
         }
 
-        let phone_layout = crate::ui::floating_drawers::is_phone(ui.ctx());
         // Keep phone drawer sizing independent of saved/rendered window geometry.
         // This prevents a short first-frame drawer from shrinking its own content.
         let (phone_drawer_width, rotated_drawer_width, phone_drawer_height) =
