@@ -324,6 +324,22 @@ impl DzpApp {
         }
     }
 
+    fn apply_builtin_brush_preset(&mut self, index: usize) {
+        let Some(preset) = core_brush::BUILTIN_BRUSH_PRESETS.get(index).copied() else {
+            return;
+        };
+        let mut settings = self.runtime.brush_settings();
+        settings.tip = preset.tip;
+        settings.hardness = preset.hardness;
+        settings.flow = preset.flow;
+        settings.opacity = preset.opacity;
+        settings.angle_degrees = preset.angle_degrees;
+        settings.eraser = false;
+        let result = self.runtime.set_brush_settings(settings);
+        self.record_result(result);
+        self.brush_profile = index;
+    }
+
     fn record_result(&mut self, result: core_model::Result<()>) {
         if let Err(error) = result {
             self.last_error = Some(error.to_string());
@@ -505,6 +521,10 @@ impl DzpApp {
                 dock_actions = crate::ui::bottom_dock::show_bottom_dock(
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
+                        brush_active: !dock_brush.eraser
+                            && dock_brush.tip != core_brush::BrushTip::Smudge,
+                        smudge_active: !dock_brush.eraser
+                            && dock_brush.tip == core_brush::BrushTip::Smudge,
                         eraser_active: dock_brush.eraser,
                         current_color: Color32::from_rgba_unmultiplied(
                             dock_brush.color[0],
@@ -528,9 +548,60 @@ impl DzpApp {
         use crate::ui::bottom_dock::BottomDockAction as DockAction;
         for action in dock_actions {
             match action {
-                DockAction::ToolTap => {
-                    let eraser = !self.runtime.brush_settings().eraser;
-                    self.runtime.set_eraser_enabled(eraser);
+                DockAction::OpenBrushLibrary => {
+                    let mut settings = self.runtime.brush_settings();
+                    if settings.eraser {
+                        settings.eraser = false;
+                        let result = self.runtime.set_brush_settings(settings);
+                        self.record_result(result);
+                    }
+                    if settings.tip == core_brush::BrushTip::Smudge {
+                        let fallback = if self.brush_profile < core_brush::BUILTIN_BRUSH_PRESETS.len()
+                            && core_brush::BUILTIN_BRUSH_PRESETS[self.brush_profile].tip
+                                != core_brush::BrushTip::Smudge
+                        {
+                            Some(self.brush_profile)
+                        } else {
+                            core_brush::BUILTIN_BRUSH_PRESETS
+                                .iter()
+                                .position(|preset| preset.tip == core_brush::BrushTip::Round)
+                        };
+                        if let Some(index) = fallback {
+                            self.apply_builtin_brush_preset(index);
+                        }
+                    }
+                    self.show_settings = false;
+                    let open = !self.show_brush;
+                    self.show_brush = open;
+                    if open {
+                        self.show_layers = false;
+                        self.show_color_picker = false;
+                    }
+                }
+                DockAction::SelectSmudge => {
+                    let smudge = core_brush::BUILTIN_BRUSH_PRESETS
+                        .iter()
+                        .position(|preset| preset.name.eq_ignore_ascii_case("Smudge"))
+                        .or_else(|| {
+                            core_brush::BUILTIN_BRUSH_PRESETS
+                                .iter()
+                                .position(|preset| preset.tip == core_brush::BrushTip::Smudge)
+                        });
+                    if let Some(index) = smudge {
+                        self.apply_builtin_brush_preset(index);
+                    }
+                    self.show_settings = false;
+                    self.show_brush = false;
+                    self.show_layers = false;
+                    self.show_color_picker = false;
+                }
+                DockAction::SelectEraser => {
+                    let result = self.runtime.set_eraser_enabled(true);
+                    self.record_result(result);
+                    self.show_settings = false;
+                    self.show_brush = false;
+                    self.show_layers = false;
+                    self.show_color_picker = false;
                 }
                 DockAction::OpenColorPicker => {
                     self.show_settings = false;
@@ -547,12 +618,6 @@ impl DzpApp {
                         self.show_brush = false;
                         self.show_color_picker = false;
                     }
-                }
-                DockAction::OpenBrushSettings => {
-                    self.show_settings = false;
-                    self.show_brush = true;
-                    self.show_layers = false;
-                    self.show_color_picker = false;
                 }
                 DockAction::ResetZoom => {
                     self.runtime.set_viewport_zoom(1.0);
