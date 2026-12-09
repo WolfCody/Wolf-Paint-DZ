@@ -36,7 +36,7 @@
 - [ ] Define undo/redo snapshots or deltas without duplicating unbounded scene payloads.
 - [ ] Add allocation-failure injection and transactional mutation tests for every tree operation.
 
-**Current scope note:** text bounds are font-metric estimates; path bounds use the control hull and a conservative arc envelope. Hit testing returns AABB candidates, not exact geometric hits. The new path flattener is local-coordinate geometry only: consumers must apply transforms, and it is not yet wired to fill/stroke hit-testing, rendering or editor selection. Selection is an ID holder and is not yet wired to the editor or history.
+**Current scope note:** text bounds are font-metric estimates; path bounds use the control hull and a conservative arc envelope. Hit testing returns AABB candidates, not exact geometric hits. The canonical path flattener is `core-vector::flatten_path` in `flatten.rs`, with explicit tolerance, segment and subpath budgets; output remains in local coordinates, so consumers must apply transforms. It is not yet wired to fill/stroke hit-testing, rendering or editor selection. Selection is an ID holder and is not yet wired to the editor or history.
 
 
 ### 3.3 Styling and rasterization
