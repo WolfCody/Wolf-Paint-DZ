@@ -24,6 +24,9 @@ pub struct TopBarState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub settings_open: bool,
+    /// Phone layouts render Settings as a pinned overlay so it stays visible
+    /// even when the compact toolbar is clipped by an Android viewport inset.
+    pub compact_phone: bool,
 }
 
 /// Compact single-row toolbar. Drawing tools and panels live in the bottom dock.
@@ -116,9 +119,10 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                 {
                     actions.push(TopBarAction::Redo);
                 }
-                if icon_button_sized(ui, VectorIcon::Settings, state.settings_open, true, 44.0)
-                    .on_hover_text("Editor settings")
-                    .clicked()
+                if !state.compact_phone
+                    && icon_button_sized(ui, VectorIcon::Settings, state.settings_open, true, 44.0)
+                        .on_hover_text("Editor settings")
+                        .clicked()
                 {
                     actions.push(TopBarAction::OpenSettings);
                 }
@@ -126,4 +130,41 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
         });
 
     actions
+}
+
+
+/// Displays the phone Settings control independently of the scrollable top toolbar.
+/// The dedicated hit target remains pinned to the safe-area corner on portrait screens.
+pub fn show_compact_settings_button(
+    ctx: &egui::Context,
+    safe_rect: egui::Rect,
+    settings_open: bool,
+) -> bool {
+    let position = egui::pos2(
+        (safe_rect.right() - 56.0).max(safe_rect.left() + 4.0),
+        safe_rect.top() + 4.0,
+    );
+    let mut clicked = false;
+    egui::Area::new(egui::Id::new("dzp-compact-settings-shortcut"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(position)
+        .show(ctx, |ui| {
+            egui::Frame::default()
+                .fill(egui::Color32::from_rgb(19, 24, 31))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(44)))
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::same(2))
+                .show(ui, |ui| {
+                    clicked = icon_button_sized(
+                        ui,
+                        VectorIcon::Settings,
+                        settings_open,
+                        true,
+                        48.0,
+                    )
+                    .on_hover_text("Editor settings")
+                    .clicked();
+                });
+        });
+    clicked
 }
