@@ -7,7 +7,7 @@
 ```text
 src/ui/
 ├── top_bar.rs          # one-row icon toolbar and typed action output
-├── side_brush_rail.rs  # vertical Size/Opacity controls and quick actions
+├── side_brush_rail.rs  # movable Size/Opacity sidebar and phone shelf
 ├── floating_drawers.rs # tool drawers plus a safe-area settings sheet
 ├── compact_hud.rs      # two-line lower-left diagnostics
 ├── icon.rs             # egui Painter vector icons and touch-sized targets
@@ -21,10 +21,10 @@ The components are presentation-only. Toolbar and rail actions call the existing
 
 - The bottom dock keeps Brush/Eraser, Brushes, Color and Layers visible as separately labeled actions. Color sampling is a canvas gesture, not a separate dock mode; the active panel/tool receives a visible state cue.
 - Dock controls retain 48 dp touch targets. The dock scrolls horizontally on narrow phones rather than compressing its controls. Less frequent viewport, import, export and diagnostic actions remain under More.
-- The editor top bar is one 52 dp row with Gallery, File, Undo, Redo and a dedicated Settings gear. The File menu contains Save, Save As, Open, Import, PNG/JPEG/WebP export and viewport reset. The Settings gear opens a near-full-screen sheet with a fixed header and independent scrolling; it exposes interface, gesture, drawing, workspace and file-related preferences.
+- The editor top bar is one 52 dp row with Gallery, File, Undo and Redo. On phones, a separate Settings gear is pinned to the upper-right safe-area corner so it remains available independently of toolbar clipping; on wider layouts, Settings stays in the top row. The File menu contains Save, Save As, Open, Import, PNG/JPEG/WebP export and viewport reset. Settings opens a near-full-screen sheet with a fixed header and independent scrolling; it exposes interface, gesture, drawing, workspace and file-related preferences.
 - Pinch zoom remains in the viewport gesture path; the side rail exposes a conditional 100% reset.
-- On phones, Brush Size and Opacity use a compact two-row horizontal shelf above the bottom dock, so a tall vertical rail does not consume the canvas edge. On tablets, the vertical sliders remain at the non-dominant hand edge. Right-handed layout places the tablet rail on the left; left-handed layout places it on the right.
-- The quick brush controls can be hidden from Settings. A centered translucent brush preview appears while a size or opacity control is dragged.
+- On phones, Brush Size and Opacity use a compact two-row floating shelf above the bottom dock. A dedicated 44 dp grip moves it anywhere inside the safe canvas area; a header button collapses or expands it. The shelf is clamped to the safe viewport and no longer re-anchors itself to the bottom on every frame. On tablets, a vertical Size/Opacity sidebar follows the same movable/collapsible interaction and starts at the non-dominant hand edge. Right-handed layout defaults to the left; left-handed layout defaults to the right.
+- The Size/Opacity controls can be hidden from Settings or reset to their default position from the Settings sheet. A centered translucent brush preview appears while a size or opacity control is dragged.
 - Below 600 dp, Brush settings, Layers and Color use foreground tool drawers. App-wide Settings is deliberately different: it uses a centered, near-full-screen safe-area sheet with a fixed Done header, a modal backdrop and its own vertical scroll area. Its width and scroll height are recalculated from the current safe viewport on every frame, not from the last rendered window size. Tool drawers retain the same safe-viewport sizing rule to prevent recursive height shrinking. The HSV field contracts to the actual drawer width rather than overflowing. Tool drawers remain pass-through outside their bounds; the Settings sheet blocks canvas input while open.
 - Phone tool drawers have a dedicated 44 dp corner grip for immediate movement and retain the 400 ms header-hold drag as a second option. The rotate control switches panel proportions between portrait and landscape in 90° steps; text and controls remain upright. Drawers can be collapsed, expanded or closed. They are not edge-resizable in the compact phone presentation. The Settings sheet is not draggable, rotated or collapsible, so its controls stay in a predictable place.
 - At 600 dp and above, the panels use independent egui windows with native move/resize/collapse chrome. Their geometry is clamped to the current safe content rectangle.
