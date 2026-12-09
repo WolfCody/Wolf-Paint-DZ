@@ -1,6 +1,17 @@
 # Image import, transform and project persistence — implementation contract
 
-**Status on main 8840998b8e5bf7b2409f6c826307e7dadd409706 (2026-12-08):** projective geometry, bounded Android image decode, the framework NativeActivity `ACTION_OPEN_DOCUMENT` picker, Rust-owned transform preview, move/scale/rotate, perspective-corner editing, transactional Apply into one sparse raster layer/Undo operation, and non-destructive Cancel are implemented. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. User-selected RPX SAF Open/Save As and flattened PNG export are now implemented through NativeActivity; flattened JPEG/WebP remain unimplemented.
+**Current status on main (2026-12-09):** image import uses the built-in egui file browser over Android-accessible locations, bounded local-file staging, Android BitmapFactory through Rust JNI, Rust-owned transform preview, move/scale/rotate, perspective-corner editing and transactional Apply into one sparse raster layer/Undo operation. RPX v1 save/open, app-private autosave/recovery and the persistent gallery are implemented. RPX exports use MediaStore Downloads; PNG/JPEG/lossless-WebP exports use MediaStore Images. The custom Java Activity and SAF Activity-result flow have been retired. Historical SAF milestones below remain for provenance only and are superseded by the current implementation addendum.
+
+## Current zero-Java Android file flow — 2026-12-09
+
+This addendum supersedes the historical SAF and Java-adapter milestones below.
+
+- The launcher is the Android framework `android.app.NativeActivity`; no project-owned Java/Kotlin source or `onActivityResult` callback remains.
+- The egui file browser opens RPX files and images in locations that Android makes accessible to the app. Image sources are size-checked and staged atomically into the app-private directory before bounded BitmapFactory decoding through Rust JNI.
+- The existing Rust image transform preview, Cancel, transactional Apply, sparse raster layer creation and single Undo operation remain the authoritative import pipeline.
+- RPX is exported to MediaStore Downloads at `Download/WolfPaint`. PNG/JPEG/lossless-WebP are exported to MediaStore Images at `Pictures/WolfPaint`. The Rust encoders create bounded staging files; MediaStore streaming uses a reusable 64 KiB JNI buffer, `IS_PENDING`, byte-count verification and deletion of incomplete rows on error.
+- Android scoped storage is not bypassed: `READ_MEDIA_IMAGES` / `READ_MEDIA_VISUAL_USER_SELECTED` are image permissions, not generic access to third-party RPX files in Documents/Downloads. The browser reports inaccessible locations rather than promising unrestricted access.
+- The app remains offline-only; no INTERNET permission or MANAGE_EXTERNAL_STORAGE is requested.
 
 ## Product behavior
 
@@ -155,7 +166,7 @@ This section supersedes earlier milestone paragraphs above wherever they say tha
 - Apply rasterizes the preview into a new sparse raster layer and records exactly one created-layer history entry. Undo removes the import and Redo restores it (PR #243).
 - Layer/tile snapshot allocation is fallible; if a snapshot reservation or tile allocation cannot be completed, the operation returns an error without publishing a partial layer/history transition (PRs #244–#246).
 
-The bridge used by the image picker is a small Java/JNI platform adapter, not the legacy ViewModel-to-Rust raster command queue. It remains a known boundary if the final requirement is zero project-owned Java/JNI code.
+Historical note: the earlier image-picker bridge used a small Java/JNI Activity adapter. That adapter and its Activity-result callback path have since been removed; current code uses the egui browser and Rust JNI to call platform image decoding.
 
 ### Implementation sequence status
 
