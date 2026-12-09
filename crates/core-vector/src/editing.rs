@@ -177,7 +177,7 @@ impl VectorDocument {
         let layer = self.layer_mut(layer_id)?;
         if layer.locked { return Err(VectorError::LayerLocked); }
         let node = find_node_mut(&mut layer.nodes, id).ok_or(VectorError::MissingNode)?;
-        if matches!(node.kind, NodeKind::Group { .. }) || matches!(geometry, NodeKind::Group { .. }) {
+        if matches!(&node.kind, NodeKind::Group { .. }) || matches!(&geometry, NodeKind::Group { .. }) {
             return Err(VectorError::InvalidGeometry("group structure cannot be replaced as leaf geometry"));
         }
         let replacement = VectorNode {
@@ -371,7 +371,8 @@ fn local_bounds(node: &VectorNode) -> Result<Option<Bounds>> {
                     crate::PathCommand::ArcTo { radius_x, radius_y, to, .. } => {
                         if let Some(from) = current {
                             // Conservative envelope; the exact arc sweep is a later narrow phase.
-                            let radius = radius_x.hypot(*radius_y) * 2.0;
+                            let chord = (to.x - from.x).hypot(to.y - from.y);
+                            let radius = chord + radius_x.hypot(*radius_y) * 2.0;
                             builder.include(Point::new(from.x - radius, from.y - radius))?;
                             builder.include(Point::new(from.x + radius, from.y + radius))?;
                             builder.include(Point::new(to.x - radius, to.y - radius))?;
@@ -714,7 +715,7 @@ mod tests {
         })).unwrap();
         let updated = find_node(&document.layers()[0].nodes, id).unwrap();
         assert_eq!(updated.id, id);
-        assert!(matches!(updated.kind, NodeKind::Circle(_)));
+        assert!(matches!(&updated.kind, NodeKind::Circle(_)));
         assert_eq!(document.validate(), Ok(()));
     }
 
@@ -728,7 +729,7 @@ mod tests {
         assert!(document.set_node_geometry(layer, id, NodeKind::Circle(CircleGeometry {
             center: Point::new(f64::NAN, 1.0), radius: 4.0,
         })).is_err());
-        assert!(matches!(find_node(&document.layers()[0].nodes, id).unwrap().kind, NodeKind::Rect(_)));
+        assert!(matches!(&find_node(&document.layers()[0].nodes, id).unwrap().kind, NodeKind::Rect(_)));
         document.set_layer_locked(layer, true).unwrap();
         assert_eq!(document.move_node(layer, id, None, 0), Err(VectorError::LayerLocked));
         assert_eq!(document.validate(), Ok(()));
