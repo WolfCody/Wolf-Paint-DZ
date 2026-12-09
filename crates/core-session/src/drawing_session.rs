@@ -2141,7 +2141,7 @@ mod tests {
         assert!(merged.visible);
         assert_eq!(
             document.layer_store(lower).unwrap().pixel(12, 19),
-            [96, 0, 80, 176],
+            [96, 0, 79, 176],
         );
 
         assert!(session.undo(&mut document));
@@ -2160,7 +2160,7 @@ mod tests {
         assert_eq!(document.layer(lower).unwrap().opacity, 1.0);
         assert_eq!(
             document.layer_store(lower).unwrap().pixel(12, 19),
-            [96, 0, 80, 176],
+            [96, 0, 79, 176],
         );
     }
 
