@@ -527,6 +527,7 @@ impl StrokeBuffer {
         self.tiles.len()
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // The dab hot path receives explicit geometry and brush inputs to avoid temporary allocations.
     pub(crate) fn accumulate_dab_and_preview(
         &mut self,
