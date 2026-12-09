@@ -1,0 +1,27 @@
+name: Temporary formatter export
+
+on:
+  push:
+    branches:
+      - fix/vector-duplicate-api-and-editing-format-2026-12-09
+
+permissions:
+  contents: read
+
+jobs:
+  rustfmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned rustfmt
+        run: rustup component add rustfmt
+      - name: Format Rust workspace
+        run: cargo fmt --all
+      - name: Export formatted vector files
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustfmt-vector-export
+          path: |
+            crates/core-vector/src/lib.rs
+            crates/core-vector/src/editing.rs
+          if-no-files-found: error
