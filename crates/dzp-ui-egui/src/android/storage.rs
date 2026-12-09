@@ -92,7 +92,6 @@ pub(crate) fn take_event() -> Option<ExportEvent> {
     }
 }
 
-
 /// Requests the narrow media-reading permission needed by the built-in image
 /// browser. NativeActivity has no Activity-result callback; the UI retries
 /// directory enumeration after Android returns the Activity to the foreground.
@@ -105,9 +104,8 @@ pub(crate) fn request_image_permission(app: &AndroidApp) {
                 AndroidActivity => "android/app/Activity"
             }
             let activity_raw: jni::sys::jobject = app.activity_as_ptr() as _;
-            let activity = unsafe {
-                env.as_cast_raw::<jni::refs::Global<AndroidActivity>>(&activity_raw)?
-            };
+            let activity =
+                unsafe { env.as_cast_raw::<jni::refs::Global<AndroidActivity>>(&activity_raw)? };
             let sdk_level = env
                 .get_static_field(
                     jni_str!("android/os/Build$VERSION"),
@@ -126,11 +124,7 @@ pub(crate) fn request_image_permission(app: &AndroidApp) {
                 &["android.permission.READ_EXTERNAL_STORAGE"]
             };
 
-            let array = JObjectArray::<JObject>::new(
-                env,
-                permissions.len(),
-                &JObject::null(),
-            )?;
+            let array = JObjectArray::<JObject>::new(env, permissions.len(), &JObject::null())?;
             for (index, permission) in permissions.iter().enumerate() {
                 let permission = env.new_string(permission)?;
                 array.set_element(env, index, &permission)?;
