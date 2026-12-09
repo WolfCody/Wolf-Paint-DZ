@@ -614,9 +614,7 @@ fn local_fill_contains(
             };
             let flattened = flatten_path(path, options)?;
             Ok(point_in_rings(
-                flattened
-                    .iter()
-                    .map(|subpath| subpath.points.as_slice()),
+                flattened.iter().map(|subpath| subpath.points.as_slice()),
                 point,
                 tolerance,
                 node.style.fill_rule,
