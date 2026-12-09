@@ -776,8 +776,7 @@ impl DzpApp {
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
         ui.add(
-            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0)
-                .text("Floating panel opacity"),
+            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"),
         );
 
         ui.separator();
@@ -797,8 +796,7 @@ impl DzpApp {
                 self.quick_eyedropper_enabled,
                 egui::Slider::new(
                     &mut delay_ms,
-                    preferences::MIN_EYEDROPPER_DELAY_MS
-                        ..=preferences::MAX_EYEDROPPER_DELAY_MS,
+                    preferences::MIN_EYEDROPPER_DELAY_MS..=preferences::MAX_EYEDROPPER_DELAY_MS,
                 )
                 .text("Activation delay"),
             )
