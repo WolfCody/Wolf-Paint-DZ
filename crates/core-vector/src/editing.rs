@@ -1014,7 +1014,6 @@ mod tests {
         );
         assert_eq!(document.validate(), Ok(()));
     }
-
     #[test]
     fn miter_stroke_bounds_include_the_configured_miter_extension() {
         let mut document = document();
