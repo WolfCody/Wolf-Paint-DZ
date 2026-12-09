@@ -161,14 +161,14 @@ pub(crate) fn launch_local_file(
             );
             let _ = fs::remove_file(&worker_path);
             match result {
-                Ok(Ok(Ok(decoded))) => set_event(ImagePickerEvent::Picked {
+                Ok(Ok(decoded)) => set_event(ImagePickerEvent::Picked {
                     width: decoded.width,
                     height: decoded.height,
                     rgba: decoded.rgba,
                     display_name,
                 }),
-                Ok(Ok(Err(message))) => set_event(ImagePickerEvent::Failed(message)),
-                Ok(Err(error)) | Err(error) => set_event(ImagePickerEvent::Failed(format!(
+                Ok(Err(message)) => set_event(ImagePickerEvent::Failed(message)),
+                Err(error) => set_event(ImagePickerEvent::Failed(format!(
                     "Unable to decode selected image: {error}"
                 ))),
             }
