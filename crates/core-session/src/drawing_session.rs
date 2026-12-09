@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState, StylusInput};
-use core_history::{History, StrokeEntry, TileSnapshot};
+use core_history::{History, LayerPresentationState, StrokeEntry, TileSnapshot};
 use core_model::raster_layer::LayerId;
 use core_model::{Document, DocumentMode, Result, RpxError};
 use core_render::compositor::RenderWorkspace;
@@ -268,6 +268,21 @@ impl DrawingSession {
         let lower_layer = document.layer_ids()[upper_index - 1];
         let prepared = document.prepare_layer_merge(lower_layer, upper_layer)?;
 
+        let lower_metadata = document.layer(lower_layer).ok_or_else(|| {
+            RpxError::Internal("Merge Down destination layer metadata is missing".into())
+        })?;
+        let upper_metadata = document.layer(upper_layer).ok_or_else(|| {
+            RpxError::Internal("Merge Down source layer metadata is missing".into())
+        })?;
+        let lower_before = LayerPresentationState {
+            visible: lower_metadata.visible,
+            opacity: lower_metadata.opacity,
+        };
+        let lower_after = LayerPresentationState {
+            visible: lower_metadata.visible || upper_metadata.visible,
+            opacity: 1.0,
+        };
+
         let lower_store = document.layer_store(lower_layer).ok_or_else(|| {
             RpxError::Internal("Merge Down destination tile store is missing".into())
         })?;
@@ -303,6 +318,8 @@ impl DrawingSession {
                 tiles: tile_snapshots,
             },
             upper_snapshot,
+            lower_before,
+            lower_after,
         ) {
             return Err(RpxError::ResourceLimit {
                 requested_bytes: error.requested_bytes,
@@ -2161,6 +2178,52 @@ mod tests {
         assert_eq!(
             document.layer_store(lower).unwrap().pixel(12, 19),
             [96, 0, 79, 176],
+        );
+    }
+
+
+    #[test]
+    fn merge_down_undo_redo_restores_lower_layer_visibility_and_opacity() {
+        let (mut document, mut session, lower) = setup();
+        let upper = document.add_layer("Top").unwrap();
+        document.set_pixel(lower.0, 12, 19, 0xFF00_00FF).unwrap();
+        document.set_pixel(upper.0, 12, 19, 0x80_FF0000).unwrap();
+        document.set_layer_visible(lower, false).unwrap();
+        document.set_layer_opacity(lower, 0.4).unwrap();
+        document.set_layer_opacity(upper, 0.8).unwrap();
+        session.set_active_layer(&document, upper).unwrap();
+
+        session.merge_layer_down(&mut document).unwrap();
+        let merged = document.layer(lower).unwrap();
+        assert!(merged.visible);
+        assert_eq!(merged.opacity, 1.0);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(12, 19),
+            [102, 0, 0, 102]
+        );
+
+        assert!(session.undo(&mut document));
+        let restored_lower = document.layer(lower).unwrap();
+        assert!(!restored_lower.visible);
+        assert_eq!(restored_lower.opacity, 0.4);
+        assert!(document.layer(upper).unwrap().visible);
+        assert_eq!(document.layer(upper).unwrap().opacity, 0.8);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(12, 19),
+            [0, 0, 255, 255]
+        );
+        assert_eq!(
+            document.layer_store(upper).unwrap().pixel(12, 19),
+            [128, 0, 0, 128]
+        );
+
+        assert!(session.redo(&mut document));
+        let redone_lower = document.layer(lower).unwrap();
+        assert!(redone_lower.visible);
+        assert_eq!(redone_lower.opacity, 1.0);
+        assert_eq!(
+            document.layer_store(lower).unwrap().pixel(12, 19),
+            [102, 0, 0, 102]
         );
     }
 
