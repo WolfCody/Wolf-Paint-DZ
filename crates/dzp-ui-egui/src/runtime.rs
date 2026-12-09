@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use core_brush::{BrushTip, PressureCurve};
+use core_brush::{BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE, PressureCurve};
 use core_model::raster_layer::LayerId;
 use core_model::{
     CanvasSize, Document, DocumentMode, Engine, EngineConfig, Handle, MAX_JOURNAL_RECORD_BYTES,
@@ -1316,7 +1316,7 @@ impl EditorRuntime {
 
     pub fn set_brush_settings(&mut self, settings: BrushSettings) -> Result<()> {
         if !settings.size.is_finite()
-            || !(1.0..=1000.0).contains(&settings.size)
+            || !(MIN_BRUSH_SIZE..=MAX_BRUSH_SIZE).contains(&settings.size)
             || !settings.hardness.is_finite()
             || !(0.0..=1.0).contains(&settings.hardness)
             || !settings.opacity.is_finite()
