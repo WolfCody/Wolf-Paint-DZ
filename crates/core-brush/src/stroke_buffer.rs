@@ -459,7 +459,7 @@ impl StrokeBuffer {
             return Ok(());
         }
 
-        let pressure = pressure.clamp(0.01, 1.0);
+        let pressure = brush.pressure_curve.apply(pressure).clamp(0.01, 1.0);
         let radius = (brush.size * 0.5 * pressure).max(0.5);
         let radius_ceil = radius.ceil() as i32;
         let rect = PixelRect {
