@@ -419,14 +419,14 @@ impl VectorDocument {
         Ok(hits)
     }
 
-    /// Exact fill and centerline-stroke hit testing in topmost-first paint order.
+    /// Geometric fill and centerline-stroke hit testing in topmost-first paint order.
     ///
     /// Curves are flattened under an explicit error/segment budget. Fill obeys the
     /// node's EvenOdd or NonZero rule, including SVG's implicit closing of open
-    /// subpaths. Stroke width, dash intervals and the caller's world-space tolerance
-    /// are evaluated in each node's local coordinate system after inverting transforms.
+    /// subpaths. Stroke width and dash intervals are measured against the flattened
+    /// centerline in local coordinates. Cap/join silhouettes remain renderer-owned.
     ///
-    /// Text uses its conservative font-metric bounds until text shaping/outlines are
+    /// Text uses conservative font-metric bounds until text shaping/outlines are
     /// provided by the renderer. Opaque SVG fragments are intentionally not pickable.
     pub fn hit_test(&self, point: Point, options: HitTestOptions) -> Result<Vec<VectorHit>> {
         validate_point(point)?;
@@ -1009,8 +1009,10 @@ fn collect_exact_hits(
     hits: &mut Vec<VectorHit>,
 ) -> Result<()> {
     for node in nodes.iter().rev() {
-        let bounds = world_bounds(node, parent)?;
-        if !bounds.is_some_and(|value| value.contains(world_point, options.tolerance)) {
+        let Some(bounds) = world_bounds(node, parent)? else {
+            continue;
+        };
+        if !bounds.contains(world_point, options.tolerance) {
             continue;
         }
         let combined = node.transform.then(parent);
@@ -1026,7 +1028,7 @@ fn collect_exact_hits(
                     hits.push(VectorHit {
                         layer_id,
                         node_id: node.id,
-                        bounds: bounds.expect("checked above"),
+                        bounds,
                     });
                 }
             }
@@ -1214,7 +1216,7 @@ fn rectangle_path(rect: crate::RectGeometry) -> Result<PathGeometry> {
     let rounded = radius_x > 0.0 && radius_y > 0.0;
     let mut commands = Vec::new();
     commands
-        .try_reserve(if rounded { 9 } else { 5 })
+        .try_reserve(if rounded { 10 } else { 5 })
         .map_err(|_| VectorError::AllocationFailed)?;
     if !rounded {
         commands.push(PathCommand::MoveTo(Point::new(left, top)));
@@ -1300,6 +1302,20 @@ fn ellipse_path(center: Point, radius_x: f64, radius_y: f64) -> Result<Option<Pa
     Ok(Some(PathGeometry { commands }))
 }
 
+fn subpath_has_non_collinear_area(points: &[Point]) -> bool {
+    let Some(origin) = points.first().copied() else {
+        return false;
+    };
+    let Some(axis) = points.iter().copied().find(|point| *point != origin) else {
+        return false;
+    };
+    points.iter().copied().any(|point| {
+        let cross =
+            (axis.x - origin.x) * (point.y - origin.y) - (axis.y - origin.y) * (point.x - origin.x);
+        cross.is_finite() && cross != 0.0
+    })
+}
+
 fn path_contains_fill(
     subpaths: &[crate::FlattenedSubpath],
     point: Point,
@@ -1310,7 +1326,9 @@ fn path_contains_fill(
     let mut winding_number = 0i64;
     for subpath in subpaths {
         let points = &subpath.points;
-        if points.len() < 2 {
+        if points.len() < 3 || !subpath_has_non_collinear_area(points) {
+            // Degenerate open lines have no fill area, even when the fill tolerance
+            // is non-zero. They remain selectable through an explicit stroke.
             continue;
         }
         // Fill closes every subpath implicitly, including subpaths without Close.
