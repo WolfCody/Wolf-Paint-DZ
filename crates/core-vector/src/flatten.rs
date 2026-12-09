@@ -178,14 +178,7 @@ impl Flattener {
 
         let middle_angle = midpoint_scalar(start_angle, end_angle);
         let middle = arc.point(middle_angle)?;
-        self.flatten_arc(
-            arc,
-            start_angle,
-            middle_angle,
-            middle,
-            depth + 1,
-            output,
-        )?;
+        self.flatten_arc(arc, start_angle, middle_angle, middle, depth + 1, output)?;
         self.flatten_arc(arc, middle_angle, end_angle, end, depth + 1, output)
     }
 }
