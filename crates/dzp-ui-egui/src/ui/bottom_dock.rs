@@ -26,6 +26,19 @@ pub struct BottomDockState<'a> {
     pub active_layer_label: &'a str,
 }
 
+const DOCK_ITEM_WIDTH: f32 = 60.0;
+const DOCK_ITEM_HEIGHT: f32 = 64.0;
+
+/// Give every dock entry a compact, fixed cell. `vertical_centered` uses the
+/// whole available layout width, so it must not be used as a row item directly.
+fn dock_item(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(
+        vec2(DOCK_ITEM_WIDTH, DOCK_ITEM_HEIGHT),
+        egui::Layout::top_down(egui::Align::Center),
+        add_contents,
+    );
+}
+
 fn labeled_icon_button(
     ui: &mut Ui,
     icon: VectorIcon,
@@ -34,7 +47,7 @@ fn labeled_icon_button(
     tooltip: &str,
 ) -> bool {
     let mut clicked = false;
-    ui.vertical_centered(|ui| {
+    dock_item(ui, |ui| {
         clicked = icon_button_sized(ui, icon, active, true, 48.0)
             .on_hover_text(tooltip)
             .clicked();
@@ -95,7 +108,8 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
             actions.push(BottomDockAction::ToggleEyedropper);
         }
 
-        ui.vertical_centered(|ui| {
+        let mut color_clicked = false;
+        dock_item(ui, |ui| {
             let (color_rect, color_response) =
                 ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
             if ui.is_rect_visible(color_rect) {
@@ -117,16 +131,17 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                     );
                 }
             }
-            if color_response
+            color_clicked = color_response
                 .on_hover_text("Current color and palette")
-                .clicked()
-            {
-                actions.push(BottomDockAction::OpenColorPicker);
-            }
+                .clicked();
             ui.label(egui::RichText::new("Color").size(10.0));
         });
+        if color_clicked {
+            actions.push(BottomDockAction::OpenColorPicker);
+        }
 
-        ui.vertical_centered(|ui| {
+        let mut layers_clicked = false;
+        dock_item(ui, |ui| {
             let (layers_rect, layers_response) =
                 ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
             if ui.is_rect_visible(layers_rect) {
@@ -165,16 +180,17 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
                     );
                 }
             }
-            if layers_response.on_hover_text("Open layer stack").clicked() {
-                actions.push(BottomDockAction::ToggleLayers);
-            }
+            layers_clicked = layers_response.on_hover_text("Open layer stack").clicked();
             ui.label(egui::RichText::new("Layers").size(10.0));
         });
+        if layers_clicked {
+            actions.push(BottomDockAction::ToggleLayers);
+        }
 
         // The compact phone dock stays focused on drawing. File, export, import
         // and viewport actions remain reachable from the top-bar menu.
         if !phone_layout {
-            ui.vertical_centered(|ui| {
+            dock_item(ui, |ui| {
                 ui.menu_button("More", |ui| {
                     if ui.button("Reset canvas zoom to 100%").clicked() {
                         actions.push(BottomDockAction::ResetZoom);
@@ -199,6 +215,7 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
             });
         }
 
+        ui.add_space(4.0);
         ui.add_space(4.0);
     });
 
