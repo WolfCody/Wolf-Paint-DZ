@@ -1,5 +1,8 @@
 # Wolf Paint DZ — editor UI migration plan
 
+> **Historical plan:** this document describes the former Kotlin/Compose editor. The active frontend is now the Pure Rust egui/eframe application. Use [EGUI_MOBILE_FIRST_UI.md](EGUI_MOBILE_FIRST_UI.md) for its current layout and [STAGE3_UI_ACCEPTANCE_2026-12-09.md](STAGE3_UI_ACCEPTANCE_2026-12-09.md) for the current layers/colour-panel implementation and acceptance status. The “Stage 3” heading below is the old UI-stage label, not the separate vector/SVG Stage 3 in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+
 > **Current source snapshot:** see [STATUS_REFRESH_2026-12-07.md](STATUS_REFRESH_2026-12-07.md). This historical document contains earlier snapshots; use the linked status for main HEAD `0380b1e` and current CI.
 
 **Base:** `main` at `4c1f15cb2ffa7d6b5ea08a6773cdbcb935a43923` (PR #129).  
