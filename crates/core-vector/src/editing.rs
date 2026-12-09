@@ -9,6 +9,7 @@ use crate::{
     VectorError, VectorLayerId, VectorNode, find_node_mut, flatten_path, remove_node_from,
     validate_node_shallow, validate_point,
 };
+use crate::{flatten_path, FillRule, FlattenOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
@@ -450,6 +451,373 @@ impl VectorDocument {
             )?;
         }
         Ok(hits)
+    }
+}
+
+
+
+const MAX_HIT_TEST_SEGMENTS: usize = 16_384;
+const MAX_HIT_TEST_FLATNESS_WORLD: f64 = 0.2;
+
+impl VectorDocument {
+    /// Performs fill-aware hit testing after the fast world-space AABB broad phase.
+    ///
+    /// Paths are flattened with bounded tolerance/segment/subpath budgets. SVG fill semantics
+    /// close open subpaths implicitly and apply the node's NonZero or EvenOdd fill rule.
+    /// This method tests fills only; strokes, text glyph outlines and opaque SVG payloads
+    /// remain excluded until their dedicated geometry is available.
+    pub fn hit_test_fills(&self, point: Point, tolerance: f64) -> Result<Vec<VectorHit>> {
+        validate_point(point)?;
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return Err(VectorError::InvalidGeometry(
+                "fill hit-test tolerance must be finite and non-negative",
+            ));
+        }
+
+        let mut hits = Vec::new();
+        for layer in self.layers.iter().rev() {
+            if !layer.visible || layer.opacity == 0 {
+                continue;
+            }
+            collect_fill_hits(
+                &layer.nodes,
+                layer.id,
+                AffineTransform::IDENTITY,
+                point,
+                tolerance,
+                &mut hits,
+            )?;
+        }
+        Ok(hits)
+    }
+}
+
+fn collect_fill_hits(
+    nodes: &[VectorNode],
+    layer_id: VectorLayerId,
+    parent_transform: AffineTransform,
+    world_point: Point,
+    world_tolerance: f64,
+    hits: &mut Vec<VectorHit>,
+) -> Result<()> {
+    for node in nodes.iter().rev() {
+        let bounds = world_bounds(node, parent_transform)?;
+        let Some(bounds) = bounds else {
+            continue;
+        };
+        if !bounds.contains(world_point, world_tolerance) {
+            continue;
+        }
+
+        match &node.kind {
+            NodeKind::Group { children } => {
+                collect_fill_hits(
+                    children,
+                    layer_id,
+                    node.transform.then(parent_transform),
+                    world_point,
+                    world_tolerance,
+                    hits,
+                )?;
+            }
+            NodeKind::OpaqueSvg(_) | NodeKind::Line(_) | NodeKind::Polyline { .. } | NodeKind::Text(_) => {}
+            _ => {
+                if node.style.fill.is_none() {
+                    continue;
+                }
+                let world_transform = node.transform.then(parent_transform);
+                let Some((local_point, local_tolerance)) =
+                    inverse_point_with_tolerance(world_transform, world_point, world_tolerance)
+                else {
+                    // Singular transforms collapse a filled region to a lower-dimensional
+                    // shape; they are not considered fill hits.
+                    continue;
+                };
+                if local_fill_contains(node, local_point, local_tolerance)? {
+                    hits.try_reserve(1).map_err(|_| VectorError::AllocationFailed)?;
+                    hits.push(VectorHit {
+                        layer_id,
+                        node_id: node.id,
+                        bounds,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Map a world-space query back to node-local coordinates. The Frobenius norm of the inverse
+/// linear transform is an upper bound on how much a world tolerance expands in local space.
+fn inverse_point_with_tolerance(
+    transform: AffineTransform,
+    point: Point,
+    world_tolerance: f64,
+) -> Option<(Point, f64)> {
+    let determinant = transform.a * transform.d - transform.b * transform.c;
+    if !determinant.is_finite() || determinant == 0.0 {
+        return None;
+    }
+
+    let inv_a = transform.d / determinant;
+    let inv_b = -transform.b / determinant;
+    let inv_c = -transform.c / determinant;
+    let inv_d = transform.a / determinant;
+    let dx = point.x - transform.e;
+    let dy = point.y - transform.f;
+    let local = Point::new(
+        inv_a * dx + inv_c * dy,
+        inv_b * dx + inv_d * dy,
+    );
+    if !local.is_finite() {
+        return None;
+    }
+
+    let inverse_norm = (inv_a * inv_a + inv_b * inv_b + inv_c * inv_c + inv_d * inv_d).sqrt();
+    let local_tolerance = world_tolerance * inverse_norm;
+    if !local_tolerance.is_finite() {
+        return None;
+    }
+    Some((local, local_tolerance))
+}
+
+fn local_fill_contains(node: &VectorNode, point: Point, tolerance: f64) -> Result<bool> {
+    match &node.kind {
+        NodeKind::Rect(rect) => Ok(point_in_rounded_rect(
+            point,
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            rect.radius_x,
+            rect.radius_y,
+            tolerance,
+        )),
+        NodeKind::Circle(circle) => {
+            Ok((point.x - circle.center.x).hypot(point.y - circle.center.y)
+                <= circle.radius + tolerance)
+        }
+        NodeKind::Ellipse(ellipse) => {
+            let rx = ellipse.radius_x + tolerance;
+            let ry = ellipse.radius_y + tolerance;
+            if rx <= 0.0 || ry <= 0.0 {
+                return Ok(false);
+            }
+            let x = (point.x - ellipse.center.x) / rx;
+            let y = (point.y - ellipse.center.y) / ry;
+            Ok(x * x + y * y <= 1.0)
+        }
+        NodeKind::Polygon { points } => Ok(point_in_rings(
+            std::iter::once(points.as_slice()),
+            point,
+            tolerance,
+            node.style.fill_rule,
+        )),
+        NodeKind::Path(path) => {
+            let local_scale = node.transform.a.abs()
+                + node.transform.b.abs()
+                + node.transform.c.abs()
+                + node.transform.d.abs();
+            let flat_tolerance = (MAX_HIT_TEST_FLATNESS_WORLD / local_scale.max(1.0))
+                .max(f64::EPSILON);
+            let options = FlattenOptions { tolerance: flat_tolerance, max_segments: 16_384 };
+            let flattened = flatten_path(path, options)?;
+            Ok(point_in_rings(
+                flattened.subpaths().iter().map(|subpath| subpath.points()),
+                point,
+                tolerance,
+                node.style.fill_rule,
+            ))
+        }
+        NodeKind::Group { .. }
+        | NodeKind::Line(_)
+        | NodeKind::Polyline { .. }
+        | NodeKind::Text(_)
+        | NodeKind::OpaqueSvg(_) => Ok(false),
+    }
+}
+
+fn point_in_rounded_rect(
+    point: Point,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius_x: f64,
+    radius_y: f64,
+    tolerance: f64,
+) -> bool {
+    if point.x < x - tolerance
+        || point.y < y - tolerance
+        || point.x > x + width + tolerance
+        || point.y > y + height + tolerance
+    {
+        return false;
+    }
+    let rx = radius_x.clamp(0.0, width * 0.5);
+    let ry = radius_y.clamp(0.0, height * 0.5);
+    if rx == 0.0 || ry == 0.0 {
+        return true;
+    }
+
+    let nearest_x = point.x.clamp(x + rx, x + width - rx);
+    let nearest_y = point.y.clamp(y + ry, y + height - ry);
+    let dx = (point.x - nearest_x).abs();
+    let dy = (point.y - nearest_y).abs();
+    if dx == 0.0 || dy == 0.0 {
+        return true;
+    }
+    let inflate = tolerance / rx.min(ry);
+    let normalized_x = dx / rx;
+    let normalized_y = dy / ry;
+    normalized_x * normalized_x + normalized_y * normalized_y
+        <= (1.0 + inflate) * (1.0 + inflate)
+}
+
+fn point_in_rings<'a>(
+    rings: impl IntoIterator<Item = &'a [Point]>,
+    point: Point,
+    tolerance: f64,
+    fill_rule: FillRule,
+) -> bool {
+    let mut winding_number = 0_i64;
+    let mut crossings = false;
+
+    for ring in rings {
+        if ring.len() < 3 {
+            continue;
+        }
+        for index in 0..ring.len() {
+            let start = ring[index];
+            let end = ring[(index + 1) % ring.len()];
+
+            if distance_to_segment(point, start, end) <= tolerance {
+                return true;
+            }
+
+            let cross = (end.x - start.x) * (point.y - start.y)
+                - (point.x - start.x) * (end.y - start.y);
+            if start.y <= point.y {
+                if end.y > point.y && cross > 0.0 {
+                    winding_number += 1;
+                }
+            } else if end.y <= point.y && cross < 0.0 {
+                winding_number -= 1;
+            }
+
+            if (start.y > point.y) != (end.y > point.y) {
+                let intersection_x = start.x
+                    + (point.y - start.y) * (end.x - start.x) / (end.y - start.y);
+                if intersection_x > point.x {
+                    crossings = !crossings;
+                }
+            }
+        }
+    }
+
+    match fill_rule {
+        FillRule::NonZero => winding_number != 0,
+        FillRule::EvenOdd => crossings,
+    }
+}
+
+fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let length_squared = dx * dx + dy * dy;
+    if length_squared <= f64::EPSILON {
+        return (point.x - start.x).hypot(point.y - start.y);
+    }
+    let projection = (((point.x - start.x) * dx + (point.y - start.y) * dy)
+        / length_squared)
+        .clamp(0.0, 1.0);
+    let nearest_x = start.x + projection * dx;
+    let nearest_y = start.y + projection * dy;
+    (point.x - nearest_x).hypot(point.y - nearest_y)
+}
+
+#[cfg(test)]
+mod fill_hit_tests {
+    use super::*;
+    use crate::{CanvasSize, PathCommand, PathGeometry, VectorNode};
+
+    fn document() -> VectorDocument {
+        VectorDocument::new(
+            "Fill hit test",
+            CanvasSize::new(256, 256).expect("valid canvas"),
+        )
+        .expect("valid vector document")
+    }
+
+    #[test]
+    fn polygon_fill_filters_outside_points_inside_its_aabb() {
+        let mut doc = document();
+        let layer = doc.layers()[0].id();
+        let id = doc.allocate_node_id().expect("node ID");
+        let node = VectorNode::new(id, NodeKind::Polygon {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(100.0, 0.0),
+                Point::new(0.0, 100.0),
+            ],
+        });
+        doc.add_node(layer, 0, node).expect("insert polygon");
+
+        let inside = doc.hit_test_fills(Point::new(20.0, 20.0), 0.0).unwrap();
+        let outside = doc.hit_test_fills(Point::new(80.0, 80.0), 0.0).unwrap();
+        assert_eq!(inside.len(), 1);
+        assert_eq!(inside[0].node_id(), id);
+        assert!(outside.is_empty());
+    }
+
+    #[test]
+    fn even_odd_path_fill_respects_holes_and_closes_open_subpaths() {
+        let mut doc = document();
+        let layer = doc.layers()[0].id();
+        let id = doc.allocate_node_id().expect("node ID");
+        let path = PathGeometry {
+            commands: vec![
+                PathCommand::MoveTo(Point::new(10.0, 10.0)),
+                PathCommand::LineTo(Point::new(210.0, 10.0)),
+                PathCommand::LineTo(Point::new(210.0, 210.0)),
+                PathCommand::LineTo(Point::new(10.0, 210.0)),
+                PathCommand::MoveTo(Point::new(60.0, 60.0)),
+                PathCommand::LineTo(Point::new(160.0, 60.0)),
+                PathCommand::LineTo(Point::new(160.0, 160.0)),
+                PathCommand::LineTo(Point::new(60.0, 160.0)),
+            ],
+        };
+        let mut node = VectorNode::new(id, NodeKind::Path(path));
+        node.style.fill_rule = FillRule::EvenOdd;
+        doc.add_node(layer, 0, node).expect("insert path");
+
+        assert_eq!(doc.hit_test_fills(Point::new(30.0, 30.0), 0.0).unwrap().len(), 1);
+        assert!(doc.hit_test_fills(Point::new(100.0, 100.0), 0.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn fill_hit_testing_uses_the_composed_group_transform() {
+        let mut doc = document();
+        let layer = doc.layers()[0].id();
+        let leaf_id = doc.allocate_node_id().expect("leaf ID");
+        let leaf = VectorNode::new(leaf_id, NodeKind::Polygon {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(0.0, 10.0),
+            ],
+        });
+        let group_id = doc.allocate_node_id().expect("group ID");
+        let group = VectorNode::new(group_id, NodeKind::Group { children: vec![leaf] })
+            .with_transform(AffineTransform::new(1.0, 0.0, 0.0, 1.0, 100.0, 50.0))
+            .expect("finite group transform");
+        doc.add_node(layer, 0, group).expect("insert group");
+
+        assert_eq!(
+            doc.hit_test_fills(Point::new(102.0, 52.0), 0.0).unwrap()[0].node_id(),
+            leaf_id
+        );
+        assert!(doc.hit_test_fills(Point::new(120.0, 70.0), 0.0).unwrap().is_empty());
     }
 }
 
