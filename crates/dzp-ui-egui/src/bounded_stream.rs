@@ -31,6 +31,26 @@ pub(crate) fn copy_bounded<R, F, E>(
     source: &mut R,
     expected_bytes: u64,
     max_bytes: u64,
+    write_chunk: F,
+) -> Result<(), BoundedCopyError<E>>
+where
+    R: Read,
+    F: FnMut(&[u8]) -> Result<(), E>,
+{
+    copy_bounded_with_chunk_bytes(
+        source,
+        expected_bytes,
+        max_bytes,
+        STREAM_CHUNK_BYTES,
+        write_chunk,
+    )
+}
+
+fn copy_bounded_with_chunk_bytes<R, F, E>(
+    source: &mut R,
+    expected_bytes: u64,
+    max_bytes: u64,
+    chunk_bytes: usize,
     mut write_chunk: F,
 ) -> Result<(), BoundedCopyError<E>>
 where
@@ -46,9 +66,9 @@ where
 
     let mut buffer = Vec::new();
     buffer
-        .try_reserve_exact(STREAM_CHUNK_BYTES)
+        .try_reserve_exact(chunk_bytes)
         .map_err(|error| BoundedCopyError::Allocation(error.to_string()))?;
-    buffer.resize(STREAM_CHUNK_BYTES, 0);
+    buffer.resize(chunk_bytes, 0);
 
     let mut written = 0_u64;
     loop {
