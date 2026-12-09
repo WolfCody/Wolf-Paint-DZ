@@ -13,7 +13,7 @@ use std::sync::{
 use core_raster::geometry::{PixelRect, TileRange, clip_to_canvas};
 use core_raster::{TILE_BYTES, TILE_SIZE, TileAllocation, TileCoord, TileStore};
 
-use crate::brush::{Brush, BrushKind, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
+use crate::brush::{Brush, BrushKind, BrushTip, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 use crate::{StrokeError, StrokeTileSnapshot};
 
 const COVERAGE_MAX: u32 = u16::MAX as u32;
