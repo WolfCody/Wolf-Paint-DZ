@@ -27,7 +27,77 @@ pub struct RailResult {
     pub action: Option<RailAction>,
 }
 
-/// Draws the floating size/opacity rail and returns changes for the editor controller.
+#[derive(Clone, Copy)]
+struct RailDragState {
+    start_position: egui::Pos2,
+    start_pointer: egui::Pos2,
+}
+
+const PHONE_SHELF_HEIGHT: f32 = 164.0;
+const PHONE_SHELF_GAP: f32 = 8.0;
+
+fn default_phone_shelf_position(safe_rect: Rect, width: f32, left_side: bool) -> egui::Pos2 {
+    let x = if left_side {
+        safe_rect.left() + PHONE_SHELF_GAP
+    } else {
+        safe_rect.right() - width - PHONE_SHELF_GAP
+    };
+    let y = (safe_rect.bottom() - PHONE_SHELF_HEIGHT - PHONE_SHELF_GAP)
+        .max(safe_rect.top() + PHONE_SHELF_GAP);
+    pos2(x, y)
+}
+
+fn clamp_rail_position(position: egui::Pos2, panel_rect: Rect, safe_rect: Rect) -> egui::Pos2 {
+    pos2(
+        position.x.clamp(
+            safe_rect.left(),
+            (safe_rect.right() - panel_rect.width()).max(safe_rect.left()),
+        ),
+        position.y.clamp(
+            safe_rect.top(),
+            (safe_rect.bottom() - panel_rect.height()).max(safe_rect.top()),
+        ),
+    )
+}
+
+fn update_rail_drag(ctx: &egui::Context, position: &mut egui::Pos2, response: &Response) {
+    let drag_id = egui::Id::new("dzp-side-brush-rail-drag");
+    if response.drag_started() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    drag_id,
+                    RailDragState {
+                        start_position: *position,
+                        start_pointer: pointer,
+                    },
+                )
+            });
+        }
+    }
+    if response.dragged() {
+        if let (Some(pointer), Some(state)) = (
+            response.interact_pointer_pos(),
+            ctx.data(|data| data.get_temp::<RailDragState>(drag_id)),
+        ) {
+            *position = state.start_position + (pointer - state.start_pointer);
+        }
+    }
+    if !response.is_pointer_button_down_on() {
+        ctx.data_mut(|data| data.remove::<RailDragState>(drag_id));
+    }
+}
+
+/// Resets the movable phone Size/Opacity shelf to its default position and expanded state.
+pub fn reset_rail_position(ctx: &egui::Context) {
+    ctx.data_mut(|data| {
+        data.remove::<egui::Pos2>(egui::Id::new("dzp-side-brush-rail-position"));
+        data.remove::<bool>(egui::Id::new("dzp-side-brush-rail-collapsed"));
+        data.remove::<RailDragState>(egui::Id::new("dzp-side-brush-rail-drag"));
+    });
+}
+
+/// Draws the Size/Opacity controls as a movable shelf on phones and a movable sidebar on tablets.
 pub fn show_side_brush_rail(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -35,121 +105,218 @@ pub fn show_side_brush_rail(
 ) -> RailResult {
     let mut result = RailResult::default();
 
-    // On narrow screens, a vertical rail steals too much canvas width and
-    // becomes difficult to reach around the drawing hand. Use a compact
-    // two-row control shelf above the bottom dock instead.
+    // A compact two-row shelf is easier to reach on a phone, but it must remain
+    // above the bottom tool dock and must not be pinned there after every frame.
     if safe_rect.width() < 720.0 {
-        let shelf_width = safe_rect.width().min(340.0);
-        let x = safe_rect.center().x - shelf_width * 0.5;
-        let y = (safe_rect.bottom() - 92.0).max(safe_rect.top() + 8.0);
+        let shelf_width = (safe_rect.width() - 16.0).clamp(180.0, 340.0);
+        let position_id = egui::Id::new("dzp-side-brush-rail-position");
+        let collapsed_id = egui::Id::new("dzp-side-brush-rail-collapsed");
+        let default_position = default_phone_shelf_position(safe_rect, shelf_width, state.left_side);
+        let mut position = ctx
+            .data(|data| data.get_temp::<egui::Pos2>(position_id))
+            .unwrap_or(default_position);
+        let mut collapsed = ctx
+            .data(|data| data.get_temp::<bool>(collapsed_id))
+            .unwrap_or(false);
 
-        egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
+        let area = egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
             .order(egui::Order::Foreground)
-            .fixed_pos(pos2(x, y))
+            .fixed_pos(position)
             .show(ctx, |ui| {
                 egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 232))
-                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(32)))
+                    .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 244))
+                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(40)))
                     .corner_radius(14.0)
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(shelf_width - 16.0);
+                        let mut toggle_collapsed = false;
                         ui.horizontal(|ui| {
-                            ui.label("Size");
-                            let response = ui.add_sized(
-                                vec2((shelf_width - 150.0).max(64.0), 40.0),
-                                egui::Slider::new(&mut state.brush_size, 1.0..=1000.0)
-                                    .logarithmic(true)
-                                    .show_value(true),
+                            let handle = ui
+                                .add_sized(
+                                    vec2(44.0, 44.0),
+                                    egui::Label::new("⠿").sense(Sense::drag()),
+                                )
+                                .on_hover_text("Drag to move Size/Opacity controls");
+                            update_rail_drag(ctx, &mut position, &handle);
+                            ui.label("Brush controls");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let label = if collapsed { "▾" } else { "—" };
+                                    if ui
+                                        .add_sized(vec2(44.0, 44.0), egui::Button::new(label))
+                                        .on_hover_text(if collapsed {
+                                            "Expand controls"
+                                        } else {
+                                            "Collapse controls"
+                                        })
+                                        .clicked()
+                                    {
+                                        toggle_collapsed = true;
+                                    }
+                                },
                             );
-                            result.size_changed = response.changed();
-                            if response.dragged() {
+                        });
+
+                        if toggle_collapsed {
+                            collapsed = !collapsed;
+                        }
+
+                        if !collapsed {
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Size");
+                                let response = ui.add_sized(
+                                    vec2((shelf_width - 150.0).max(56.0), 44.0),
+                                    egui::Slider::new(&mut state.brush_size, 1.0..=1000.0)
+                                        .logarithmic(true)
+                                        .show_value(true),
+                                );
+                                result.size_changed = response.changed();
+                                if response.dragged() {
+                                    result.preview_size = Some(state.brush_size);
+                                }
+                                if icon_button(
+                                    ui,
+                                    VectorIcon::Finger,
+                                    state.finger_drawing,
+                                    true,
+                                )
+                                .on_hover_text("Toggle finger drawing")
+                                .clicked()
+                                {
+                                    result.action = Some(RailAction::ToggleFingerDrawing);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Opacity");
+                                let response = ui.add_sized(
+                                    vec2((shelf_width - 150.0).max(56.0), 44.0),
+                                    egui::Slider::new(&mut state.opacity, 0.0..=1.0)
+                                        .show_value(true),
+                                );
+                                result.opacity_changed = response.changed();
+                                if response.dragged() {
+                                    result.preview_size = Some(state.brush_size);
+                                }
+                                if (state.zoom - 1.0).abs() > 0.01
+                                    && ui.button("100%").clicked()
+                                {
+                                    result.action = Some(RailAction::ResetZoom);
+                                }
+                            });
+                        }
+                    })
+                    .response
+                    .rect
+            });
+
+        let panel_rect = area.inner;
+        position = clamp_rail_position(position, panel_rect, safe_rect);
+        ctx.data_mut(|data| {
+            data.insert_temp(position_id, position);
+            data.insert_temp(collapsed_id, collapsed);
+        });
+        return result;
+    }
+
+    let width = 64.0;
+    let height = 376.0;
+    let position_id = egui::Id::new("dzp-side-brush-rail-position");
+    let default_x = if state.left_side {
+        safe_rect.left() + 6.0
+    } else {
+        safe_rect.right() - width - 6.0
+    };
+    let default_position = pos2(default_x, (safe_rect.center().y - height * 0.5).max(safe_rect.top() + 8.0));
+    let mut position = ctx
+        .data(|data| data.get_temp::<egui::Pos2>(position_id))
+        .unwrap_or(default_position);
+    let mut collapsed = ctx
+        .data(|data| data.get_temp::<bool>(egui::Id::new("dzp-side-brush-rail-collapsed")))
+        .unwrap_or(false);
+
+    let area = egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(position)
+        .show(ctx, |ui| {
+            egui::Frame::default()
+                .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 232))
+                .stroke(Stroke::new(1.0, Color32::from_white_alpha(32)))
+                .corner_radius(14.0)
+                .inner_margin(egui::Margin::same(5))
+                .show(ui, |ui| {
+                    let handle = ui
+                        .add_sized(
+                            vec2(48.0, 44.0),
+                            egui::Label::new("⠿").sense(Sense::drag()),
+                        )
+                        .on_hover_text("Drag to move Size/Opacity controls");
+                    update_rail_drag(ctx, &mut position, &handle);
+                    if ui
+                        .add_sized(
+                            vec2(48.0, 40.0),
+                            egui::Button::new(if collapsed { "▾" } else { "—" }),
+                        )
+                        .clicked()
+                    {
+                        collapsed = !collapsed;
+                    }
+
+                    if !collapsed {
+                        ui.vertical_centered(|ui| {
+                            ui.label("Size");
+                            let (size_response, size_changed) = vertical_brush_slider(
+                                ui,
+                                &mut state.brush_size,
+                                1.0,
+                                1000.0,
+                                true,
+                                Color32::from_rgb(86, 151, 230),
+                            );
+                            result.size_changed = size_changed;
+                            if size_response.dragged() {
                                 result.preview_size = Some(state.brush_size);
                             }
+
+                            ui.add_space(8.0);
+                            ui.label("Opacity");
+                            let (opacity_response, opacity_changed) = vertical_brush_slider(
+                                ui,
+                                &mut state.opacity,
+                                0.0,
+                                1.0,
+                                false,
+                                Color32::from_rgb(86, 151, 230),
+                            );
+                            result.opacity_changed = opacity_changed;
+                            if opacity_response.dragged() {
+                                result.preview_size = Some(state.brush_size);
+                            }
+
+                            ui.add_space(4.0);
                             if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true)
                                 .clicked()
                             {
                                 result.action = Some(RailAction::ToggleFingerDrawing);
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Opacity");
-                            let response = ui.add_sized(
-                                vec2((shelf_width - 150.0).max(64.0), 40.0),
-                                egui::Slider::new(&mut state.opacity, 0.0..=1.0).show_value(true),
-                            );
-                            result.opacity_changed = response.changed();
-                            if response.dragged() {
-                                result.preview_size = Some(state.brush_size);
                             }
                             if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked()
                             {
                                 result.action = Some(RailAction::ResetZoom);
                             }
                         });
-                    });
-            });
-        return result;
-    }
-
-    let x = if state.left_side {
-        safe_rect.left() + 6.0
-    } else {
-        safe_rect.right() - 64.0
-    };
-    let y = (safe_rect.center().y - 164.0).max(safe_rect.top() + 8.0);
-
-    egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(pos2(x, y))
-        .show(ctx, |ui| {
-            egui::Frame::default()
-                .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 218))
-                .stroke(Stroke::new(1.0, Color32::from_white_alpha(28)))
-                .corner_radius(14.0)
-                .inner_margin(egui::Margin::same(5))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label("Size");
-                        let (size_response, size_changed) = vertical_brush_slider(
-                            ui,
-                            &mut state.brush_size,
-                            1.0,
-                            1000.0,
-                            true,
-                            Color32::from_rgb(86, 151, 230),
-                        );
-                        result.size_changed = size_changed;
-                        if size_response.dragged() {
-                            result.preview_size = Some(state.brush_size);
-                        }
-
-                        ui.add_space(8.0);
-                        ui.label("Opacity");
-                        let (opacity_response, opacity_changed) = vertical_brush_slider(
-                            ui,
-                            &mut state.opacity,
-                            0.0,
-                            1.0,
-                            false,
-                            Color32::from_rgb(86, 151, 230),
-                        );
-                        result.opacity_changed = opacity_changed;
-                        if opacity_response.dragged() {
-                            result.preview_size = Some(state.brush_size);
-                        }
-
-                        ui.add_space(4.0);
-                        if icon_button(ui, VectorIcon::Finger, state.finger_drawing, true).clicked()
-                        {
-                            result.action = Some(RailAction::ToggleFingerDrawing);
-                        }
-                        if (state.zoom - 1.0).abs() > 0.01 && ui.small_button("100%").clicked() {
-                            result.action = Some(RailAction::ResetZoom);
-                        }
-                    });
-                });
+                    }
+                })
+                .response
+                .rect
         });
+
+    position = clamp_rail_position(position, area.inner, safe_rect);
+    ctx.data_mut(|data| {
+        data.insert_temp(position_id, position);
+        data.insert_temp(egui::Id::new("dzp-side-brush-rail-collapsed"), collapsed);
+    });
     result
 }
 
@@ -288,5 +455,30 @@ mod tests {
         assert_eq!(value_to_norm(5.0, 2.0, 2.0, false), 0.0);
         assert_eq!(norm_to_value(0.5, 2.0, 2.0, false), 2.0);
         assert!(value_to_norm(5.0, 1.0, 10.0, false).is_finite());
+    }
+}
+
+
+#[cfg(test)]
+mod movable_rail_tests {
+    use super::{PHONE_SHELF_GAP, PHONE_SHELF_HEIGHT, clamp_rail_position, default_phone_shelf_position};
+    use eframe::egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn default_phone_shelf_stays_clear_of_the_reserved_bottom_dock() {
+        let safe_rect = Rect::from_min_size(pos2(0.0, 64.0), vec2(460.0, 820.0));
+        let position = default_phone_shelf_position(safe_rect, 340.0, true);
+        let estimated_bottom = position.y + PHONE_SHELF_HEIGHT;
+        assert!(position.x >= safe_rect.left());
+        assert!(position.y >= safe_rect.top());
+        assert!(estimated_bottom <= safe_rect.bottom() - PHONE_SHELF_GAP);
+    }
+
+    #[test]
+    fn moved_shelf_is_clamped_inside_the_safe_area() {
+        let safe_rect = Rect::from_min_size(pos2(8.0, 52.0), vec2(440.0, 820.0));
+        let oversized_rect = Rect::from_min_size(pos2(900.0, -200.0), vec2(340.0, 164.0));
+        let position = clamp_rail_position(pos2(900.0, -200.0), oversized_rect, safe_rect);
+        assert_eq!(position, pos2(108.0, 52.0));
     }
 }
