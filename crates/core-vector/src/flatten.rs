@@ -166,8 +166,8 @@ impl Flattener {
                 "elliptical arc flattening error bound overflowed",
             ));
         }
-        let flat_enough = angle_span <= core::f64::consts::FRAC_PI_2
-            && error_bound <= self.tolerance;
+        let flat_enough =
+            angle_span <= core::f64::consts::FRAC_PI_2 && error_bound <= self.tolerance;
         if flat_enough {
             self.append(output, end)?;
             return Ok(());
@@ -187,15 +187,7 @@ impl Flattener {
             depth + 1,
             output,
         )?;
-        self.flatten_arc(
-            arc,
-            middle_angle,
-            end_angle,
-            middle,
-            end,
-            depth + 1,
-            output,
-        )
+        self.flatten_arc(arc, middle_angle, end_angle, middle, end, depth + 1, output)
     }
 }
 
@@ -207,10 +199,7 @@ impl Flattener {
 ///
 /// The input is validated before any output is created. Coordinates remain in local space;
 /// callers apply node and parent transforms separately.
-pub fn flatten_path(
-    path: &PathGeometry,
-    options: FlattenOptions,
-) -> Result<Vec<FlattenedSubpath>> {
+pub fn flatten_path(path: &PathGeometry, options: FlattenOptions) -> Result<Vec<FlattenedSubpath>> {
     path.validate()?;
     if !options.tolerance.is_finite() || options.tolerance <= 0.0 {
         return Err(VectorError::InvalidGeometry(
@@ -269,14 +258,7 @@ pub fn flatten_path(
                 let from = current.ok_or(VectorError::InvalidGeometry(
                     "cubic command has no current point",
                 ))?;
-                flattener.flatten_cubic(
-                    from,
-                    *control1,
-                    *control2,
-                    *to,
-                    0,
-                    &mut points,
-                )?;
+                flattener.flatten_cubic(from, *control1, *control2, *to, 0, &mut points)?;
                 closed = false;
                 current = Some(*to);
             }
@@ -395,10 +377,7 @@ fn distance_to_segment(point: Point, start: Point, end: Point) -> Result<f64> {
     let offset_x = point.x - start.x;
     let offset_y = point.y - start.y;
     let projection = (offset_x * unit_x + offset_y * unit_y).clamp(0.0, length);
-    let nearest = Point::new(
-        start.x + unit_x * projection,
-        start.y + unit_y * projection,
-    );
+    let nearest = Point::new(start.x + unit_x * projection, start.y + unit_y * projection);
     let distance = (point.x - nearest.x).hypot(point.y - nearest.y);
     if !distance.is_finite() {
         return Err(VectorError::InvalidGeometry(
@@ -457,12 +436,8 @@ fn endpoint_to_center_arc(
     let center_x_prime = coefficient * rx * (y1 / ry);
     let center_y_prime = coefficient * -ry * (x1 / rx);
     let center = Point::new(
-        rotation_cos * center_x_prime - rotation_sin * center_y_prime
-            + start.x * 0.5
-            + end.x * 0.5,
-        rotation_sin * center_x_prime + rotation_cos * center_y_prime
-            + start.y * 0.5
-            + end.y * 0.5,
+        rotation_cos * center_x_prime - rotation_sin * center_y_prime + start.x * 0.5 + end.x * 0.5,
+        rotation_sin * center_x_prime + rotation_cos * center_y_prime + start.y * 0.5 + end.y * 0.5,
     );
 
     let ux = (x1 - center_x_prime) / rx;
@@ -528,8 +503,14 @@ mod tests {
         ]);
         let flat = flatten_path(&source, options(0.1)).unwrap();
         assert_eq!(flat.len(), 2);
-        assert_eq!(flat[0].points, vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)]);
-        assert_eq!(flat[1].points, vec![Point::new(20.0, 5.0), Point::new(20.0, 15.0)]);
+        assert_eq!(
+            flat[0].points,
+            vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)]
+        );
+        assert_eq!(
+            flat[1].points,
+            vec![Point::new(20.0, 5.0), Point::new(20.0, 15.0)]
+        );
         assert!(!flat[0].closed);
         assert!(!flat[1].closed);
     }
@@ -669,11 +650,13 @@ mod tests {
         ]);
         assert!(flatten_path(&source, options(0.0)).is_err());
         assert!(flatten_path(&source, FlattenOptions::new(0.1, 0)).is_err());
-        assert!(flatten_path(
-            &source,
-            FlattenOptions::new(0.1, MAX_FLATTENED_SEGMENTS + 1)
-        )
-        .is_err());
+        assert!(
+            flatten_path(
+                &source,
+                FlattenOptions::new(0.1, MAX_FLATTENED_SEGMENTS + 1)
+            )
+            .is_err()
+        );
     }
 
     #[test]
