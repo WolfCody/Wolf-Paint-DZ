@@ -698,8 +698,8 @@ fn point_in_rings<'a>(
             let end_x = end.x / scale;
             let end_y = end.y / scale;
 
-            let cross = (end_x - start_x) * (point_y - start_y)
-                - (point_x - start_x) * (end_y - start_y);
+            let cross =
+                (end_x - start_x) * (point_y - start_y) - (point_x - start_x) * (end_y - start_y);
             if start_y <= point_y {
                 if end_y > point_y && cross > 0.0 {
                     winding_number += 1;
@@ -709,8 +709,8 @@ fn point_in_rings<'a>(
             }
 
             if (start_y > point_y) != (end_y > point_y) {
-                let intersection_x = start_x
-                    + (point_y - start_y) * (end_x - start_x) / (end_y - start_y);
+                let intersection_x =
+                    start_x + (point_y - start_y) * (end_x - start_x) / (end_y - start_y);
                 if intersection_x > point_x {
                     crossings = !crossings;
                     if end.y > start.y {
@@ -756,9 +756,8 @@ fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
     let normalized_distance = if length_squared <= f64::EPSILON {
         (point.x - start.x).hypot(point.y - start.y)
     } else {
-        let projection =
-            (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared)
-                .clamp(0.0, 1.0);
+        let projection = (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared)
+            .clamp(0.0, 1.0);
         let nearest_x = start.x + projection * dx;
         let nearest_y = start.y + projection * dy;
         (point.x - nearest_x).hypot(point.y - nearest_y)
