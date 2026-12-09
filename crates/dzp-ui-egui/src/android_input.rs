@@ -219,8 +219,10 @@ fn normalize_pointer_sample(
         x,
         y,
         pressure: pressure.clamp(0.0, 1.0),
-        tilt: tilt.clamp(-1.571, 1.571),
-        orientation: orientation.clamp(-3.142, 3.142),
+        // Android MotionEvent: tilt is 0 (upright) through PI/2 (flat).
+        // Orientation is screen-relative and bounded to [-PI, PI].
+        tilt: tilt.clamp(0.0, std::f32::consts::FRAC_PI_2),
+        orientation: orientation.clamp(-std::f32::consts::PI, std::f32::consts::PI),
         button_state,
         event_time_nanos,
     })
