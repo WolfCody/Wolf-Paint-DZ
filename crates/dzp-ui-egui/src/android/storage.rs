@@ -6,7 +6,6 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -42,6 +41,30 @@ impl From<jni::errors::Error> for StorageError {
 impl From<std::io::Error> for StorageError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)
+    }
+}
+
+impl From<BoundedCopyError<StorageError>> for StorageError {
+    fn from(error: BoundedCopyError<StorageError>) -> Self {
+        match error {
+            BoundedCopyError::Io(error) => Self::Io(error),
+            BoundedCopyError::LimitExceeded {
+                expected_bytes,
+                max_bytes,
+            } => Self::Message(format!(
+                "export size {expected_bytes} exceeds the {max_bytes}-byte limit"
+            )),
+            BoundedCopyError::LengthMismatch {
+                expected_bytes,
+                actual_bytes,
+            } => Self::Message(format!(
+                "export staging file changed while streaming: read {actual_bytes} of {expected_bytes} bytes"
+            )),
+            BoundedCopyError::Sink(error) => error,
+            BoundedCopyError::Allocation(message) => {
+                Self::Message(format!("unable to reserve bounded export buffer: {message}"))
+            }
+        }
     }
 }
 
