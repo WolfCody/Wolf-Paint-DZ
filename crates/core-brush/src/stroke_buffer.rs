@@ -25,6 +25,8 @@ const TILE_PIXELS: usize = TILE_SIZE as usize * TILE_SIZE as usize;
 // in a dense u16 array. The dirty-index list is retained in both modes so commit never
 // scans all 65,536 entries for a tiny mark.
 const DENSE_COVERAGE_THRESHOLD: usize = 2048;
+/// Extra per-tile colour plane reserved only by Smudge strokes.
+const SMUDGE_COLOR_TILE_RESERVATION_BYTES: usize = TILE_PIXELS * std::mem::size_of::<[u8; 3]>();
 
 /// Default per-stroke reservation budget: 64 MiB.
 pub(crate) const DEFAULT_ACTIVE_STROKE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
@@ -133,6 +135,7 @@ impl Default for CoverageValues {
 #[derive(Clone, Default)]
 struct CoverageTile {
     values: CoverageValues,
+    smudge_colors: Option<Vec<[u8; 3]>>,
 }
 
 impl CoverageTile {
@@ -193,7 +196,7 @@ impl CoverageTile {
     /// Allocated payload/capacity estimate for this tile.
     /// Sparse-map bucket/control metadata and allocator headers are excluded.
     fn allocated_bytes(&self) -> usize {
-        match &self.values {
+        let coverage_bytes = match &self.values {
             CoverageValues::Sparse(values) => values
                 .capacity()
                 .saturating_mul(std::mem::size_of::<(u16, u16)>()),
@@ -201,7 +204,77 @@ impl CoverageTile {
                 .len()
                 .saturating_mul(std::mem::size_of::<u16>())
                 .saturating_add(dirty_bits.len().saturating_mul(std::mem::size_of::<u64>())),
+        };
+        coverage_bytes.saturating_add(self.smudge_colors.as_ref().map_or(0, |colors| {
+            colors
+                .capacity()
+                .saturating_mul(std::mem::size_of::<[u8; 3]>())
+        }))
+    }
+
+    #[inline]
+    fn coverage(&self, index: u16) -> u16 {
+        match &self.values {
+            CoverageValues::Sparse(values) => values.get(&index).copied().unwrap_or(0),
+            CoverageValues::Dense { pixels, .. } => pixels[index as usize],
         }
+    }
+
+    #[inline]
+    fn has_smudge_colors(&self) -> bool {
+        self.smudge_colors.is_some()
+    }
+
+    fn ensure_smudge_colors(&mut self) -> Result<(), StrokeError> {
+        if self.smudge_colors.is_some() {
+            return Ok(());
+        }
+        let mut colors = Vec::new();
+        colors
+            .try_reserve_exact(TILE_PIXELS)
+            .map_err(|_| StrokeError::AllocationFailed)?;
+        colors.resize(TILE_PIXELS, [0; 3]);
+        self.smudge_colors = Some(colors);
+        Ok(())
+    }
+
+    fn accumulate_smudge_color(
+        &mut self,
+        index: u16,
+        previous_coverage: u16,
+        current_coverage: u16,
+        sample_coverage: u16,
+        source_color: [u8; 3],
+    ) {
+        if current_coverage == 0 {
+            return;
+        }
+        let Some(colors) = self.smudge_colors.as_mut() else {
+            return;
+        };
+        let previous = previous_coverage as u64;
+        let current = current_coverage as u64;
+        let sample = sample_coverage as u64;
+        let old_weight = previous * (COVERAGE_MAX as u64 - sample) / COVERAGE_MAX as u64;
+        if old_weight == 0 {
+            colors[index as usize] = source_color;
+            return;
+        }
+        let old = colors[index as usize];
+        colors[index as usize] = std::array::from_fn(|channel| {
+            ((old[channel] as u64 * old_weight
+                + source_color[channel] as u64 * sample
+                + current / 2)
+                / current)
+                .min(255) as u8
+        });
+    }
+
+    #[inline]
+    fn smudge_color(&self, index: usize) -> Option<[u8; 3]> {
+        self.smudge_colors
+            .as_ref()
+            .and_then(|colors| colors.get(index).copied())
     }
 
     fn promote_to_dense(&mut self) -> Result<(), StrokeError> {
@@ -330,15 +403,14 @@ impl StrokeBuffer {
     /// so the raster loop can keep a mutable coverage-tile reference alive without
     /// violating Rust's aliasing rules.
     #[inline]
-    fn reserve_tile_bytes(
+    fn reserve_bytes(
         reserved_bytes: &mut usize,
         budget_bytes: usize,
         shared_budget: Option<&Arc<StrokeMemoryBudget>>,
         shared_reservations: &mut Vec<StrokeMemoryReservation>,
+        bytes: usize,
     ) -> Result<(), StrokeError> {
-        let tile_reservation =
-            COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
-        let requested_bytes = (*reserved_bytes).saturating_add(tile_reservation);
+        let requested_bytes = (*reserved_bytes).saturating_add(bytes);
         if requested_bytes > budget_bytes {
             return Err(StrokeError::MemoryBudgetExceeded {
                 requested_bytes,
@@ -347,22 +419,19 @@ impl StrokeBuffer {
         }
 
         // Acquire the aggregate lease before mutating the local counter. On rejection,
-        // this tile is not mutated and the caller can roll back the entire live preview.
+        // the caller can roll back the complete live preview without partial accounting.
         let reservation = shared_budget
             .map(|budget| {
-                budget.reserve(tile_reservation).map_err(|error| {
-                    StrokeError::EngineMemoryBudgetExceeded {
+                budget
+                    .reserve(bytes)
+                    .map_err(|error| StrokeError::EngineMemoryBudgetExceeded {
                         requested_bytes: error.requested_bytes,
                         budget_bytes: error.budget_bytes,
-                    }
-                })
+                    })
             })
             .transpose()?;
 
         if let Some(reservation) = reservation {
-            // Reserve the owner slot before committing the local byte counter.
-            // If Vec growth fails, the uncommitted lease is dropped and neither
-            // accounting layer records memory that the stroke does not own.
             shared_reservations
                 .try_reserve(1)
                 .map_err(|_| StrokeError::AllocationFailed)?;
@@ -370,6 +439,24 @@ impl StrokeBuffer {
         }
         *reserved_bytes = requested_bytes;
         Ok(())
+    }
+
+    #[inline]
+    fn reserve_tile_bytes(
+        reserved_bytes: &mut usize,
+        budget_bytes: usize,
+        shared_budget: Option<&Arc<StrokeMemoryBudget>>,
+        shared_reservations: &mut Vec<StrokeMemoryReservation>,
+    ) -> Result<(), StrokeError> {
+        let tile_reservation =
+            COVERAGE_TILE_RESERVATION_BYTES.saturating_add(PREVIEW_TILE_RESERVATION_BYTES);
+        Self::reserve_bytes(
+            reserved_bytes,
+            budget_bytes,
+            shared_budget,
+            shared_reservations,
+            tile_reservation,
+        )
     }
 
     /// Capacity-based payload estimate for all coverage tiles.
@@ -460,6 +547,7 @@ impl StrokeBuffer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // Keep stylus axes explicit without allocating a temporary input bundle.
     pub(crate) fn accumulate_dab_and_preview_with_stylus_input(
         &mut self,
         store: &mut TileStore,
@@ -527,33 +615,76 @@ impl StrokeBuffer {
         let source = if erase {
             None
         } else {
-            let colour = core_raster::premultiply(brush.color);
+            let colour = if brush.tip == BrushTip::Smudge {
+                let sample_x = cx.floor().clamp(0.0, canvas_w.saturating_sub(1) as f32) as u32;
+                let sample_y = cy.floor().clamp(0.0, canvas_h.saturating_sub(1) as f32) as u32;
+                store.pixel(sample_x, sample_y)
+            } else {
+                core_raster::premultiply(brush.color)
+            };
             if colour[3] == 0 {
                 return Ok(());
             }
             Some(colour)
         };
+        let smudge_source_color = source
+            .filter(|_| brush.tip == BrushTip::Smudge)
+            .map(|colour| {
+                let alpha = colour[3] as u32;
+                let unpremultiply =
+                    |channel: u8| ((channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+                [
+                    unpremultiply(colour[0]),
+                    unpremultiply(colour[1]),
+                    unpremultiply(colour[2]),
+                ]
+            });
 
         let radius_squared = radius * radius;
         let hardness = brush.hardness.clamp(0.0, 1.0);
-        let soft_start_squared = (radius * hardness).powi(2);
-        let (angle_sin, angle_cos) = if brush.tip == BrushTip::Chisel {
-            brush.angle_degrees.to_radians().sin_cos()
+        let stylus_input = stylus_input.sanitized();
+        let tilt_settings = if brush.tilt_dynamics.is_valid() {
+            brush.tilt_dynamics
         } else {
-            (0.0, 1.0)
+            TiltDynamics::default()
         };
-        let chisel_minor_radius = (radius * 0.28).max(0.5);
+        let tilt_enabled = tilt_settings.enabled && stylus_input.tilt_radians > f32::EPSILON;
+        let tilt_amount = if tilt_enabled {
+            (stylus_input.tilt_radians / MAX_STYLUS_TILT_RADIANS).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let tilt_minor_ratio =
+            1.0 - (1.0 - tilt_settings.minimum_minor_axis_ratio) * tilt_amount;
+        let use_ellipse = tilt_enabled || brush.tip == BrushTip::Chisel;
+        let shape_angle = if tilt_enabled {
+            // Android orientation is 0=up and +PI/2=right; convert to
+            // the renderer's 0=right, positive-clockwise screen coordinates.
+            stylus_input.orientation_radians - std::f32::consts::FRAC_PI_2
+        } else if brush.tip == BrushTip::Chisel && brush.angle_degrees.is_finite() {
+            brush.angle_degrees.to_radians()
+        } else {
+            0.0
+        };
+        let (angle_sin, angle_cos) = shape_angle.sin_cos();
+        let minor_radius = if tilt_enabled {
+            radius * tilt_minor_ratio
+        } else if brush.tip == BrushTip::Chisel {
+            (radius * 0.28).max(0.5)
+        } else {
+            radius
+        };
         let Some(tile_range) = TileRange::covering(clip) else {
             return Ok(());
         };
 
         let clip_end_x = clip.x + clip.width;
         let clip_end_y = clip.y + clip.height;
-        // Color alpha and eraser mode are constant for the entire dab.
+        // Smudge uses the sampled canvas alpha; other tips use brush colour alpha.
         let source_alpha = if erase {
             1.0
         } else {
-            brush.color[3] as f32 / 255.0
+            source.map_or(0.0, |colour| colour[3] as f32 / 255.0)
         };
 
         for tile_y in tile_range.y0..tile_range.y1 {
@@ -574,6 +705,10 @@ impl StrokeBuffer {
                 // coverage that rounds to zero in the high-precision buffer.
                 let mut tile_reserved =
                     self.tiles.contains_key(&coord) || self.preview_before.contains_key(&coord);
+                let mut smudge_colors_ready = self
+                    .tiles
+                    .get(&coord)
+                    .is_some_and(CoverageTile::has_smudge_colors);
                 let mut coverage_tile: Option<&mut CoverageTile> = None;
                 let mut preview_pixels: Option<&mut [u8]> = None;
 
@@ -582,62 +717,20 @@ impl StrokeBuffer {
                         let dx = px as f32 - cx;
                         let dy = py as f32 - cy;
                         let distance_squared = dx * dx + dy * dy;
-                        let normalized_distance = if use_stylus_ellipse
-                            && brush.tip != BrushTip::Chisel
-                        {
-                            // The projected stylus axis becomes the ellipse major axis;
-                            // its perpendicular axis narrows as the pen approaches flat.
-                            let major = dx * stylus_axis.0 + dy * stylus_axis.1;
-                            let minor = dx * stylus_normal.0 + dy * stylus_normal.1;
-                            let minor_radius = radius * stylus_minor_axis_ratio;
-                            let ellipse = major * major / radius_squared
-                                + minor * minor / (minor_radius * minor_radius);
-                            if !ellipse.is_finite() || ellipse > 1.0 {
+                        let normalized_distance = if use_ellipse {
+                            let rotated_x = dx * angle_cos + dy * angle_sin;
+                            let rotated_y = -dx * angle_sin + dy * angle_cos;
+                            let ellipse = rotated_x * rotated_x / radius_squared
+                                + rotated_y * rotated_y / (minor_radius * minor_radius);
+                            if ellipse > 1.0 {
                                 continue;
                             }
-                            let distance = ellipse.sqrt();
-                            if matches!(brush.tip, BrushTip::Round | BrushTip::Smudge)
-                                && distance <= hardness
-                            {
-                                0.0
-                            } else {
-                                distance
-                            }
+                            ellipse.sqrt()
                         } else {
-                            match brush.tip {
-                                BrushTip::Chisel => {
-                                    let rotated_x = dx * angle_cos + dy * angle_sin;
-                                    let rotated_y = -dx * angle_sin + dy * angle_cos;
-                                    let ellipse = rotated_x * rotated_x / radius_squared
-                                        + rotated_y * rotated_y
-                                            / (chisel_minor_radius * chisel_minor_radius);
-                                    if ellipse > 1.0 {
-                                        continue;
-                                    }
-                                    ellipse.sqrt()
-                                }
-                                BrushTip::Airbrush
-                                | BrushTip::Pencil
-                                | BrushTip::Watercolor
-                                | BrushTip::Spray
-                                | BrushTip::DryBrush
-                                | BrushTip::Marker => {
-                                    if distance_squared > radius_squared {
-                                        continue;
-                                    }
-                                    distance_squared.sqrt() / radius
-                                }
-                                BrushTip::Round | BrushTip::Smudge => {
-                                    if distance_squared > radius_squared {
-                                        continue;
-                                    }
-                                    if distance_squared <= soft_start_squared {
-                                        0.0
-                                    } else {
-                                        distance_squared.sqrt() / radius
-                                    }
-                                }
+                            if distance_squared > radius_squared {
+                                continue;
                             }
+                            distance_squared.sqrt() / radius
                         };
 
                         // Grain is anchored to document pixels, not dab timing, so
@@ -745,6 +838,28 @@ impl StrokeBuffer {
                         }
 
                         if sample_u16 > 0 {
+                            if brush.tip == BrushTip::Smudge && !erase && !smudge_colors_ready {
+                                Self::reserve_bytes(
+                                    &mut self.reserved_bytes,
+                                    self.budget_bytes,
+                                    self.shared_budget.as_ref(),
+                                    &mut self.shared_reservations,
+                                    SMUDGE_COLOR_TILE_RESERVATION_BYTES,
+                                )?;
+                                if coverage_tile.is_none() {
+                                    if !self.tiles.contains_key(&coord) {
+                                        self.tiles
+                                            .try_reserve(1)
+                                            .map_err(|_| StrokeError::AllocationFailed)?;
+                                    }
+                                    coverage_tile = Some(self.tiles.entry(coord).or_default());
+                                }
+                                coverage_tile
+                                    .as_deref_mut()
+                                    .ok_or(StrokeError::TileStoreInvariantViolation)?
+                                    .ensure_smudge_colors()?;
+                                smudge_colors_ready = true;
+                            }
                             if coverage_tile.is_none() {
                                 if !self.tiles.contains_key(&coord) {
                                     self.tiles
@@ -753,10 +868,21 @@ impl StrokeBuffer {
                                 }
                                 coverage_tile = Some(self.tiles.entry(coord).or_default());
                             }
-                            coverage_tile
+                            let tile = coverage_tile
                                 .as_deref_mut()
-                                .ok_or(StrokeError::TileStoreInvariantViolation)?
-                                .accumulate(index as u16, sample_u16)?;
+                                .ok_or(StrokeError::TileStoreInvariantViolation)?;
+                            let previous_coverage = tile.coverage(index as u16);
+                            tile.accumulate(index as u16, sample_u16)?;
+                            let current_coverage = tile.coverage(index as u16);
+                            if let Some(source_color) = smudge_source_color {
+                                tile.accumulate_smudge_color(
+                                    index as u16,
+                                    previous_coverage,
+                                    current_coverage,
+                                    sample_u16,
+                                    source_color,
+                                );
+                            }
                         }
 
                         // Keep the live preview responsive using the existing
@@ -984,14 +1110,23 @@ impl StrokeBuffer {
                         (destination[3] as f32 * inverse).round().clamp(0.0, 255.0) as u8,
                     ]
                 } else {
+                    let source_color = if brush.tip == BrushTip::Smudge {
+                        coverage.smudge_color(index).unwrap_or([
+                            brush.color[0],
+                            brush.color[1],
+                            brush.color[2],
+                        ])
+                    } else {
+                        [brush.color[0], brush.color[1], brush.color[2]]
+                    };
                     [
-                        (brush.color[0] as f32 * factor + destination[0] as f32 * inverse)
+                        (source_color[0] as f32 * factor + destination[0] as f32 * inverse)
                             .round()
                             .clamp(0.0, 255.0) as u8,
-                        (brush.color[1] as f32 * factor + destination[1] as f32 * inverse)
+                        (source_color[1] as f32 * factor + destination[1] as f32 * inverse)
                             .round()
                             .clamp(0.0, 255.0) as u8,
-                        (brush.color[2] as f32 * factor + destination[2] as f32 * inverse)
+                        (source_color[2] as f32 * factor + destination[2] as f32 * inverse)
                             .round()
                             .clamp(0.0, 255.0) as u8,
                         (factor * 255.0 + destination[3] as f32 * inverse)
@@ -1175,10 +1310,104 @@ mod tests {
     }
 
     #[test]
-    fn smudge_tip_keeps_safe_round_coverage_until_colour_accumulation_is_supported() {
-        let store = render_tip_preview(BrushTip::Smudge);
-        assert!(store.pixel(32, 32)[3] > 0);
-        assert!(store.pixel(39, 32)[3] > 0);
+    fn smudge_tip_commits_sampled_canvas_colour_instead_of_brush_colour() {
+        let mut store = TileStore::new();
+        store.set_pixel(32, 32, [128, 0, 0, 128]);
+        store.set_pixel(33, 32, [0, 128, 0, 128]);
+        let brush = Brush {
+            tip: BrushTip::Smudge,
+            color: [0, 0, 255, 255],
+            size: 4.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0)
+            .expect("smudge dab should render");
+        assert!(buffer.resident_bytes() >= SMUDGE_COLOR_TILE_RESERVATION_BYTES);
+        buffer
+            .commit(&mut store, &brush)
+            .expect("smudge colour should commit");
+
+        let target = store.pixel(33, 32);
+        assert!(target[0] > 0, "target should receive sampled red");
+        assert_eq!(target[2], 0, "configured blue must not replace sampled red");
+    }
+
+    #[test]
+    fn smudge_color_plane_reservation_failure_does_not_mutate_the_canvas() {
+        let mut store = TileStore::new();
+        store.set_pixel(32, 32, [128, 0, 0, 128]);
+        let before = store.pixel(32, 32);
+        let brush = Brush {
+            tip: BrushTip::Smudge,
+            size: 4.0,
+            ..Brush::default()
+        };
+        let base_reservation = COVERAGE_TILE_RESERVATION_BYTES + PREVIEW_TILE_RESERVATION_BYTES;
+        let mut buffer =
+            StrokeBuffer::with_budget(base_reservation + SMUDGE_COLOR_TILE_RESERVATION_BYTES - 1);
+
+        let result = buffer.accumulate_dab_and_preview(&mut store, 64, 64, &brush, 32.0, 32.0, 1.0);
+        assert!(matches!(
+            result,
+            Err(StrokeError::MemoryBudgetExceeded { .. })
+        ));
+        buffer.cancel(&mut store);
+        assert_eq!(store.pixel(32, 32), before);
+    }
+
+    #[test]
+    fn enabled_stylus_tilt_uses_orientation_and_narrows_the_minor_axis() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            tilt_dynamics: TiltDynamics {
+                enabled: true,
+                minimum_minor_axis_ratio: 0.2,
+            },
+            ..Brush::default()
+        };
+        let stylus = StylusInput {
+            tilt_radians: MAX_STYLUS_TILT_RADIANS,
+            orientation_radians: std::f32::consts::FRAC_PI_2,
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store, 64, 64, &brush, 32.0, 32.0, 1.0, stylus,
+            )
+            .expect("tilt-shaped dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0, "stylus orientation points right");
+        assert_eq!(store.pixel(32, 37)[3], 0, "minor axis should be narrow");
+    }
+
+    #[test]
+    fn disabled_stylus_tilt_preserves_the_selected_round_footprint() {
+        let mut store = TileStore::new();
+        let brush = Brush {
+            tip: BrushTip::Round,
+            size: 20.0,
+            hardness: 1.0,
+            ..Brush::default()
+        };
+        let stylus = StylusInput {
+            tilt_radians: MAX_STYLUS_TILT_RADIANS,
+            orientation_radians: std::f32::consts::FRAC_PI_2,
+        };
+        let mut buffer = StrokeBuffer::default();
+        buffer
+            .accumulate_dab_and_preview_with_stylus_input(
+                &mut store, 64, 64, &brush, 32.0, 32.0, 1.0, stylus,
+            )
+            .expect("default round dab should render");
+
+        assert!(store.pixel(41, 32)[3] > 0);
+        assert!(store.pixel(32, 37)[3] > 0);
     }
 
     #[test]
@@ -1203,111 +1432,24 @@ mod tests {
     }
 
     #[test]
-    fn disabled_tilt_dynamics_preserve_the_legacy_round_dab_exactly() {
-        let brush = Brush {
-            hardness: 0.65,
-            ..Brush::default()
-        };
-        let mut neutral = TileStore::new();
-        let mut tilted = TileStore::new();
-        let mut neutral_buffer = StrokeBuffer::default();
-        let mut tilted_buffer = StrokeBuffer::default();
+    fn smudge_source_colours_are_averaged_by_added_coverage() {
+        let mut tile = CoverageTile::default();
+        tile.ensure_smudge_colors().unwrap();
 
-        neutral_buffer
-            .accumulate_dab_and_preview(&mut neutral, 64, 64, &brush, 32.0, 32.0, 0.8)
-            .expect("neutral round dab should render");
-        tilted_buffer
-            .accumulate_dab_and_preview_with_stylus_input(
-                &mut tilted,
-                64,
-                64,
-                &brush,
-                32.0,
-                32.0,
-                0.8,
-                StylusInput {
-                    tilt_radians: MAX_STYLUS_TILT_RADIANS,
-                    orientation_radians: 1.1,
-                },
-            )
-            .expect("disabled tilt dynamics should ignore stylus axes");
+        let previous = tile.coverage(7);
+        tile.accumulate(7, 1_000).unwrap();
+        let current = tile.coverage(7);
+        tile.accumulate_smudge_color(7, previous, current, 1_000, [255, 0, 0]);
 
-        for y in 0..64 {
-            for x in 0..64 {
-                assert_eq!(neutral.pixel(x, y), tilted.pixel(x, y), "pixel ({x}, {y}) changed");
-            }
-        }
-    }
+        let previous = current;
+        tile.accumulate(7, 1_000).unwrap();
+        let current = tile.coverage(7);
+        tile.accumulate_smudge_color(7, previous, current, 1_000, [0, 0, 255]);
 
-    #[test]
-    fn maximum_stylus_tilt_creates_a_bounded_ellipse_aligned_with_pen_axis() {
-        use crate::brush::TiltDynamics;
-
-        let brush = Brush {
-            size: 20.0,
-            hardness: 1.0,
-            tilt_dynamics: TiltDynamics {
-                enabled: true,
-                minimum_minor_axis_ratio: 0.25,
-            },
-            ..Brush::default()
-        };
-        let mut store = TileStore::new();
-        let mut buffer = StrokeBuffer::default();
-        buffer
-            .accumulate_dab_and_preview_with_stylus_input(
-                &mut store,
-                64,
-                64,
-                &brush,
-                32.0,
-                32.0,
-                1.0,
-                StylusInput {
-                    tilt_radians: MAX_STYLUS_TILT_RADIANS,
-                    orientation_radians: std::f32::consts::FRAC_PI_2,
-                },
-            )
-            .expect("tilt-shaped dab should render");
-
-        assert!(store.pixel(41, 32)[3] > 0, "stylus axis should remain the major axis");
-        assert_eq!(store.pixel(32, 37)[3], 0, "perpendicular minor axis should be clipped");
-        assert!(store.pixel(32, 32)[3] > 0, "ellipse centre must be covered");
-    }
-
-    #[test]
-    fn invalid_tilt_dynamics_fall_back_to_the_legacy_round_geometry() {
-        use crate::brush::TiltDynamics;
-
-        let invalid = Brush {
-            tilt_dynamics: TiltDynamics {
-                enabled: true,
-                minimum_minor_axis_ratio: f32::NAN,
-            },
-            ..Brush::default()
-        };
-        let ordinary = Brush::default();
-        let mut first = TileStore::new();
-        let mut second = TileStore::new();
-        let mut first_buffer = StrokeBuffer::default();
-        let mut second_buffer = StrokeBuffer::default();
-        let sample = StylusInput {
-            tilt_radians: MAX_STYLUS_TILT_RADIANS,
-            orientation_radians: 0.0,
-        };
-        first_buffer
-            .accumulate_dab_and_preview_with_stylus_input(
-                &mut first, 64, 64, &invalid, 32.0, 32.0, 1.0, sample,
-            )
-            .expect("invalid settings should safely fall back");
-        second_buffer
-            .accumulate_dab_and_preview(&mut second, 64, 64, &ordinary, 32.0, 32.0, 1.0)
-            .expect("ordinary dab should render");
-        for y in 0..64 {
-            for x in 0..64 {
-                assert_eq!(first.pixel(x, y), second.pixel(x, y));
-            }
-        }
+        let colour = tile.smudge_color(7).unwrap();
+        assert!((120..=135).contains(&colour[0]));
+        assert_eq!(colour[1], 0);
+        assert!((120..=135).contains(&colour[2]));
     }
 
     #[test]

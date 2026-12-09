@@ -36,6 +36,8 @@ impl WindowRect {
 
     /// Clamps size and position to a viewport, including after orientation changes.
     pub fn clamp_to(self, viewport: Self, min_size: [f32; 2], max_size: [f32; 2]) -> Self {
+        let viewport_x = finite_or(viewport.x, 0.0);
+        let viewport_y = finite_or(viewport.y, 0.0);
         let viewport_width = finite_non_negative(viewport.width);
         let viewport_height = finite_non_negative(viewport.height);
         let max_width = finite_positive(max_size[0]).min(viewport_width);
@@ -44,12 +46,12 @@ impl WindowRect {
         let min_height = finite_positive(min_size[1]).min(max_height);
         let width = finite_positive(self.width).clamp(min_width, max_width);
         let height = finite_positive(self.height).clamp(min_height, max_height);
-        let left = finite_or(self.x, viewport.x);
-        let top = finite_or(self.y, viewport.y);
+        let left = finite_or(self.x, viewport_x);
+        let top = finite_or(self.y, viewport_y);
 
         Self {
-            x: left.clamp(viewport.x, viewport.x + viewport_width - width),
-            y: top.clamp(viewport.y, viewport.y + viewport_height - height),
+            x: left.clamp(viewport_x, viewport_x + viewport_width - width),
+            y: top.clamp(viewport_y, viewport_y + viewport_height - height),
             width,
             height,
         }
@@ -344,6 +346,29 @@ mod tests {
             width: 400.0,
             height: 800.0,
         })
+    }
+
+    #[test]
+    fn non_finite_viewport_origins_are_sanitized_without_panicking() {
+        let rect = WindowRect {
+            x: f32::NAN,
+            y: f32::INFINITY,
+            width: 220.0,
+            height: 240.0,
+        };
+        let viewport = WindowRect {
+            x: f32::NAN,
+            y: f32::NEG_INFINITY,
+            width: 400.0,
+            height: 800.0,
+        };
+        let clamped =
+            std::panic::catch_unwind(|| rect.clamp_to(viewport, [180.0, 120.0], [420.0, 640.0]))
+                .expect("non-finite viewport origins must not panic");
+        assert!(clamped.x.is_finite());
+        assert!(clamped.y.is_finite());
+        assert!(clamped.width.is_finite());
+        assert!(clamped.height.is_finite());
     }
 
     #[test]

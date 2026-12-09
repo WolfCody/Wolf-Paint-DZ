@@ -288,6 +288,23 @@ impl DzpApp {
                 .changed();
         }
 
+        ui.separator();
+        ui.label("Stylus tilt shaping");
+        changed |= ui
+            .checkbox(&mut settings.tilt_dynamics.enabled, "Enable tilt-sensitive footprint")
+            .changed();
+        if settings.tilt_dynamics.enabled {
+            changed |= ui
+                .add(
+                    egui::Slider::new(
+                        &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
+                        core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
+                    )
+                    .text("Minimum width ratio"),
+                )
+                .changed();
+        }
+
         let mut color = Color32::from_rgba_unmultiplied(
             settings.color[0],
             settings.color[1],
