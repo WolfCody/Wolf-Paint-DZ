@@ -27,6 +27,7 @@ mod persistence;
 mod preferences;
 mod presentation;
 mod storage;
+mod theme;
 use crate::touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
@@ -135,6 +136,11 @@ struct DzpApp {
     show_settings: bool,
     show_brush_rail: bool,
     brush_profile: usize,
+    brush_library: crate::brush_library::BrushLibrary,
+    brush_library_path: PathBuf,
+    custom_brushes: Vec<crate::custom_brushes::CustomBrush>,
+    custom_brush_path: PathBuf,
+    custom_brush_name: String,
     show_new_document_dialog: bool,
     new_document_name: String,
     new_canvas_width: String,
@@ -148,6 +154,7 @@ struct DzpApp {
     import_drag: Option<ImportDragState>,
     canvas_input_gate: touch::CanvasInputGate,
     multi_touch_active: bool,
+    multi_touch_canvas_owned: bool,
     last_gesture_pivot: Option<[f32; 2]>,
     focus_restore: Option<(bool, bool, bool, bool)>,
     left_handed: bool,
@@ -172,18 +179,14 @@ impl DzpApp {
                 "unable to create app-private saved-project directory: {error}"
             ))
         })?;
+        let brush_library_path = work_dir.join("brush-library-v1.txt");
+        let brush_library = crate::brush_library::BrushLibrary::load(&brush_library_path);
+        let custom_brush_path = work_dir.join("custom-brushes-v1.txt");
+        let custom_brushes = crate::custom_brushes::load(&custom_brush_path);
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(25, 30, 37);
-        visuals.window_fill = Color32::from_rgb(36, 43, 52);
-        visuals.extreme_bg_color = Color32::from_rgb(16, 20, 25);
-        visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(31, 38, 47);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(43, 54, 66);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 70, 85);
-        visuals.selection.bg_fill = Color32::from_rgb(74, 94, 111);
-        context.egui_ctx.set_visuals(visuals);
+        context.egui_ctx.set_visuals(theme::visuals());
 
         context.egui_ctx.global_style_mut(|style| {
             style.spacing.interact_size = egui::Vec2::splat(48.0);
@@ -211,8 +214,8 @@ impl DzpApp {
             gl_texture_id: None,
             gl_context: None,
             gl_texture_size: [0, 0],
-            panel_opacity: DEFAULT_PANEL_OPACITY,
-            finger_drawing: true,
+            panel_opacity: f32::from(editor_preferences.panel_opacity_percent) / 100.0,
+            finger_drawing: editor_preferences.finger_drawing,
             quick_eyedropper_enabled: editor_preferences.quick_eyedropper_enabled,
             quick_eyedropper_delay_ms: editor_preferences.quick_eyedropper_delay_ms,
             quick_eyedropper_press: None,
@@ -224,8 +227,10 @@ impl DzpApp {
             window_layout_dirty_since: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
-            stroke_filter: OneEuroFilter2D::default(),
-            stabilizer_level: 0,
+            stroke_filter: OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(
+                editor_preferences.stabilizer_level,
+            )),
+            stabilizer_level: editor_preferences.stabilizer_level,
             stylus_guard: StylusGuard::default(),
             active_pointer_tool: None,
             active_native_pointer_id: None,
@@ -238,8 +243,13 @@ impl DzpApp {
             rename_layer: None,
             show_brush: false,
             show_settings: false,
-            show_brush_rail: true,
+            show_brush_rail: editor_preferences.show_brush_rail,
             brush_profile: 1,
+            brush_library,
+            brush_library_path,
+            custom_brushes,
+            custom_brush_path,
+            custom_brush_name: String::new(),
             show_new_document_dialog: false,
             new_document_name: "Untitled".to_owned(),
             new_canvas_width: "2048".to_owned(),
@@ -253,11 +263,12 @@ impl DzpApp {
             import_drag: None,
             canvas_input_gate: touch::CanvasInputGate::default(),
             multi_touch_active: false,
+            multi_touch_canvas_owned: false,
             last_gesture_pivot: None,
             focus_restore: None,
-            left_handed: false,
+            left_handed: editor_preferences.left_handed,
             touch_style_phone: None,
-            debug_hud: false,
+            debug_hud: editor_preferences.debug_hud,
             fullscreen: false,
         })
     }
@@ -324,9 +335,9 @@ impl DzpApp {
         }
     }
 
-    fn apply_builtin_brush_preset(&mut self, index: usize) {
+    fn apply_builtin_brush_preset(&mut self, index: usize) -> bool {
         let Some(preset) = core_brush::BUILTIN_BRUSH_PRESETS.get(index).copied() else {
-            return;
+            return false;
         };
         let mut settings = self.runtime.brush_settings();
         settings.tip = preset.tip;
@@ -335,9 +346,24 @@ impl DzpApp {
         settings.opacity = preset.opacity;
         settings.angle_degrees = preset.angle_degrees;
         settings.eraser = false;
-        let result = self.runtime.set_brush_settings(settings);
-        self.record_result(result);
-        self.brush_profile = index;
+        match self.runtime.set_brush_settings(settings) {
+            Ok(()) => {
+                self.brush_profile = index;
+                self.brush_library.record_selection(index);
+                self.save_brush_library();
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    fn save_brush_library(&mut self) {
+        if let Err(error) = self.brush_library.save(&self.brush_library_path) {
+            self.last_error = Some(format!("Could not save brush library: {error}"));
+        }
     }
 
     fn record_result(&mut self, result: core_model::Result<()>) {
@@ -355,6 +381,7 @@ impl DzpApp {
         // beneath Android's edge-to-edge system UI.
         let content_rect = self.safe_content_rect(ui);
         ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(content_rect));
             self.ui_in_safe_area(ui, frame);
         });
     }
@@ -381,25 +408,41 @@ impl DzpApp {
         crate::ui::layout::android_safe_content_rect(screen_rect, native_content_rect)
     }
 
+    fn show_global_settings(&mut self, ctx: &egui::Context, safe_area_rect: egui::Rect) {
+        if self.show_settings {
+            let mut reset_panel_layout = false;
+            let close_requested =
+                crate::ui::floating_drawers::show_settings_sheet(ctx, safe_area_rect, |ui| {
+                    reset_panel_layout = self.show_editor_settings_panel(ui);
+                });
+            if close_requested {
+                self.show_settings = false;
+            }
+
+            if reset_panel_layout {
+                if let Some(viewport) = self
+                    .floating_windows
+                    .as_ref()
+                    .map(crate::floating_windows::FloatingWindowManager::viewport)
+                {
+                    self.floating_windows = Some(
+                        crate::floating_windows::FloatingWindowManager::new(viewport),
+                    );
+                    crate::ui::floating_drawers::reset_floating_drawer_positions(ctx);
+                    self.window_layout_pending = None;
+                    self.window_layout_dirty_since = Some(Instant::now());
+                    self.persist_floating_window_layout(ctx);
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let safe_area_rect = ui.max_rect();
-        let viewport = crate::floating_windows::WindowRect {
-            x: safe_area_rect.min.x,
-            y: safe_area_rect.min.y,
-            width: safe_area_rect.width(),
-            height: safe_area_rect.height(),
-        };
-        if let Some(windows) = &mut self.floating_windows {
-            windows.set_viewport(viewport);
-        } else {
-            let mut windows = crate::floating_windows::FloatingWindowManager::new(viewport);
-            self.restore_floating_window_layout(&mut windows);
-            self.floating_windows = Some(windows);
-        }
-        let phone_layout = ui.available_width() < 600.0;
-        let compact_mobile_layout = ui.available_width() < 720.0;
+        let phone_layout = ui.available_width() < 600.0 || ui.available_height() < 500.0;
         if self.touch_style_phone != Some(phone_layout) {
-            touch::apply_touch_style(ui.ctx(), ui.available_width());
+            touch::apply_touch_style(ui.ctx(), if phone_layout { 0.0 } else { 600.0 });
             self.touch_style_phone = Some(phone_layout);
         }
         self.poll_image_picker_events();
@@ -429,12 +472,16 @@ impl DzpApp {
             AppScreen::Welcome => {
                 self.show_welcome(ui);
                 self.show_file_browser_window(ui.ctx());
+                self.show_global_settings(ui.ctx(), safe_area_rect);
+                self.persist_floating_window_layout(ui.ctx());
                 self.process_autosave(ui.ctx());
                 return;
             }
             AppScreen::Gallery => {
                 self.show_gallery(ui);
                 self.show_file_browser_window(ui.ctx());
+                self.show_global_settings(ui.ctx(), safe_area_rect);
+                self.persist_floating_window_layout(ui.ctx());
                 self.process_autosave(ui.ctx());
                 return;
             }
@@ -455,7 +502,7 @@ impl DzpApp {
                         can_undo: self.runtime.can_undo(),
                         can_redo: self.runtime.can_redo(),
                         settings_open: self.show_settings,
-                        compact_phone: compact_mobile_layout,
+                        compact_phone: false,
                     },
                 );
 
@@ -515,55 +562,52 @@ impl DzpApp {
         let dock_brush = self.runtime.brush_settings();
         let mut dock_actions = Vec::new();
 
-        // Keep the painting tools at the top-right edge, matching the one-hand
-        // toolbar pattern used by mobile drawing applications. The old bottom
-        // strip consumed valuable canvas height; the left Size/Opacity rail stays
-        // independently edge-anchored for the non-dominant hand.
-        let tool_strip_width = (safe_area_rect.width() - 16.0).clamp(160.0, 324.0);
-        let tool_strip_position = egui::pos2(
-            (safe_area_rect.right() - tool_strip_width - 12.0).max(safe_area_rect.left() + 4.0),
-            safe_area_rect.top() + 56.0,
-        );
-        egui::Area::new(egui::Id::new("dzp-top-right-paint-tools"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(tool_strip_position)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::default()
-                    .fill(Color32::from_rgb(19, 24, 31))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(40)))
-                    .corner_radius(12.0)
-                    .inner_margin(egui::Margin::same(4))
-                    .show(ui, |ui| {
-                        ui.set_min_width(tool_strip_width);
-                        ui.set_max_width(tool_strip_width);
-                        dock_actions = crate::ui::bottom_dock::show_bottom_dock(
-                            ui,
-                            crate::ui::bottom_dock::BottomDockState {
-                                brush_active: !dock_brush.eraser
-                                    && dock_brush.tip != core_brush::BrushTip::Smudge,
-                                smudge_active: !dock_brush.eraser
-                                    && dock_brush.tip == core_brush::BrushTip::Smudge,
-                                eraser_active: dock_brush.eraser,
-                                current_color: Color32::from_rgba_unmultiplied(
-                                    dock_brush.color[0],
-                                    dock_brush.color[1],
-                                    dock_brush.color[2],
-                                    dock_brush.color[3],
-                                ),
-                                previous_color: Color32::from_rgba_unmultiplied(
-                                    self.previous_color[0],
-                                    self.previous_color[1],
-                                    self.previous_color[2],
-                                    self.previous_color[3],
-                                ),
-                                active_layer_label: &active_layer_label,
-                                brush_panel_open: self.show_brush,
-                                color_panel_open: self.show_color_picker,
-                                layers_panel_open: self.show_layers,
-                            },
-                        );
-                    });
+        // Reserve actual workspace space instead of painting controls over the canvas.
+        egui::Panel::bottom("dzp-paint-tools")
+            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .show(ui, |ui| {
+                dock_actions = crate::ui::bottom_dock::show_bottom_dock(
+                    ui,
+                    crate::ui::bottom_dock::BottomDockState {
+                        brush_active: !dock_brush.eraser
+                            && dock_brush.tip != core_brush::BrushTip::Smudge,
+                        smudge_active: !dock_brush.eraser
+                            && dock_brush.tip == core_brush::BrushTip::Smudge,
+                        eraser_active: dock_brush.eraser,
+                        current_color: Color32::from_rgba_unmultiplied(
+                            dock_brush.color[0],
+                            dock_brush.color[1],
+                            dock_brush.color[2],
+                            dock_brush.color[3],
+                        ),
+                        previous_color: Color32::from_rgba_unmultiplied(
+                            self.previous_color[0],
+                            self.previous_color[1],
+                            self.previous_color[2],
+                            self.previous_color[3],
+                        ),
+                        active_layer_label: &active_layer_label,
+                        brush_panel_open: self.show_brush,
+                        color_panel_open: self.show_color_picker,
+                        layers_panel_open: self.show_layers,
+                    },
+                );
             });
+
+        let workspace_rect = ui.available_rect_before_wrap();
+        let viewport = crate::floating_windows::WindowRect {
+            x: workspace_rect.min.x,
+            y: workspace_rect.min.y,
+            width: workspace_rect.width(),
+            height: workspace_rect.height(),
+        };
+        if let Some(windows) = &mut self.floating_windows {
+            windows.set_viewport(viewport);
+        } else {
+            let mut windows = crate::floating_windows::FloatingWindowManager::new(viewport);
+            self.restore_floating_window_layout(&mut windows);
+            self.floating_windows = Some(windows);
+        }
         use crate::ui::bottom_dock::BottomDockAction as DockAction;
         for action in dock_actions {
             match action {
@@ -664,7 +708,7 @@ impl DzpApp {
         if let Some(windows) = &mut self.floating_windows {
             windows.set_visible(
                 crate::floating_windows::FloatingWindowKind::BrushSettings,
-                self.show_brush,
+                false,
             );
             windows.set_visible(
                 crate::floating_windows::FloatingWindowKind::Layers,
@@ -680,77 +724,32 @@ impl DzpApp {
         // This prevents a short first-frame drawer from shrinking its own content.
         let (phone_drawer_width, rotated_drawer_width, phone_drawer_height) =
             crate::floating_windows::phone_drawer_dimensions(crate::floating_windows::WindowRect {
-                x: safe_area_rect.min.x,
-                y: safe_area_rect.min.y,
-                width: safe_area_rect.width(),
-                height: safe_area_rect.height(),
+                x: workspace_rect.min.x,
+                y: workspace_rect.min.y,
+                width: workspace_rect.width(),
+                height: workspace_rect.height(),
             });
 
         // All three tool windows are independent. egui owns their interactive
         // chrome; the platform-independent model supplies tested geometry and
         // keeps the hit-test/z-order contract aligned with canvas input routing.
-        if self.show_brush {
-            let mut open = self.show_brush;
-            let kind = crate::floating_windows::FloatingWindowKind::BrushSettings;
-            let state = self
-                .floating_windows
-                .as_ref()
-                .and_then(|windows| windows.window(kind))
-                .copied();
-            if phone_layout {
-                let collapsed = state.is_some_and(|window| window.collapsed);
-                let drawer_width = state
-                    .filter(|window| window.rotated)
-                    .map_or(phone_drawer_width, |_| rotated_drawer_width);
-                let drawer_height = phone_drawer_height;
-                let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
-                    ui.ctx(),
-                    safe_area_rect,
-                    "dzp-brush-window",
-                    "Brush settings",
-                    state.map_or_else(
-                        || {
-                            egui::pos2(
-                                if self.left_handed {
-                                    safe_area_rect.right() - drawer_width - 8.0
-                                } else {
-                                    safe_area_rect.left() + 8.0
-                                },
-                                safe_area_rect.top() + 60.0,
-                            )
-                        },
-                        |window| egui::pos2(window.rect.x, window.rect.y),
-                    ),
-                    drawer_width,
-                    drawer_height,
-                    collapsed,
-                    |ui| self.show_brush_panel(ui),
-                );
-                self.apply_drawer_result(kind, rect, action, &mut open);
-            } else {
-                let default_pos = state.map_or_else(
-                    || egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0),
-                    |window| egui::pos2(window.rect.x, window.rect.y),
-                );
-                let default_size = state.map_or(egui::vec2(220.0, 320.0), |window| {
-                    egui::vec2(window.rect.width, window.rect.height)
-                });
-                let response = egui::Window::new("Brush settings")
-                    .id(egui::Id::new("dzp-brush-window"))
-                    .open(&mut open)
-                    .default_pos(default_pos)
-                    .default_size(default_size)
-                    .min_size(egui::vec2(180.0, 120.0))
-                    .max_size(egui::vec2(420.0, 640.0))
-                    .constrain_to(safe_area_rect)
-                    .resizable(true)
-                    .collapsible(true)
-                    .show(ui.ctx(), |ui| self.show_brush_panel(ui));
-                if let Some(response) = response {
-                    self.sync_window_rect(kind, response.response.rect);
-                }
+        // The brush studio is a dedicated sheet: categories and previews need
+        // the full phone width rather than a narrow movable drawer.
+        let brush_sheet_open = self.show_brush;
+        if brush_sheet_open {
+            let mut selected = false;
+            let close = crate::ui::floating_drawers::show_editor_sheet(
+                ui.ctx(),
+                safe_area_rect,
+                "dzp-brush-studio",
+                "Brush Studio",
+                false,
+                |ui| selected = self.show_brush_panel(ui),
+            );
+            if selected || close {
+                self.show_brush = false;
+                ui.ctx().request_repaint();
             }
-            self.show_brush = open;
         }
 
         if self.show_layers {
@@ -769,19 +768,19 @@ impl DzpApp {
                 let drawer_height = phone_drawer_height;
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
-                    safe_area_rect,
+                    workspace_rect,
                     "dzp-layers-window",
                     "Layers",
                     state.map_or_else(
                         || {
                             egui::pos2(
                                 if self.left_handed {
-                                    safe_area_rect.right() - drawer_width - 8.0
+                                    workspace_rect.right() - drawer_width - 8.0
                                 } else {
-                                    safe_area_rect.left() + 8.0
+                                    workspace_rect.left() + 8.0
                                 },
-                                (safe_area_rect.bottom() - phone_drawer_height - 80.0)
-                                    .max(safe_area_rect.top() + 56.0),
+                                (workspace_rect.bottom() - phone_drawer_height - 80.0)
+                                    .max(workspace_rect.top() + 56.0),
                             )
                         },
                         |window| egui::pos2(window.rect.x, window.rect.y),
@@ -796,8 +795,8 @@ impl DzpApp {
                 let default_pos = state.map_or_else(
                     || {
                         egui::pos2(
-                            (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
-                            safe_area_rect.top() + 60.0,
+                            (workspace_rect.right() - 228.0).max(workspace_rect.left()),
+                            workspace_rect.top() + 60.0,
                         )
                     },
                     |window| egui::pos2(window.rect.x, window.rect.y),
@@ -812,7 +811,7 @@ impl DzpApp {
                     .default_size(default_size)
                     .min_size(egui::vec2(180.0, 160.0))
                     .max_size(egui::vec2(360.0, 720.0))
-                    .constrain_to(safe_area_rect)
+                    .constrain_to(workspace_rect)
                     .resizable(true)
                     .collapsible(true)
                     .show(ui.ctx(), |ui| self.show_layer_panel(ui));
@@ -842,19 +841,19 @@ impl DzpApp {
                 let drawer_height = phone_drawer_height;
                 let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
                     ui.ctx(),
-                    safe_area_rect,
+                    workspace_rect,
                     "dzp-color-window",
                     "Color",
                     state.map_or_else(
                         || {
                             egui::pos2(
                                 if self.left_handed {
-                                    safe_area_rect.right() - drawer_width - 8.0
+                                    workspace_rect.right() - drawer_width - 8.0
                                 } else {
-                                    safe_area_rect.left() + 8.0
+                                    workspace_rect.left() + 8.0
                                 },
-                                (safe_area_rect.bottom() - phone_drawer_height - 80.0)
-                                    .max(safe_area_rect.top() + 56.0),
+                                (workspace_rect.bottom() - phone_drawer_height - 80.0)
+                                    .max(workspace_rect.top() + 56.0),
                             )
                         },
                         |window| egui::pos2(window.rect.x, window.rect.y),
@@ -871,8 +870,8 @@ impl DzpApp {
                 let default_pos = state.map_or_else(
                     || {
                         egui::pos2(
-                            (safe_area_rect.right() - 228.0).max(safe_area_rect.left()),
-                            (safe_area_rect.bottom() - 420.0).max(safe_area_rect.top()),
+                            (workspace_rect.right() - 228.0).max(workspace_rect.left()),
+                            (workspace_rect.bottom() - 420.0).max(workspace_rect.top()),
                         )
                     },
                     |window| egui::pos2(window.rect.x, window.rect.y),
@@ -887,7 +886,7 @@ impl DzpApp {
                     .default_size(default_size)
                     .min_size(egui::vec2(220.0, 300.0))
                     .max_size(egui::vec2(420.0, 620.0))
-                    .constrain_to(safe_area_rect)
+                    .constrain_to(workspace_rect)
                     .resizable(true)
                     .collapsible(true)
                     .show(ui.ctx(), |ui| {
@@ -910,32 +909,8 @@ impl DzpApp {
             self.show_color_picker = open;
         }
 
-        if self.show_settings {
-            let mut reset_panel_layout = false;
-            let close_requested =
-                crate::ui::floating_drawers::show_settings_sheet(ui.ctx(), safe_area_rect, |ui| {
-                    reset_panel_layout = self.show_editor_settings_panel(ui);
-                });
-            if close_requested {
-                self.show_settings = false;
-            }
-
-            if reset_panel_layout {
-                if let Some(viewport) = self
-                    .floating_windows
-                    .as_ref()
-                    .map(crate::floating_windows::FloatingWindowManager::viewport)
-                {
-                    self.floating_windows = Some(
-                        crate::floating_windows::FloatingWindowManager::new(viewport),
-                    );
-                    crate::ui::floating_drawers::reset_floating_drawer_positions(ui.ctx());
-                    self.window_layout_pending = None;
-                    self.window_layout_dirty_since = Some(Instant::now());
-                    ui.ctx().request_repaint();
-                }
-            }
-        }
+        let settings_owned_frame = self.show_settings;
+        self.show_global_settings(ui.ctx(), safe_area_rect);
 
         if let (Some(position), Some(windows)) = (
             ui.ctx().input(|input| input.pointer.interact_pos()),
@@ -955,6 +930,9 @@ impl DzpApp {
 
         let mut rail_preview_size = None;
         if self.show_brush_rail
+            && workspace_rect.height() >= 360.0
+            && !brush_sheet_open
+            && !settings_owned_frame
             && !self.runtime.has_active_stroke()
             && !self.show_brush
             && !self.show_layers
@@ -971,7 +949,7 @@ impl DzpApp {
             };
             let rail = crate::ui::side_brush_rail::show_side_brush_rail(
                 ui.ctx(),
-                safe_area_rect.shrink2(egui::vec2(0.0, 68.0)),
+                workspace_rect,
                 &mut rail_state,
             );
             if rail.size_changed || rail.opacity_changed {
@@ -993,26 +971,6 @@ impl DzpApp {
             rail_preview_size = rail.preview_size;
         }
 
-        // Draw this after movable floating controls so the Settings shortcut remains
-        // reachable even when a user drags the Size/Opacity shelf near the top edge.
-        if compact_mobile_layout
-            && !self.show_settings
-            && crate::ui::top_bar::show_compact_settings_button(
-                ui.ctx(),
-                safe_area_rect,
-                self.show_settings,
-            )
-        {
-            self.show_settings = !self.show_settings;
-            if self.show_settings {
-                self.show_brush = false;
-                self.show_layers = false;
-                self.show_color_picker = false;
-                self.quick_eyedropper_press = None;
-                self.canvas_input_gate.finish();
-            }
-        }
-
         let mut brush_preview: Option<(f32, egui::Pos2)> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
@@ -1030,7 +988,37 @@ impl DzpApp {
                     .round()
                     .clamp(1.0, 8192.0) as u32;
 
+                // Route input after overlays register their widgets, but before
+                // uploading the canvas so ordinary strokes appear in this frame.
+                // On the first frame or a resize, prepare the viewport first so
+                // input is mapped using the new surface dimensions.
+                let viewport_ready = self.runtime.frame_size() == [width, height];
+                let modal_owned_frame =
+                    brush_sheet_open || settings_owned_frame || self.show_settings;
+                let input_error = if modal_owned_frame {
+                    // A closing tap still belongs to the modal for this frame.
+                    let _ = android_input::take_samples();
+                    self.cancel_canvas_pointer_stroke();
+                    self.stylus_guard.cancel_all();
+                    self.multi_touch_active = false;
+                    self.multi_touch_canvas_owned = false;
+                    self.last_gesture_pivot = None;
+                    None
+                } else if viewport_ready {
+                    let previous_error = self.last_error.take();
+                    self.route_canvas_pointer(ui, &response);
+                    std::mem::replace(&mut self.last_error, previous_error)
+                } else {
+                    None
+                };
                 self.update_canvas_texture(ui.ctx(), frame, width, height);
+                if !viewport_ready && !modal_owned_frame {
+                    self.route_canvas_pointer(ui, &response);
+                } else if let Some(error) = input_error {
+                    // A successful texture upload clears the previous error,
+                    // not an input error reported during this frame.
+                    self.last_error = Some(error);
+                }
                 let canvas_texture_id = self
                     .gl_texture_id
                     .or_else(|| self.texture.as_ref().map(TextureHandle::id));
@@ -1055,10 +1043,6 @@ impl DzpApp {
                         self.runtime.presentation_buffer_bytes(),
                     );
                 }
-
-                // Input is routed after overlays have registered their widgets,
-                // so a contact beginning on a brush slider cannot become a stroke.
-                self.route_canvas_pointer(ui, &response);
 
                 if let Some(error) = &self.last_error {
                     ui.painter().text(

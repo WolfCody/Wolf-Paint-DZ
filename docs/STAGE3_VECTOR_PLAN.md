@@ -41,6 +41,15 @@
 
 ### 3.3 Styling and rasterization
 
+The first renderer is `core_vector::rasterize::rasterize_tile`. It renders solid
+fills and solid strokes for the editable shape/path nodes into bounded,
+premultiplied RGBA8 canvas tiles with tiny-skia (no PNG or network features).
+It uses the model's fill rule, group transforms, layer visibility and layer
+opacity, and returns explicit errors for unsupported text, opaque SVG, dashed
+strokes and out-of-budget tiles. Derived pixels are not persisted as vector
+objects. This is a renderer API, not an Android editing mode; the Vector
+workspace remains unavailable until editable save/open and history exist.
+
 - Add gradient resources (linear/radial), stroke joins/caps/dashes, opacity and clipping/mask representation.
 - Add deterministic CPU rasterization into bounded raster tiles using the architecture-approved renderer.
 - Keep raster conversion one-way unless the user explicitly converts the editable object; never silently replace vector truth with raster output.
@@ -55,6 +64,13 @@
 - Test import → model → export → import round trips, malformed files and preservation of unknown elements. Never claim complete SVG fidelity for unsupported filters, scripts, CSS or external-resource features.
 
 ### 3.5 Boolean geometry and editor integration
+
+`core_vector::scene_io` implements the standalone `DZPVEC01` scene payload.
+The versioned, checksummed payload preserves the edit graph, stable IDs and
+allocation cursors, dimensions, layer metadata, styles and bounded opaque SVG
+source. Its byte API has no filesystem side effects; decoding validates a new
+candidate before returning it. RPX integration, atomic save/recovery, Android
+editing and Undo/Redo remain separate work.
 
 - Add union/intersect/subtract/XOR only after deterministic path normalization, numeric robustness and golden tests exist.
 - Add tracing/vectorization as an explicit conversion workflow, not as hidden canvas behaviour.

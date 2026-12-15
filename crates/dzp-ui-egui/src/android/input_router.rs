@@ -407,6 +407,15 @@ impl DzpApp {
         let now = Instant::now();
         let mut palm_seen = false;
 
+        if self.show_settings {
+            self.cancel_canvas_pointer_stroke();
+            self.stylus_guard.cancel_all();
+            self.multi_touch_active = false;
+            self.multi_touch_canvas_owned = false;
+            self.last_gesture_pivot = None;
+            return;
+        }
+
         for sample in native_samples {
             self.stylus_guard
                 .observe(sample.pointer_id, sample.tool, sample.action, now);
@@ -441,10 +450,31 @@ impl DzpApp {
             self.cancel_canvas_pointer_stroke();
         }
 
+        // Never let a palm or a second finger cancel a live native pen stroke.
+        if self.active_native_pointer_id.is_some() || finger_blocked {
+            self.multi_touch_active = false;
+            self.multi_touch_canvas_owned = false;
+            self.last_gesture_pivot = None;
+            return;
+        }
+
         let import_active = self.import_preview_active;
         if let Some(gesture) = ui.input(|input| input.multi_touch()) {
-            self.multi_touch_active = true;
-            self.last_gesture_pivot = None;
+            if !self.multi_touch_active {
+                self.multi_touch_active = true;
+                self.last_gesture_pivot = None;
+                self.multi_touch_canvas_owned = !self.canvas_input_gate.owns_ui()
+                    && response.rect.contains(gesture.center_pos)
+                    && self.floating_windows.as_ref().is_none_or(|windows| {
+                        windows.canvas_input_allowed(gesture.center_pos.x, gesture.center_pos.y)
+                    })
+                    && !touch::started_over_widget(
+                        ui.ctx(),
+                        gesture.center_pos,
+                        response.layer_id,
+                        response.rect,
+                    );
+            }
             if self.quick_eyedropper_press.take().is_some() {
                 self.canvas_input_gate.finish();
                 self.last_status = None;
@@ -455,11 +485,7 @@ impl DzpApp {
             if self.runtime.has_active_stroke() {
                 self.cancel_canvas_pointer_stroke();
             }
-            if response.rect.contains(gesture.center_pos)
-                && self.floating_windows.as_ref().is_none_or(|windows| {
-                    windows.canvas_input_allowed(gesture.center_pos.x, gesture.center_pos.y)
-                })
-            {
+            if self.multi_touch_canvas_owned {
                 let pivot = (gesture.center_pos - response.rect.min) * pixels_per_point;
                 let pan = gesture.translation_delta * pixels_per_point;
                 let zoom = if gesture.zoom_delta.is_finite() {
@@ -504,15 +530,13 @@ impl DzpApp {
         // a snap to every incremental delta would make cardinal angles sticky.
         if self.multi_touch_active {
             self.multi_touch_active = false;
+            self.multi_touch_canvas_owned = false;
+            self.canvas_input_gate.finish();
             if let Some([pivot_x, pivot_y]) = self.last_gesture_pivot.take() {
                 self.runtime.snap_viewport_rotation(pivot_x, pivot_y);
                 ui.ctx().request_repaint();
             }
-        }
-
-        // Native pen samples already own the active stroke. Do not feed the same
-        // physical input through egui's reduced pointer representation a second time.
-        if self.active_native_pointer_id.is_some() || finger_blocked {
+            // A queued touch release must not start a new stroke after a pinch.
             return;
         }
 

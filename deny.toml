@@ -26,6 +26,9 @@ allow = [
     "Ubuntu-font-1.0",
     "Zlib",
     "ISC",
+    # The Stage 3 CPU vector renderer (tiny-skia, tiny-skia-path, arrayref).
+    "BSD-2-Clause",
+    "BSD-3-Clause",
     # Required by jpeg-encoder for the IJG-derived DCT implementation.
     "IJG",
 ]

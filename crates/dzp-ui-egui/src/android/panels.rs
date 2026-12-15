@@ -1,6 +1,7 @@
 //! Brush and layer editor panels.
 
 use super::*;
+use crate::brush_library::{CATEGORIES, Scope};
 use crate::ui::brush_preview::paint_brush_stroke_sample;
 use crate::ui::icon::{VectorIcon, icon_button_sized};
 use core_brush::BUILTIN_BRUSH_PRESETS;
@@ -22,545 +23,653 @@ fn adjacent_layer_document_index(
 }
 
 impl DzpApp {
-    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
-        const CATEGORIES: [&str; 9] = [
-            "All",
-            "Pen",
-            "Pencil",
-            "Airbrush",
-            "Paint & Mix",
-            "Marker",
-            "Ink",
-            "Texture",
-            "Special",
-        ];
-
+    /// Returns true when a brush has been selected and the modal should close.
+    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) -> bool {
         let mut settings = self.runtime.brush_settings();
-        let active_name = core_brush::BUILTIN_BRUSH_PRESETS
+        let active_name = BUILTIN_BRUSH_PRESETS
             .get(self.brush_profile)
             .map_or("Custom brush", |preset| preset.name);
-
-        ui.horizontal(|ui| {
-            ui.heading("Brush studio");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.small(active_name);
-            });
-        });
-
-        let preview_color = Color32::from_rgba_unmultiplied(
-            settings.color[0],
-            settings.color[1],
-            settings.color[2],
-            settings.color[3],
-        );
-        let (preview_rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::hover());
-        paint_brush_stroke_sample(
-            ui.painter(),
-            preview_rect,
-            settings.tip,
-            settings.size,
-            settings.hardness,
-            settings.opacity,
-            settings.flow,
-            settings.angle_degrees,
-            preview_color,
-        );
-
         let view_id = egui::Id::new("dzp-brush-studio-view");
         let mut view = ui
             .ctx()
             .data(|data| data.get_temp::<usize>(view_id))
             .unwrap_or(0)
-            .min(1);
-        let half_width = ((ui.available_width() - 8.0) * 0.5).max(88.0);
+            .min(2);
+        let compact = ui.available_height() < 330.0;
+        let target_height = if compact { 36.0 } else { 44.0 };
+        let tab_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
         ui.horizontal(|ui| {
-            if ui
-                .add_sized(
-                    [half_width, 44.0],
-                    egui::Button::selectable(view == 0, "Library"),
-                )
-                .clicked()
-            {
-                view = 0;
-            }
-            if ui
-                .add_sized(
-                    [half_width, 44.0],
-                    egui::Button::selectable(view == 1, "Adjust"),
-                )
-                .clicked()
-            {
-                view = 1;
+            ui.spacing_mut().button_padding.x = 3.0;
+            for (index, label) in ["Brushes", "My Brushes", "Adjust"].iter().enumerate() {
+                if ui
+                    .add_sized(
+                        [tab_width, target_height],
+                        egui::Button::selectable(view == index, *label),
+                    )
+                    .clicked()
+                {
+                    view = index;
+                }
             }
         });
         ui.ctx().data_mut(|data| data.insert_temp(view_id, view));
+        if !compact {
+            ui.label(format!("Active: {active_name}"));
+        }
+
+        if view == 1 {
+            return self.show_custom_brushes(ui);
+        }
 
         if view == 0 {
-            // Library: search and quick scopes stay above a two-column category
-            // navigator + brush list, so phone users do not have to scroll through
-            // every category before reaching a brush.
             let search_id = egui::Id::new("dzp-brush-library-search");
             let mut search = ui
                 .ctx()
                 .data(|data| data.get_temp::<String>(search_id))
                 .unwrap_or_default();
+            let mut filter_changed = false;
             ui.horizontal(|ui| {
-                let search_width = (ui.available_width() - 58.0).max(80.0);
-                ui.add_sized(
-                    [search_width, 44.0],
-                    egui::TextEdit::singleline(&mut search).hint_text("Search brushes"),
-                );
-                if !search.is_empty()
-                    && ui
-                        .add_sized([54.0, 44.0], egui::Button::new("Clear"))
-                        .clicked()
+                let search_width =
+                    (ui.available_width() - 48.0 - ui.spacing().item_spacing.x).max(1.0);
+                filter_changed |= ui
+                    .add_sized(
+                        [search_width, target_height],
+                        egui::TextEdit::singleline(&mut search).hint_text("Search brushes"),
+                    )
+                    .changed();
+                if ui
+                    .add_enabled(
+                        !search.is_empty(),
+                        egui::Button::new("×").min_size(egui::vec2(48.0, target_height)),
+                    )
+                    .on_hover_text("Clear search")
+                    .clicked()
                 {
                     search.clear();
+                    filter_changed = true;
                 }
             });
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(search_id, search.clone()));
 
+            let scope_id = egui::Id::new("dzp-brush-library-scope-v2");
+            let mut scope = ui
+                .ctx()
+                .data(|data| data.get_temp::<Scope>(scope_id))
+                .unwrap_or_default();
             let category_id = egui::Id::new("dzp-brush-library-category");
             let mut category = ui
                 .ctx()
                 .data(|data| data.get_temp::<usize>(category_id))
                 .unwrap_or(0)
                 .min(CATEGORIES.len() - 1);
-            let scope_id = egui::Id::new("dzp-brush-library-scope");
-            let mut scope = ui
-                .ctx()
-                .data(|data| data.get_temp::<usize>(scope_id))
-                .unwrap_or(0)
-                .min(2);
-            let favorites_id = egui::Id::new("dzp-brush-library-favorites");
-            let mut favorites = ui
-                .ctx()
-                .data(|data| data.get_temp::<Vec<usize>>(favorites_id))
-                .unwrap_or_default();
-            favorites.retain(|index| *index < BUILTIN_BRUSH_PRESETS.len());
-            let recent_id = egui::Id::new("dzp-brush-library-recent");
-            let mut recent = ui
-                .ctx()
-                .data(|data| data.get_temp::<Vec<usize>>(recent_id))
-                .unwrap_or_default();
-            recent.retain(|index| *index < BUILTIN_BRUSH_PRESETS.len());
-            if recent.is_empty() && self.brush_profile < BUILTIN_BRUSH_PRESETS.len() {
-                recent.push(self.brush_profile);
-            }
-
             ui.horizontal(|ui| {
-                let width = ((ui.available_width() - 8.0) / 3.0).max(64.0);
-                for (index, label) in ["All", "Recent", "Starred"].iter().enumerate() {
+                let width =
+                    ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
+                for (candidate, label) in [
+                    (Scope::All, "All"),
+                    (Scope::Recent, "Recent"),
+                    (Scope::Favorites, "Favorites"),
+                ] {
                     if ui
                         .add_sized(
-                            [width, 42.0],
-                            egui::Button::selectable(scope == index, *label),
+                            [width, target_height],
+                            egui::Button::selectable(scope == candidate, label),
                         )
                         .clicked()
                     {
-                        scope = index;
+                        filter_changed |= scope != candidate;
+                        scope = candidate;
                     }
                 }
             });
-            ui.ctx().data_mut(|data| data.insert_temp(scope_id, scope));
+            if scope == Scope::All {
+                let previous = category;
+                egui::ComboBox::from_id_salt("dzp-brush-category-menu")
+                    .selected_text(CATEGORIES[category])
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for (index, name) in CATEGORIES.iter().enumerate() {
+                            ui.selectable_value(&mut category, index, *name);
+                        }
+                    });
+                filter_changed |= previous != category;
+            }
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(search_id, search.clone());
+                data.insert_temp(scope_id, scope);
+                data.insert_temp(category_id, category);
+            });
 
-            let search_query = search.trim().to_lowercase();
-            let visible_indices: Vec<usize> = match scope {
-                1 => recent
-                    .iter()
-                    .copied()
-                    .filter(|index| {
-                        let preset = &BUILTIN_BRUSH_PRESETS[*index];
-                        preset.name.to_lowercase().contains(&search_query)
-                            || preset.category.to_lowercase().contains(&search_query)
-                    })
-                    .collect(),
-                2 => favorites
-                    .iter()
-                    .copied()
-                    .filter(|index| {
-                        let preset = &BUILTIN_BRUSH_PRESETS[*index];
-                        preset.name.to_lowercase().contains(&search_query)
-                            || preset.category.to_lowercase().contains(&search_query)
-                    })
-                    .collect(),
-                _ => BUILTIN_BRUSH_PRESETS
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, preset)| {
-                        (category == 0 || preset.category == CATEGORIES[category])
-                            && (search_query.is_empty()
-                                || preset.name.to_lowercase().contains(&search_query)
-                                || preset.category.to_lowercase().contains(&search_query))
-                    })
-                    .map(|(index, _)| index)
-                    .collect(),
-            };
+            let visible = self.brush_library.visible(scope, category, &search);
+            if !compact {
+                ui.small(format!(
+                    "{} brushes · Tap a name or stroke to select",
+                    visible.len()
+                ));
+            }
+            if visible.is_empty() {
+                ui.label(match scope {
+                    Scope::Favorites if search.trim().is_empty() => {
+                        "Tap ☆ on a brush to save it here."
+                    }
+                    Scope::Recent if search.trim().is_empty() => "Selected brushes appear here.",
+                    _ => "No matches. Try another category or search.",
+                });
+                return false;
+            }
 
-            let list_height = (ui.available_height() - 6.0).clamp(132.0, 400.0);
-            let category_width = (ui.available_width() * 0.30).clamp(82.0, 104.0);
-            let list_width = (ui.available_width() - category_width - 8.0).max(96.0);
-            let mut selected = usize::MAX;
-            let mut profile_changed = false;
-
-            ui.horizontal_top(|ui| {
-                if scope == 0 {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(category_width, list_height),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("dzp-brush-category-nav")
-                                .max_height(list_height)
-                                .show(ui, |ui| {
-                                    for (index, name) in CATEGORIES.iter().enumerate() {
-                                        let count = if index == 0 {
-                                            BUILTIN_BRUSH_PRESETS.len()
-                                        } else {
-                                            BUILTIN_BRUSH_PRESETS
-                                                .iter()
-                                                .filter(|preset| preset.category == *name)
-                                                .count()
-                                        };
-                                        let label = format!("{name} · {count}");
-                                        if ui
-                                            .add_sized(
-                                                [category_width - 2.0, 42.0],
-                                                egui::Button::selectable(category == index, label),
-                                            )
-                                            .clicked()
-                                        {
-                                            category = index;
-                                        }
-                                    }
-                                });
+            let mut selected = None;
+            let mut favorites_changed = false;
+            let mut scroll = egui::ScrollArea::vertical()
+                .id_salt("dzp-brush-presets-v2")
+                .max_height(ui.available_height().max(1.0))
+                .auto_shrink([false, false]);
+            if filter_changed {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            const ROW_HEIGHT: f32 = 86.0;
+            scroll.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, rows| {
+                for row in rows {
+                    let index = visible[row];
+                    let preset = &BUILTIN_BRUSH_PRESETS[index];
+                    let active = self.brush_profile == index;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), ROW_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(
+                        rect,
+                        8.0,
+                        if active {
+                            Color32::from_rgb(52, 76, 101)
+                        } else {
+                            Color32::from_rgb(32, 40, 50)
                         },
                     );
-                    ui.separator();
+                    let star_rect = egui::Rect::from_min_size(
+                        egui::pos2(rect.right() - 48.0, rect.top()),
+                        egui::vec2(48.0, 44.0),
+                    );
+                    let name_rect = egui::Rect::from_min_max(
+                        rect.min,
+                        egui::pos2(star_rect.left() - 4.0, rect.top() + 44.0),
+                    );
+                    let row_id = ui.id().with(("brush", index));
+                    let name = ui.interact(name_rect, row_id.with("name"), egui::Sense::click());
+                    let star = ui.interact(star_rect, row_id.with("star"), egui::Sense::click());
+                    let starred = self.brush_library.is_favorite(index);
+                    let sample_rect = egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + 4.0, rect.top() + 46.0),
+                        rect.max - egui::vec2(4.0, 4.0),
+                    );
+                    let sample = ui.interact(
+                        sample_rect,
+                        row_id.with("stroke-sample"),
+                        egui::Sense::click(),
+                    );
+                    if name.on_hover_text(preset.name).clicked()
+                        || sample.on_hover_text(preset.name).clicked()
+                    {
+                        selected = Some(index);
+                    }
+                    if star
+                        .on_hover_text(if starred {
+                            "Remove favorite"
+                        } else {
+                            "Add favorite"
+                        })
+                        .clicked()
+                    {
+                        self.brush_library.toggle_favorite(index);
+                        favorites_changed = true;
+                    }
+                    ui.painter().with_clip_rect(name_rect).text(
+                        name_rect.left_center() + egui::vec2(10.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        preset.name,
+                        egui::FontId::proportional(16.0),
+                        ui.visuals().text_color(),
+                    );
+                    ui.painter().text(
+                        star_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        if starred { "★" } else { "☆" },
+                        egui::FontId::proportional(24.0),
+                        if starred {
+                            Color32::from_rgb(255, 205, 100)
+                        } else {
+                            ui.visuals().text_color()
+                        },
+                    );
+                    paint_brush_stroke_sample(
+                        ui.painter(),
+                        sample_rect,
+                        preset.tip,
+                        32.0,
+                        preset.hardness,
+                        preset.opacity,
+                        preset.flow,
+                        preset.angle_degrees,
+                        Color32::from_rgb(225, 230, 240),
+                    );
                 }
-
-                let brush_list_width = if scope == 0 {
-                    list_width
-                } else {
-                    ui.available_width()
-                };
-                ui.allocate_ui_with_layout(
-                    egui::vec2(brush_list_width, list_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("dzp-brush-presets")
-                            .max_height(list_height)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                if visible_indices.is_empty() {
-                                    ui.label(if scope == 2 {
-                                        "No starred brushes yet · tap ☆ on a brush"
-                                    } else if scope == 1 {
-                                        "Your recent brushes will appear here"
-                                    } else {
-                                        "No brushes found in this category"
-                                    });
-                                }
-
-                                for index in visible_indices.iter().copied() {
-                                    let preset = &BUILTIN_BRUSH_PRESETS[index];
-                                    let is_selected = self.brush_profile == index;
-                                    egui::Frame::default()
-                                        .fill(if is_selected {
-                                            Color32::from_rgb(52, 76, 101)
-                                        } else {
-                                            Color32::from_rgb(32, 40, 50)
-                                        })
-                                        .stroke(egui::Stroke::new(
-                                            if is_selected { 1.5 } else { 0.5 },
-                                            if is_selected {
-                                                Color32::from_rgb(75, 137, 236)
-                                            } else {
-                                                Color32::from_white_alpha(24)
-                                            },
-                                        ))
-                                        .corner_radius(9.0)
-                                        .inner_margin(egui::Margin::same(5))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                let name_width =
-                                                    (ui.available_width() - 50.0).max(52.0);
-                                                if ui
-                                                    .add_sized(
-                                                        [name_width, 44.0],
-                                                        egui::Button::selectable(
-                                                            is_selected,
-                                                            preset.name,
-                                                        ),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    selected = index;
-                                                    profile_changed = true;
-                                                }
-
-                                                let starred = favorites.contains(&index);
-                                                if ui
-                                                    .add_sized(
-                                                        [44.0, 44.0],
-                                                        egui::Button::new(if starred {
-                                                            "★"
-                                                        } else {
-                                                            "☆"
-                                                        }),
-                                                    )
-                                                    .on_hover_text(if starred {
-                                                        "Remove from starred"
-                                                    } else {
-                                                        "Add to starred"
-                                                    })
-                                                    .clicked()
-                                                {
-                                                    if starred {
-                                                        favorites.retain(|item| *item != index);
-                                                    } else {
-                                                        favorites.push(index);
-                                                    }
-                                                }
-                                            });
-                                            ui.small(format!(
-                                                "{} · {:?}",
-                                                preset.category, preset.tip
-                                            ));
-                                            let (sample_rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(ui.available_width(), 36.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            if ui.is_rect_visible(sample_rect) {
-                                                paint_brush_stroke_sample(
-                                                    ui.painter(),
-                                                    sample_rect,
-                                                    preset.tip,
-                                                    32.0,
-                                                    preset.hardness,
-                                                    preset.opacity,
-                                                    preset.flow,
-                                                    preset.angle_degrees,
-                                                    Color32::from_rgb(225, 230, 240),
-                                                );
-                                            }
-                                        });
-                                    ui.add_space(4.0);
-                                }
-                            });
-                    },
-                );
             });
-
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(category_id, category);
-                data.insert_temp(favorites_id, favorites.clone());
-                data.insert_temp(recent_id, recent.clone());
-            });
-
-            if profile_changed && selected < BUILTIN_BRUSH_PRESETS.len() {
-                recent.retain(|index| *index != selected);
-                recent.insert(0, selected);
-                recent.truncate(12);
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(recent_id, recent.clone()));
-                self.brush_profile = selected;
-                let preset = BUILTIN_BRUSH_PRESETS[selected];
-                settings.tip = preset.tip;
-                settings.hardness = preset.hardness;
-                settings.flow = preset.flow;
-                settings.opacity = preset.opacity;
-                settings.angle_degrees = preset.angle_degrees;
-                settings.eraser = false;
-                let result = self.runtime.set_brush_settings(settings);
-                self.record_result(result);
+            if favorites_changed {
+                self.save_brush_library();
+            }
+            if let Some(index) = selected
+                && self.apply_builtin_brush_preset(index)
+            {
+                return true;
             }
         } else {
-            // Adjust: keep Size and Opacity on the always-reachable side rail.
-            // The studio page is reserved for brush character and stylus dynamics.
-            ui.label("Brush behavior");
-            let full_width = ui.available_width();
-            let mut changed = false;
-
-            ui.horizontal(|ui| {
-                ui.label("Hardness");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(format!("{:.0}%", settings.hardness * 100.0));
-                });
-            });
-            changed |= ui
-                .add_sized(
-                    [full_width, 44.0],
-                    egui::Slider::new(&mut settings.hardness, 0.0..=1.0).show_value(false),
-                )
-                .changed();
-
-            ui.horizontal(|ui| {
-                ui.label("Flow");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(format!("{:.0}%", settings.flow * 100.0));
-                });
-            });
-            changed |= ui
-                .add_sized(
-                    [full_width, 44.0],
-                    egui::Slider::new(&mut settings.flow, 0.0..=1.0).show_value(false),
-                )
-                .changed();
-
-            let mut stabilizer = self.stabilizer_level;
-            ui.horizontal(|ui| {
-                ui.label("Stabilization");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(if stabilizer == 0 {
-                        "Off".to_owned()
-                    } else {
-                        format!("{stabilizer}/10")
-                    });
-                });
-            });
-            if ui
-                .add_sized(
-                    [full_width, 44.0],
-                    egui::Slider::new(&mut stabilizer, 0..=10).show_value(false),
-                )
-                .changed()
-            {
-                self.stabilizer_level = stabilizer;
-                self.stroke_filter =
-                    OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
-                self.stroke_filter.reset();
-            }
-            ui.small(if stabilizer == 0 {
-                "Smoothing off"
-            } else {
-                "Adaptive smoothing · fast strokes retain low latency"
-            });
-
-            ui.separator();
-            ui.collapsing("Pressure response", |ui| {
-                let mut pressure_curve = settings.pressure_curve;
-                let mut pressure_changed = false;
-
-                ui.horizontal(|ui| {
-                    ui.label("Light");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.small(format!("{:.0}%", pressure_curve.low * 100.0));
-                    });
-                });
-                pressure_changed |= ui
-                    .add_sized(
-                        [ui.available_width(), 42.0],
-                        egui::Slider::new(&mut pressure_curve.low, 0.0..=pressure_curve.mid)
-                            .show_value(false),
-                    )
-                    .changed();
-
-                ui.horizontal(|ui| {
-                    ui.label("Medium");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.small(format!("{:.0}%", pressure_curve.mid * 100.0));
-                    });
-                });
-                pressure_changed |= ui
-                    .add_sized(
-                        [ui.available_width(), 42.0],
-                        egui::Slider::new(
-                            &mut pressure_curve.mid,
-                            pressure_curve.low..=pressure_curve.high,
+            egui::ScrollArea::vertical()
+                .id_salt("dzp-brush-adjust-scroll")
+                .max_height(ui.available_height().max(1.0))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let preview_color = Color32::from_rgba_unmultiplied(
+                        settings.color[0],
+                        settings.color[1],
+                        settings.color[2],
+                        settings.color[3],
+                    );
+                    let (preview_rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 72.0),
+                        egui::Sense::hover(),
+                    );
+                    paint_brush_stroke_sample(
+                        ui.painter(),
+                        preview_rect,
+                        settings.tip,
+                        settings.size,
+                        settings.hardness,
+                        settings.opacity,
+                        settings.flow,
+                        settings.angle_degrees,
+                        preview_color,
+                    );
+                    ui.label("Brush behavior");
+                    let full_width = ui.available_width();
+                    let mut changed = false;
+                    changed |= ui
+                        .add_sized(
+                            [full_width, 44.0],
+                            egui::Slider::new(&mut settings.size, 1.0..=1000.0)
+                                .logarithmic(true)
+                                .text("Size px"),
                         )
-                        .show_value(false),
-                    )
-                    .changed();
+                        .changed();
+                    changed |= ui
+                        .add_sized(
+                            [full_width, 44.0],
+                            egui::Slider::new(&mut settings.opacity, 0.0..=1.0).text("Opacity"),
+                        )
+                        .changed();
 
-                ui.horizontal(|ui| {
-                    ui.label("Firm");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.small(format!("{:.0}%", pressure_curve.high * 100.0));
-                    });
-                });
-                pressure_changed |= ui
-                    .add_sized(
-                        [ui.available_width(), 42.0],
-                        egui::Slider::new(&mut pressure_curve.high, pressure_curve.mid..=1.0)
-                            .show_value(false),
-                    )
-                    .changed();
-
-                if pressure_changed {
-                    settings.pressure_curve = pressure_curve;
-                    changed = true;
-                }
-            });
-
-            ui.collapsing("Stylus tilt", |ui| {
-                changed |= ui
-                    .checkbox(
-                        &mut settings.tilt_dynamics.enabled,
-                        "Use tilt-shaped brush footprint",
-                    )
-                    .changed();
-                if settings.tilt_dynamics.enabled {
                     ui.horizontal(|ui| {
-                        ui.label("Minimum width");
+                        ui.label("Hardness");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.small(format!(
-                                "{:.0}%",
-                                settings.tilt_dynamics.minimum_minor_axis_ratio * 100.0
-                            ));
+                            ui.small(format!("{:.0}%", settings.hardness * 100.0));
                         });
                     });
                     changed |= ui
                         .add_sized(
-                            [ui.available_width(), 42.0],
-                            egui::Slider::new(
-                                &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
-                                core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
-                            )
-                            .show_value(false),
+                            [full_width, 44.0],
+                            egui::Slider::new(&mut settings.hardness, 0.0..=1.0).show_value(false),
                         )
                         .changed();
+
+                    ui.horizontal(|ui| {
+                        ui.label("Flow");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.small(format!("{:.0}%", settings.flow * 100.0));
+                        });
+                    });
+                    changed |= ui
+                        .add_sized(
+                            [full_width, 44.0],
+                            egui::Slider::new(&mut settings.flow, 0.0..=1.0).show_value(false),
+                        )
+                        .changed();
+
+                    let mut stabilizer = self.stabilizer_level;
+                    ui.horizontal(|ui| {
+                        ui.label("Stabilization");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.small(if stabilizer == 0 {
+                                "Off".to_owned()
+                            } else {
+                                format!("{stabilizer}/10")
+                            });
+                        });
+                    });
+                    if ui
+                        .add_sized(
+                            [full_width, 44.0],
+                            egui::Slider::new(&mut stabilizer, 0..=10).show_value(false),
+                        )
+                        .changed()
+                    {
+                        self.stabilizer_level = stabilizer;
+                        self.stroke_filter =
+                            OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
+                        self.stroke_filter.reset();
+                    }
+                    ui.small(if stabilizer == 0 {
+                        "Smoothing off"
+                    } else {
+                        "Adaptive smoothing · fast strokes retain low latency"
+                    });
+
+                    ui.separator();
+                    ui.collapsing("Pressure response", |ui| {
+                        let mut pressure_curve = settings.pressure_curve;
+                        let mut pressure_changed = false;
+
+                        ui.horizontal(|ui| {
+                            ui.label("Light");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}%", pressure_curve.low * 100.0));
+                                },
+                            );
+                        });
+                        pressure_changed |= ui
+                            .add_sized(
+                                [ui.available_width(), 42.0],
+                                egui::Slider::new(
+                                    &mut pressure_curve.low,
+                                    0.0..=pressure_curve.mid,
+                                )
+                                .show_value(false),
+                            )
+                            .changed();
+
+                        ui.horizontal(|ui| {
+                            ui.label("Medium");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}%", pressure_curve.mid * 100.0));
+                                },
+                            );
+                        });
+                        pressure_changed |= ui
+                            .add_sized(
+                                [ui.available_width(), 42.0],
+                                egui::Slider::new(
+                                    &mut pressure_curve.mid,
+                                    pressure_curve.low..=pressure_curve.high,
+                                )
+                                .show_value(false),
+                            )
+                            .changed();
+
+                        ui.horizontal(|ui| {
+                            ui.label("Firm");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}%", pressure_curve.high * 100.0));
+                                },
+                            );
+                        });
+                        pressure_changed |= ui
+                            .add_sized(
+                                [ui.available_width(), 42.0],
+                                egui::Slider::new(
+                                    &mut pressure_curve.high,
+                                    pressure_curve.mid..=1.0,
+                                )
+                                .show_value(false),
+                            )
+                            .changed();
+
+                        if pressure_changed {
+                            settings.pressure_curve = pressure_curve;
+                            changed = true;
+                        }
+                    });
+
+                    ui.collapsing("Stylus tilt", |ui| {
+                        changed |= ui
+                            .checkbox(
+                                &mut settings.tilt_dynamics.enabled,
+                                "Use tilt-shaped brush footprint",
+                            )
+                            .changed();
+                        if settings.tilt_dynamics.enabled {
+                            ui.horizontal(|ui| {
+                                ui.label("Minimum width");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.small(format!(
+                                            "{:.0}%",
+                                            settings.tilt_dynamics.minimum_minor_axis_ratio * 100.0
+                                        ));
+                                    },
+                                );
+                            });
+                            changed |= ui
+                                .add_sized(
+                                    [ui.available_width(), 42.0],
+                                    egui::Slider::new(
+                                        &mut settings.tilt_dynamics.minimum_minor_axis_ratio,
+                                        core_brush::MIN_TILT_MINOR_AXIS_RATIO..=1.0,
+                                    )
+                                    .show_value(false),
+                                )
+                                .changed();
+                        }
+                    });
+
+                    if settings.tip == core_brush::BrushTip::Chisel {
+                        ui.horizontal(|ui| {
+                            ui.label("Tip angle");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}°", settings.angle_degrees));
+                                },
+                            );
+                        });
+                        changed |= ui
+                            .add_sized(
+                                [full_width, 44.0],
+                                egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0)
+                                    .show_value(false),
+                            )
+                            .changed();
+                    }
+
+                    if changed {
+                        self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
+                        let result = self.runtime.set_brush_settings(settings);
+                        self.record_result(result);
+                    }
+                    ui.separator();
+                    ui.small(match settings.tip {
+                        core_brush::BrushTip::Round => {
+                            "Round · pressure-responsive circular coverage"
+                        }
+                        core_brush::BrushTip::Chisel => {
+                            "Chisel · rotated flat elliptical footprint"
+                        }
+                        core_brush::BrushTip::Pencil => "Pencil · deterministic grain pattern",
+                        core_brush::BrushTip::Airbrush => "Airbrush · soft radial falloff",
+                        core_brush::BrushTip::Watercolor => {
+                            "Watercolor · soft edge and paper-like grain"
+                        }
+                        core_brush::BrushTip::Smudge => {
+                            "Smudge · samples and redistributes canvas colour"
+                        }
+                        core_brush::BrushTip::Spray => "Spray · deterministic sparse particles",
+                        core_brush::BrushTip::DryBrush => {
+                            "Dry brush · broken, canvas-anchored grain"
+                        }
+                        core_brush::BrushTip::Marker => "Marker · broad, even felt-tip coverage",
+                    });
+                });
+        }
+        false
+    }
+
+    fn show_custom_brushes(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::custom_brushes::{self, CustomBrush, MAX_BRUSHES};
+
+        let mut selected = None;
+        let mut delete = None;
+        let mut save_requested = false;
+        let mut status = None;
+        let status_id = egui::Id::new("dzp-custom-brush-status");
+        let delete_id = egui::Id::new("dzp-delete-custom-brush");
+        egui::ScrollArea::vertical()
+            .id_salt("dzp-custom-brushes")
+            .max_height(ui.available_height().max(1.0))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label("Save the current brush as a reusable recipe.");
+                if let Some(status) = ui.ctx().data(|data| data.get_temp::<String>(status_id)) {
+                    ui.small(status);
+                }
+                let width = ui.available_width();
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.custom_brush_name)
+                        .hint_text("Brush name")
+                        .char_limit(40)
+                        .desired_width(width),
+                );
+                let name = self.custom_brush_name.trim();
+                let duplicate = self.custom_brushes.iter().any(|brush| brush.name == name);
+                if duplicate {
+                    ui.small("Name already exists. Choose a different name.");
+                }
+                save_requested = ui
+                    .add_enabled(
+                        !name.is_empty() && !duplicate && self.custom_brushes.len() < MAX_BRUSHES,
+                        egui::Button::new("Save current brush")
+                            .min_size(egui::vec2(ui.available_width(), 44.0)),
+                    )
+                    .clicked();
+                ui.separator();
+                ui.small(format!(
+                    "{} / {MAX_BRUSHES} brushes",
+                    self.custom_brushes.len()
+                ));
+
+                for (index, brush) in self.custom_brushes.iter().enumerate() {
+                    ui.push_id(index, |ui| {
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 44.0],
+                                egui::Button::new(brush.name.as_str()),
+                            )
+                            .clicked()
+                        {
+                            selected = Some(index);
+                        }
+                        let s = brush.settings;
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 48.0),
+                            egui::Sense::click(),
+                        );
+                        paint_brush_stroke_sample(
+                            ui.painter(),
+                            rect,
+                            s.tip,
+                            s.size,
+                            s.hardness,
+                            s.opacity,
+                            s.flow,
+                            s.angle_degrees,
+                            Color32::from_rgb(225, 230, 240),
+                        );
+                        if response.clicked() {
+                            selected = Some(index);
+                        }
+                        let pending = ui
+                            .ctx()
+                            .data(|data| data.get_temp::<String>(delete_id))
+                            .is_some_and(|name| name == brush.name);
+                        if pending {
+                            ui.label("Delete this saved brush?");
+                            ui.horizontal(|ui| {
+                                if ui.button("Cancel").clicked() {
+                                    ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+                                }
+                                if ui.button("Delete").clicked() {
+                                    delete = Some(index);
+                                    ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+                                }
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.small(format!("{:.1} px · {:.0}%", s.size, s.opacity * 100.0));
+                                if ui.button("Delete…").clicked() {
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(delete_id, brush.name.clone());
+                                    });
+                                }
+                            });
+                        }
+                    });
+                    ui.separator();
                 }
             });
 
-            if settings.tip == core_brush::BrushTip::Chisel {
-                ui.horizontal(|ui| {
-                    ui.label("Tip angle");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.small(format!("{:.0}°", settings.angle_degrees));
-                    });
-                });
-                changed |= ui
-                    .add_sized(
-                        [full_width, 44.0],
-                        egui::Slider::new(&mut settings.angle_degrees, -180.0..=180.0)
-                            .show_value(false),
-                    )
-                    .changed();
+        if save_requested {
+            if let Some(brush) = CustomBrush::new(
+                &self.custom_brush_name,
+                self.runtime.brush_settings(),
+                self.stabilizer_level,
+            ) {
+                let mut candidate = self.custom_brushes.clone();
+                candidate.push(brush);
+                match custom_brushes::save(&self.custom_brush_path, &candidate) {
+                    Ok(()) => {
+                        self.custom_brushes = candidate;
+                        self.custom_brush_name.clear();
+                        status = Some("Custom brush saved".to_owned());
+                    }
+                    Err(error) => status = Some(format!("Could not save brush: {error}")),
+                }
+            } else {
+                status = Some("Invalid brush name or settings".to_owned());
             }
-
-            if changed {
-                self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
-                let result = self.runtime.set_brush_settings(settings);
-                self.record_result(result);
+        } else if let Some(index) = delete {
+            let mut candidate = self.custom_brushes.clone();
+            candidate.remove(index);
+            match custom_brushes::save(&self.custom_brush_path, &candidate) {
+                Ok(()) => {
+                    self.custom_brushes = candidate;
+                    status = Some("Custom brush deleted".to_owned());
+                }
+                Err(error) => status = Some(format!("Could not delete brush: {error}")),
+            }
+        } else if let Some(index) = selected {
+            let brush = &self.custom_brushes[index];
+            let mut settings = brush.settings;
+            settings.color = self.runtime.brush_settings().color;
+            let stabilization = brush.stabilization;
+            match self.runtime.set_brush_settings(settings) {
+                Ok(()) => {
+                    self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
+                    self.stabilizer_level = stabilization;
+                    self.stroke_filter =
+                        OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilization));
+                    return true;
+                }
+                Err(error) => status = Some(error.to_string()),
             }
         }
-
-        ui.separator();
-        ui.small(match settings.tip {
-            core_brush::BrushTip::Round => "Round · pressure-responsive circular coverage",
-            core_brush::BrushTip::Chisel => "Chisel · rotated flat elliptical footprint",
-            core_brush::BrushTip::Pencil => "Pencil · deterministic grain pattern",
-            core_brush::BrushTip::Airbrush => "Airbrush · soft radial falloff",
-            core_brush::BrushTip::Watercolor => "Watercolor · soft edge and paper-like grain",
-            core_brush::BrushTip::Smudge => "Smudge · samples and redistributes canvas colour",
-            core_brush::BrushTip::Spray => "Spray · deterministic sparse particles",
-            core_brush::BrushTip::DryBrush => "Dry brush · broken, canvas-anchored grain",
-            core_brush::BrushTip::Marker => "Marker · broad, even felt-tip coverage",
-        });
+        if let Some(status) = status {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(status_id, status));
+            ui.ctx().request_repaint();
+        }
+        false
     }
 
     pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
@@ -895,16 +1004,24 @@ impl DzpApp {
         let mut preferences_changed = false;
 
         ui.heading("Interface");
-        ui.checkbox(&mut self.left_handed, "Left-handed interface");
-        ui.checkbox(&mut self.finger_drawing, "Draw with finger");
-        ui.checkbox(
-            &mut self.show_brush_rail,
-            "Show brush size and opacity controls",
-        );
+        preferences_changed |= ui
+            .checkbox(&mut self.left_handed, "Left-handed interface")
+            .changed();
+        preferences_changed |= ui
+            .checkbox(&mut self.finger_drawing, "Draw with finger")
+            .changed();
+        preferences_changed |= ui
+            .checkbox(
+                &mut self.show_brush_rail,
+                "Show brush size and opacity controls",
+            )
+            .changed();
         if ui.button("Reset Size/Opacity control position").clicked() {
             crate::ui::side_brush_rail::reset_rail_position(ui.ctx());
         }
-        ui.checkbox(&mut self.debug_hud, "Show performance diagnostics");
+        preferences_changed |= ui
+            .checkbox(&mut self.debug_hud, "Show performance diagnostics")
+            .changed();
 
         let mut fullscreen = self.fullscreen;
         if ui.checkbox(&mut fullscreen, "Fullscreen canvas").changed() {
@@ -912,9 +1029,12 @@ impl DzpApp {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
-        ui.add(
-            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"),
-        );
+        preferences_changed |= ui
+            .add(
+                egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0)
+                    .text("Floating panel opacity"),
+            )
+            .changed();
 
         ui.separator();
         ui.heading("Gestures");
@@ -947,16 +1067,6 @@ impl DzpApp {
             f32::from(self.quick_eyedropper_delay_ms) / 1_000.0
         ));
 
-        if preferences_changed {
-            let snapshot = preferences::EditorPreferences {
-                quick_eyedropper_enabled: self.quick_eyedropper_enabled,
-                quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
-            };
-            if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
-                self.last_error = Some(format!("Unable to save editor preferences: {error}"));
-            }
-        }
-
         ui.separator();
         ui.heading("Drawing");
         let mut stabilizer = self.stabilizer_level;
@@ -965,6 +1075,7 @@ impl DzpApp {
             .changed()
         {
             self.stabilizer_level = stabilizer;
+            preferences_changed = true;
             self.stroke_filter =
                 OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
             self.stroke_filter.reset();
@@ -977,6 +1088,16 @@ impl DzpApp {
 
         ui.separator();
         ui.heading("Workspace");
+        if ui.button("Reset interface preferences").clicked() {
+            let defaults = preferences::EditorPreferences::default();
+            self.left_handed = defaults.left_handed;
+            self.finger_drawing = defaults.finger_drawing;
+            self.show_brush_rail = defaults.show_brush_rail;
+            self.debug_hud = defaults.debug_hud;
+            self.panel_opacity = f32::from(defaults.panel_opacity_percent) / 100.0;
+            preferences_changed = true;
+        }
+        ui.small("Resets interface controls only; drawings and brushes are kept.");
         if ui
             .button("Reset brush, color and layer panel positions")
             .clicked()
@@ -991,6 +1112,21 @@ impl DzpApp {
             "Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.",
         );
 
+        if preferences_changed {
+            let snapshot = preferences::EditorPreferences {
+                quick_eyedropper_enabled: self.quick_eyedropper_enabled,
+                quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
+                left_handed: self.left_handed,
+                finger_drawing: self.finger_drawing,
+                show_brush_rail: self.show_brush_rail,
+                debug_hud: self.debug_hud,
+                panel_opacity_percent: (self.panel_opacity * 100.0).round() as u8,
+                stabilizer_level: self.stabilizer_level,
+            };
+            if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
+                self.last_error = Some(format!("Unable to save editor preferences: {error}"));
+            }
+        }
         reset_panel_layout
     }
 }

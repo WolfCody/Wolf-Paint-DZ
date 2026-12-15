@@ -1,0 +1,471 @@
+//! Vector object picking and undoable transform gestures. A gesture previews any
+//! number of pointer samples, then commits exactly one fixed-size history record.
+
+use std::collections::VecDeque;
+
+use crate::{
+    AffineTransform, HitTestOptions, NodeId, NodeKind, Point, SelectionTarget, VectorDocument,
+    VectorError, VectorNode, VectorSelection, editing::inverse_linear_components,
+};
+
+pub const TRANSFORM_HISTORY_LIMIT: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransformEditError {
+    GestureActive,
+    NoGesture,
+    NoSelection,
+    SingularParent,
+    Scene(VectorError),
+}
+
+impl std::fmt::Display for TransformEditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::GestureActive => f.write_str("a vector transform gesture is active"),
+            Self::NoGesture => f.write_str("no vector transform gesture is active"),
+            Self::NoSelection => f.write_str("select a vector object before transforming"),
+            Self::SingularParent => f.write_str("parent transform cannot be inverted"),
+            Self::Scene(error) => write!(f, "{error}"),
+        }
+    }
+}
+impl std::error::Error for TransformEditError {}
+
+impl From<VectorError> for TransformEditError {
+    fn from(error: VectorError) -> Self {
+        Self::Scene(error)
+    }
+}
+type Result<T> = std::result::Result<T, TransformEditError>;
+
+#[derive(Clone, Copy)]
+struct Record {
+    target: SelectionTarget,
+    before: AffineTransform,
+    after: AffineTransform,
+}
+
+#[derive(Clone, Copy)]
+struct Gesture {
+    record: Record,
+    parent: AffineTransform,
+    inverse_parent: AffineTransform,
+}
+
+/// Owns the editable vector document so history cannot be applied after an external
+/// mutation has invalidated node identities. Selection is UI state, not saved history.
+pub struct VectorTransformSession {
+    document: VectorDocument,
+    selection: VectorSelection,
+    gesture: Option<Gesture>,
+    undo: VecDeque<Record>,
+    redo: Vec<Record>,
+}
+
+impl VectorTransformSession {
+    pub fn new(document: VectorDocument) -> Self {
+        Self {
+            document,
+            selection: VectorSelection::default(),
+            gesture: None,
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    /// Includes temporary transforms for live canvas preview.
+    pub fn preview_document(&self) -> &VectorDocument {
+        &self.document
+    }
+
+    /// Do not persist an uncommitted preview.
+    pub fn committed_document(&self) -> Result<&VectorDocument> {
+        self.require_idle()?;
+        Ok(&self.document)
+    }
+
+    pub fn into_document(mut self) -> Result<VectorDocument> {
+        if self.gesture.is_some() {
+            self.cancel_transform()?;
+        }
+        Ok(self.document)
+    }
+
+    pub fn selected(&self) -> Option<SelectionTarget> {
+        self.selection.target()
+    }
+
+    /// Select by ID for a Layers/object list. Locked objects can be inspected
+    /// but cannot start an edit.
+    pub fn select(&mut self, target: SelectionTarget) -> Result<()> {
+        self.require_idle()?;
+        self.selection.select(&self.document, target)?;
+        Ok(())
+    }
+
+    /// Pick the topmost visible, editable object using model geometry, not just its AABB.
+    pub fn pick(
+        &mut self,
+        point: Point,
+        options: HitTestOptions,
+    ) -> Result<Option<SelectionTarget>> {
+        self.require_idle()?;
+        let hits = self.document.hit_test(point, options)?;
+        let hit = hits.into_iter().find(|hit| {
+            self.document
+                .layers()
+                .iter()
+                .any(|layer| layer.id() == hit.layer_id() && !layer.locked())
+        });
+        if let Some(hit) = hit {
+            self.selection.select(
+                &self.document,
+                SelectionTarget::new(hit.layer_id(), hit.node_id()),
+            )?;
+        } else {
+            self.selection.clear();
+        }
+        Ok(self.selected())
+    }
+
+    pub fn begin_transform(&mut self) -> Result<()> {
+        self.require_idle()?;
+        let target = self.selected().ok_or(TransformEditError::NoSelection)?;
+        let layer = self
+            .document
+            .layers()
+            .iter()
+            .find(|layer| layer.id() == target.layer_id())
+            .ok_or(VectorError::MissingLayer)?;
+        if layer.locked() {
+            return Err(VectorError::LayerLocked.into());
+        }
+        let (node, parent) =
+            find_with_parent(layer.nodes(), target.node_id(), AffineTransform::IDENTITY)
+                .ok_or(VectorError::MissingNode)?;
+        let inverse_parent = inverse_affine(parent).ok_or(TransformEditError::SingularParent)?;
+        let before = node.transform();
+        if self.undo.len() < TRANSFORM_HISTORY_LIMIT {
+            self.undo
+                .try_reserve(1)
+                .map_err(|_| VectorError::AllocationFailed)?;
+        }
+        self.gesture = Some(Gesture {
+            record: Record {
+                target,
+                before,
+                after: before,
+            },
+            parent,
+            inverse_parent,
+        });
+        Ok(())
+    }
+
+    /// Apply a canvas-space transform relative to the start of the gesture.
+    /// Sending the same matrix twice does not compound it. Translate, rotate or
+    /// scale about a canvas pivot even when the object is nested under a group.
+    pub fn update_transform(&mut self, delta: AffineTransform) -> Result<()> {
+        let gesture = self.gesture.ok_or(TransformEditError::NoGesture)?;
+        if !delta.is_finite() {
+            return Err(VectorError::InvalidGeometry("transform delta must be finite").into());
+        }
+        let Record { target, before, .. } = gesture.record;
+        let after = if delta == AffineTransform::IDENTITY {
+            before
+        } else {
+            before
+                .then(gesture.parent)
+                .then(delta)
+                .then(gesture.inverse_parent)
+        };
+        self.apply(target, after)?;
+        if let Some(active) = &mut self.gesture {
+            active.record.after = after;
+        }
+        Ok(())
+    }
+
+    /// Returns false for a no-op gesture. A no-op does not clear Redo.
+    pub fn commit_transform(&mut self) -> Result<bool> {
+        let gesture = self.gesture.take().ok_or(TransformEditError::NoGesture)?;
+        if gesture.record.before == gesture.record.after {
+            return Ok(false);
+        }
+        if self.undo.len() == TRANSFORM_HISTORY_LIMIT {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(gesture.record);
+        self.redo.clear();
+        Ok(true)
+    }
+
+    pub fn cancel_transform(&mut self) -> Result<()> {
+        let record = self.gesture.ok_or(TransformEditError::NoGesture)?.record;
+        self.apply(record.target, record.before)?;
+        self.gesture = None;
+        Ok(())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.gesture.is_none() && !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.gesture.is_none() && !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> Result<bool> {
+        self.require_idle()?;
+        let Some(record) = self.undo.back().copied() else {
+            return Ok(false);
+        };
+        self.redo
+            .try_reserve(1)
+            .map_err(|_| VectorError::AllocationFailed)?;
+        self.apply(record.target, record.before)?;
+        self.undo.pop_back();
+        self.redo.push(record);
+        Ok(true)
+    }
+
+    pub fn redo(&mut self) -> Result<bool> {
+        self.require_idle()?;
+        let Some(record) = self.redo.last().copied() else {
+            return Ok(false);
+        };
+        self.undo
+            .try_reserve(1)
+            .map_err(|_| VectorError::AllocationFailed)?;
+        self.apply(record.target, record.after)?;
+        self.redo.pop();
+        self.undo.push_back(record);
+        Ok(true)
+    }
+
+    fn apply(&mut self, target: SelectionTarget, value: AffineTransform) -> Result<()> {
+        self.document
+            .set_node_transform(target.layer_id(), target.node_id(), value)?;
+        Ok(())
+    }
+
+    fn require_idle(&self) -> Result<()> {
+        if self.gesture.is_some() {
+            Err(TransformEditError::GestureActive)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn find_with_parent(
+    nodes: &[VectorNode],
+    id: NodeId,
+    parent: AffineTransform,
+) -> Option<(&VectorNode, AffineTransform)> {
+    for node in nodes {
+        if node.id() == id {
+            return Some((node, parent));
+        }
+        if let NodeKind::Group { children } = node.kind()
+            && let Some(found) = find_with_parent(children, id, node.transform().then(parent))
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn inverse_affine(transform: AffineTransform) -> Option<AffineTransform> {
+    let (a, b, c, d) = inverse_linear_components(transform)?;
+    let inverse = AffineTransform::new(
+        a,
+        b,
+        c,
+        d,
+        -(a * transform.e + c * transform.f),
+        -(b * transform.e + d * transform.f),
+    );
+    inverse.is_finite().then_some(inverse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RectGeometry, VectorDocument};
+    use core_model::CanvasSize;
+
+    fn rect(scene: &mut VectorDocument) -> VectorNode {
+        VectorNode::new(
+            scene.allocate_node_id().unwrap(),
+            NodeKind::Rect(RectGeometry {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+                radius_x: 0.0,
+                radius_y: 0.0,
+            }),
+        )
+    }
+
+    fn nested(parent: AffineTransform) -> (VectorTransformSession, SelectionTarget) {
+        let mut scene = VectorDocument::new("Vector", CanvasSize::new(200, 200).unwrap()).unwrap();
+        let layer = scene.layers()[0].id();
+        let leaf = rect(&mut scene);
+        let target = SelectionTarget::new(layer, leaf.id());
+        let group = VectorNode::new(
+            scene.allocate_node_id().unwrap(),
+            NodeKind::Group {
+                children: vec![leaf],
+            },
+        )
+        .with_transform(parent)
+        .unwrap();
+        scene.add_node(layer, 0, group).unwrap();
+        (VectorTransformSession::new(scene), target)
+    }
+
+    fn translation(x: f64, y: f64) -> AffineTransform {
+        AffineTransform::new(1.0, 0.0, 0.0, 1.0, x, y)
+    }
+
+    fn bounds(session: &VectorTransformSession, target: SelectionTarget) -> crate::Bounds {
+        session
+            .preview_document()
+            .node_bounds(target.layer_id(), target.node_id())
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn grouped_drag_is_world_space_and_repeat_samples_form_one_undo() {
+        let parent = AffineTransform::new(0.0, 2.0, -2.0, 0.0, 40.0, 20.0);
+        let (mut session, target) = nested(parent);
+        let initial = bounds(&session, target);
+        session.select(target).unwrap();
+        session.begin_transform().unwrap();
+        session.update_transform(translation(5.0, 6.0)).unwrap();
+        assert_eq!(bounds(&session, target).min(), Point::new(25.0, 26.0));
+        session.update_transform(translation(5.0, 6.0)).unwrap();
+        assert_eq!(bounds(&session, target).min(), Point::new(25.0, 26.0));
+        assert!(matches!(
+            session.committed_document(),
+            Err(TransformEditError::GestureActive)
+        ));
+        assert!(session.commit_transform().unwrap());
+        assert!(session.undo().unwrap());
+        assert_eq!(bounds(&session, target), initial);
+        assert!(!session.undo().unwrap());
+        assert!(session.redo().unwrap());
+        assert_eq!(bounds(&session, target).min(), Point::new(25.0, 26.0));
+    }
+
+    #[test]
+    fn rotation_and_scale_share_one_canvas_pivot_and_one_history_record() {
+        let (mut session, target) = nested(AffineTransform::IDENTITY);
+        session.select(target).unwrap();
+        session.begin_transform().unwrap();
+        let pivot_delta = translation(-5.0, -5.0)
+            .then(AffineTransform::new(0.0, 2.0, -2.0, 0.0, 0.0, 0.0))
+            .then(translation(5.0, 5.0));
+        session.update_transform(pivot_delta).unwrap();
+        session.commit_transform().unwrap();
+        assert_eq!(bounds(&session, target).min(), Point::new(-5.0, -5.0));
+        assert_eq!(bounds(&session, target).max(), Point::new(15.0, 15.0));
+        assert!(session.undo().unwrap());
+        assert_eq!(bounds(&session, target).max(), Point::new(10.0, 10.0));
+        assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn cancel_and_noop_preserve_redo_but_new_edit_clears_it() {
+        let (mut session, target) = nested(AffineTransform::IDENTITY);
+        session.select(target).unwrap();
+        session.begin_transform().unwrap();
+        session.update_transform(translation(11.0, 3.0)).unwrap();
+        session.commit_transform().unwrap();
+        session.undo().unwrap();
+        session.begin_transform().unwrap();
+        session.update_transform(translation(2.0, 4.0)).unwrap();
+        assert!(!session.can_undo());
+        assert!(!session.can_redo());
+        session.cancel_transform().unwrap();
+        assert!(session.can_redo());
+        assert_eq!(bounds(&session, target).min(), Point::new(0.0, 0.0));
+        session.begin_transform().unwrap();
+        assert!(!session.commit_transform().unwrap());
+        assert!(session.can_redo());
+        session.begin_transform().unwrap();
+        session.update_transform(translation(4.0, 0.0)).unwrap();
+        session.commit_transform().unwrap();
+        assert!(!session.can_redo());
+        assert_eq!(bounds(&session, target).min(), Point::new(4.0, 0.0));
+    }
+
+    #[test]
+    fn singular_parent_and_nonfinite_delta_leave_document_unchanged() {
+        let (mut bad, target) = nested(AffineTransform::new(0.0, 0.0, 0.0, 1.0, 0.0, 0.0));
+        bad.select(target).unwrap();
+        assert_eq!(
+            bad.begin_transform(),
+            Err(TransformEditError::SingularParent)
+        );
+        let (mut session, target) = nested(AffineTransform::IDENTITY);
+        let original = bounds(&session, target);
+        session.select(target).unwrap();
+        session.begin_transform().unwrap();
+        assert!(
+            session
+                .update_transform(translation(f64::NAN, 2.0))
+                .is_err()
+        );
+        assert_eq!(bounds(&session, target), original);
+        assert!(!session.commit_transform().unwrap());
+    }
+
+    #[test]
+    fn picking_skips_locked_overlay_and_a_miss_clears_selection() {
+        let mut scene = VectorDocument::new("Vector", CanvasSize::new(80, 80).unwrap()).unwrap();
+        let layer = scene.layers()[0].id();
+        let lower = rect(&mut scene);
+        let expected = SelectionTarget::new(layer, lower.id());
+        scene.add_node(layer, 0, lower).unwrap();
+        let overlay = scene.add_layer("Locked").unwrap();
+        let upper = rect(&mut scene);
+        let locked_target = SelectionTarget::new(overlay, upper.id());
+        scene.add_node(overlay, 0, upper).unwrap();
+        scene.set_layer_locked(overlay, true).unwrap();
+        let mut session = VectorTransformSession::new(scene);
+        let options = HitTestOptions::new(0.0, 0.2);
+        assert_eq!(
+            session.pick(Point::new(5.0, 5.0), options).unwrap(),
+            Some(expected)
+        );
+        assert_eq!(session.pick(Point::new(40.0, 40.0), options).unwrap(), None);
+        session.select(locked_target).unwrap();
+        assert_eq!(
+            session.begin_transform(),
+            Err(VectorError::LayerLocked.into())
+        );
+    }
+
+    #[test]
+    fn history_is_bounded_and_does_not_change_node_ids() {
+        let (mut session, target) = nested(AffineTransform::IDENTITY);
+        session.select(target).unwrap();
+        for _ in 0..TRANSFORM_HISTORY_LIMIT + 3 {
+            session.begin_transform().unwrap();
+            session.update_transform(translation(1.0, 0.0)).unwrap();
+            session.commit_transform().unwrap();
+        }
+        let mut count = 0;
+        while session.undo().unwrap() {
+            count += 1;
+        }
+        assert_eq!(count, TRANSFORM_HISTORY_LIMIT);
+        assert_eq!(session.selected(), Some(target));
+        assert_eq!(bounds(&session, target).min(), Point::new(3.0, 0.0));
+    }
+}

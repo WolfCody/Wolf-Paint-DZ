@@ -14,6 +14,10 @@ pub(crate) mod bounded_stream;
 #[path = "bounded_stream.rs"]
 mod bounded_stream;
 
+#[cfg(any(target_os = "android", test))]
+mod brush_library;
+#[cfg(any(target_os = "android", test))]
+mod custom_brushes;
 pub mod floating_windows;
 pub mod runtime;
 #[cfg(any(target_os = "android", test))]
