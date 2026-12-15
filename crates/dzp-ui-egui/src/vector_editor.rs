@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use core_vector::{
-    Color, Point, rasterize::rasterize_region, transform_session::MAX_AUTHORED_STROKE_POINTS,
+    Color, Point, SelectionTarget, rasterize::rasterize_region,
+    transform_session::MAX_AUTHORED_STROKE_POINTS,
 };
 #[cfg(target_os = "android")]
 use eframe::egui;
@@ -18,6 +19,8 @@ pub(crate) struct VectorEditor {
     tool: Tool,
     color: egui::Color32,
     width: f64,
+    selected_paint: Option<(SelectionTarget, Color)>,
+    repaint_color: [u8; 4],
     gesture: Option<Gesture>,
     suppress_pointer: bool,
     last_canvas: Option<egui::Rect>,
@@ -49,6 +52,8 @@ impl VectorEditor {
             tool: Tool::Pen,
             color: egui::Color32::BLACK,
             width: 8.0,
+            selected_paint: None,
+            repaint_color: [0, 0, 0, 255],
             gesture: None,
             suppress_pointer: false,
             last_canvas: None,
@@ -70,13 +75,26 @@ impl VectorEditor {
         let mut go_back = false;
         let mut save = false;
         let mut history = None;
+        let mut recolor = None;
+        let mut delete = false;
+        let selected_paint = self
+            .workspace
+            .session
+            .selected()
+            .zip(self.workspace.session.selected_paint());
+        if self.selected_paint != selected_paint {
+            self.selected_paint = selected_paint;
+            if let Some((_, color)) = selected_paint {
+                self.repaint_color = [color.red, color.green, color.blue, color.alpha];
+            }
+        }
         let idle = self.gesture.is_none() && !self.pinch.blocks_editing();
         egui::Panel::top("dzp-vector-toolbar")
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.horizontal(|ui| {
-                    go_back = ui.button("Back").clicked();
+                    go_back = ui.add(button("Back")).clicked();
                     save = ui.add_enabled(idle, button("Save")).clicked();
                     if ui
                         .add_enabled(idle && self.workspace.session.can_undo(), button("Undo"))
@@ -120,7 +138,7 @@ impl VectorEditor {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 for (tool, label) in [
-                                    (Tool::Select, "Move"),
+                                    (Tool::Select, "Select"),
                                     (Tool::Pen, "Pen"),
                                     (Tool::Line, "Line"),
                                     (Tool::Rectangle, "Rect"),
@@ -130,23 +148,61 @@ impl VectorEditor {
                                         self.tool = tool;
                                     }
                                 }
-                                ui.spacing_mut().interact_size = egui::vec2(48.0, 48.0);
-                                ui.color_edit_button_srgba(&mut self.color)
-                                    .on_hover_text("Vector color");
                             });
                         });
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().slider_width = ui.available_width().min(135.0);
-                        ui.add_enabled(
-                            matches!(self.tool, Tool::Pen | Tool::Line),
-                            egui::Slider::new(&mut self.width, 0.5..=128.0)
-                                .logarithmic(true)
-                                .text("px"),
-                        );
+                        ui.spacing_mut().interact_size = egui::vec2(48.0, 48.0);
+                        if self.tool == Tool::Select {
+                            let can_recolor = selected_paint.is_some();
+                            ui.add_enabled_ui(can_recolor, |ui| {
+                                ui.push_id("selected-vector-color", |ui| {
+                                    let mut candidate = self.repaint_color;
+                                    if ui
+                                        .color_edit_button_srgba_unmultiplied(&mut candidate)
+                                        .on_hover_text("New color for selected shape")
+                                        .changed()
+                                    {
+                                        self.repaint_color = candidate;
+                                    }
+                                });
+                            });
+                            let [r, g, b, a] = self.repaint_color;
+                            let color = Color::rgba(r, g, b, a);
+                            if ui
+                                .add_enabled(
+                                    selected_paint.is_some_and(|(_, old)| old != color)
+                                        && !popup_before,
+                                    button("Apply color"),
+                                )
+                                .clicked()
+                            {
+                                recolor = Some(color);
+                            }
+                            delete = ui
+                                .add_enabled(
+                                    self.workspace.session.can_delete_selected() && !popup_before,
+                                    button("Delete"),
+                                )
+                                .clicked();
+                        } else {
+                            ui.push_id("new-vector-color", |ui| {
+                                ui.color_edit_button_srgba(&mut self.color)
+                                    .on_hover_text("Color for new shapes");
+                            });
+                            if matches!(self.tool, Tool::Pen | Tool::Line) {
+                                ui.spacing_mut().slider_width =
+                                    (ui.available_width() * 0.45).min(135.0);
+                                ui.add(
+                                    egui::Slider::new(&mut self.width, 0.5..=128.0)
+                                        .logarithmic(true)
+                                        .text("px"),
+                                );
+                            }
+                        }
                     });
                 });
                 let message = self.error.as_deref().unwrap_or(match self.tool {
-                    Tool::Select => "Drag a shape to move it. Use two fingers for the canvas.",
+                    Tool::Select => "Tap to select a shape, or drag to move it.",
                     Tool::Pen | Tool::Line => "Drag on the canvas to draw an editable path.",
                     Tool::Rectangle | Tool::Ellipse => {
                         "Drag corner to corner to add a filled shape."
@@ -156,7 +212,13 @@ impl VectorEditor {
                     .on_hover_text(message);
             });
 
-        if let Some(redo) = history {
+        if delete {
+            let result = self.workspace.delete();
+            self.handle_edit(result);
+        } else if let Some(color) = recolor {
+            let result = self.workspace.recolor(color);
+            self.handle_edit(result);
+        } else if let Some(redo) = history {
             let result = if redo {
                 self.workspace.redo()
             } else {
@@ -524,7 +586,7 @@ mod tests {
         editor: &mut VectorEditor,
         events: Vec<egui::Event>,
         focused: bool,
-    ) {
+    ) -> egui::FullOutput {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -540,6 +602,7 @@ mod tests {
             },
         );
         output.textures_delta.clear();
+        output
     }
 
     fn pointer(position: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
@@ -552,6 +615,76 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             },
         ]
+    }
+
+    #[test]
+    fn narrow_phone_selects_recolors_and_deletes_through_visible_buttons() {
+        fn label(output: egui::FullOutput, value: &str) -> egui::Pos2 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == value => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing visible control: {value}"))
+        }
+        fn tap(ctx: &egui::Context, editor: &mut VectorEditor, pos: egui::Pos2) {
+            frame(ctx, editor, pointer(pos, true), true);
+            frame(ctx, editor, pointer(pos, false), true);
+        }
+        let ctx = egui::Context::default();
+        let mut workspace = VectorWorkspace::new(
+            "Select touch",
+            core_model::CanvasSize::new(400, 400).unwrap(),
+        )
+        .unwrap();
+        workspace
+            .add(
+                Tool::Rectangle,
+                Point::new(100.0, 100.0),
+                Point::new(300.0, 300.0),
+                vec![],
+                Color::BLACK,
+                8.0,
+            )
+            .unwrap();
+        let target = workspace.session.selected().unwrap();
+        let mut editor = VectorEditor::new(workspace);
+        let select = label(frame(&ctx, &mut editor, vec![], true), "Select");
+        tap(&ctx, &mut editor, select);
+        assert_eq!(editor.tool, Tool::Select);
+        let outside = editor.last_canvas.unwrap().center() - egui::vec2(140.0, 0.0);
+        tap(&ctx, &mut editor, outside);
+        assert_eq!(editor.workspace.session.selected(), None);
+        let center = editor.last_canvas.unwrap().center();
+        tap(&ctx, &mut editor, center);
+        frame(&ctx, &mut editor, vec![], true);
+        assert_eq!(editor.workspace.session.selected(), Some(target));
+        editor.repaint_color = [237, 40, 80, 255];
+        let apply = label(frame(&ctx, &mut editor, vec![], true), "Apply color");
+        tap(&ctx, &mut editor, apply);
+        assert_eq!(
+            editor.workspace.session.selected_paint(),
+            Some(Color::rgba(237, 40, 80, 255))
+        );
+        let delete = label(frame(&ctx, &mut editor, vec![], true), "Delete");
+        tap(&ctx, &mut editor, delete);
+        assert_eq!(editor.workspace.doc().node_count(), 0);
+        let undo = label(frame(&ctx, &mut editor, vec![], true), "Undo");
+        tap(&ctx, &mut editor, undo);
+        assert_eq!(editor.workspace.session.selected(), Some(target));
+        assert_eq!(
+            editor.workspace.session.selected_paint(),
+            Some(Color::rgba(237, 40, 80, 255))
+        );
+        tap(&ctx, &mut editor, undo);
+        assert_eq!(
+            editor.workspace.session.selected_paint(),
+            Some(Color::BLACK)
+        );
     }
 
     #[test]

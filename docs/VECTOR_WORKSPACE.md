@@ -1,6 +1,6 @@
 # Editable vector workspace
 
-Choose **New canvas → Vector**. Pen, Line, Rect and Oval add editable objects. Use Move to pick and translate a visible, unlocked object; Undo and Redo operate on complete gestures and preserve object IDs. A color control and line width are available. The scale-to-fit preview uses the same Rust rasterizer as vector tiles, with a capped texture and no raster source-of-truth. Shapes in progress use a provisional outline.
+Choose **New canvas → Vector**. Pen, Line, Rect and Oval add editable objects. Use **Select** to tap a visible, unlocked shape, or drag it to move it. For Pen, Line, Rect and Oval shapes, choose a new swatch and tap **Apply color**, or tap **Delete**. Both are undoable; Undo restores deleted shapes at their original stacking position and with the same ID. Color stays in view beneath the tool row; width is shown for Pen and Line. The scale-to-fit preview uses the same Rust rasterizer as vector tiles, with a capped texture and no raster source-of-truth. Shapes in progress use a provisional outline.
 
 **Save** writes an app-private `.dzv` file using atomic core-session persistence. Back leaves only after a successful save of changed work. **Vector projects** in the home screen and **Vectors** in the raster gallery reopen saved drawings as editable objects. Identically named new projects are saved separately. Raster projects and their undo history are untouched.
 

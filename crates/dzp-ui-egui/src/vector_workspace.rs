@@ -158,6 +158,24 @@ impl VectorWorkspace {
         }
     }
 
+    pub(crate) fn recolor(&mut self, color: Color) -> Result<bool, String> {
+        let changed = self
+            .session
+            .recolor_selected(color)
+            .map_err(|error| error.to_string())?;
+        self.dirty |= changed;
+        Ok(changed)
+    }
+
+    pub(crate) fn delete(&mut self) -> Result<bool, String> {
+        let changed = self
+            .session
+            .delete_selected()
+            .map_err(|error| error.to_string())?;
+        self.dirty |= changed;
+        Ok(changed)
+    }
+
     pub(crate) fn undo(&mut self) -> Result<bool, String> {
         let changed = self.session.undo().map_err(|error| error.to_string())?;
         self.dirty |= changed;
