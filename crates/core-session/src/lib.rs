@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use core_brush::{DEFAULT_ENGINE_ACTIVE_STROKE_BUDGET_BYTES, StrokeMemoryBudget};
 
 pub mod drawing_session;
+pub mod vector_project;
 
 pub use drawing_session::{DrawingSession, MemoryUsage};
 

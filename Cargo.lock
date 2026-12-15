@@ -332,6 +332,7 @@ dependencies = [
  "core-history",
  "core-model",
  "core-render",
+ "core-vector",
 ]
 
 [[package]]
