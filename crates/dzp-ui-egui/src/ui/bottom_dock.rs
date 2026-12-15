@@ -23,8 +23,8 @@ pub struct BottomDockState<'a> {
     pub active_layer_label: &'a str,
 }
 
-const DOCK_ITEM_WIDTH: f32 = 60.0;
-const DOCK_ITEM_HEIGHT: f32 = 64.0;
+const DOCK_ITEM_WIDTH: f32 = 56.0;
+const DOCK_ITEM_HEIGHT: f32 = 68.0;
 
 /// Give every dock entry a compact, fixed cell. The five primary tools fit a
 /// 360 dp phone without wrapping; narrower screens scroll instead of shrinking.
@@ -48,7 +48,7 @@ fn labeled_icon_button(
         clicked = icon_button_sized(ui, icon, active, true, 48.0)
             .on_hover_text(tooltip)
             .clicked();
-        ui.label(egui::RichText::new(label).size(10.0));
+        ui.label(egui::RichText::new(label).size(12.0));
     });
     clicked
 }
@@ -79,7 +79,7 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
         clicked = response
             .on_hover_text("Current color and palette")
             .clicked();
-        ui.label(egui::RichText::new("Color").size(10.0));
+        ui.label(egui::RichText::new("Color").size(12.0));
     });
     clicked
 }
@@ -125,7 +125,7 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
             }
         }
         clicked = response.on_hover_text("Open layer stack").clicked();
-        ui.label(egui::RichText::new("Layers").size(10.0));
+        ui.label(egui::RichText::new("Layers").size(12.0));
     });
     clicked
 }
@@ -137,7 +137,6 @@ fn show_primary_actions(
     state: &BottomDockState<'_>,
     actions: &mut Vec<BottomDockAction>,
 ) {
-    ui.add_space(4.0);
 
     if labeled_icon_button(
         ui,
@@ -177,7 +176,6 @@ fn show_primary_actions(
         actions.push(BottomDockAction::OpenColorPicker);
     }
 
-    ui.add_space(4.0);
 }
 
 /// Five always-visible painting actions, ordered like a drawing-app tool strip:
@@ -191,7 +189,7 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDo
     // Keep the full five-tool row available on phones and tablets. The scroll
     // area only becomes active when the available width cannot fit the targets.
     egui::ScrollArea::horizontal()
-        .id_salt("dzp-top-right-paint-tools")
+        .id_salt("dzp-bottom-paint-tools")
         .auto_shrink([false, false])
         .max_height(DOCK_ITEM_HEIGHT + 2.0)
         .show(ui, |ui| {

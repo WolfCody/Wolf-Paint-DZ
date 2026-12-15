@@ -136,6 +136,18 @@ pub fn show_side_brush_rail(
         .data(|data| data.get_temp::<bool>(collapsed_id))
         .unwrap_or(false);
 
+    let size_id = egui::Id::new(("dzp-side-brush-rail-size", collapsed));
+    let measured_size = ctx.data(|data| data.get_temp::<egui::Vec2>(size_id));
+    position = clamp_rail_position(
+        position,
+        Rect::from_min_size(
+            position,
+            measured_size.unwrap_or(vec2(width, if collapsed { 100.0 } else { height })),
+        ),
+        safe_rect,
+        state.left_side,
+    );
+
     let area = egui::Area::new(egui::Id::new("dzp-side-brush-rail"))
         .order(egui::Order::Foreground)
         .fixed_pos(position)
@@ -211,9 +223,13 @@ pub fn show_side_brush_rail(
         });
 
     position = clamp_rail_position(position, area.inner, safe_rect, state.left_side);
+    if position != area.inner.min {
+        ctx.request_repaint();
+    }
     ctx.data_mut(|data| {
         data.insert_temp(position_id, position);
         data.insert_temp(collapsed_id, collapsed);
+        data.insert_temp(size_id, area.inner.size());
     });
     result
 }
