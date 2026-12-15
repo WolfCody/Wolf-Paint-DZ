@@ -83,7 +83,14 @@ pub fn paint_brush_stroke_sample(
             | core_brush::BrushTip::Smudge
     ) {
         paint_continuous_sample(
-            &painter, clip, tip, size_factor, hardness, base_alpha, angle, color,
+            &painter,
+            clip,
+            tip,
+            size_factor,
+            hardness,
+            base_alpha,
+            angle,
+            color,
         );
         return;
     }
@@ -260,7 +267,13 @@ fn paint_continuous_sample(
     color: Color32,
 ) {
     painter.add(egui::Shape::mesh(continuous_sample_mesh(
-        clip, tip, size_factor, hardness, alpha, angle, color,
+        clip,
+        tip,
+        size_factor,
+        hardness,
+        alpha,
+        angle,
+        color,
     )));
 }
 
