@@ -8,8 +8,8 @@ use tiny_skia::{
 };
 
 use crate::{
-    AffineTransform, Color, FillRule, FlattenOptions, NodeKind, Point, StrokeCap, StrokeJoin,
-    VectorDocument, VectorError, VectorNode, editing::path_for_node, flatten_path,
+    AffineTransform, Bounds, Color, FillRule, FlattenOptions, NodeKind, Point, StrokeCap,
+    StrokeJoin, VectorDocument, VectorError, VectorNode, editing::path_for_node, flatten_path,
 };
 
 const MAX_TILE_POINTS: usize = 131_072;
@@ -21,6 +21,7 @@ const MAX_TILE_WORK: usize = 16_777_216;
 pub enum RasterizeError {
     TileOutsideCanvas,
     InvalidPreviewSize,
+    InvalidPreviewRegion,
     WorkLimit,
     CoordinateOutOfRange,
     Unsupported(&'static str),
@@ -32,6 +33,9 @@ impl std::fmt::Display for RasterizeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPreviewSize => f.write_str("preview edge must be within 1..=1024 pixels"),
+            Self::InvalidPreviewRegion => {
+                f.write_str("preview region must have positive size and stay within the document")
+            }
             Self::TileOutsideCanvas => f.write_str("vector tile is outside the canvas"),
             Self::WorkLimit => f.write_str("vector tile rendering budget exhausted"),
             Self::CoordinateOutOfRange => {
@@ -100,6 +104,40 @@ pub fn rasterize_preview(document: &VectorDocument, max_edge: u32) -> Result<Ras
             0.0,
             0.0,
         ),
+    )
+}
+
+/// Render a bounded crop in canvas units directly from geometry, rather than
+/// enlarging the full-canvas preview. The output stays within a 4 MiB RGBA buffer.
+pub fn rasterize_region(
+    document: &VectorDocument,
+    region: Bounds,
+    width: u32,
+    height: u32,
+) -> Result<RasterizedTile> {
+    if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+        return Err(RasterizeError::InvalidPreviewSize);
+    }
+    let canvas = document.canvas();
+    if region.width() <= 0.0
+        || region.height() <= 0.0
+        || region.min().x < 0.0
+        || region.min().y < 0.0
+        || region.max().x > f64::from(canvas.width())
+        || region.max().y > f64::from(canvas.height())
+    {
+        return Err(RasterizeError::InvalidPreviewRegion);
+    }
+    let x = f64::from(width) / region.width();
+    let y = f64::from(height) / region.height();
+    if !x.is_finite() || !y.is_finite() {
+        return Err(RasterizeError::InvalidPreviewRegion);
+    }
+    render(
+        document,
+        width,
+        height,
+        AffineTransform::new(x, 0.0, 0.0, y, -region.min().x * x, -region.min().y * y),
     )
 }
 
@@ -380,6 +418,26 @@ mod tests {
     fn pixel(tile: &RasterizedTile, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * tile.width + x) * 4) as usize;
         tile.pixels[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn zoom_crop_renders_the_correct_document_region() {
+        let mut scene = document(64, 32);
+        let node = rectangle(&mut scene, 20.0, Color::rgba(216, 20, 80, 255));
+        scene.add_node(scene.layers()[0].id(), 0, node).unwrap();
+        let bounds = Bounds::new(24.0, 0.0, 40.0, 16.0).unwrap();
+        let detail = rasterize_region(&scene, bounds, 160, 160).unwrap();
+        assert_eq!(pixel(&detail, 20, 40), [216, 20, 80, 255]);
+        assert_eq!(pixel(&detail, 120, 40), [0; 4]);
+        assert_eq!(
+            rasterize_region(&scene, bounds, 1025, 128),
+            Err(RasterizeError::InvalidPreviewSize)
+        );
+        let outside = Bounds::new(60.0, 0.0, 70.0, 16.0).unwrap();
+        assert_eq!(
+            rasterize_region(&scene, outside, 100, 100),
+            Err(RasterizeError::InvalidPreviewRegion)
+        );
     }
 
     #[test]

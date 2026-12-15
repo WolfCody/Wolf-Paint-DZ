@@ -2,11 +2,16 @@
 
 use std::path::Path;
 
-use core_vector::{Color, Point, transform_session::MAX_AUTHORED_STROKE_POINTS};
+use core_vector::{
+    Color, Point, rasterize::rasterize_region, transform_session::MAX_AUTHORED_STROKE_POINTS,
+};
 #[cfg(target_os = "android")]
 use eframe::egui;
 
-use crate::vector_workspace::{Tool, VectorWorkspace};
+use crate::{
+    vector_view::{PinchGate, PreviewRegion, VectorView},
+    vector_workspace::{Tool, VectorWorkspace},
+};
 
 pub(crate) struct VectorEditor {
     workspace: VectorWorkspace,
@@ -16,6 +21,10 @@ pub(crate) struct VectorEditor {
     gesture: Option<Gesture>,
     suppress_pointer: bool,
     last_canvas: Option<egui::Rect>,
+    view: VectorView,
+    pinch: PinchGate,
+    zoom_preview: Option<egui::TextureHandle>,
+    zoom_attempt: Option<PreviewRegion>,
     texture: Option<egui::TextureHandle>,
     redraw: bool,
     error: Option<String>,
@@ -43,6 +52,10 @@ impl VectorEditor {
             gesture: None,
             suppress_pointer: false,
             last_canvas: None,
+            view: VectorView::default(),
+            pinch: PinchGate::default(),
+            zoom_preview: None,
+            zoom_attempt: None,
             texture: None,
             redraw: true,
             error: None,
@@ -57,7 +70,7 @@ impl VectorEditor {
         let mut go_back = false;
         let mut save = false;
         let mut history = None;
-        let idle = self.gesture.is_none();
+        let idle = self.gesture.is_none() && !self.pinch.blocks_editing();
         egui::Panel::top("dzp-vector-toolbar")
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
             .show(ui, |ui| {
@@ -76,6 +89,15 @@ impl VectorEditor {
                         .clicked()
                     {
                         history = Some(true);
+                    }
+                    if ui
+                        .add_enabled(idle && !self.view.is_fit(), button("Fit"))
+                        .on_hover_text("Fit canvas to screen")
+                        .clicked()
+                    {
+                        self.view = VectorView::default();
+                        self.zoom_preview = None;
+                        self.zoom_attempt = None;
                     }
                     let name = self.workspace.doc().name();
                     let label = if self.workspace.dirty() {
@@ -124,7 +146,7 @@ impl VectorEditor {
                     });
                 });
                 let message = self.error.as_deref().unwrap_or(match self.tool {
-                    Tool::Select => "Tap to select. Drag a shape to move it.",
+                    Tool::Select => "Drag a shape to move it. Use two fingers for the canvas.",
                     Tool::Pen | Tool::Line => "Drag on the canvas to draw an editable path.",
                     Tool::Rectangle | Tool::Ellipse => {
                         "Drag corner to corner to add a filled shape."
@@ -167,20 +189,50 @@ impl VectorEditor {
                     egui::Sense::hover(),
                 );
                 let size = self.workspace.doc().canvas();
-                let aspect = egui::vec2(size.width() as f32, size.height() as f32);
-                let available = (area.size() - egui::Vec2::splat(16.0)).max(egui::Vec2::splat(1.0));
-                let scale = (available.x / aspect.x).min(available.y / aspect.y);
-                let canvas = egui::Rect::from_center_size(area.center(), aspect * scale);
+                let document = egui::vec2(size.width() as f32, size.height() as f32);
+                let popup = popup_before || egui::Popup::is_any_open(ui.ctx());
+                self.navigate(ui, area, document, popup);
+                let (canvas, scale) = self.view.canvas(area, document);
                 let response = ui.interact(
-                    canvas,
+                    canvas.intersect(area),
                     ui.make_persistent_id("dzp-vector-input"),
                     egui::Sense::click_and_drag(),
                 );
-                let popup = popup_before || egui::Popup::is_any_open(ui.ctx());
                 self.input(ui, canvas, scale, &response, popup);
-                self.paint(ui, canvas, scale);
+                self.paint(ui, area, canvas, document, scale);
             });
         false
+    }
+
+    fn navigate(&mut self, ui: &egui::Ui, area: egui::Rect, document: egui::Vec2, popup: bool) {
+        let (focused, any_touch, multi) =
+            ui.input(|input| (input.focused, input.any_touches(), input.multi_touch()));
+        let pinch = multi.map(|touch| {
+            let inside = area.contains(touch.start_pos)
+                && area.contains(touch.center_pos - touch.translation_delta);
+            (
+                if focused && !popup {
+                    touch.num_touches
+                } else {
+                    0
+                },
+                inside,
+            )
+        });
+        let move_view = self.pinch.update(any_touch, pinch);
+        if self.pinch.blocks_editing() {
+            self.cancel_gesture();
+            self.suppress_pointer = true;
+        }
+        if move_view && let Some(touch) = multi {
+            self.view.navigate(
+                area,
+                document,
+                touch.center_pos - touch.translation_delta,
+                touch.center_pos,
+                touch.zoom_delta,
+            );
+        }
     }
 
     fn input(
@@ -195,21 +247,25 @@ impl VectorEditor {
             .last_canvas
             .replace(canvas)
             .is_some_and(|last| last != canvas);
-        let (focused, multi_touch, down, origin) = ui.input(|input| {
+        let (focused, any_touch, down, origin) = ui.input(|input| {
             (
                 input.focused,
-                input.multi_touch().is_some(),
+                input.any_touches(),
                 input.pointer.primary_down(),
                 input.pointer.press_origin(),
             )
         });
-        if multi_touch || !focused || popup || (changed_rect && self.gesture.is_some()) {
+        if self.pinch.blocks_editing()
+            || !focused
+            || popup
+            || (changed_rect && self.gesture.is_some())
+        {
             self.cancel_gesture();
             self.suppress_pointer = true;
             return;
         }
         if self.suppress_pointer {
-            if !down {
+            if !down && !any_touch {
                 self.suppress_pointer = false;
             }
             return;
@@ -324,9 +380,18 @@ impl VectorEditor {
         }
     }
 
-    fn paint(&mut self, ui: &egui::Ui, canvas: egui::Rect, scale: f32) {
+    fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        area: egui::Rect,
+        canvas: egui::Rect,
+        document: egui::Vec2,
+        scale: f32,
+    ) {
         if self.redraw {
             self.redraw = false;
+            self.zoom_attempt = None;
+            self.zoom_preview = None;
             match self.workspace.preview(768) {
                 Ok(preview) => {
                     let image = egui::ColorImage::from_rgba_premultiplied(
@@ -350,15 +415,48 @@ impl VectorEditor {
                 }
             }
         }
-        let painter = ui.painter().with_clip_rect(canvas);
+        let painter = ui.painter().with_clip_rect(canvas.intersect(area));
         painter.rect_filled(canvas, 0.0, egui::Color32::WHITE);
-        if let Some(texture) = &self.texture {
+        let full_uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        let detail = (!self.view.is_fit()
+            && !self.pinch.blocks_editing()
+            && self.gesture.is_none())
+        .then(|| PreviewRegion::visible(canvas, area, document, ui.ctx().pixels_per_point()))
+        .flatten();
+        if let Some(region) = detail
+            && self.zoom_attempt != Some(region)
+        {
+            self.zoom_attempt = Some(region);
+            self.zoom_preview = rasterize_region(
+                self.workspace.doc(),
+                region.bounds,
+                region.raster_size[0],
+                region.raster_size[1],
+            )
+            .ok()
+            .map(|rendered| {
+                let image = egui::ColorImage::from_rgba_premultiplied(
+                    [rendered.width as usize, rendered.height as usize],
+                    &rendered.pixels,
+                );
+                ui.ctx().load_texture(
+                    "dzp-vector-zoom-detail",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+        }
+        if let Some((region, texture)) = detail.zip(self.zoom_preview.as_ref()) {
+            // Render only the detailed crop, not a second transparent texture
+            // over the full preview (which would compound the alpha).
             painter.image(
                 texture.id(),
-                canvas,
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                region.on_screen(canvas, document),
+                full_uv,
                 egui::Color32::WHITE,
             );
+        } else if let Some(texture) = &self.texture {
+            painter.image(texture.id(), canvas, full_uv, egui::Color32::WHITE);
         }
         let screen_point =
             |point: Point| canvas.min + egui::vec2(point.x as f32, point.y as f32) * scale;
@@ -454,6 +552,85 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             },
         ]
+    }
+
+    #[test]
+    fn touch_pinch_cancels_pending_marks_and_refines_the_zoom_after_release() {
+        use egui::TouchPhase::{End, Move, Start};
+
+        fn touch(id: u64, phase: egui::TouchPhase, pos: egui::Pos2) -> egui::Event {
+            egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(id),
+                phase,
+                pos,
+                force: None,
+            }
+        }
+        let ctx = egui::Context::default();
+        let workspace =
+            VectorWorkspace::new("Pinch", core_model::CanvasSize::new(320, 400).unwrap()).unwrap();
+        let mut editor = VectorEditor::new(workspace);
+        frame(&ctx, &mut editor, vec![], true);
+        let canvas = editor.last_canvas.unwrap();
+        let left = canvas.center() - egui::vec2(35.0, 0.0);
+        let right = canvas.center() + egui::vec2(35.0, 0.0);
+        let mut first = pointer(left, true);
+        first.push(touch(1, Start, left));
+        frame(&ctx, &mut editor, first, true);
+        let left = left - egui::vec2(16.0, 0.0);
+        frame(
+            &ctx,
+            &mut editor,
+            vec![egui::Event::PointerMoved(left), touch(1, Move, left)],
+            true,
+        );
+        assert!(
+            editor.gesture.is_some(),
+            "first finger had a provisional pen stroke"
+        );
+        frame(&ctx, &mut editor, vec![touch(2, Start, right)], true);
+        assert!(editor.gesture.is_none());
+        let wide_left = left - egui::vec2(45.0, 10.0);
+        let wide_right = right + egui::vec2(45.0, -10.0);
+        frame(
+            &ctx,
+            &mut editor,
+            vec![
+                egui::Event::PointerMoved(wide_left),
+                touch(1, Move, wide_left),
+                touch(2, Move, wide_right),
+            ],
+            true,
+        );
+        assert!(editor.last_canvas.unwrap().width() > canvas.width() * 1.4);
+        assert!(
+            editor.zoom_preview.is_none(),
+            "do not rerasterize every pinch sample"
+        );
+        let mut end_first = pointer(wide_left, false);
+        end_first.push(touch(1, End, wide_left));
+        frame(&ctx, &mut editor, end_first, true);
+        assert!(editor.pinch.blocks_editing());
+        frame(
+            &ctx,
+            &mut editor,
+            vec![touch(2, Move, wide_right + egui::vec2(0.0, 45.0))],
+            true,
+        );
+        frame(
+            &ctx,
+            &mut editor,
+            vec![touch(2, End, wide_right + egui::vec2(0.0, 45.0))],
+            true,
+        );
+        assert!(!editor.pinch.blocks_editing());
+        assert!(
+            editor.zoom_preview.is_some(),
+            "restore crisp geometry after navigation"
+        );
+        assert_eq!(editor.workspace.doc().node_count(), 0);
+        assert!(!editor.workspace.session.can_undo());
     }
 
     #[test]

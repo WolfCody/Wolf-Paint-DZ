@@ -47,3 +47,6 @@ mod vector_workspace;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(all(test, not(target_os = "android")), allow(dead_code))]
 mod vector_editor;
+
+#[cfg(any(target_os = "android", test))]
+mod vector_view;
