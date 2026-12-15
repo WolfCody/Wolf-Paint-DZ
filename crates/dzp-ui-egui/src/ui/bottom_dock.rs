@@ -359,7 +359,8 @@ fn show_editor_menu(
                 }
             });
             let open = menu.inner.is_some();
-            menu.response.on_hover_text("Help, settings, save and gallery");
+            menu.response
+                .on_hover_text("Help, settings, save and gallery");
             ui.label(egui::RichText::new("Menu").size(12.0));
             open
         },
