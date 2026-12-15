@@ -42,6 +42,18 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
         .max_height(48.0)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
+                    .on_hover_text("Undo")
+                    .clicked()
+                {
+                    actions.push(TopBarAction::Undo);
+                }
+                if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 44.0)
+                    .on_hover_text("Redo")
+                    .clicked()
+                {
+                    actions.push(TopBarAction::Redo);
+                }
                 if icon_button_sized(ui, VectorIcon::Gallery, false, true, 44.0)
                     .on_hover_text("Gallery")
                     .clicked()
@@ -107,18 +119,6 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
                     }
                 });
 
-                if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
-                    .on_hover_text("Undo")
-                    .clicked()
-                {
-                    actions.push(TopBarAction::Undo);
-                }
-                if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 44.0)
-                    .on_hover_text("Redo")
-                    .clicked()
-                {
-                    actions.push(TopBarAction::Redo);
-                }
                 if !state.compact_phone
                     && icon_button_sized(ui, VectorIcon::Settings, state.settings_open, true, 44.0)
                         .on_hover_text("Editor settings")
@@ -149,7 +149,7 @@ pub fn show_compact_settings_button(
         .fixed_pos(position)
         .show(ctx, |ui| {
             egui::Frame::default()
-                .fill(egui::Color32::from_rgb(19, 24, 31))
+                .fill(ui.visuals().panel_fill)
                 .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(44)))
                 .corner_radius(12.0)
                 .inner_margin(egui::Margin::same(2))

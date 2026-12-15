@@ -180,9 +180,9 @@ impl DzpApp {
                         rect,
                         8.0,
                         if active {
-                            Color32::from_rgb(52, 76, 101)
+                            ui.visuals().selection.bg_fill
                         } else {
-                            Color32::from_rgb(32, 40, 50)
+                            Color32::from_rgb(38, 38, 41)
                         },
                     );
                     let star_rect = egui::Rect::from_min_size(
@@ -689,7 +689,6 @@ impl DzpApp {
         let mut merge_down = None;
 
         ui.horizontal(|ui| {
-            ui.heading("Layers");
             ui.label(format!("{} layers", layers.len()));
             if ui.button("+").on_hover_text("Add layer").clicked() {
                 add_layer = true;
@@ -697,21 +696,27 @@ impl DzpApp {
         });
         ui.separator();
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let list_height = (ui.available_height() - 110.0).max(80.0);
+        let list_scroll = egui::ScrollArea::vertical().max_height(list_height);
+        list_scroll.show(ui, |ui| {
             for (display_index, layer) in layers.iter().enumerate() {
                 let Some(target_index) = layer_document_index(layers.len(), display_index) else {
                     continue;
                 };
                 let frame = egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(
-                        42,
-                        51,
-                        63,
-                        (self.panel_opacity * 255.0).round() as u8,
-                    ))
+                    .fill(if layer.active {
+                        ui.visuals().selection.bg_fill
+                    } else {
+                        Color32::from_rgba_unmultiplied(
+                            42,
+                            42,
+                            46,
+                            (self.panel_opacity * 255.0).round() as u8,
+                        )
+                    })
                     .inner_margin(egui::Margin::same(4));
                 let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         // Keep reorder ownership on its own grip; tapping the layer
                         // name or its quick controls must never start a canvas drag.
                         ui.dnd_drag_source(
@@ -744,11 +749,11 @@ impl DzpApp {
                             visibility_change = Some((layer.id, !layer.visible));
                         }
 
-                        let name_width = (ui.available_width() - 52.0).max(48.0);
+                        let name_width = (ui.available_width() - 60.0).max(44.0);
                         if ui
                             .add_sized(
                                 egui::vec2(name_width, 44.0),
-                                egui::Button::selectable(layer.active, &layer.name),
+                                egui::Button::selectable(layer.active, &layer.name).truncate(),
                             )
                             .clicked()
                         {
@@ -820,23 +825,30 @@ impl DzpApp {
                         });
                     });
 
-                    // Opacity is a contextual property of the selected layer.
-                    // Showing one slider avoids repeating controls on every row.
-                    if layer.active {
-                        let mut opacity = layer.opacity;
-                        if ui
-                            .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("Opacity"))
-                            .changed()
-                        {
-                            opacity_change = Some((layer.id, opacity));
-                        }
-                    }
+                    ui.small(format!(
+                        "{:.0}%{}",
+                        layer.opacity * 100.0,
+                        if layer.locked { " · Locked" } else { "" }
+                    ));
                 });
                 if let Some(dragged_id) = dropped {
                     reorder = Some((*dragged_id, target_index));
                 }
             }
         });
+
+        if let Some(layer) = layers.iter().find(|layer| layer.active) {
+            let mut opacity = layer.opacity;
+            ui.separator();
+            ui.label(format!("Layer opacity: {:.0}%", opacity * 100.0));
+            ui.spacing_mut().slider_width = ui.available_width().max(24.0);
+            if ui
+                .add(egui::Slider::new(&mut opacity, 0.0..=1.0).show_value(false))
+                .changed()
+            {
+                opacity_change = Some((layer.id, opacity));
+            }
+        }
 
         if let Some((layer_id, name)) = &mut self.rename_layer {
             ui.separator();
@@ -1013,7 +1025,7 @@ impl DzpApp {
         preferences_changed |= ui
             .checkbox(
                 &mut self.show_brush_rail,
-                "Show brush size and opacity controls",
+                "Show size / opacity controls (bottom on phones)",
             )
             .changed();
         if ui.button("Reset Size/Opacity control position").clicked() {

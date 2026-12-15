@@ -6,13 +6,16 @@ use super::icon::{VectorIcon, icon_button_sized, paint_icon};
 pub enum BottomDockAction {
     OpenBrushLibrary,
     SelectSmudge,
-    SelectEraser,
+    ToggleEraser,
+    ToggleFingerDrawing,
+    ResetZoom,
     OpenColorPicker,
     ToggleLayers,
 }
 
 pub struct BottomDockState<'a> {
     pub brush_active: bool,
+    pub finger_drawing: bool,
     pub smudge_active: bool,
     pub eraser_active: bool,
     pub brush_panel_open: bool,
@@ -24,7 +27,7 @@ pub struct BottomDockState<'a> {
 }
 
 const DOCK_ITEM_WIDTH: f32 = 56.0;
-const DOCK_ITEM_HEIGHT: f32 = 68.0;
+const DOCK_ITEM_HEIGHT: f32 = 64.0;
 
 /// Give every dock entry a compact, fixed cell. The five primary tools fit a
 /// 360 dp phone without wrapping; narrower screens scroll instead of shrinking.
@@ -72,7 +75,7 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
                 ui.painter().circle_stroke(
                     center,
                     20.0,
-                    Stroke::new(2.0, Color32::from_rgb(112, 168, 238)),
+                    Stroke::new(2.0, ui.visuals().selection.stroke.color),
                 );
             }
         }
@@ -103,9 +106,9 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
                 badge,
                 5.0,
                 if state.layers_panel_open {
-                    Color32::from_rgb(83, 139, 221)
+                    ui.visuals().selection.bg_fill
                 } else {
-                    Color32::from_rgb(56, 78, 101)
+                    Color32::from_gray(62)
                 },
             );
             ui.painter().text(
@@ -119,7 +122,7 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
                 ui.painter().rect_stroke(
                     rect.shrink(1.0),
                     10.0,
-                    Stroke::new(1.5, Color32::from_rgb(112, 168, 238)),
+                    Stroke::new(1.5, ui.visuals().selection.stroke.color),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -130,69 +133,182 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
     clicked
 }
 
-/// Paint actions shared by the phone scroll dock and the wide-screen toolbar.
-/// Passing the action buffer explicitly keeps its mutable borrow scoped to this call.
+/// Only implemented tools are shown. Keep the popup's contact ownership
+/// separate from the canvas, including the frame on which it closes.
 fn show_primary_actions(
     ui: &mut Ui,
     state: &BottomDockState<'_>,
     actions: &mut Vec<BottomDockAction>,
-) {
+) -> bool {
+    let mut menu_open = false;
+    dock_item(ui, |ui| {
+        let menu = ui.menu_button("▦", |ui| {
+            ui.set_min_width(208.0);
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            ui.label(egui::RichText::new("Tools").strong());
+            for items in [
+                [
+                    ("Brushes", BottomDockAction::OpenBrushLibrary),
+                    ("Smudge", BottomDockAction::SelectSmudge),
+                ],
+                [
+                    ("Eraser ↔", BottomDockAction::ToggleEraser),
+                    ("Color", BottomDockAction::OpenColorPicker),
+                ],
+                [
+                    ("Layers", BottomDockAction::ToggleLayers),
+                    (
+                        if state.finger_drawing {
+                            "Finger off"
+                        } else {
+                            "Finger on"
+                        },
+                        BottomDockAction::ToggleFingerDrawing,
+                    ),
+                ],
+            ] {
+                ui.horizontal(|ui| {
+                    for (label, action) in items {
+                        if ui
+                            .add_sized([102.0, 44.0], egui::Button::new(label))
+                            .clicked()
+                        {
+                            actions.push(action);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            if ui
+                .add_sized([208.0, 44.0], egui::Button::new("Zoom 100%"))
+                .clicked()
+            {
+                actions.push(BottomDockAction::ResetZoom);
+                ui.close();
+            }
+        });
+        menu_open = menu.inner.is_some();
+        menu.response.on_hover_text("All painting tools");
+        ui.label(egui::RichText::new("Tools").size(12.0));
+    });
+
     if labeled_icon_button(
         ui,
         VectorIcon::Brush,
         state.brush_active || state.brush_panel_open,
-        "Brush",
-        "Open the brush library and select a painting brush",
+        if state.smudge_active { "Smudge" } else { "Brush" },
+        "Open the brush library",
     ) {
         actions.push(BottomDockAction::OpenBrushLibrary);
     }
-
-    if labeled_icon_button(
-        ui,
-        VectorIcon::Smudge,
-        state.smudge_active,
-        "Smudge",
-        "Switch to the Smudge tool",
-    ) {
-        actions.push(BottomDockAction::SelectSmudge);
-    }
-
     if labeled_icon_button(
         ui,
         VectorIcon::Eraser,
         state.eraser_active,
         "Eraser",
-        "Switch to the eraser",
+        "Toggle brush / eraser without losing the brush recipe",
     ) {
-        actions.push(BottomDockAction::SelectEraser);
+        actions.push(BottomDockAction::ToggleEraser);
     }
-
-    if layers_button(ui, state) {
-        actions.push(BottomDockAction::ToggleLayers);
-    }
-
     if color_button(ui, state) {
         actions.push(BottomDockAction::OpenColorPicker);
     }
+    if layers_button(ui, state) {
+        actions.push(BottomDockAction::ToggleLayers);
+    }
+    menu_open
 }
 
-/// Five always-visible painting actions, ordered like a drawing-app tool strip:
-/// Brush, Smudge, Eraser, Layers and Color. The strip stays horizontally
-/// scrollable on narrow phones instead of wrapping or shrinking touch targets.
-pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> Vec<BottomDockAction> {
+/// Five thumb-reachable cells, with secondary tools in a popup.
+pub fn show_bottom_dock(
+    ui: &mut Ui,
+    state: BottomDockState<'_>,
+) -> (Vec<BottomDockAction>, bool) {
     let mut actions = Vec::new();
+    let mut menu_open = false;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
-    // Keep the full five-tool row available on phones and tablets. The scroll
-    // area only becomes active when the available width cannot fit the targets.
     egui::ScrollArea::horizontal()
         .id_salt("dzp-bottom-paint-tools")
         .auto_shrink([false, false])
         .max_height(DOCK_ITEM_HEIGHT + 2.0)
         .show(ui, |ui| {
-            ui.horizontal(|ui| show_primary_actions(ui, &state, &mut actions));
+            ui.horizontal(|ui| {
+                menu_open = show_primary_actions(ui, &state, &mut actions);
+            });
         });
 
-    actions
+    (actions, menu_open)
+}
+
+/// A fixed bottom shelf on phones, so a stroke never needs to cross a floating
+/// size rail. Keep the same geometry during drawing and while a drawer opens.
+pub fn show_quick_brush_controls(
+    ui: &mut Ui,
+    settings: &mut crate::runtime::BrushSettings,
+) -> bool {
+    let mut changed = false;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        ui.spacing_mut().interact_size.y = 44.0;
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [70.0, 44.0],
+                egui::Label::new(format!("{:.1} px", settings.size)),
+            );
+            if ui
+                .add_sized([44.0, 44.0], egui::Button::new("−"))
+                .clicked()
+            {
+                settings.size = (settings.size / 1.1).max(core_brush::MIN_BRUSH_SIZE);
+                changed = true;
+            }
+            ui.spacing_mut().slider_width = (ui.available_width() - 48.0).max(24.0);
+            changed |= ui
+                .add(
+                    egui::Slider::new(
+                        &mut settings.size,
+                        core_brush::MIN_BRUSH_SIZE..=core_brush::MAX_BRUSH_SIZE,
+                    )
+                    .logarithmic(true)
+                    .show_value(false),
+                )
+                .on_hover_text("Brush size")
+                .changed();
+            if ui
+                .add_sized([44.0, 44.0], egui::Button::new("+"))
+                .clicked()
+            {
+                settings.size = (settings.size * 1.1).min(core_brush::MAX_BRUSH_SIZE);
+                changed = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [70.0, 44.0],
+                egui::Label::new(format!("{:.0}% α", settings.opacity * 100.0)),
+            );
+            if ui
+                .add_sized([44.0, 44.0], egui::Button::new("−"))
+                .clicked()
+            {
+                settings.opacity = (settings.opacity - 0.05).max(0.0);
+                changed = true;
+            }
+            ui.spacing_mut().slider_width = (ui.available_width() - 48.0).max(24.0);
+            changed |= ui
+                .add(egui::Slider::new(&mut settings.opacity, 0.0..=1.0).show_value(false))
+                .on_hover_text("Brush opacity")
+                .changed();
+            if ui
+                .add_sized([44.0, 44.0], egui::Button::new("+"))
+                .clicked()
+            {
+                settings.opacity = (settings.opacity + 0.05).min(1.0);
+                changed = true;
+            }
+        });
+    });
+    changed
 }

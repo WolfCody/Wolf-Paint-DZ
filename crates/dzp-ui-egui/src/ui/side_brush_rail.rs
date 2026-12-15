@@ -153,7 +153,7 @@ pub fn show_side_brush_rail(
         .fixed_pos(position)
         .show(ctx, |ui| {
             egui::Frame::default()
-                .fill(Color32::from_rgba_unmultiplied(22, 28, 36, 232))
+                .fill(Color32::from_rgba_unmultiplied(32, 32, 35, 232))
                 .stroke(Stroke::new(1.0, Color32::from_white_alpha(32)))
                 .corner_radius(14.0)
                 .inner_margin(egui::Margin::same(5))
@@ -174,6 +174,7 @@ pub fn show_side_brush_rail(
 
                     if !collapsed {
                         ui.vertical_centered(|ui| {
+                            let accent = ui.visuals().selection.stroke.color;
                             ui.label("Size");
                             let (size_response, size_changed) = vertical_brush_slider(
                                 ui,
@@ -182,7 +183,7 @@ pub fn show_side_brush_rail(
                                 1000.0,
                                 true,
                                 slider_height,
-                                Color32::from_rgb(86, 151, 230),
+                                accent,
                             );
                             result.size_changed = size_changed;
                             if size_response.dragged() {
@@ -198,7 +199,7 @@ pub fn show_side_brush_rail(
                                 1.0,
                                 false,
                                 slider_height,
-                                Color32::from_rgb(86, 151, 230),
+                                accent,
                             );
                             result.opacity_changed = opacity_changed;
                             if opacity_response.dragged() {

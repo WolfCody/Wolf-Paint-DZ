@@ -492,7 +492,7 @@ impl DzpApp {
         let mut export_rpx = false;
 
         egui::Panel::top("dzp-top-bar")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .frame(egui::Frame::default().fill(theme::SURFACE))
             .show(ui, |ui| {
                 ui.set_min_height(52.0);
                 let actions = crate::ui::top_bar::show_top_bar(
@@ -559,16 +559,35 @@ impl DzpApp {
             .position(|layer| layer.active)
             .map(|index| format!("{}/{}", index + 1, dock_layers.len()))
             .unwrap_or_else(|| "—".to_owned());
-        let dock_brush = self.runtime.brush_settings();
+        let mut dock_brush = self.runtime.brush_settings();
         let mut dock_actions = Vec::new();
+        let mut quick_controls_changed = false;
+        let menu_id = egui::Id::new("dzp-tool-menu-owned");
+        let previous_menu_open = ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(menu_id))
+            .unwrap_or(false);
+        let mut menu_open = false;
+        let use_bottom_controls = phone_layout
+            && self.show_brush_rail
+            && safe_area_rect.height() >= 420.0
+            && safe_area_rect.width() >= 250.0;
 
         // Reserve actual workspace space instead of painting controls over the canvas.
         egui::Panel::bottom("dzp-paint-tools")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .frame(egui::Frame::default().fill(theme::SURFACE))
             .show(ui, |ui| {
-                dock_actions = crate::ui::bottom_dock::show_bottom_dock(
+                if use_bottom_controls {
+                    quick_controls_changed = crate::ui::bottom_dock::show_quick_brush_controls(
+                        ui,
+                        &mut dock_brush,
+                    );
+                    ui.separator();
+                }
+                (dock_actions, menu_open) = crate::ui::bottom_dock::show_bottom_dock(
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
+                        finger_drawing: self.finger_drawing,
                         brush_active: !dock_brush.eraser
                             && dock_brush.tip != core_brush::BrushTip::Smudge,
                         smudge_active: !dock_brush.eraser
@@ -593,6 +612,14 @@ impl DzpApp {
                     },
                 );
             });
+
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(menu_id, menu_open));
+        let tool_menu_owned_frame = previous_menu_open || menu_open;
+        if quick_controls_changed {
+            let result = self.runtime.set_brush_settings(dock_brush);
+            self.record_result(result);
+        }
 
         let workspace_rect = ui.available_rect_before_wrap();
         let viewport = crate::floating_windows::WindowRect {
@@ -659,12 +686,20 @@ impl DzpApp {
                     self.show_layers = false;
                     self.show_color_picker = false;
                 }
-                DockAction::SelectEraser => {
-                    self.runtime.set_eraser_enabled(true);
+                DockAction::ToggleEraser => {
+                    let eraser = self.runtime.brush_settings().eraser;
+                    self.runtime.set_eraser_enabled(!eraser);
                     self.show_settings = false;
                     self.show_brush = false;
                     self.show_layers = false;
                     self.show_color_picker = false;
+                }
+                DockAction::ToggleFingerDrawing => {
+                    self.finger_drawing = !self.finger_drawing;
+                }
+                DockAction::ResetZoom => {
+                    self.runtime.set_viewport_zoom(1.0);
+                    ui.ctx().request_repaint();
                 }
                 DockAction::OpenColorPicker => {
                     self.show_settings = false;
@@ -930,6 +965,8 @@ impl DzpApp {
 
         let mut rail_preview_size = None;
         if self.show_brush_rail
+            && !use_bottom_controls
+            && !tool_menu_owned_frame
             && workspace_rect.height() >= 360.0
             && !brush_sheet_open
             && !settings_owned_frame
@@ -973,7 +1010,7 @@ impl DzpApp {
 
         let mut brush_preview: Option<(f32, egui::Pos2)> = None;
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
+            .frame(egui::Frame::default().fill(theme::BACKGROUND))
             .show(ui, |ui| {
                 let available = ui.available_size().max(egui::Vec2::splat(1.0));
                 let response = ui.allocate_response(available, Sense::click_and_drag());
@@ -993,8 +1030,10 @@ impl DzpApp {
                 // On the first frame or a resize, prepare the viewport first so
                 // input is mapped using the new surface dimensions.
                 let viewport_ready = self.runtime.frame_size() == [width, height];
-                let modal_owned_frame =
-                    brush_sheet_open || settings_owned_frame || self.show_settings;
+                let modal_owned_frame = brush_sheet_open
+                    || settings_owned_frame
+                    || self.show_settings
+                    || tool_menu_owned_frame;
                 let input_error = if modal_owned_frame {
                     // A closing tap still belongs to the modal for this frame.
                     let _ = android_input::take_samples();
