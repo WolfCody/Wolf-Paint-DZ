@@ -451,6 +451,7 @@ impl DzpApp {
 
         if let Some(status) = self.last_status.as_deref() {
             egui::Area::new(egui::Id::new("dzp-status-toast"))
+                .interactable(false)
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0))
                 .show(ui.ctx(), |ui| {

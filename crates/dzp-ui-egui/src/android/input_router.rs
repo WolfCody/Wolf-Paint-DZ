@@ -251,16 +251,8 @@ impl DzpApp {
                 if self.runtime.has_active_stroke() {
                     self.cancel_canvas_pointer_stroke();
                 }
-                let started_on_canvas = inside_canvas
-                    && self.floating_windows.as_ref().is_none_or(|windows| {
-                        windows.canvas_input_allowed(pointer_position.x, pointer_position.y)
-                    })
-                    && !touch::started_over_widget(
-                        ui.ctx(),
-                        pointer_position,
-                        response.layer_id,
-                        response.rect,
-                    );
+                let started_on_canvas =
+                    self.canvas_accepts_start(ui.ctx(), response, pointer_position);
                 if !self.canvas_input_gate.begin(started_on_canvas) {
                     return;
                 }
@@ -401,6 +393,19 @@ impl DzpApp {
         }
     }
 
+    fn canvas_accepts_start(
+        &self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        position: egui::Pos2,
+    ) -> bool {
+        crate::canvas_hit::canvas_accepts_contact(ctx, response, position)
+            && self
+                .floating_windows
+                .as_ref()
+                .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
+    }
+
     pub(super) fn route_canvas_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let pixels_per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
         let (overflowed, native_samples) = android_input::take_samples();
@@ -464,16 +469,7 @@ impl DzpApp {
                 self.multi_touch_active = true;
                 self.last_gesture_pivot = None;
                 self.multi_touch_canvas_owned = !self.canvas_input_gate.owns_ui()
-                    && response.rect.contains(gesture.center_pos)
-                    && self.floating_windows.as_ref().is_none_or(|windows| {
-                        windows.canvas_input_allowed(gesture.center_pos.x, gesture.center_pos.y)
-                    })
-                    && !touch::started_over_widget(
-                        ui.ctx(),
-                        gesture.center_pos,
-                        response.layer_id,
-                        response.rect,
-                    );
+                    && self.canvas_accepts_start(ui.ctx(), response, gesture.center_pos);
             }
             if self.quick_eyedropper_press.take().is_some() {
                 self.canvas_input_gate.finish();
@@ -623,17 +619,7 @@ impl DzpApp {
             };
 
             if pressed {
-                let started_on_canvas = response.rect.contains(position)
-                    && self
-                        .floating_windows
-                        .as_ref()
-                        .is_none_or(|windows| windows.canvas_input_allowed(position.x, position.y))
-                    && !touch::started_over_widget(
-                        ui.ctx(),
-                        position,
-                        response.layer_id,
-                        response.rect,
-                    );
+                let started_on_canvas = self.canvas_accepts_start(ui.ctx(), response, position);
                 if !self.canvas_input_gate.begin(started_on_canvas) {
                     if released {
                         self.canvas_input_gate.finish();
