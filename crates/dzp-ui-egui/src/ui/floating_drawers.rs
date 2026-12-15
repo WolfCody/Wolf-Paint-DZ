@@ -261,7 +261,14 @@ pub fn show_settings_sheet(
     safe_rect: Rect,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
-    show_editor_sheet(ctx, safe_rect, "dzp-editor-settings", "Settings", true, add_contents)
+    show_editor_sheet(
+        ctx,
+        safe_rect,
+        "dzp-editor-settings",
+        "Settings",
+        true,
+        add_contents,
+    )
 }
 
 /// Shared modal shell; the brush studio manages its own list scroll area.

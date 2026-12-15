@@ -931,6 +931,7 @@ impl DzpApp {
 
         let mut rail_preview_size = None;
         if self.show_brush_rail
+            && !brush_sheet_open
             && !self.runtime.has_active_stroke()
             && !self.show_brush
             && !self.show_layers

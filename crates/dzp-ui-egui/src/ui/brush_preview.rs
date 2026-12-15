@@ -40,7 +40,8 @@ pub fn paint_brush_stroke_sample(
     color: Color32,
 ) {
     let rect = rect.shrink(2.0);
-    let luminance = (u16::from(color.r()) * 3 + u16::from(color.g()) * 6 + u16::from(color.b())) / 10;
+    let luminance =
+        (u16::from(color.r()) * 3 + u16::from(color.g()) * 6 + u16::from(color.b())) / 10;
     let background = if luminance < 96 {
         Color32::from_rgb(232, 235, 240)
     } else {

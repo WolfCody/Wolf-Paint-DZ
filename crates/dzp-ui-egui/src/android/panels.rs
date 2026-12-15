@@ -35,12 +35,14 @@ impl DzpApp {
             .data(|data| data.get_temp::<usize>(view_id))
             .unwrap_or(0)
             .min(1);
+        let compact = ui.available_height() < 330.0;
+        let target_height = if compact { 36.0 } else { 44.0 };
         let half_width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(1.0);
         ui.horizontal(|ui| {
             for (index, label) in ["Brushes", "Adjust"].iter().enumerate() {
                 if ui
                     .add_sized(
-                        [half_width, 44.0],
+                        [half_width, target_height],
                         egui::Button::selectable(view == index, *label),
                     )
                     .clicked()
@@ -50,7 +52,9 @@ impl DzpApp {
             }
         });
         ui.ctx().data_mut(|data| data.insert_temp(view_id, view));
-        ui.label(format!("Active: {active_name}"));
+        if !compact {
+            ui.label(format!("Active: {active_name}"));
+        }
 
         if view == 0 {
             let search_id = egui::Id::new("dzp-brush-library-search");
@@ -60,18 +64,18 @@ impl DzpApp {
                 .unwrap_or_default();
             let mut filter_changed = false;
             ui.horizontal(|ui| {
-                let search_width = (ui.available_width() - 48.0 - ui.spacing().item_spacing.x)
-                    .max(1.0);
+                let search_width =
+                    (ui.available_width() - 48.0 - ui.spacing().item_spacing.x).max(1.0);
                 filter_changed |= ui
                     .add_sized(
-                        [search_width, 44.0],
+                        [search_width, target_height],
                         egui::TextEdit::singleline(&mut search).hint_text("Search brushes"),
                     )
                     .changed();
                 if ui
                     .add_enabled(
                         !search.is_empty(),
-                        egui::Button::new("×").min_size(egui::vec2(48.0, 44.0)),
+                        egui::Button::new("×").min_size(egui::vec2(48.0, target_height)),
                     )
                     .on_hover_text("Clear search")
                     .clicked()
@@ -93,8 +97,8 @@ impl DzpApp {
                 .unwrap_or(0)
                 .min(CATEGORIES.len() - 1);
             ui.horizontal(|ui| {
-                let width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0)
-                    .max(1.0);
+                let width =
+                    ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
                 for (candidate, label) in [
                     (Scope::All, "All"),
                     (Scope::Recent, "Recent"),
@@ -102,7 +106,7 @@ impl DzpApp {
                 ] {
                     if ui
                         .add_sized(
-                            [width, 44.0],
+                            [width, target_height],
                             egui::Button::selectable(scope == candidate, label),
                         )
                         .clicked()
@@ -131,10 +135,12 @@ impl DzpApp {
             });
 
             let visible = self.brush_library.visible(scope, category, &search);
-            ui.small(format!(
-                "{} brushes · Tap a name or stroke to select",
-                visible.len()
-            ));
+            if !compact {
+                ui.small(format!(
+                    "{} brushes · Tap a name or stroke to select",
+                    visible.len()
+                ));
+            }
             if visible.is_empty() {
                 ui.label(match scope {
                     Scope::Favorites if search.trim().is_empty() => "Tap ☆ on a brush to save it here.",
@@ -180,53 +186,64 @@ impl DzpApp {
                         rect.min,
                         egui::pos2(star_rect.left() - 4.0, rect.top() + 44.0),
                     );
+                    let row_id = ui.id().with(("brush", index));
+                    let name = ui.interact(name_rect, row_id.with("name"), egui::Sense::click());
+                    let star = ui.interact(star_rect, row_id.with("star"), egui::Sense::click());
                     let starred = self.brush_library.is_favorite(index);
-                    ui.push_id(index, |ui| {
-                        if ui
-                            .put(name_rect, egui::Button::selectable(active, preset.name))
-                            .clicked()
-                        {
-                            selected = Some(index);
-                        }
-                        if ui
-                            .put(
-                                star_rect,
-                                egui::Button::new(if starred { "★" } else { "☆" }),
-                            )
-                            .on_hover_text(if starred {
-                                "Remove favorite"
-                            } else {
-                                "Add favorite"
-                            })
-                            .clicked()
-                        {
-                            self.brush_library.toggle_favorite(index);
-                            favorites_changed = true;
-                        }
-                        let sample_rect = egui::Rect::from_min_max(
-                            egui::pos2(rect.left() + 4.0, rect.top() + 46.0),
-                            rect.max - egui::vec2(4.0, 4.0),
-                        );
-                        let sample = ui.interact(
-                            sample_rect,
-                            ui.id().with("stroke-sample"),
-                            egui::Sense::click(),
-                        );
-                        if sample.on_hover_text(preset.name).clicked() {
-                            selected = Some(index);
-                        }
-                        paint_brush_stroke_sample(
-                            ui.painter(),
-                            sample_rect,
-                            preset.tip,
-                            32.0,
-                            preset.hardness,
-                            preset.opacity,
-                            preset.flow,
-                            preset.angle_degrees,
-                            Color32::from_rgb(225, 230, 240),
-                        );
-                    });
+                    let sample_rect = egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + 4.0, rect.top() + 46.0),
+                        rect.max - egui::vec2(4.0, 4.0),
+                    );
+                    let sample = ui.interact(
+                        sample_rect,
+                        row_id.with("stroke-sample"),
+                        egui::Sense::click(),
+                    );
+                    if name.on_hover_text(preset.name).clicked()
+                        || sample.on_hover_text(preset.name).clicked()
+                    {
+                        selected = Some(index);
+                    }
+                    if star
+                        .on_hover_text(if starred {
+                            "Remove favorite"
+                        } else {
+                            "Add favorite"
+                        })
+                        .clicked()
+                    {
+                        self.brush_library.toggle_favorite(index);
+                        favorites_changed = true;
+                    }
+                    ui.painter().with_clip_rect(name_rect).text(
+                        name_rect.left_center() + egui::vec2(10.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        preset.name,
+                        egui::FontId::proportional(16.0),
+                        ui.visuals().text_color(),
+                    );
+                    ui.painter().text(
+                        star_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        if starred { "★" } else { "☆" },
+                        egui::FontId::proportional(24.0),
+                        if starred {
+                            Color32::from_rgb(255, 205, 100)
+                        } else {
+                            ui.visuals().text_color()
+                        },
+                    );
+                    paint_brush_stroke_sample(
+                        ui.painter(),
+                        sample_rect,
+                        preset.tip,
+                        32.0,
+                        preset.hardness,
+                        preset.opacity,
+                        preset.flow,
+                        preset.angle_degrees,
+                        Color32::from_rgb(225, 230, 240),
+                    );
                 }
             });
             if favorites_changed {
@@ -445,17 +462,17 @@ impl DzpApp {
                         self.record_result(result);
                     }
                     ui.separator();
-                ui.small(match settings.tip {
-                    core_brush::BrushTip::Round => "Round · pressure-responsive circular coverage",
-                    core_brush::BrushTip::Chisel => "Chisel · rotated flat elliptical footprint",
-                    core_brush::BrushTip::Pencil => "Pencil · deterministic grain pattern",
-                    core_brush::BrushTip::Airbrush => "Airbrush · soft radial falloff",
-                    core_brush::BrushTip::Watercolor => "Watercolor · soft edge and paper-like grain",
-                    core_brush::BrushTip::Smudge => "Smudge · samples and redistributes canvas colour",
-                    core_brush::BrushTip::Spray => "Spray · deterministic sparse particles",
-                    core_brush::BrushTip::DryBrush => "Dry brush · broken, canvas-anchored grain",
-                    core_brush::BrushTip::Marker => "Marker · broad, even felt-tip coverage",
-                });
+                    ui.small(match settings.tip {
+                        core_brush::BrushTip::Round => "Round · pressure-responsive circular coverage",
+                        core_brush::BrushTip::Chisel => "Chisel · rotated flat elliptical footprint",
+                        core_brush::BrushTip::Pencil => "Pencil · deterministic grain pattern",
+                        core_brush::BrushTip::Airbrush => "Airbrush · soft radial falloff",
+                        core_brush::BrushTip::Watercolor => "Watercolor · soft edge and paper-like grain",
+                        core_brush::BrushTip::Smudge => "Smudge · samples and redistributes canvas colour",
+                        core_brush::BrushTip::Spray => "Spray · deterministic sparse particles",
+                        core_brush::BrushTip::DryBrush => "Dry brush · broken, canvas-anchored grain",
+                        core_brush::BrushTip::Marker => "Marker · broad, even felt-tip coverage",
+                    });
                 });
         }
         false
