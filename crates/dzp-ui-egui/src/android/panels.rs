@@ -523,13 +523,15 @@ impl DzpApp {
         let mut delete = None;
         let mut save_requested = false;
         let mut status = None;
+        let status_id = egui::Id::new("dzp-custom-brush-status");
+        let delete_id = egui::Id::new("dzp-delete-custom-brush");
         egui::ScrollArea::vertical()
             .id_salt("dzp-custom-brushes")
             .max_height(ui.available_height().max(1.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.label("Save the current brush as a reusable recipe.");
-                if let Some(status) = &self.last_status {
+                if let Some(status) = ui.ctx().data(|data| data.get_temp::<String>(status_id)) {
                     ui.small(status);
                 }
                 let width = ui.available_width();
@@ -562,7 +564,7 @@ impl DzpApp {
                         if ui
                             .add_sized(
                                 [ui.available_width(), 44.0],
-                                egui::Button::new(&brush.name),
+                                egui::Button::new(brush.name.as_str()),
                             )
                             .clicked()
                         {
@@ -587,32 +589,33 @@ impl DzpApp {
                         if response.clicked() {
                             selected = Some(index);
                         }
-                        ui.horizontal(|ui| {
-                            ui.small(format!("{:.1} px · {:.0}%", s.size, s.opacity * 100.0));
-                            if ui.button("Delete…").clicked() {
-                                ui.ctx().data_mut(|data| {
-                                    data.insert_temp(
-                                        egui::Id::new("dzp-delete-custom-brush"),
-                                        brush.name.clone(),
-                                    );
-                                });
-                            }
-                        });
+                        let pending = ui
+                            .ctx()
+                            .data(|data| data.get_temp::<String>(delete_id))
+                            .is_some_and(|name| name == brush.name);
+                        if pending {
+                            ui.label("Delete this saved brush?");
+                            ui.horizontal(|ui| {
+                                if ui.button("Cancel").clicked() {
+                                    ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+                                }
+                                if ui.button("Delete").clicked() {
+                                    delete = Some(index);
+                                    ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+                                }
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.small(format!("{:.1} px · {:.0}%", s.size, s.opacity * 100.0));
+                                if ui.button("Delete…").clicked() {
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(delete_id, brush.name.clone());
+                                    });
+                                }
+                            });
+                        }
                     });
                     ui.separator();
-                }
-                let delete_id = egui::Id::new("dzp-delete-custom-brush");
-                if let Some(name) = ui.ctx().data(|data| data.get_temp::<String>(delete_id)) {
-                    ui.label(format!("Delete {name}?"));
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
-                        }
-                        if ui.button("Delete permanently").clicked() {
-                            delete = self.custom_brushes.iter().position(|b| b.name == name);
-                            ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
-                        }
-                    });
                 }
             });
 
@@ -662,7 +665,7 @@ impl DzpApp {
             }
         }
         if let Some(status) = status {
-            self.last_status = Some(status);
+            ui.ctx().data_mut(|data| data.insert_temp(status_id, status));
             ui.ctx().request_repaint();
         }
         false

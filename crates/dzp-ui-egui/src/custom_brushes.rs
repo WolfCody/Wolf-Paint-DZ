@@ -29,11 +29,7 @@ pub(crate) struct CustomBrush {
 }
 
 impl CustomBrush {
-    pub(crate) fn new(
-        name: &str,
-        mut settings: BrushSettings,
-        stabilization: u8,
-    ) -> Option<Self> {
+    pub(crate) fn new(name: &str, mut settings: BrushSettings, stabilization: u8) -> Option<Self> {
         let name = name.trim();
         if name.is_empty()
             || name.chars().count() > 40
