@@ -99,10 +99,24 @@ pub fn open_vector_project(path: &Path) -> Result<VectorDocument> {
 /// Save the committed edit state only. An active transform cannot accidentally
 /// become permanent because an autosave happened during a drag.
 pub fn save_vector_session(path: &Path, session: &VectorTransformSession) -> Result<()> {
-    let document = session
-        .committed_document()
-        .map_err(VectorProjectError::PendingGesture)?;
-    save_vector_project(path, document)
+    VectorProjectSnapshot::from_session(session)?.write(path)
+}
+
+/// Bounded, encoded state captured from a committed session. The editor can move
+/// it to an I/O worker without sharing the live document or its undo history.
+pub struct VectorProjectSnapshot(Vec<u8>);
+
+impl VectorProjectSnapshot {
+    pub fn from_session(session: &VectorTransformSession) -> Result<Self> {
+        let document = session
+            .committed_document()
+            .map_err(VectorProjectError::PendingGesture)?;
+        Ok(Self(encode_scene(document)?))
+    }
+
+    pub fn write(self, path: &Path) -> Result<()> {
+        write_snapshot(path, &self.0)
+    }
 }
 
 /// Write to a temporary sibling, sync and verify it, then atomically replace a
@@ -110,17 +124,22 @@ pub fn save_vector_session(path: &Path, session: &VectorTransformSession) -> Res
 pub fn save_vector_project(path: &Path, document: &VectorDocument) -> Result<()> {
     validate_extension(path)?;
     check_destination(path)?;
-    let bytes = encode_scene(document)?;
+    VectorProjectSnapshot(encode_scene(document)?).write(path)
+}
+
+fn write_snapshot(path: &Path, bytes: &[u8]) -> Result<()> {
+    validate_extension(path)?;
+    check_destination(path)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let (mut guard, mut temp) = create_temp(parent)?;
-    temp.write_all(&bytes)?;
+    temp.write_all(bytes)?;
     temp.sync_all()?;
     drop(temp);
-    verify_staged(&guard.path, &bytes)?;
+    verify_staged(&guard.path, bytes)?;
     // Recheck the destination after encoding and writing. This does not attempt
     // to lock out other processes; the app serializes writes to each private path.
     check_destination(path)?;

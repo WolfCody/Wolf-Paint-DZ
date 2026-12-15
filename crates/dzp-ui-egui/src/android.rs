@@ -28,6 +28,7 @@ mod preferences;
 mod presentation;
 mod storage;
 mod theme;
+mod vectors;
 use crate::touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
@@ -43,6 +44,8 @@ enum AppScreen {
     Welcome,
     Gallery,
     Editor,
+    Vector,
+    VectorProjects,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -144,6 +147,10 @@ struct DzpApp {
     custom_brush_path: PathBuf,
     custom_brush_name: String,
     show_new_document_dialog: bool,
+    new_canvas_vector: bool,
+    vector_editor: Option<crate::vector_editor::VectorEditor>,
+    vector_files: Vec<PathBuf>,
+    vector_browser_return: AppScreen,
     new_document_name: String,
     new_canvas_width: String,
     new_canvas_height: String,
@@ -255,6 +262,10 @@ impl DzpApp {
             custom_brush_path,
             custom_brush_name: String::new(),
             show_new_document_dialog: false,
+            new_canvas_vector: false,
+            vector_editor: None,
+            vector_files: Vec::new(),
+            vector_browser_return: AppScreen::Welcome,
             new_document_name: "Untitled".to_owned(),
             new_canvas_width: "2048".to_owned(),
             new_canvas_height: "2048".to_owned(),
@@ -489,6 +500,15 @@ impl DzpApp {
                 self.show_global_settings(ui.ctx(), safe_area_rect);
                 self.persist_floating_window_layout(ui.ctx());
                 self.process_autosave(ui.ctx());
+                return;
+            }
+            AppScreen::Vector | AppScreen::VectorProjects => {
+                let _ = android_input::take_samples();
+                if self.screen == AppScreen::Vector {
+                    self.show_vector_editor(ui);
+                } else {
+                    self.show_vector_projects(ui);
+                }
                 return;
             }
             AppScreen::Editor => {}

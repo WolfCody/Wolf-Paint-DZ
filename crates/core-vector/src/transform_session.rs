@@ -1,14 +1,17 @@
 //! Vector object picking and undoable transform gestures. A gesture previews any
 //! number of pointer samples, then commits exactly one fixed-size history record.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use crate::{
-    AffineTransform, HitTestOptions, NodeId, NodeKind, Point, SelectionTarget, VectorDocument,
-    VectorError, VectorNode, VectorSelection, editing::inverse_linear_components,
+    AffineTransform, Color, HitTestOptions, NodeId, NodeKind, NodeStyle, Point, SelectionTarget,
+    VectorDocument, VectorError, VectorLayer, VectorLayerId, VectorNode, VectorSelection,
+    editing::inverse_linear_components, find_node, find_parent_of, find_siblings,
 };
 
 pub const TRANSFORM_HISTORY_LIMIT: usize = 128;
+/// Bound authored polyline data retained by Undo/Redo.
+pub const MAX_AUTHORED_STROKE_POINTS: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransformEditError {
@@ -46,6 +49,33 @@ struct Record {
     after: AffineTransform,
 }
 
+#[derive(Clone)]
+enum Change {
+    Transform(Record),
+    Recolor {
+        target: SelectionTarget,
+        before: PaintColors,
+        after: PaintColors,
+    },
+    Delete {
+        target: SelectionTarget,
+        parent: Option<NodeId>,
+        index: usize,
+        node: Arc<VectorNode>,
+    },
+    Add {
+        layer: VectorLayerId,
+        index: usize,
+        node: Arc<VectorNode>,
+    },
+}
+
+type PaintColors = (Option<Color>, Option<Color>);
+
+fn paint_colors(style: &NodeStyle) -> PaintColors {
+    (style.fill, style.stroke.as_ref().map(|stroke| stroke.color))
+}
+
 #[derive(Clone, Copy)]
 struct Gesture {
     record: Record,
@@ -59,8 +89,8 @@ pub struct VectorTransformSession {
     document: VectorDocument,
     selection: VectorSelection,
     gesture: Option<Gesture>,
-    undo: VecDeque<Record>,
-    redo: Vec<Record>,
+    undo: VecDeque<Change>,
+    redo: Vec<Change>,
 }
 
 impl VectorTransformSession {
@@ -129,6 +159,170 @@ impl VectorTransformSession {
         Ok(self.selected())
     }
 
+    /// Add an editor-authored primitive to the topmost visible, unlocked layer.
+    /// Unlike imported scenes, these new history entries have a fixed data limit.
+    pub fn add_shape(&mut self, kind: NodeKind, style: NodeStyle) -> Result<SelectionTarget> {
+        self.require_idle()?;
+        let supported = match &kind {
+            NodeKind::Rect(_) | NodeKind::Ellipse(_) | NodeKind::Line(_) => true,
+            NodeKind::Polyline { points } => {
+                (2..=MAX_AUTHORED_STROKE_POINTS).contains(&points.len())
+            }
+            _ => false,
+        };
+        if !supported
+            || style
+                .stroke
+                .as_ref()
+                .is_some_and(|stroke| !stroke.dash_array.is_empty())
+        {
+            return Err(VectorError::InvalidGeometry("unsupported authored shape").into());
+        }
+        self.reserve_undo()?;
+        let (layer, index) = self
+            .document
+            .layers()
+            .iter()
+            .rev()
+            .find(|layer| layer.visible() && !layer.locked())
+            .map(|layer| (layer.id(), layer.nodes().len()))
+            .ok_or(VectorError::LayerLocked)?;
+        // add_node advances the cursor only after validating/inserting the shape.
+        let id = NodeId::from_raw(self.document.next_node_id).ok_or(VectorError::IdExhausted)?;
+        let node = Arc::new(VectorNode::new(id, kind).with_style(style)?);
+        self.document.add_node(layer, index, (*node).clone())?;
+        let target = SelectionTarget::new(layer, id);
+        self.selection.select(&self.document, target)?;
+        self.record(Change::Add { layer, index, node });
+        Ok(target)
+    }
+
+    fn selected_leaf(&self) -> Option<(SelectionTarget, &VectorLayer, &VectorNode)> {
+        let target = self.selected()?;
+        let layer =
+            self.document.layers().iter().find(|layer| {
+                layer.id() == target.layer_id() && layer.visible() && !layer.locked()
+            })?;
+        let node = find_node(layer.nodes(), target.node_id())?;
+        // Keep undo memory bounded even for documents created outside this UI.
+        let supported = match node.kind() {
+            NodeKind::Rect(_) | NodeKind::Ellipse(_) | NodeKind::Line(_) => true,
+            NodeKind::Polyline { points } => points.len() <= MAX_AUTHORED_STROKE_POINTS,
+            _ => false,
+        };
+        (supported
+            && node
+                .style()
+                .stroke
+                .as_ref()
+                .is_none_or(|s| s.dash_array.is_empty()))
+        .then_some((target, layer, node))
+    }
+
+    pub fn selected_paint(&self) -> Option<Color> {
+        let (_, _, node) = self.selected_leaf()?;
+        let (fill, stroke) = paint_colors(node.style());
+        fill.or(stroke)
+    }
+
+    /// Repaint the selected shape without changing geometry, transform, or paint channels.
+    pub fn recolor_selected(&mut self, color: Color) -> Result<bool> {
+        self.require_idle()?;
+        let Some((target, _, node)) = self.selected_leaf() else {
+            return Ok(false);
+        };
+        let before = paint_colors(node.style());
+        let after = (before.0.map(|_| color), before.1.map(|_| color));
+        if before == after {
+            return Ok(false);
+        }
+        self.reserve_undo()?;
+        self.apply_colors(target, after)?;
+        self.record(Change::Recolor {
+            target,
+            before,
+            after,
+        });
+        Ok(true)
+    }
+
+    pub fn can_delete_selected(&self) -> bool {
+        self.gesture.is_none() && self.selected_leaf().is_some()
+    }
+
+    /// Delete an editable leaf. Undo restores its original ID, parent, and stacking order.
+    pub fn delete_selected(&mut self) -> Result<bool> {
+        self.require_idle()?;
+        let Some((target, layer, _)) = self.selected_leaf() else {
+            return Ok(false);
+        };
+        let parent =
+            find_parent_of(layer.nodes(), target.node_id()).ok_or(VectorError::MissingNode)?;
+        let index = find_siblings(layer.nodes(), parent)
+            .and_then(|nodes| nodes.iter().position(|node| node.id() == target.node_id()))
+            .ok_or(VectorError::MissingNode)?;
+        self.reserve_undo()?;
+        let node = Arc::new(self.remove(target)?);
+        self.record(Change::Delete {
+            target,
+            parent,
+            index,
+            node,
+        });
+        Ok(true)
+    }
+
+    fn apply_colors(&mut self, target: SelectionTarget, colors: PaintColors) -> Result<()> {
+        let layer = self
+            .document
+            .layers()
+            .iter()
+            .find(|layer| layer.id() == target.layer_id())
+            .ok_or(VectorError::MissingLayer)?;
+        let mut style = find_node(layer.nodes(), target.node_id())
+            .ok_or(VectorError::MissingNode)?
+            .style()
+            .clone();
+        style.fill = colors.0;
+        if let Some((stroke, color)) = style.stroke.as_mut().zip(colors.1) {
+            stroke.color = color;
+        }
+        self.document
+            .set_node_style(target.layer_id(), target.node_id(), style)?;
+        Ok(())
+    }
+
+    fn remove(&mut self, target: SelectionTarget) -> Result<VectorNode> {
+        let node = self
+            .document
+            .remove_node(target.layer_id(), target.node_id())?;
+        if self.selected() == Some(target) {
+            self.selection.clear();
+        }
+        Ok(node)
+    }
+
+    fn reserve_undo(&mut self) -> Result<()> {
+        if self.undo.len() < TRANSFORM_HISTORY_LIMIT {
+            self.undo
+                .try_reserve(1)
+                .map_err(|_| VectorError::AllocationFailed)?;
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, change: Change) {
+        if self.undo.len() == TRANSFORM_HISTORY_LIMIT {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(change);
+        self.redo.clear();
+    }
+
+    pub fn has_active_transform(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     pub fn begin_transform(&mut self) -> Result<()> {
         self.require_idle()?;
         let target = self.selected().ok_or(TransformEditError::NoSelection)?;
@@ -146,11 +340,7 @@ impl VectorTransformSession {
                 .ok_or(VectorError::MissingNode)?;
         let inverse_parent = inverse_affine(parent).ok_or(TransformEditError::SingularParent)?;
         let before = node.transform();
-        if self.undo.len() < TRANSFORM_HISTORY_LIMIT {
-            self.undo
-                .try_reserve(1)
-                .map_err(|_| VectorError::AllocationFailed)?;
-        }
+        self.reserve_undo()?;
         self.gesture = Some(Gesture {
             record: Record {
                 target,
@@ -193,11 +383,7 @@ impl VectorTransformSession {
         if gesture.record.before == gesture.record.after {
             return Ok(false);
         }
-        if self.undo.len() == TRANSFORM_HISTORY_LIMIT {
-            self.undo.pop_front();
-        }
-        self.undo.push_back(gesture.record);
-        self.redo.clear();
+        self.record(Change::Transform(gesture.record));
         Ok(true)
     }
 
@@ -218,29 +404,56 @@ impl VectorTransformSession {
 
     pub fn undo(&mut self) -> Result<bool> {
         self.require_idle()?;
-        let Some(record) = self.undo.back().copied() else {
+        let Some(change) = self.undo.back().cloned() else {
             return Ok(false);
         };
         self.redo
             .try_reserve(1)
             .map_err(|_| VectorError::AllocationFailed)?;
-        self.apply(record.target, record.before)?;
+        match &change {
+            Change::Transform(record) => self.apply(record.target, record.before)?,
+            Change::Add { layer, node, .. } => {
+                self.remove(SelectionTarget::new(*layer, node.id()))?;
+            }
+            Change::Recolor { target, before, .. } => self.apply_colors(*target, *before)?,
+            Change::Delete {
+                target,
+                parent,
+                index,
+                node,
+            } => {
+                self.document.insert_node_at(
+                    target.layer_id(),
+                    *parent,
+                    *index,
+                    (**node).clone(),
+                )?;
+                self.selection.select(&self.document, *target)?;
+            }
+        }
         self.undo.pop_back();
-        self.redo.push(record);
+        self.redo.push(change);
         Ok(true)
     }
 
     pub fn redo(&mut self) -> Result<bool> {
         self.require_idle()?;
-        let Some(record) = self.redo.last().copied() else {
+        let Some(change) = self.redo.last().cloned() else {
             return Ok(false);
         };
-        self.undo
-            .try_reserve(1)
-            .map_err(|_| VectorError::AllocationFailed)?;
-        self.apply(record.target, record.after)?;
+        self.reserve_undo()?;
+        match &change {
+            Change::Transform(record) => self.apply(record.target, record.after)?,
+            Change::Add { layer, index, node } => {
+                self.document.add_node(*layer, *index, (**node).clone())?;
+            }
+            Change::Recolor { target, after, .. } => self.apply_colors(*target, *after)?,
+            Change::Delete { target, .. } => {
+                self.remove(*target)?;
+            }
+        }
         self.redo.pop();
-        self.undo.push_back(record);
+        self.undo.push_back(change);
         Ok(true)
     }
 
@@ -337,6 +550,35 @@ mod tests {
             .node_bounds(target.layer_id(), target.node_id())
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn recolor_and_delete_restore_nested_id_geometry_and_stacking_order() {
+        let (mut session, target) = nested(translation(4.0, 9.0));
+        let other = rect(&mut session.document);
+        let group = session.document.layers()[0].nodes()[0].id();
+        session
+            .document
+            .add_node_to_group(target.layer_id(), group, 1, other)
+            .unwrap();
+        session.select(target).unwrap();
+        let original = session.document.layers().to_vec();
+        let tint = Color::rgba(17, 30, 251, 37);
+        assert!(session.recolor_selected(tint).unwrap());
+        assert!(!session.recolor_selected(tint).unwrap());
+        let painted = session.document.layers().to_vec();
+        assert!(session.delete_selected().unwrap());
+        assert!(session.selected().is_none());
+        assert!(session.undo().unwrap());
+        assert_eq!(session.document.layers(), painted);
+        assert_eq!(session.selected(), Some(target));
+        assert!(session.undo().unwrap());
+        assert_eq!(session.document.layers(), original);
+        assert!(session.redo().unwrap());
+        assert_eq!(session.document.layers(), painted);
+        assert!(session.redo().unwrap());
+        assert_eq!(session.document.node_count(), 2);
+        assert!(session.selected().is_none());
     }
 
     #[test]
