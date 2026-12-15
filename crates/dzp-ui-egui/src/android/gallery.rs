@@ -1,6 +1,31 @@
 //! Welcome and in-memory/persistent gallery screen rendering.
 
 use super::*;
+use crate::project_search::ProjectSearch;
+
+pub(super) fn search_field(ui: &mut egui::Ui, query: &mut String) -> bool {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 64.0 - ui.spacing().item_spacing.x).max(1.0);
+        let mut changed = ui
+            .add_sized(
+                [width, 38.0],
+                egui::TextEdit::singleline(query).hint_text("Search by name"),
+            )
+            .changed();
+        if ui
+            .add_enabled(
+                !query.is_empty(),
+                egui::Button::new("Clear").min_size(egui::vec2(64.0, 38.0)),
+            )
+            .clicked()
+        {
+            query.clear();
+            changed = true;
+        }
+        changed
+    })
+    .inner
+}
 
 impl DzpApp {
     fn open_new_canvas(&mut self, document_count: usize) {
@@ -257,6 +282,9 @@ impl DzpApp {
                 Vec::new()
             }
         };
+        if documents.is_empty() {
+            self.gallery_search.clear();
+        }
         self.thumbnail_cache
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
@@ -264,6 +292,7 @@ impl DzpApp {
         let mut create_new = false;
         let mut open_document = None;
         let mut close_document = None;
+        let mut search_changed = false;
         let mut open_external = false;
 
         egui::Panel::top("dzp-gallery-top")
@@ -280,6 +309,9 @@ impl DzpApp {
                         create_new = true;
                     }
                     if ui.button("Saved").clicked() {
+                        if !self.show_saved_projects {
+                            self.saved_project_search.clone_from(&self.gallery_search);
+                        }
                         self.show_saved_projects = true;
                     }
                     if ui
@@ -295,6 +327,9 @@ impl DzpApp {
                         self.show_settings = true;
                     }
                 });
+                if !documents.is_empty() {
+                    search_changed = search_field(ui, &mut self.gallery_search);
+                }
             });
 
         egui::CentralPanel::default()
@@ -311,14 +346,25 @@ impl DzpApp {
                     return;
                 }
 
+                if let Some(error) = &self.last_error {
+                    ui.colored_label(Color32::from_rgb(255, 150, 150), error);
+                }
+                let search = ProjectSearch::new(&self.gallery_search);
+                let visible_documents: Vec<_> = documents.iter()
+                    .filter(|document| search.matches(&document.name))
+                    .collect();
+                if !search.is_empty() {
+                    ui.small(format!("{} of {} projects", visible_documents.len(), documents.len()));
+                }
+                if visible_documents.is_empty() {
+                    ui.label("No projects match your search.");
+                    return;
+                }
                 ui.label(
                     RichText::new("Open documents in this session")
                         .small()
                         .color(theme::MUTED),
                 );
-                if let Some(error) = &self.last_error {
-                    ui.colored_label(Color32::from_rgb(255, 150, 150), error);
-                }
                 ui.label(
                     RichText::new("Projects are restored automatically from app storage")
                         .small()
@@ -332,14 +378,18 @@ impl DzpApp {
                 } else {
                     1
                 };
-                let row_count = documents.len().div_ceil(columns);
+                let row_count = visible_documents.len().div_ceil(columns);
                 let column_width = (ui.available_width() - ui.spacing().item_spacing.x * (columns - 1) as f32) / columns as f32;
                 let row_height = (column_width - 16.0).clamp(1.0, 176.0) * 0.75 + 148.0;
                 let runtime = &mut self.runtime;
                 let cache = &mut self.thumbnail_cache;
                 let last_error = &mut self.last_error;
 
-                egui::ScrollArea::vertical().show_rows(
+                let mut scroll = egui::ScrollArea::vertical();
+                if search_changed {
+                    scroll = scroll.vertical_scroll_offset(0.0);
+                }
+                scroll.show_rows(
                     ui,
                     row_height,
                     row_count,
@@ -348,7 +398,7 @@ impl DzpApp {
                             ui.columns(columns, |column_uis| {
                                 for column in 0..columns {
                                     let index = row * columns + column;
-                                    let Some(document) = documents.get(index) else {
+                                    let Some(document) = visible_documents.get(index) else {
                                         continue;
                                     };
                                     let card_ui = &mut column_uis[column];
