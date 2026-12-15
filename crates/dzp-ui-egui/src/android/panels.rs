@@ -36,7 +36,10 @@ impl DzpApp {
             .unwrap_or(0)
             .min(2);
         let compact = ui.available_height() < 330.0;
-        let target_height = if compact { 36.0 } else { 44.0 };
+        let target_height = 40.0;
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.spacing_mut().interact_size.y = target_height;
+        ui.spacing_mut().button_padding.y = 4.0;
         let tab_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 3.0;
@@ -54,7 +57,12 @@ impl DzpApp {
         });
         ui.ctx().data_mut(|data| data.insert_temp(view_id, view));
         if !compact {
-            ui.label(format!("Active: {active_name}"));
+            ui.small(format!(
+                "{} · {:.1} px · {:.0}%",
+                active_name,
+                settings.size,
+                settings.opacity * 100.0
+            ));
         }
 
         if view == 1 {
@@ -149,7 +157,7 @@ impl DzpApp {
             if visible.is_empty() {
                 ui.label(match scope {
                     Scope::Favorites if search.trim().is_empty() => {
-                        "Tap ☆ on a brush to save it here."
+                        "Tap the star on a brush to save it here."
                     }
                     Scope::Recent if search.trim().is_empty() => "Selected brushes appear here.",
                     _ => "No matches. Try another category or search.",
@@ -166,7 +174,7 @@ impl DzpApp {
             if filter_changed {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            const ROW_HEIGHT: f32 = 86.0;
+            const ROW_HEIGHT: f32 = 66.0;
             scroll.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, rows| {
                 for row in rows {
                     let index = visible[row];
@@ -187,19 +195,19 @@ impl DzpApp {
                     );
                     let star_rect = egui::Rect::from_min_size(
                         egui::pos2(rect.right() - 48.0, rect.top()),
-                        egui::vec2(48.0, 44.0),
+                        egui::vec2(48.0, ROW_HEIGHT),
                     );
                     let name_rect = egui::Rect::from_min_max(
                         rect.min,
-                        egui::pos2(star_rect.left() - 4.0, rect.top() + 44.0),
+                        egui::pos2(star_rect.left() - 4.0, rect.top() + 30.0),
                     );
                     let row_id = ui.id().with(("brush", index));
                     let name = ui.interact(name_rect, row_id.with("name"), egui::Sense::click());
                     let star = ui.interact(star_rect, row_id.with("star"), egui::Sense::click());
                     let starred = self.brush_library.is_favorite(index);
                     let sample_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.left() + 4.0, rect.top() + 46.0),
-                        rect.max - egui::vec2(4.0, 4.0),
+                        egui::pos2(rect.left() + 4.0, rect.top() + 31.0),
+                        egui::pos2(star_rect.left() - 4.0, rect.bottom() - 4.0),
                     );
                     let sample = ui.interact(
                         sample_rect,
@@ -229,11 +237,11 @@ impl DzpApp {
                         egui::FontId::proportional(16.0),
                         ui.visuals().text_color(),
                     );
-                    ui.painter().text(
+                    crate::ui::icon::paint_favorite_star(
+                        ui.painter(),
                         star_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        if starred { "★" } else { "☆" },
-                        egui::FontId::proportional(24.0),
+                        11.0,
+                        starred,
                         if starred {
                             Color32::from_rgb(255, 205, 100)
                         } else {

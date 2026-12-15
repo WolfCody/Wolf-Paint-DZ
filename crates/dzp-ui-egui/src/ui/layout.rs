@@ -76,16 +76,11 @@ pub fn android_safe_content_rect(screen_rect: Rect, native_content_rect: Option<
 
     // Insets are in egui points (dp-like logical units), not physical pixels.
     // The small height-dependent cap keeps geometry valid on short landscape viewports.
-    let fallback_top = if candidate.top() <= screen_rect.top() + 1.0 {
-        32.0_f32.min(screen_height * 0.2)
-    } else {
-        0.0
-    };
-    let fallback_bottom = if candidate.bottom() >= screen_rect.bottom() - 1.0 {
-        24.0_f32.min(screen_height * 0.2)
-    } else {
-        0.0
-    };
+    // Some devices report partial insets that are smaller than the visible
+    // navigation bar. Treat these conservative values as a floor, not an
+    // extra inset to add on top of a valid native content rectangle.
+    let fallback_top = 32.0_f32.min(screen_height * 0.2);
+    let fallback_bottom = 36.0_f32.min(screen_height * 0.2);
     let top = candidate.top().max(screen_rect.top() + fallback_top);
     let bottom = candidate
         .bottom()
@@ -116,7 +111,7 @@ mod tests {
     #[test]
     fn empty_or_full_window_native_rect_keeps_chrome_out_of_system_bars() {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
-        let expected = Rect::from_min_max(Pos2::new(0.0, 32.0), Pos2::new(400.0, 776.0));
+        let expected = Rect::from_min_max(Pos2::new(0.0, 32.0), Pos2::new(400.0, 764.0));
 
         assert_eq!(android_safe_content_rect(screen, None), expected);
         assert_eq!(android_safe_content_rect(screen, Some(screen)), expected);
@@ -139,7 +134,16 @@ mod tests {
         let native = Rect::from_min_max(Pos2::new(12.0, 0.0), Pos2::new(388.0, 800.0));
         let safe = android_safe_content_rect(screen, Some(native));
         assert_eq!(safe.min, Pos2::new(12.0, 32.0));
-        assert_eq!(safe.max, Pos2::new(388.0, 776.0));
+        assert_eq!(safe.max, Pos2::new(388.0, 764.0));
+    }
+
+    #[test]
+    fn partial_navigation_inset_is_not_mistaken_for_full_bar() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 800.0));
+        let native = Rect::from_min_max(Pos2::new(0.0, 20.0), Pos2::new(360.0, 790.0));
+        let safe = android_safe_content_rect(screen, Some(native));
+        assert_eq!(safe.top(), 32.0);
+        assert_eq!(safe.bottom(), 764.0);
     }
 
     #[test]

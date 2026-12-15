@@ -109,17 +109,17 @@ pub fn show_floating_drawer(
                         }
                         if !collapsed {
                             if ui
-                                .add_sized(Vec2::splat(44.0), Button::new("↻"))
+                                .add_sized(Vec2::splat(44.0), Button::new("R"))
                                 .on_hover_text("Rotate panel layout")
                                 .clicked()
                             {
                                 action = DrawerAction::Rotate;
                             }
-                            if ui.add_sized(Vec2::splat(44.0), Button::new("—")).clicked() {
+                            if ui.add_sized(Vec2::splat(44.0), Button::new("-")).clicked() {
                                 action = DrawerAction::Collapse;
                             }
                         }
-                        if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
+                        if ui.add_sized(Vec2::splat(44.0), Button::new("X")).clicked() {
                             action = DrawerAction::Close;
                         }
                     });
@@ -202,6 +202,7 @@ pub fn show_editor_sheet(
         .order(Order::Foreground)
         .fixed_pos(panel_position)
         .show(ctx, |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(safe_rect));
             egui::Frame::default()
                 .fill(Color32::from_rgb(32, 32, 35))
                 .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(44)))
@@ -209,7 +210,7 @@ pub fn show_editor_sheet(
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
                     // Frame margins are part of the visible sheet size.
-                    let content_size = (panel_size - vec2(24.0, 24.0)).max(vec2(144.0, 120.0));
+                    let content_size = (panel_size - vec2(26.0, 26.0)).max(vec2(1.0, 1.0));
                     ui.set_min_size(content_size);
                     ui.set_max_size(content_size);
                     ui.set_width(content_size.x);
@@ -218,7 +219,7 @@ pub fn show_editor_sheet(
                         ui.heading(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add_sized(Vec2::splat(44.0), Button::new("✓"))
+                                .add_sized(vec2(64.0, 44.0), Button::new("Done"))
                                 .on_hover_text("Done")
                                 .clicked()
                             {

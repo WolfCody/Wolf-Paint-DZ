@@ -546,7 +546,11 @@ impl DzpApp {
 
         // Reserve actual workspace space instead of painting controls over the canvas.
         egui::Panel::bottom("dzp-paint-tools")
-            .frame(egui::Frame::default().fill(theme::SURFACE))
+            .frame(
+                egui::Frame::default()
+                    .fill(theme::SURFACE)
+                    .inner_margin(egui::Margin::same(4)),
+            )
             .show(ui, |ui| {
                 if use_bottom_controls {
                     quick_controls_changed =

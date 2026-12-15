@@ -38,7 +38,7 @@ pub struct BottomDockState<'a> {
 }
 
 const DOCK_ITEM_WIDTH: f32 = 48.0;
-const DOCK_ITEM_HEIGHT: f32 = 64.0;
+const DOCK_ITEM_HEIGHT: f32 = 62.0;
 const SWITCH_WIDTH: f32 = 84.0;
 const MENU_WIDTH: f32 = 48.0;
 
@@ -48,7 +48,22 @@ fn dock_item(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(DOCK_ITEM_WIDTH, DOCK_ITEM_HEIGHT),
         egui::Layout::top_down(egui::Align::Center),
-        add_contents,
+        |ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add_contents(ui);
+        },
+    );
+}
+
+fn dock_label(ui: &mut Ui, label: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(DOCK_ITEM_WIDTH, 16.0), Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.0),
+        ui.visuals().text_color(),
     );
 }
 
@@ -64,7 +79,7 @@ fn labeled_icon_button(
         clicked = icon_button_sized(ui, icon, active, true, 44.0)
             .on_hover_text(tooltip)
             .clicked();
-        ui.label(egui::RichText::new(label).size(12.0));
+        dock_label(ui, label);
     });
     clicked
 }
@@ -95,7 +110,7 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
         clicked = response
             .on_hover_text("Current color and palette")
             .clicked();
-        ui.label(egui::RichText::new("Color").size(12.0));
+        dock_label(ui, "Color");
     });
     clicked
 }
@@ -141,7 +156,7 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
             }
         }
         clicked = response.on_hover_text("Open layer stack").clicked();
-        ui.label(egui::RichText::new("Layers").size(12.0));
+        dock_label(ui, "Layers");
     });
     clicked
 }
@@ -155,8 +170,9 @@ fn show_primary_actions(
 ) -> bool {
     let mut menu_open = false;
     dock_item(ui, |ui| {
-        ui.spacing_mut().interact_size = vec2(48.0, 48.0);
-        let menu = ui.menu_button("▦", |ui| {
+        ui.spacing_mut().interact_size = vec2(44.0, 56.0);
+        ui.spacing_mut().button_padding = vec2(2.0, 2.0);
+        let menu = ui.menu_button(egui::RichText::new("Tools").size(12.0), |ui| {
             ui.set_min_width(208.0);
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             ui.label(egui::RichText::new("Tools").strong());
@@ -189,7 +205,6 @@ fn show_primary_actions(
         });
         menu_open = menu.inner.is_some();
         menu.response.on_hover_text("All painting tools");
-        ui.label(egui::RichText::new("Tools").size(12.0));
     });
 
     if labeled_icon_button(
@@ -271,17 +286,19 @@ fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
             );
         }
 
-        painter.text(
-            pos2(rect.center().x, rect.top() + 23.0),
-            Align2::CENTER_CENTER,
-            "↔",
-            FontId::proportional(13.0),
-            if state.can_switch_tool {
-                visuals.text_color()
-            } else {
-                Color32::from_gray(100)
-            },
-        );
+        let arrow = pos2(rect.center().x, rect.top() + 23.0);
+        let color = if state.can_switch_tool {
+            visuals.text_color()
+        } else {
+            Color32::from_gray(100)
+        };
+        let stroke = Stroke::new(1.3, color);
+        painter.line_segment([arrow - vec2(5.0, 0.0), arrow + vec2(5.0, 0.0)], stroke);
+        for sign in [-1.0, 1.0] {
+            let tip = arrow + vec2(sign * 5.0, 0.0);
+            painter.line_segment([tip, tip + vec2(-sign * 3.0, -3.0)], stroke);
+            painter.line_segment([tip, tip + vec2(-sign * 3.0, 3.0)], stroke);
+        }
     }
     let hint = if state.eraser_active {
         "Eraser active — tap to switch to brush"
@@ -302,8 +319,9 @@ fn show_editor_menu(
         vec2(MENU_WIDTH, DOCK_ITEM_HEIGHT),
         egui::Layout::top_down(egui::Align::Center),
         |ui| {
-            ui.spacing_mut().interact_size = vec2(MENU_WIDTH, 48.0);
-            let menu = ui.menu_button(egui::RichText::new("←").size(24.0), |ui| {
+            ui.spacing_mut().interact_size = vec2(MENU_WIDTH, 56.0);
+            ui.spacing_mut().button_padding = vec2(2.0, 2.0);
+            let menu = ui.menu_button(egui::RichText::new("Menu").size(12.0), |ui| {
                 ui.set_min_width(210.0);
                 ui.spacing_mut().interact_size.y = 44.0;
                 for (label, action) in [
@@ -361,7 +379,6 @@ fn show_editor_menu(
             let open = menu.inner.is_some();
             menu.response
                 .on_hover_text("Help, settings, save and gallery");
-            ui.label(egui::RichText::new("Menu").size(12.0));
             open
         },
     )
@@ -375,6 +392,7 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomD
     let mut menu_open = false;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().interact_size.y = 0.0;
 
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         menu_open = show_editor_menu(ui, &state, &mut actions);
@@ -430,7 +448,7 @@ pub fn show_quick_brush_controls(
                 [70.0, 44.0],
                 egui::Label::new(format!("{:.1} px", settings.size)),
             );
-            if ui.add_sized([44.0, 44.0], egui::Button::new("−")).clicked() {
+            if ui.add_sized([44.0, 44.0], egui::Button::new("-")).clicked() {
                 settings.size = (settings.size / 1.1).max(core_brush::MIN_BRUSH_SIZE);
                 changed = true;
             }
@@ -454,9 +472,9 @@ pub fn show_quick_brush_controls(
         ui.horizontal(|ui| {
             ui.add_sized(
                 [70.0, 44.0],
-                egui::Label::new(format!("{:.0}% α", settings.opacity * 100.0)),
+                egui::Label::new(format!("{:.0}%", settings.opacity * 100.0)),
             );
-            if ui.add_sized([44.0, 44.0], egui::Button::new("−")).clicked() {
+            if ui.add_sized([44.0, 44.0], egui::Button::new("-")).clicked() {
                 settings.opacity = (settings.opacity - 0.05).max(0.0);
                 changed = true;
             }
