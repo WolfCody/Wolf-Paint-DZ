@@ -26,7 +26,7 @@ mod tests {
     fn layout(ctx: &Context, with_overlay: bool) -> Response {
         let mut response = None;
         for _ in 0..3 {
-            let _ = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 800.0))),
                     ..RawInput::default()
@@ -46,6 +46,8 @@ mod tests {
                     );
                 },
             );
+            // Headless harness: there is no renderer to apply the atlas deltas.
+            output.textures_delta.clear();
         }
         response.unwrap()
     }
