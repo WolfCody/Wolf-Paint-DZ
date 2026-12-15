@@ -20,6 +20,7 @@ const MAX_TILE_WORK: usize = 16_777_216;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RasterizeError {
     TileOutsideCanvas,
+    InvalidPreviewSize,
     WorkLimit,
     CoordinateOutOfRange,
     Unsupported(&'static str),
@@ -30,6 +31,7 @@ pub enum RasterizeError {
 impl std::fmt::Display for RasterizeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidPreviewSize => f.write_str("preview edge must be within 1..=1024 pixels"),
             Self::TileOutsideCanvas => f.write_str("vector tile is outside the canvas"),
             Self::WorkLimit => f.write_str("vector tile rendering budget exhausted"),
             Self::CoordinateOutOfRange => {
@@ -73,6 +75,40 @@ pub fn rasterize_tile(document: &VectorDocument, tile: TileCoord) -> Result<Rast
     let width = TILE_SIZE.min(canvas.width() - x);
     let height = TILE_SIZE.min(canvas.height() - y);
     let translation = AffineTransform::new(1.0, 0.0, 0.0, 1.0, -f64::from(x), -f64::from(y));
+    render(document, width, height, translation)
+}
+
+/// Render the whole document at a bounded preview resolution without changing
+/// the editable graph or allocating a full-size raster canvas.
+pub fn rasterize_preview(document: &VectorDocument, max_edge: u32) -> Result<RasterizedTile> {
+    if !(1..=1024).contains(&max_edge) {
+        return Err(RasterizeError::InvalidPreviewSize);
+    }
+    let canvas = document.canvas();
+    let scale = f64::from(max_edge) / f64::from(canvas.width().max(canvas.height()));
+    let width = (f64::from(canvas.width()) * scale).round().max(1.0) as u32;
+    let height = (f64::from(canvas.height()) * scale).round().max(1.0) as u32;
+    render(
+        document,
+        width,
+        height,
+        AffineTransform::new(
+            f64::from(width) / f64::from(canvas.width()),
+            0.0,
+            0.0,
+            f64::from(height) / f64::from(canvas.height()),
+            0.0,
+            0.0,
+        ),
+    )
+}
+
+fn render(
+    document: &VectorDocument,
+    width: u32,
+    height: u32,
+    translation: AffineTransform,
+) -> Result<RasterizedTile> {
     let mut target = Pixmap::new(width, height).ok_or(RasterizeError::AllocationFailed)?;
     let mut translucent_layer = None;
     let mut budget = Budget {

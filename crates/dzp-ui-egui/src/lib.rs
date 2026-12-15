@@ -39,3 +39,11 @@ pub(crate) mod project_paths;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(all(test, not(target_os = "android")), allow(dead_code))]
 pub mod ui;
+
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(all(test, not(target_os = "android")), allow(dead_code))]
+mod vector_workspace;
+
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(all(test, not(target_os = "android")), allow(dead_code))]
+mod vector_editor;

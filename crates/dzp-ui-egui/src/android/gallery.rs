@@ -5,6 +5,7 @@ use super::*;
 impl DzpApp {
     fn open_new_canvas(&mut self, document_count: usize) {
         self.new_document_name = format!("Untitled {}", document_count + 1);
+        self.new_canvas_vector = false;
         self.new_canvas_width = "2048".to_owned();
         self.new_canvas_height = "2048".to_owned();
         self.last_error = None;
@@ -41,8 +42,26 @@ impl DzpApp {
                     ui.add_space(6.0);
                     ui.heading("Canvas type");
                     ui.horizontal_wrapped(|ui| {
-                        ui.add_sized([108.0, 44.0], egui::Button::new("Raster").selected(true));
-                        ui.add_enabled(false, egui::Button::new("Vector · not available"));
+                        if ui
+                            .add_sized(
+                                [108.0, 48.0],
+                                egui::Button::new("Raster").selected(!self.new_canvas_vector),
+                            )
+                            .clicked()
+                        {
+                            self.new_canvas_vector = false;
+                            self.last_error = None;
+                        }
+                        if ui
+                            .add_sized(
+                                [108.0, 48.0],
+                                egui::Button::new("Vector").selected(self.new_canvas_vector),
+                            )
+                            .clicked()
+                        {
+                            self.new_canvas_vector = true;
+                            self.last_error = None;
+                        }
                     });
 
                     ui.separator();
@@ -121,6 +140,10 @@ impl DzpApp {
             ui.ctx().request_repaint();
         } else if create {
             match self.new_canvas_size() {
+                Ok(size) if self.new_canvas_vector => {
+                    self.create_vector_canvas(size);
+                    ui.ctx().request_repaint();
+                }
                 Ok(size) => match self.runtime.create_document(
                     self.new_document_name.trim(),
                     size.width(),
@@ -158,6 +181,7 @@ impl DzpApp {
         }
 
         let mut next_screen = None;
+        let mut open_vectors = false;
         let mut create_new = false;
         let mut open_external = false;
         egui::Panel::top("dzp-welcome-top")
@@ -207,6 +231,12 @@ impl DzpApp {
                             next_screen = Some(AppScreen::Gallery);
                         }
                         if ui
+                            .add_sized([width, 52.0], egui::Button::new("Vector projects (.dzv)"))
+                            .clicked()
+                        {
+                            open_vectors = true;
+                        }
+                        if ui
                             .add_sized([width, 52.0], egui::Button::new("Continue drawing"))
                             .clicked()
                         {
@@ -234,6 +264,9 @@ impl DzpApp {
                 .map_or(0, |documents| documents.len());
             self.open_new_canvas(count);
             ui.ctx().request_repaint();
+        }
+        if open_vectors {
+            self.open_vector_gallery(AppScreen::Welcome);
         }
         if let Some(screen) = next_screen {
             self.screen = screen;
@@ -264,6 +297,7 @@ impl DzpApp {
         let mut create_new = false;
         let mut open_document = None;
         let mut close_document = None;
+        let mut open_vectors = false;
         let mut open_external = false;
 
         egui::Panel::top("dzp-gallery-top")
@@ -278,6 +312,9 @@ impl DzpApp {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("+ New").clicked() {
                         create_new = true;
+                    }
+                    if ui.button("Vectors").clicked() {
+                        open_vectors = true;
                     }
                     if ui.button("Saved").clicked() {
                         self.show_saved_projects = true;
@@ -435,6 +472,11 @@ impl DzpApp {
             self.screen = AppScreen::Welcome;
             self.show_saved_projects = false;
             self.show_new_document_dialog = false;
+            return;
+        }
+        if open_vectors {
+            self.show_saved_projects = false;
+            self.open_vector_gallery(AppScreen::Gallery);
             return;
         }
         self.show_saved_projects_window(ui.ctx());

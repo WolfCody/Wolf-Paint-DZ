@@ -1,0 +1,330 @@
+//! Offline vector workspace; egui renders derived pixels, never owns the edit graph.
+
+use std::path::{Path, PathBuf};
+
+use core_model::CanvasSize;
+use core_session::vector_project::{open_vector_project, save_vector_session};
+use core_vector::{
+    AffineTransform, Color, EllipseGeometry, HitTestOptions, LineGeometry, NodeKind, NodeStyle,
+    Point, RectGeometry, StrokeCap, StrokeJoin, StrokeStyle, VectorDocument,
+    rasterize::{RasterizeError, RasterizedTile, rasterize_preview},
+    transform_session::{MAX_AUTHORED_STROKE_POINTS, VectorTransformSession},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tool {
+    Select,
+    Pen,
+    Line,
+    Rectangle,
+    Ellipse,
+}
+
+pub(crate) struct VectorWorkspace {
+    pub(crate) session: VectorTransformSession,
+    path: Option<PathBuf>,
+    dirty: bool,
+}
+
+impl VectorWorkspace {
+    pub(crate) fn new(name: &str, canvas: CanvasSize) -> Result<Self, String> {
+        let document = VectorDocument::new(name, canvas).map_err(|error| error.to_string())?;
+        Ok(Self {
+            session: VectorTransformSession::new(document),
+            path: None,
+            dirty: true,
+        })
+    }
+
+    pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        let document = open_vector_project(path).map_err(|error| error.to_string())?;
+        let candidate = Self {
+            session: VectorTransformSession::new(document),
+            path: Some(path.to_owned()),
+            dirty: false,
+        };
+        // Keep the old canvas intact if a project uses features not yet displayed.
+        candidate.preview(384)?;
+        Ok(candidate)
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(crate) fn doc(&self) -> &VectorDocument {
+        self.session.preview_document()
+    }
+
+    pub(crate) fn preview(&self, maximum: u32) -> Result<RasterizedTile, String> {
+        let mut edge = maximum.clamp(1, 1024);
+        loop {
+            match rasterize_preview(self.doc(), edge) {
+                Err(RasterizeError::WorkLimit) if edge > 96 => edge /= 2,
+                result => return result.map_err(|error| error.to_string()),
+            }
+        }
+    }
+
+    pub(crate) fn add(
+        &mut self,
+        tool: Tool,
+        start: Point,
+        end: Point,
+        samples: Vec<Point>,
+        color: Color,
+        stroke_width: f64,
+    ) -> Result<bool, String> {
+        let width = (end.x - start.x).abs();
+        let height = (end.y - start.y).abs();
+        let min_x = start.x.min(end.x);
+        let min_y = start.y.min(end.y);
+        let mut style = NodeStyle {
+            fill: Some(color),
+            ..NodeStyle::default()
+        };
+        let kind = match tool {
+            Tool::Pen if (2..=MAX_AUTHORED_STROKE_POINTS).contains(&samples.len()) => {
+                NodeKind::Polyline { points: samples }
+            }
+            Tool::Line if width.hypot(height) >= 0.5 => NodeKind::Line(LineGeometry { start, end }),
+            Tool::Rectangle if width >= 0.5 && height >= 0.5 => NodeKind::Rect(RectGeometry {
+                x: min_x,
+                y: min_y,
+                width,
+                height,
+                radius_x: 0.0,
+                radius_y: 0.0,
+            }),
+            Tool::Ellipse if width >= 0.5 && height >= 0.5 => NodeKind::Ellipse(EllipseGeometry {
+                center: Point::new(min_x + width / 2.0, min_y + height / 2.0),
+                radius_x: width / 2.0,
+                radius_y: height / 2.0,
+            }),
+            _ => return Ok(false),
+        };
+        if matches!(tool, Tool::Pen | Tool::Line) {
+            style.fill = None;
+            style.stroke = Some(StrokeStyle {
+                color,
+                width: stroke_width,
+                cap: StrokeCap::Round,
+                join: StrokeJoin::Round,
+                miter_limit: 4.0,
+                dash_array: Vec::new(),
+            });
+        }
+        self.session
+            .add_shape(kind, style)
+            .map_err(|error| error.to_string())?;
+        self.dirty = true;
+        Ok(true)
+    }
+
+    pub(crate) fn pick(&mut self, point: Point, tolerance: f64) -> Result<bool, String> {
+        self.session
+            .pick(
+                point,
+                HitTestOptions::new(tolerance, (tolerance / 8.0).max(0.05)),
+            )
+            .map(|target| target.is_some())
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn begin_move(&mut self) -> Result<(), String> {
+        self.session
+            .begin_transform()
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn preview_move(&mut self, delta: Point) -> Result<(), String> {
+        self.session
+            .update_transform(AffineTransform::new(1.0, 0.0, 0.0, 1.0, delta.x, delta.y))
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn finish_move(&mut self) -> Result<bool, String> {
+        let changed = self
+            .session
+            .commit_transform()
+            .map_err(|error| error.to_string())?;
+        self.dirty |= changed;
+        Ok(changed)
+    }
+
+    pub(crate) fn cancel_move(&mut self) {
+        if self.session.has_active_transform() {
+            let _ = self.session.cancel_transform();
+        }
+    }
+
+    pub(crate) fn undo(&mut self) -> Result<bool, String> {
+        let changed = self.session.undo().map_err(|error| error.to_string())?;
+        self.dirty |= changed;
+        Ok(changed)
+    }
+
+    pub(crate) fn redo(&mut self) -> Result<bool, String> {
+        let changed = self.session.redo().map_err(|error| error.to_string())?;
+        self.dirty |= changed;
+        Ok(changed)
+    }
+
+    pub(crate) fn save(&mut self, directory: &Path) -> Result<PathBuf, String> {
+        self.session
+            .committed_document()
+            .map_err(|error| error.to_string())?;
+        let path = match &self.path {
+            Some(path) => path.clone(),
+            None => unused_project_path(directory, self.doc().name())?,
+        };
+        self.preview(384)?;
+        save_vector_session(&path, &self.session).map_err(|error| error.to_string())?;
+        self.path = Some(path.clone());
+        self.dirty = false;
+        Ok(path)
+    }
+}
+
+fn unused_project_path(directory: &Path, name: &str) -> Result<PathBuf, String> {
+    let stem = crate::project_paths::safe_project_stem(name);
+    for index in 0..1000 {
+        let filename = if index == 0 {
+            format!("{stem}.dzv")
+        } else {
+            format!("{stem}-{index}.dzv")
+        };
+        let path = directory.join(filename);
+        match path.symlink_metadata() {
+            Ok(_) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Too many projects with this name. Try a different name.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "dzp-vector-editor-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn editor_draws_moves_undoes_saves_reopens_and_edits_real_vectors() {
+        let dir = Scratch::new();
+        let mut editor = VectorWorkspace::new("Волк", CanvasSize::new(100, 60).unwrap()).unwrap();
+        let start = Point::new(10.0, 10.0);
+        let end = Point::new(30.0, 30.0);
+        editor
+            .add(
+                Tool::Rectangle,
+                start,
+                end,
+                vec![],
+                Color::rgba(225, 20, 60, 255),
+                4.0,
+            )
+            .unwrap();
+        let id = editor.session.selected().unwrap().node_id();
+        assert_eq!(
+            &editor.preview(100).unwrap().pixels[(20 * 100 + 20) * 4..][..4],
+            &[225, 20, 60, 255]
+        );
+        assert!(editor.pick(Point::new(20.0, 20.0), 1.0).unwrap());
+        editor.begin_move().unwrap();
+        editor.preview_move(Point::new(40.0, 0.0)).unwrap();
+        assert!(editor.save(&dir.0).is_err());
+        editor.finish_move().unwrap();
+        assert!(editor.undo().unwrap());
+        assert!(editor.undo().unwrap());
+        assert_eq!(editor.doc().node_count(), 0);
+        assert!(editor.redo().unwrap());
+        assert!(editor.redo().unwrap());
+        let path = editor.save(&dir.0).unwrap();
+        let mut restored = VectorWorkspace::open(&path).unwrap();
+        assert_eq!(
+            core_vector::scene_io::encode_scene(restored.doc()).unwrap(),
+            core_vector::scene_io::encode_scene(editor.doc()).unwrap(),
+        );
+        assert!(restored.pick(Point::new(60.0, 20.0), 1.0).unwrap());
+        assert_eq!(restored.session.selected().unwrap().node_id(), id);
+        restored.begin_move().unwrap();
+        restored.preview_move(Point::new(-15.0, 0.0)).unwrap();
+        restored.cancel_move();
+        assert!(!restored.dirty());
+        assert_eq!(
+            core_vector::scene_io::encode_scene(restored.doc()).unwrap(),
+            core_vector::scene_io::encode_scene(editor.doc()).unwrap(),
+        );
+        restored
+            .add(Tool::Ellipse, start, end, vec![], Color::BLACK, 3.0)
+            .unwrap();
+        assert_eq!(restored.save(&dir.0).unwrap(), path);
+        assert_eq!(VectorWorkspace::open(&path).unwrap().doc().node_count(), 2);
+    }
+
+    #[test]
+    fn pen_and_line_produce_pixels_without_allocating_a_full_canvas() {
+        let mut editor = VectorWorkspace::new("Pen", CanvasSize::new(4096, 2048).unwrap()).unwrap();
+        let start = Point::new(200.0, 200.0);
+        let end = Point::new(1700.0, 800.0);
+        for (tool, points) in [
+            (Tool::Pen, vec![start, Point::new(900.0, 1100.0), end]),
+            (Tool::Line, vec![]),
+        ] {
+            assert!(
+                editor
+                    .add(tool, start, end, points, Color::BLACK, 40.0)
+                    .unwrap()
+            );
+        }
+        let preview = editor.preview(512).unwrap();
+        assert_eq!(
+            (preview.width, preview.height, preview.pixels.len()),
+            (512, 256, 512 * 256 * 4)
+        );
+        assert!(
+            preview
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[3] != 0)
+        );
+        assert_eq!(editor.doc().node_count(), 2);
+    }
+
+    #[test]
+    fn projects_with_same_title_do_not_replace_other_vectors_or_raster_files() {
+        let dir = Scratch::new();
+        let rpx = dir.0.join("Same.rpx");
+        std::fs::write(&rpx, b"existing raster").unwrap();
+        let size = CanvasSize::new(32, 32).unwrap();
+        let mut first = VectorWorkspace::new("Same", size).unwrap();
+        let mut second = VectorWorkspace::new("Same", size).unwrap();
+        let first_path = first.save(&dir.0).unwrap();
+        assert_ne!(first_path, second.save(&dir.0).unwrap());
+        assert_eq!(std::fs::read(rpx).unwrap(), b"existing raster");
+        std::fs::write(first_path, b"corrupt").unwrap();
+        assert!(VectorWorkspace::open(&dir.0.join("Same.dzv")).is_err());
+    }
+}
