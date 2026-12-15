@@ -29,93 +29,28 @@ pub fn reset_floating_drawer_positions(ctx: &egui::Context) {
     }
 }
 
-#[derive(Clone, Copy)]
-struct HeaderPressState {
-    pressed_at: f64,
-    start_position: egui::Pos2,
-    start_pointer: egui::Pos2,
-}
-
-#[derive(Clone, Copy)]
-struct HandleDragState {
-    start_position: egui::Pos2,
-    start_pointer: egui::Pos2,
-}
-
-fn update_header_drag(
-    ctx: &egui::Context,
-    id: &'static str,
-    position: &mut egui::Pos2,
-    response: &egui::Response,
-) {
-    const LONG_PRESS_SECONDS: f64 = 0.4;
-    let press_id = Id::new((id, "header-long-press"));
-    if response.is_pointer_button_down_on() {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            let now = ctx.input(|input| input.time);
-            let state = ctx.data(|data| data.get_temp::<HeaderPressState>(press_id));
-            match state {
-                Some(state) if now - state.pressed_at >= LONG_PRESS_SECONDS => {
-                    *position = state.start_position + (pointer - state.start_pointer);
-                }
-                Some(_) => {}
-                None => {
-                    ctx.data_mut(|data| {
-                        data.insert_temp(
-                            press_id,
-                            HeaderPressState {
-                                pressed_at: now,
-                                start_position: *position,
-                                start_pointer: pointer,
-                            },
-                        )
-                    });
-                }
-            }
-        }
-    } else {
-        ctx.data_mut(|data| data.remove::<HeaderPressState>(press_id));
-    }
-}
-
-/// A dedicated corner grip starts moving immediately, without the header long-press delay.
-fn update_handle_drag(
-    ctx: &egui::Context,
-    id: &'static str,
-    position: &mut egui::Pos2,
-    response: &egui::Response,
-) {
-    let drag_id = Id::new((id, "corner-handle-drag"));
-    if response.drag_started() {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            ctx.data_mut(|data| {
-                data.insert_temp(
-                    drag_id,
-                    HandleDragState {
-                        start_position: *position,
-                        start_pointer: pointer,
-                    },
-                )
-            });
-        }
-    }
-
+/// Move only from a dedicated title response, never from panel contents.
+fn update_title_drag(ctx: &egui::Context, position: &mut egui::Pos2, response: &egui::Response) {
     if response.dragged() {
-        if let (Some(pointer), Some(state)) = (
-            response.interact_pointer_pos(),
-            ctx.data(|data| data.get_temp::<HandleDragState>(drag_id)),
-        ) {
-            *position = state.start_position + (pointer - state.start_pointer);
-        }
-    }
-
-    if !response.is_pointer_button_down_on() {
-        ctx.data_mut(|data| data.remove::<HandleDragState>(drag_id));
+        *position += response.drag_delta();
+        ctx.request_repaint();
     }
 }
 
-/// Shows a touch-sized floating editor panel. A dedicated corner grip moves it
-/// immediately; the title also supports a deliberate long-press drag as a fallback.
+fn clamp_position(position: egui::Pos2, size: Vec2, safe_rect: Rect) -> egui::Pos2 {
+    egui::pos2(
+        position.x.clamp(
+            safe_rect.left(),
+            (safe_rect.right() - size.x).max(safe_rect.left()),
+        ),
+        position.y.clamp(
+            safe_rect.top(),
+            (safe_rect.bottom() - size.y).max(safe_rect.top()),
+        ),
+    )
+}
+
+/// Shows a touch-sized floating panel whose title can be dragged immediately.
 pub fn show_floating_drawer(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -128,128 +63,90 @@ pub fn show_floating_drawer(
     add_contents: impl FnOnce(&mut Ui),
 ) -> (Rect, DrawerAction) {
     let mut action = DrawerAction::None;
-    let width = width.min((safe_rect.width() - 16.0).max(160.0));
-    let max_height = max_height.min((safe_rect.height() - 16.0).max(160.0));
+    // The frame has 8 points of margin on both sides plus its border.
+    let width = width.min((safe_rect.width() - 18.0).max(1.0));
+    let max_height = max_height.min(safe_rect.height()).max(1.0);
     let position_id = Id::new((id, "position"));
-    let mut position = ctx
-        .data(|data| data.get_temp::<egui::Pos2>(position_id))
-        .unwrap_or(initial_pos);
-
-    if collapsed {
-        let response = egui::Area::new(Id::new(id))
-            .order(Order::Foreground)
-            .fixed_pos(position)
-            .show(ctx, |ui| {
-                egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(25, 31, 40, 248))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(48)))
-                    .corner_radius(12.0)
-                    .inner_margin(egui::Margin::same(4))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let handle = ui
-                                .add_sized(
-                                    vec2(44.0, 44.0),
-                                    egui::Label::new("≡").sense(Sense::drag()),
-                                )
-                                .on_hover_text("Drag this corner to move the panel");
-                            update_handle_drag(ctx, id, &mut position, &handle);
-
-                            let header = ui.add_sized(
-                                vec2(width.min(150.0), 44.0),
-                                egui::Label::new(title).sense(Sense::click_and_drag()),
-                            );
-                            if header.clicked() {
-                                action = DrawerAction::Expand;
-                            }
-                            update_header_drag(ctx, id, &mut position, &header);
-                            if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
-                                action = DrawerAction::Close;
-                            }
-                        });
-                    })
-                    .response
-                    .rect
-            });
-        let mut drawer_rect = response.inner;
-        position.x = position.x.clamp(
-            safe_rect.left(),
-            (safe_rect.right() - drawer_rect.width()).max(safe_rect.left()),
-        );
-        position.y = position.y.clamp(
-            safe_rect.top(),
-            (safe_rect.bottom() - drawer_rect.height()).max(safe_rect.top()),
-        );
-        drawer_rect = drawer_rect.translate(position - drawer_rect.min);
-        ctx.data_mut(|data| data.insert_temp(position_id, position));
-        return (drawer_rect, action);
-    }
+    let size_id = Id::new((id, "measured-size", collapsed));
+    let estimated_size = vec2(width + 18.0, if collapsed { 62.0 } else { max_height });
+    let measured_size = ctx
+        .data(|data| data.get_temp::<Vec2>(size_id))
+        .unwrap_or(estimated_size)
+        .min(safe_rect.size());
+    let mut position = clamp_position(
+        ctx.data(|data| data.get_temp::<egui::Pos2>(position_id))
+            .unwrap_or(initial_pos),
+        measured_size,
+        safe_rect,
+    );
 
     let response = egui::Area::new(Id::new(id))
         .order(Order::Foreground)
         .fixed_pos(position)
         .show(ctx, |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(safe_rect));
             egui::Frame::default()
-                .fill(Color32::from_rgba_unmultiplied(25, 31, 40, 242))
-                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(34)))
-                .corner_radius(14.0)
-                .inner_margin(egui::Margin::same(10))
+                .fill(Color32::from_rgba_unmultiplied(25, 31, 40, 248))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(48)))
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_width(width);
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     ui.horizontal(|ui| {
-                        let handle = ui
-                            .add_sized(vec2(44.0, 44.0), egui::Label::new("≡").sense(Sense::drag()))
-                            .on_hover_text("Drag this corner to move the panel");
-                        update_handle_drag(ctx, id, &mut position, &handle);
-
-                        let header_width = (width - 184.0).max(40.0);
-                        let header = ui.add_sized(
-                            vec2(header_width, 44.0),
-                            egui::Label::new(title).sense(Sense::drag()),
-                        );
-                        update_header_drag(ctx, id, &mut position, &header);
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
-                                action = DrawerAction::Close;
-                            }
-                            if ui.add_sized(Vec2::splat(44.0), Button::new("—")).clicked() {
-                                action = DrawerAction::Collapse;
-                            }
+                        let buttons_width = if collapsed { 48.0 } else { 144.0 };
+                        let header = ui
+                            .add_sized(
+                                vec2((width - buttons_width).max(1.0), 44.0),
+                                egui::Label::new(title)
+                                    .truncate()
+                                    .sense(Sense::click_and_drag()),
+                            )
+                            .on_hover_text("Drag title to move panel");
+                        update_title_drag(ctx, &mut position, &header);
+                        if collapsed && header.clicked() {
+                            action = DrawerAction::Expand;
+                        }
+                        if !collapsed {
                             if ui
                                 .add_sized(Vec2::splat(44.0), Button::new("↻"))
-                                .on_hover_text("Rotate panel layout by 90°")
+                                .on_hover_text("Rotate panel layout")
                                 .clicked()
                             {
                                 action = DrawerAction::Rotate;
                             }
-                        });
+                            if ui.add_sized(Vec2::splat(44.0), Button::new("—")).clicked() {
+                                action = DrawerAction::Collapse;
+                            }
+                        }
+                        if ui.add_sized(Vec2::splat(44.0), Button::new("×")).clicked() {
+                            action = DrawerAction::Close;
+                        }
                     });
-                    ui.separator();
-                    let available_scroll_height = (safe_rect.height() - 112.0).max(88.0);
-                    let preferred_scroll_height =
-                        (max_height - 100.0).clamp(88.0, available_scroll_height);
-                    ScrollArea::vertical()
-                        .max_height(preferred_scroll_height)
-                        .auto_shrink([false, false])
-                        .show(ui, add_contents);
+                    if !collapsed {
+                        ui.separator();
+                        ScrollArea::vertical()
+                            .max_height((max_height - 82.0).max(1.0))
+                            .auto_shrink([false, false])
+                            .show(ui, add_contents);
+                    }
                 })
                 .response
                 .rect
         });
-    let mut drawer_rect = response.inner;
-    position.x = position.x.clamp(
-        safe_rect.left(),
-        (safe_rect.right() - drawer_rect.width()).max(safe_rect.left()),
-    );
-    position.y = position.y.clamp(
-        safe_rect.top(),
-        (safe_rect.bottom() - drawer_rect.height()).max(safe_rect.top()),
-    );
-    drawer_rect = drawer_rect.translate(position - drawer_rect.min);
-    ctx.data_mut(|data| data.insert_temp(position_id, position));
+    let drawer_rect = response.inner;
+    position = clamp_position(position, drawer_rect.size(), safe_rect);
+    if position != drawer_rect.min {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|data| {
+        data.insert_temp(position_id, position);
+        data.insert_temp(size_id, drawer_rect.size());
+    });
 
-    (drawer_rect, action)
+    // Hit testing must describe the rectangle painted this frame, not the
+    // prospective position which will only be applied on the next frame.
+    (drawer_rect.intersect(safe_rect), action)
 }
 
 /// Shows app-wide settings as a stable, nearly full-screen sheet.
@@ -259,6 +156,25 @@ pub fn show_floating_drawer(
 pub fn show_settings_sheet(
     ctx: &egui::Context,
     safe_rect: Rect,
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
+    show_editor_sheet(
+        ctx,
+        safe_rect,
+        "dzp-editor-settings",
+        "Settings",
+        true,
+        add_contents,
+    )
+}
+
+/// Shared modal shell; the brush studio manages its own list scroll area.
+pub fn show_editor_sheet(
+    ctx: &egui::Context,
+    safe_rect: Rect,
+    id: &'static str,
+    title: &'static str,
+    scroll_body: bool,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
     let phone = safe_rect.width() < PHONE_MAX_WIDTH;
@@ -273,7 +189,7 @@ pub fn show_settings_sheet(
     let mut close_requested = false;
 
     // The foreground backdrop prevents a settings gesture from reaching the canvas.
-    egui::Area::new(Id::new("dzp-editor-settings-backdrop"))
+    egui::Area::new(Id::new((id, "backdrop")))
         .order(Order::Foreground)
         .fixed_pos(safe_rect.min)
         .show(ctx, |ui| {
@@ -282,12 +198,12 @@ pub fn show_settings_sheet(
                 .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 132));
         });
 
-    egui::Area::new(Id::new("dzp-editor-settings-sheet"))
+    egui::Area::new(Id::new((id, "sheet")))
         .order(Order::Foreground)
         .fixed_pos(panel_position)
         .show(ctx, |ui| {
             egui::Frame::default()
-                .fill(Color32::from_rgb(34, 41, 50))
+                .fill(Color32::from_rgb(32, 32, 35))
                 .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(44)))
                 .corner_radius(16.0)
                 .inner_margin(egui::Margin::same(12))
@@ -299,7 +215,7 @@ pub fn show_settings_sheet(
                     ui.set_width(content_size.x);
 
                     ui.horizontal(|ui| {
-                        ui.heading("Settings");
+                        ui.heading(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add_sized(Vec2::splat(44.0), Button::new("✓"))
@@ -312,12 +228,16 @@ pub fn show_settings_sheet(
                     });
                     ui.separator();
 
-                    let scroll_height = (content_size.y - 64.0).max(72.0);
-                    ScrollArea::vertical()
-                        .id_salt("dzp-editor-settings-scroll")
-                        .max_height(scroll_height)
-                        .auto_shrink([false, false])
-                        .show(ui, add_contents);
+                    if scroll_body {
+                        let scroll_height = (content_size.y - 64.0).max(72.0);
+                        ScrollArea::vertical()
+                            .id_salt((id, "scroll"))
+                            .max_height(scroll_height)
+                            .auto_shrink([false, false])
+                            .show(ui, add_contents);
+                    } else {
+                        add_contents(ui);
+                    }
                 });
         });
 
@@ -326,4 +246,22 @@ pub fn show_settings_sheet(
     }
 
     close_requested
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_position_is_clamped_inside_offset_workspace() {
+        let safe = Rect::from_min_size(egui::pos2(12.0, 64.0), vec2(320.0, 200.0));
+        assert_eq!(
+            clamp_position(egui::pos2(400.0, 900.0), vec2(220.0, 120.0), safe),
+            egui::pos2(112.0, 144.0)
+        );
+        assert_eq!(
+            clamp_position(egui::pos2(-10.0, -20.0), vec2(400.0, 300.0), safe),
+            safe.min
+        );
+    }
 }

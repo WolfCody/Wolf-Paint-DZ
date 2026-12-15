@@ -1250,7 +1250,9 @@ fn inverse_point_and_scales(
 /// Inverts the 2×2 linear part after normalization. Using the raw determinant
 /// underflows for tiny zooms and overflows for large zooms even when the inverse
 /// itself is representable. The normalized determinant avoids both failure modes.
-fn inverse_linear_components(transform: AffineTransform) -> Option<(f64, f64, f64, f64)> {
+pub(super) fn inverse_linear_components(
+    transform: AffineTransform,
+) -> Option<(f64, f64, f64, f64)> {
     if !transform.is_finite() {
         return None;
     }
@@ -1283,7 +1285,7 @@ fn inverse_linear_components(transform: AffineTransform) -> Option<(f64, f64, f6
         .then_some((inverse_a, inverse_b, inverse_c, inverse_d))
 }
 
-fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
+pub(super) fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
     match &node.kind {
         NodeKind::Path(path) => {
             let mut commands = Vec::new();

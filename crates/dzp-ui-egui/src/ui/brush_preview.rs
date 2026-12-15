@@ -40,7 +40,14 @@ pub fn paint_brush_stroke_sample(
     color: Color32,
 ) {
     let rect = rect.shrink(2.0);
-    painter.rect_filled(rect, 8.0, Color32::from_rgb(17, 22, 30));
+    let luminance =
+        (u16::from(color.r()) * 3 + u16::from(color.g()) * 6 + u16::from(color.b())) / 10;
+    let background = if luminance < 96 {
+        Color32::from_rgb(232, 235, 240)
+    } else {
+        Color32::from_rgb(17, 22, 30)
+    };
+    painter.rect_filled(rect, 8.0, background);
     painter.rect_stroke(
         rect,
         8.0,

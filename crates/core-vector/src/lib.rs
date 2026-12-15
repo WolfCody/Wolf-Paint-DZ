@@ -1,9 +1,8 @@
 //! Platform-independent editable vector scene graph for Wolf Paint DZ.
 //!
 //! This first Stage 3 slice provides stable object/layer identities, bounded scene-tree
-//! validation, editable geometry/style values and safe mutation primitives. SVG parsing,
-//! rasterization, gradients, masks and boolean path operations are deliberately layered
-//! on top in subsequent slices. The crate owns no Android/UI state and performs no I/O.
+//! validation, editable geometry/style values, safe mutation primitives and bounded tile
+//! rendering. The crate owns no Android/UI state and performs no I/O.
 
 use core_model::CanvasSize;
 use std::collections::HashSet;
@@ -12,11 +11,15 @@ use std::num::NonZeroU64;
 
 mod editing;
 mod flatten;
+pub mod rasterize;
 pub use editing::{Bounds, HitTestOptions, SelectionTarget, VectorHit, VectorSelection};
 pub use flatten::{
     FlattenOptions, FlattenedSubpath, MAX_FLATTENED_SEGMENTS, MAX_FLATTENED_SUBPATHS,
     MAX_FLATTENING_DEPTH, flatten_path,
 };
+
+pub mod scene_io;
+pub mod transform_session;
 
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
 pub const MAX_VECTOR_NODES: usize = 100_000;

@@ -13,7 +13,7 @@ The Pure Rust editor contains **104 built-in brush recipes** in eight categories
 | Texture | Rough Graphite, Grain Pencil, Paper Charcoal, Pastel Soft, Pastel Hard, Dry Brush, Sponge Texture, Stipple Brush, Canvas Grain, Speckle Scatter, Dusty Pastel, Charcoal Grain, Dry Bristle |
 | Special | Soft Erase Look, Edge Blender, Soft Blender, Chisel Detail, Round Detail, Wash Texture, Feather Blender, Hard Detail, Soft Edge Blender, Directional Blender, Fine Chisel, Wide Chisel, Particle Wash |
 
-The phone Brush Studio has two dedicated views: **Library** and **Adjust**. Library places a category navigator beside the brush list, with case-insensitive search, All / Recent / Starred scopes, a full-width selection target, a larger procedural stroke preview and a one-tap Star control. Adjust contains Hardness, Flow, stabilization, pressure response, tilt dynamics and Chisel angle controls; Size and Opacity remain on the persistent side rail. Starred presets and the last 12 selected brushes remain in egui session memory (not in a saved custom-preset file). Selecting a preset preserves the current brush size and colour.
+The Brush Studio opens as a dedicated sheet with three views: **Brushes**, **My Brushes** and **Adjust**. Brushes uses the full sheet width with a searchable, virtualized list of stroke previews. All / Recent / Favorites scopes and a category selector stay above the scrolling list. Tapping a name or sample selects the recipe and returns to the canvas; the separate star target toggles favorites without selecting. Favorites and the last 24 selected recipes persist offline in a bounded app-private snapshot keyed by category and recipe name. Adjust includes Size, Opacity, Hardness, Flow, stabilization, pressure response, tilt dynamics and Chisel angle. Selecting a preset preserves the current brush size and colour. The lightweight procedural previews are not exact raster-engine output.
 
 ## Procedural tip families
 
@@ -38,7 +38,7 @@ These are real procedural CPU brush behaviours, not imported bitmap textures. Al
 - Physical Android 15 pressure/tilt calibration, palm rejection, hardware-button semantics and perceived latency are still pending device acceptance.
 - Watercolor wet-pigment pickup/diffusion and colour mixing are not implemented.
 - Additive/glow blending is not implemented as a brush blend mode.
-- Custom user-created presets are not yet saved as a reusable library.
+- The My Brushes tab saves up to 64 named recipes locally, including size, opacity, flow, hardness, tip, pressure curve, tilt, angle, eraser and stabilization. Recipes retain the currently selected canvas colour when applied. Names must be unique; deletion requires confirmation.
 - External brush import (ibisPaint .ipcfg, QR payloads and Photoshop ABR) is not implemented. Do not infer a binary format from a filename or header; parser work requires genuine clean/custom samples and fixture tests.
 - A texture-tip import pipeline is not implemented.
 

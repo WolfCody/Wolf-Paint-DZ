@@ -61,6 +61,10 @@ impl CanvasInputGate {
         self.owner == PointerOwner::Canvas
     }
 
+    pub(super) fn owns_ui(&self) -> bool {
+        self.owner == PointerOwner::Ui
+    }
+
     pub(super) fn finish(&mut self) {
         self.owner = PointerOwner::Idle;
     }
@@ -96,7 +100,9 @@ mod tests {
         let mut gate = CanvasInputGate::default();
         assert!(!gate.begin(false));
         assert!(!gate.owns_canvas());
+        assert!(gate.owns_ui());
         gate.finish();
+        assert!(!gate.owns_ui());
         assert!(gate.begin(true));
         assert!(gate.owns_canvas());
         gate.finish();
