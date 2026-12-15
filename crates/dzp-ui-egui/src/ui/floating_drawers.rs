@@ -261,6 +261,18 @@ pub fn show_settings_sheet(
     safe_rect: Rect,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
+    show_editor_sheet(ctx, safe_rect, "dzp-editor-settings", "Settings", true, add_contents)
+}
+
+/// Shared modal shell; the brush studio manages its own list scroll area.
+pub fn show_editor_sheet(
+    ctx: &egui::Context,
+    safe_rect: Rect,
+    id: &'static str,
+    title: &'static str,
+    scroll_body: bool,
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
     let phone = safe_rect.width() < PHONE_MAX_WIDTH;
     let width = if phone {
         (safe_rect.width() - 16.0).max(180.0)
@@ -273,7 +285,7 @@ pub fn show_settings_sheet(
     let mut close_requested = false;
 
     // The foreground backdrop prevents a settings gesture from reaching the canvas.
-    egui::Area::new(Id::new("dzp-editor-settings-backdrop"))
+    egui::Area::new(Id::new((id, "backdrop")))
         .order(Order::Foreground)
         .fixed_pos(safe_rect.min)
         .show(ctx, |ui| {
@@ -282,7 +294,7 @@ pub fn show_settings_sheet(
                 .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 132));
         });
 
-    egui::Area::new(Id::new("dzp-editor-settings-sheet"))
+    egui::Area::new(Id::new((id, "sheet")))
         .order(Order::Foreground)
         .fixed_pos(panel_position)
         .show(ctx, |ui| {
@@ -299,7 +311,7 @@ pub fn show_settings_sheet(
                     ui.set_width(content_size.x);
 
                     ui.horizontal(|ui| {
-                        ui.heading("Settings");
+                        ui.heading(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add_sized(Vec2::splat(44.0), Button::new("✓"))
@@ -312,12 +324,16 @@ pub fn show_settings_sheet(
                     });
                     ui.separator();
 
-                    let scroll_height = (content_size.y - 64.0).max(72.0);
-                    ScrollArea::vertical()
-                        .id_salt("dzp-editor-settings-scroll")
-                        .max_height(scroll_height)
-                        .auto_shrink([false, false])
-                        .show(ui, add_contents);
+                    if scroll_body {
+                        let scroll_height = (content_size.y - 64.0).max(72.0);
+                        ScrollArea::vertical()
+                            .id_salt((id, "scroll"))
+                            .max_height(scroll_height)
+                            .auto_shrink([false, false])
+                            .show(ui, add_contents);
+                    } else {
+                        add_contents(ui);
+                    }
                 });
         });
 

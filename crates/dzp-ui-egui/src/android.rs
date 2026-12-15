@@ -135,6 +135,8 @@ struct DzpApp {
     show_settings: bool,
     show_brush_rail: bool,
     brush_profile: usize,
+    brush_library: crate::brush_library::BrushLibrary,
+    brush_library_path: PathBuf,
     show_new_document_dialog: bool,
     new_document_name: String,
     new_canvas_width: String,
@@ -172,6 +174,8 @@ impl DzpApp {
                 "unable to create app-private saved-project directory: {error}"
             ))
         })?;
+        let brush_library_path = work_dir.join("brush-library-v1.txt");
+        let brush_library = crate::brush_library::BrushLibrary::load(&brush_library_path);
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
@@ -240,6 +244,8 @@ impl DzpApp {
             show_settings: false,
             show_brush_rail: true,
             brush_profile: 1,
+            brush_library,
+            brush_library_path,
             show_new_document_dialog: false,
             new_document_name: "Untitled".to_owned(),
             new_canvas_width: "2048".to_owned(),
@@ -324,9 +330,9 @@ impl DzpApp {
         }
     }
 
-    fn apply_builtin_brush_preset(&mut self, index: usize) {
+    fn apply_builtin_brush_preset(&mut self, index: usize) -> bool {
         let Some(preset) = core_brush::BUILTIN_BRUSH_PRESETS.get(index).copied() else {
-            return;
+            return false;
         };
         let mut settings = self.runtime.brush_settings();
         settings.tip = preset.tip;
@@ -335,9 +341,24 @@ impl DzpApp {
         settings.opacity = preset.opacity;
         settings.angle_degrees = preset.angle_degrees;
         settings.eraser = false;
-        let result = self.runtime.set_brush_settings(settings);
-        self.record_result(result);
-        self.brush_profile = index;
+        match self.runtime.set_brush_settings(settings) {
+            Ok(()) => {
+                self.brush_profile = index;
+                self.brush_library.record_selection(index);
+                self.save_brush_library();
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    fn save_brush_library(&mut self) {
+        if let Err(error) = self.brush_library.save(&self.brush_library_path) {
+            self.last_error = Some(format!("Could not save brush library: {error}"));
+        }
     }
 
     fn record_result(&mut self, result: core_model::Result<()>) {
@@ -664,7 +685,7 @@ impl DzpApp {
         if let Some(windows) = &mut self.floating_windows {
             windows.set_visible(
                 crate::floating_windows::FloatingWindowKind::BrushSettings,
-                self.show_brush,
+                false,
             );
             windows.set_visible(
                 crate::floating_windows::FloatingWindowKind::Layers,
@@ -689,68 +710,23 @@ impl DzpApp {
         // All three tool windows are independent. egui owns their interactive
         // chrome; the platform-independent model supplies tested geometry and
         // keeps the hit-test/z-order contract aligned with canvas input routing.
-        if self.show_brush {
-            let mut open = self.show_brush;
-            let kind = crate::floating_windows::FloatingWindowKind::BrushSettings;
-            let state = self
-                .floating_windows
-                .as_ref()
-                .and_then(|windows| windows.window(kind))
-                .copied();
-            if phone_layout {
-                let collapsed = state.is_some_and(|window| window.collapsed);
-                let drawer_width = state
-                    .filter(|window| window.rotated)
-                    .map_or(phone_drawer_width, |_| rotated_drawer_width);
-                let drawer_height = phone_drawer_height;
-                let (rect, action) = crate::ui::floating_drawers::show_floating_drawer(
-                    ui.ctx(),
-                    safe_area_rect,
-                    "dzp-brush-window",
-                    "Brush settings",
-                    state.map_or_else(
-                        || {
-                            egui::pos2(
-                                if self.left_handed {
-                                    safe_area_rect.right() - drawer_width - 8.0
-                                } else {
-                                    safe_area_rect.left() + 8.0
-                                },
-                                safe_area_rect.top() + 60.0,
-                            )
-                        },
-                        |window| egui::pos2(window.rect.x, window.rect.y),
-                    ),
-                    drawer_width,
-                    drawer_height,
-                    collapsed,
-                    |ui| self.show_brush_panel(ui),
-                );
-                self.apply_drawer_result(kind, rect, action, &mut open);
-            } else {
-                let default_pos = state.map_or_else(
-                    || egui::pos2(safe_area_rect.left() + 8.0, safe_area_rect.top() + 60.0),
-                    |window| egui::pos2(window.rect.x, window.rect.y),
-                );
-                let default_size = state.map_or(egui::vec2(220.0, 320.0), |window| {
-                    egui::vec2(window.rect.width, window.rect.height)
-                });
-                let response = egui::Window::new("Brush settings")
-                    .id(egui::Id::new("dzp-brush-window"))
-                    .open(&mut open)
-                    .default_pos(default_pos)
-                    .default_size(default_size)
-                    .min_size(egui::vec2(180.0, 120.0))
-                    .max_size(egui::vec2(420.0, 640.0))
-                    .constrain_to(safe_area_rect)
-                    .resizable(true)
-                    .collapsible(true)
-                    .show(ui.ctx(), |ui| self.show_brush_panel(ui));
-                if let Some(response) = response {
-                    self.sync_window_rect(kind, response.response.rect);
-                }
+        // The brush studio is a dedicated sheet: categories and previews need
+        // the full phone width rather than a narrow movable drawer.
+        let brush_sheet_open = self.show_brush;
+        if brush_sheet_open {
+            let mut selected = false;
+            let close = crate::ui::floating_drawers::show_editor_sheet(
+                ui.ctx(),
+                safe_area_rect,
+                "dzp-brush-studio",
+                "Brush Studio",
+                false,
+                |ui| selected = self.show_brush_panel(ui),
+            );
+            if selected || close {
+                self.show_brush = false;
+                ui.ctx().request_repaint();
             }
-            self.show_brush = open;
         }
 
         if self.show_layers {
@@ -996,6 +972,7 @@ impl DzpApp {
         // Draw this after movable floating controls so the Settings shortcut remains
         // reachable even when a user drags the Size/Opacity shelf near the top edge.
         if compact_mobile_layout
+            && !brush_sheet_open
             && !self.show_settings
             && crate::ui::top_bar::show_compact_settings_button(
                 ui.ctx(),
@@ -1058,7 +1035,17 @@ impl DzpApp {
 
                 // Input is routed after overlays have registered their widgets,
                 // so a contact beginning on a brush slider cannot become a stroke.
-                self.route_canvas_pointer(ui, &response);
+                if brush_sheet_open {
+                    // Consume native events while the modal owns this frame, even
+                    // when the same tap selected a brush and closed the sheet.
+                    let _ = android_input::take_samples();
+                    self.cancel_canvas_pointer_stroke();
+                    self.stylus_guard.cancel_all();
+                    self.multi_touch_active = false;
+                    self.last_gesture_pivot = None;
+                } else {
+                    self.route_canvas_pointer(ui, &response);
+                }
 
                 if let Some(error) = &self.last_error {
                     ui.painter().text(
