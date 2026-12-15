@@ -1250,7 +1250,9 @@ fn inverse_point_and_scales(
 /// Inverts the 2×2 linear part after normalization. Using the raw determinant
 /// underflows for tiny zooms and overflows for large zooms even when the inverse
 /// itself is representable. The normalized determinant avoids both failure modes.
-fn inverse_linear_components(transform: AffineTransform) -> Option<(f64, f64, f64, f64)> {
+pub(super) fn inverse_linear_components(
+    transform: AffineTransform,
+) -> Option<(f64, f64, f64, f64)> {
     if !transform.is_finite() {
         return None;
     }

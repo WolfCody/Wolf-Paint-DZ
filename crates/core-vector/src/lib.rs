@@ -19,6 +19,7 @@ pub use flatten::{
 };
 
 pub mod scene_io;
+pub mod transform_session;
 
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
 pub const MAX_VECTOR_NODES: usize = 100_000;
