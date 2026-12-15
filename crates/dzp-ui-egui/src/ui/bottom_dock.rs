@@ -37,7 +37,7 @@ pub struct BottomDockState<'a> {
     pub active_layer_label: &'a str,
 }
 
-const DOCK_ITEM_WIDTH: f32 = 56.0;
+const DOCK_ITEM_WIDTH: f32 = 48.0;
 const DOCK_ITEM_HEIGHT: f32 = 64.0;
 const SWITCH_WIDTH: f32 = 84.0;
 const MENU_WIDTH: f32 = 48.0;
@@ -61,7 +61,7 @@ fn labeled_icon_button(
 ) -> bool {
     let mut clicked = false;
     dock_item(ui, |ui| {
-        clicked = icon_button_sized(ui, icon, active, true, 48.0)
+        clicked = icon_button_sized(ui, icon, active, true, 44.0)
             .on_hover_text(tooltip)
             .clicked();
         ui.label(egui::RichText::new(label).size(12.0));
@@ -72,7 +72,7 @@ fn labeled_icon_button(
 fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
     let mut clicked = false;
     dock_item(ui, |ui| {
-        let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
         if ui.is_rect_visible(rect) {
             let center = rect.center();
             ui.painter()
@@ -103,7 +103,7 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
 fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
     let mut clicked = false;
     dock_item(ui, |ui| {
-        let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
         if ui.is_rect_visible(rect) {
             paint_icon(
                 ui.painter(),
@@ -112,8 +112,8 @@ fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
                 ui.visuals().text_color(),
             );
             let badge = Rect::from_center_size(
-                pos2(rect.right() - 7.0, rect.top() + 7.0),
-                vec2(26.0, 16.0),
+                pos2(rect.right() - 10.0, rect.top() + 7.0),
+                vec2(22.0, 16.0),
             );
             ui.painter().rect_filled(
                 badge,
@@ -303,7 +303,7 @@ fn show_editor_menu(
         egui::Layout::top_down(egui::Align::Center),
         |ui| {
             ui.spacing_mut().interact_size = vec2(MENU_WIDTH, 48.0);
-            let menu = ui.menu_button("‹", |ui| {
+            let menu = ui.menu_button(egui::RichText::new("←").size(24.0), |ui| {
                 ui.set_min_width(210.0);
                 ui.spacing_mut().interact_size.y = 44.0;
                 for (label, action) in [
@@ -320,6 +320,7 @@ fn show_editor_menu(
                 }
                 ui.add_enabled_ui(state.can_manage_project, |ui| {
                     ui.menu_button("Save image ›", |ui| {
+                        ui.spacing_mut().interact_size.y = 44.0;
                         for (label, action) in [
                             ("PNG", BottomDockAction::ExportPng),
                             ("JPEG", BottomDockAction::ExportJpeg),
@@ -332,6 +333,7 @@ fn show_editor_menu(
                         }
                     });
                     ui.menu_button("Project (.rpx) ›", |ui| {
+                        ui.spacing_mut().interact_size.y = 44.0;
                         for (label, action) in [
                             ("Save project", BottomDockAction::SaveProject),
                             ("Save as…", BottomDockAction::ExportProject),
@@ -365,8 +367,8 @@ fn show_editor_menu(
     .inner
 }
 
-/// Keep the switch at the left edge, outside the horizontal scroller.
-/// The remaining four entries scroll independently on narrow devices.
+/// Keep both corner controls pinned, outside the horizontal scroller.
+/// The four drawing tools scroll independently on narrow devices.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomDockAction>, bool) {
     let mut actions = Vec::new();
     let mut menu_open = false;

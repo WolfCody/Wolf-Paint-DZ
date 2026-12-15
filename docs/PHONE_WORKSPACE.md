@@ -14,3 +14,5 @@ Actual layer thumbnails (bounded cache and invalidation), more compact color-whe
 
 ## Minimal editor menu
 The bottom-right Menu stays pinned while the left brush/eraser switch remains fixed. Help, Settings, Save image (PNG/JPEG/WebP), Project (editable RPX save/open) and My gallery are grouped there. The top bar keeps Undo, Redo and Import image. The Tools popup no longer duplicates Brush, Color, Layers or the eraser switch. Verify menu dismissal, image export, RPX save/open and gallery return on portrait and landscape devices without accidental canvas marks.
+
+The four middle cells use 48-point slots with 44-point icon targets so more tools fit on typical portrait screens. The save/file dialog retains canvas-input ownership through its closing frame.

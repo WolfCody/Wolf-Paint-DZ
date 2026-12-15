@@ -746,6 +746,7 @@ impl DzpApp {
             return;
         }
 
+        let storage_dialog_owned_frame = self.show_save_dialog || self.file_browser.is_some();
         self.render_save_dialog(ui.ctx());
         self.show_file_browser_window(ui.ctx());
         self.show_import_preview_panel(ui.ctx());
@@ -967,12 +968,16 @@ impl DzpApp {
                 |ui| {
                     ui.heading("Drawing");
                     ui.label("Tap the left switch to alternate between brush and eraser.");
-                    ui.label("Use Brush to pick a recipe. Adjust size and opacity below the canvas.");
+                    ui.label(
+                        "Use Brush to pick a recipe. Adjust size and opacity below the canvas.",
+                    );
                     ui.label("Pinch with two fingers to zoom, pan or rotate the canvas.");
                     ui.separator();
                     ui.heading("Projects");
                     ui.label("Color opens the palette; Layers opens the layer stack.");
-                    ui.label("Use Menu to save an image, save an editable RPX project or return to the gallery.");
+                    ui.label(
+                        "Use Menu to save an image, save an editable RPX project or return to the gallery.",
+                    );
                 },
             )
         {
@@ -1069,6 +1074,7 @@ impl DzpApp {
                     || tool_menu_owned_frame
                     || tool_switch_owned_frame
                     || help_owned_frame
+                    || storage_dialog_owned_frame
                     || self.show_save_dialog
                     || self.file_browser.is_some();
                 let input_error = if modal_owned_frame {
