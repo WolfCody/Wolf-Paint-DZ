@@ -579,10 +579,8 @@ impl DzpApp {
             .frame(egui::Frame::default().fill(theme::SURFACE))
             .show(ui, |ui| {
                 if use_bottom_controls {
-                    quick_controls_changed = crate::ui::bottom_dock::show_quick_brush_controls(
-                        ui,
-                        &mut dock_brush,
-                    );
+                    quick_controls_changed =
+                        crate::ui::bottom_dock::show_quick_brush_controls(ui, &mut dock_brush);
                     ui.separator();
                 }
                 (dock_actions, menu_open) = crate::ui::bottom_dock::show_bottom_dock(
@@ -594,6 +592,10 @@ impl DzpApp {
                         smudge_active: !dock_brush.eraser
                             && dock_brush.tip == core_brush::BrushTip::Smudge,
                         eraser_active: dock_brush.eraser,
+                        can_switch_tool: !self.runtime.has_active_stroke()
+                            && !self.import_preview_active
+                            && !self.show_settings
+                            && !self.show_brush,
                         current_color: Color32::from_rgba_unmultiplied(
                             dock_brush.color[0],
                             dock_brush.color[1],
@@ -637,6 +639,7 @@ impl DzpApp {
             self.floating_windows = Some(windows);
         }
         use crate::ui::bottom_dock::BottomDockAction as DockAction;
+        let mut tool_switch_owned_frame = false;
         for action in dock_actions {
             match action {
                 DockAction::OpenBrushLibrary => {
@@ -688,8 +691,14 @@ impl DzpApp {
                     self.show_color_picker = false;
                 }
                 DockAction::ToggleEraser => {
+                    if self.runtime.has_active_stroke() || self.import_preview_active {
+                        continue;
+                    }
                     let eraser = self.runtime.brush_settings().eraser;
+                    self.cancel_canvas_pointer_stroke();
                     self.runtime.set_eraser_enabled(!eraser);
+                    tool_switch_owned_frame = true;
+                    ui.ctx().request_repaint();
                     self.show_settings = false;
                     self.show_brush = false;
                     self.show_layers = false;
@@ -1034,7 +1043,8 @@ impl DzpApp {
                 let modal_owned_frame = brush_sheet_open
                     || settings_owned_frame
                     || self.show_settings
-                    || tool_menu_owned_frame;
+                    || tool_menu_owned_frame
+                    || tool_switch_owned_frame;
                 let input_error = if modal_owned_frame {
                     // A closing tap still belongs to the modal for this frame.
                     let _ = android_input::take_samples();

@@ -2589,6 +2589,38 @@ mod tests {
     }
 
     #[test]
+    fn eraser_switch_preserves_complete_brush_recipe() {
+        let work_dir = temp_work_dir("eraser-switch");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        let mut brush = runtime.brush_settings();
+        brush.tip = BrushTip::Chisel;
+        brush.size = 26.0;
+        brush.opacity = 0.65;
+        brush.hardness = 0.8;
+        brush.flow = 0.7;
+        brush.color = [220, 20, 40, 255];
+        brush.angle_degrees = 45.0;
+        brush.tilt_dynamics = TiltDynamics {
+            enabled: true,
+            minimum_minor_axis_ratio: 0.3,
+        };
+        brush.eraser = false;
+        runtime.set_brush_settings(brush).unwrap();
+
+        let mut eraser = brush;
+        eraser.eraser = true;
+        for _ in 0..3 {
+            runtime.set_eraser_enabled(true);
+            assert_eq!(runtime.brush_settings(), eraser);
+            runtime.set_eraser_enabled(false);
+            assert_eq!(runtime.brush_settings(), brush);
+        }
+
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
     fn direct_session_strokes_and_undo_update_the_same_document() {
         let work_dir = temp_work_dir("stroke");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();

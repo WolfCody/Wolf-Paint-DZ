@@ -18,6 +18,7 @@ pub struct BottomDockState<'a> {
     pub finger_drawing: bool,
     pub smudge_active: bool,
     pub eraser_active: bool,
+    pub can_switch_tool: bool,
     pub brush_panel_open: bool,
     pub color_panel_open: bool,
     pub layers_panel_open: bool,
@@ -28,9 +29,10 @@ pub struct BottomDockState<'a> {
 
 const DOCK_ITEM_WIDTH: f32 = 56.0;
 const DOCK_ITEM_HEIGHT: f32 = 64.0;
+const SWITCH_WIDTH: f32 = 68.0;
 
-/// Give every dock entry a compact, fixed cell. The five primary tools fit a
-/// 360 dp phone without wrapping; narrower screens scroll instead of shrinking.
+/// Give every dock entry a compact, fixed cell. The four scrolling entries
+/// fit beside the pinned switch on most phones.
 fn dock_item(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(DOCK_ITEM_WIDTH, DOCK_ITEM_HEIGHT),
@@ -170,8 +172,13 @@ fn show_primary_actions(
             ] {
                 ui.horizontal(|ui| {
                     for (label, action) in items {
+                        let enabled = action != BottomDockAction::ToggleEraser
+                            || state.can_switch_tool;
                         if ui
-                            .add_sized([102.0, 44.0], egui::Button::new(label))
+                            .add_enabled(
+                                enabled,
+                                egui::Button::new(label).min_size(vec2(102.0, 44.0)),
+                            )
                             .clicked()
                         {
                             actions.push(action);
@@ -197,19 +204,14 @@ fn show_primary_actions(
         ui,
         VectorIcon::Brush,
         state.brush_active || state.brush_panel_open,
-        if state.smudge_active { "Smudge" } else { "Brush" },
+        if state.smudge_active {
+            "Smudge"
+        } else {
+            "Brush"
+        },
         "Open the brush library",
     ) {
         actions.push(BottomDockAction::OpenBrushLibrary);
-    }
-    if labeled_icon_button(
-        ui,
-        VectorIcon::Eraser,
-        state.eraser_active,
-        "Eraser",
-        "Toggle brush / eraser without losing the brush recipe",
-    ) {
-        actions.push(BottomDockAction::ToggleEraser);
     }
     if color_button(ui, state) {
         actions.push(BottomDockAction::OpenColorPicker);
@@ -220,22 +222,91 @@ fn show_primary_actions(
     menu_open
 }
 
-/// Five thumb-reachable cells, with secondary tools in a popup.
+/// A dedicated, full-cell switch. The large icon and label describe the
+/// current tool, while the arrow indicates that tapping switches modes.
+fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(SWITCH_WIDTH, DOCK_ITEM_HEIGHT),
+        if state.can_switch_tool {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if ui.is_rect_visible(rect) {
+        let foreground = if state.can_switch_tool {
+            ui.visuals().text_color()
+        } else {
+            Color32::from_gray(100)
+        };
+        let background = if state.eraser_active {
+            ui.visuals().selection.bg_fill
+        } else if response.hovered() || response.is_pointer_button_down_on() {
+            ui.visuals().widgets.hovered.bg_fill
+        } else {
+            ui.visuals().widgets.inactive.bg_fill
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect.shrink(2.0), 10.0, background);
+        let icon_rect = Rect::from_center_size(
+            pos2(rect.center().x - 5.0, rect.top() + 23.0),
+            vec2(25.0, 25.0),
+        );
+        let (icon, label, hint) = if state.eraser_active {
+            (VectorIcon::Eraser, "Eraser", "Switch to painting brush")
+        } else {
+            (VectorIcon::Brush, "Brush", "Switch to eraser")
+        };
+        paint_icon(painter, icon_rect, icon, foreground);
+        painter.text(
+            pos2(rect.right() - 13.0, rect.top() + 23.0),
+            Align2::CENTER_CENTER,
+            "↔",
+            FontId::proportional(15.0),
+            foreground,
+        );
+        painter.text(
+            pos2(rect.center().x, rect.bottom() - 11.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(12.0),
+            foreground,
+        );
+        return response.on_hover_text(hint).clicked() && state.can_switch_tool;
+    }
+    false
+}
+
+/// Keep the switch outside the scroller at the right edge, including on
+/// narrow devices. The remaining four entries scroll independently.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomDockAction>, bool) {
     let mut actions = Vec::new();
     let mut menu_open = false;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
-    egui::ScrollArea::horizontal()
-        .id_salt("dzp-bottom-paint-tools")
-        .auto_shrink([false, false])
-        .max_height(DOCK_ITEM_HEIGHT + 2.0)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                menu_open = show_primary_actions(ui, &state, &mut actions);
-            });
-        });
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if pinned_tool_switch(ui, &state) {
+            actions.push(BottomDockAction::ToggleEraser);
+        }
+        let remaining = ui.available_width().max(1.0);
+        ui.allocate_ui_with_layout(
+            vec2(remaining, DOCK_ITEM_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("dzp-bottom-paint-tools")
+                    .auto_shrink([false, false])
+                    .max_width(remaining)
+                    .max_height(DOCK_ITEM_HEIGHT + 2.0)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            menu_open = show_primary_actions(ui, &state, &mut actions);
+                        });
+                    });
+            },
+        );
+    });
 
     (actions, menu_open)
 }
@@ -247,7 +318,10 @@ pub fn use_bottom_controls(phone: bool, enabled: bool, size: egui::Vec2) -> bool
 
 /// A fixed bottom shelf on phones, so a stroke never needs to cross a floating
 /// size rail. Keep the same geometry during drawing and while a drawer opens.
-pub fn show_quick_brush_controls(ui: &mut Ui, settings: &mut crate::runtime::BrushSettings) -> bool {
+pub fn show_quick_brush_controls(
+    ui: &mut Ui,
+    settings: &mut crate::runtime::BrushSettings,
+) -> bool {
     let mut changed = false;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
@@ -257,10 +331,7 @@ pub fn show_quick_brush_controls(ui: &mut Ui, settings: &mut crate::runtime::Bru
                 [70.0, 44.0],
                 egui::Label::new(format!("{:.1} px", settings.size)),
             );
-            if ui
-                .add_sized([44.0, 44.0], egui::Button::new("−"))
-                .clicked()
-            {
+            if ui.add_sized([44.0, 44.0], egui::Button::new("−")).clicked() {
                 settings.size = (settings.size / 1.1).max(core_brush::MIN_BRUSH_SIZE);
                 changed = true;
             }
@@ -276,10 +347,7 @@ pub fn show_quick_brush_controls(ui: &mut Ui, settings: &mut crate::runtime::Bru
                 )
                 .on_hover_text("Brush size")
                 .changed();
-            if ui
-                .add_sized([44.0, 44.0], egui::Button::new("+"))
-                .clicked()
-            {
+            if ui.add_sized([44.0, 44.0], egui::Button::new("+")).clicked() {
                 settings.size = (settings.size * 1.1).min(core_brush::MAX_BRUSH_SIZE);
                 changed = true;
             }
@@ -289,10 +357,7 @@ pub fn show_quick_brush_controls(ui: &mut Ui, settings: &mut crate::runtime::Bru
                 [70.0, 44.0],
                 egui::Label::new(format!("{:.0}% α", settings.opacity * 100.0)),
             );
-            if ui
-                .add_sized([44.0, 44.0], egui::Button::new("−"))
-                .clicked()
-            {
+            if ui.add_sized([44.0, 44.0], egui::Button::new("−")).clicked() {
                 settings.opacity = (settings.opacity - 0.05).max(0.0);
                 changed = true;
             }
@@ -301,10 +366,7 @@ pub fn show_quick_brush_controls(ui: &mut Ui, settings: &mut crate::runtime::Bru
                 .add(egui::Slider::new(&mut settings.opacity, 0.0..=1.0).show_value(false))
                 .on_hover_text("Brush opacity")
                 .changed();
-            if ui
-                .add_sized([44.0, 44.0], egui::Button::new("+"))
-                .clicked()
-            {
+            if ui.add_sized([44.0, 44.0], egui::Button::new("+")).clicked() {
                 settings.opacity = (settings.opacity + 0.05).min(1.0);
                 changed = true;
             }
