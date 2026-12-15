@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Pos2, Stroke};
+use crate::ui::egui::{self, Color32, Pos2, Stroke};
 
 /// Paints a translucent brush preview at the centre of the active canvas.
 pub fn paint_brush_preview(

@@ -5,9 +5,16 @@
 
 pub mod bottom_dock;
 pub mod brush_preview;
+#[cfg(target_os = "android")]
 pub mod compact_hud;
 pub mod floating_drawers;
 pub mod icon;
 pub mod layout;
+#[cfg(target_os = "android")]
 pub mod side_brush_rail;
 pub mod top_bar;
+
+#[cfg(target_os = "android")]
+pub(crate) use eframe::egui;
+#[cfg(all(test, not(target_os = "android")))]
+pub(crate) use egui;

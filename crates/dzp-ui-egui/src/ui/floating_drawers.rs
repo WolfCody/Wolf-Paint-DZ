@@ -1,4 +1,4 @@
-use eframe::egui::{self, Button, Color32, Id, Order, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
+use crate::ui::egui::{self, Button, Color32, Id, Order, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 
 /// Phone/tablet breakpoint shared by editor panels.
 pub const PHONE_MAX_WIDTH: f32 = 600.0;
@@ -25,11 +25,12 @@ pub fn reset_floating_drawer_positions(ctx: &egui::Context) {
         "dzp-color-window",
         "dzp-editor-settings-window",
     ] {
-        ctx.data_mut(|data| data.remove::<egui::Pos2>(Id::new((id, "position"))));
+        ctx.data_mut(|data| data.remove::<egui::Pos2>(Id::unique((id, "position"))));
     }
 }
 
 /// Move only from a dedicated title response, never from panel contents.
+#[cfg(target_os = "android")]
 fn update_title_drag(ctx: &egui::Context, position: &mut egui::Pos2, response: &egui::Response) {
     if response.dragged() {
         *position += response.drag_delta();
@@ -51,6 +52,7 @@ fn clamp_position(position: egui::Pos2, size: Vec2, safe_rect: Rect) -> egui::Po
 }
 
 /// Shows a touch-sized floating panel whose title can be dragged immediately.
+#[cfg(target_os = "android")]
 pub fn show_floating_drawer(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -66,8 +68,8 @@ pub fn show_floating_drawer(
     // The frame has 8 points of margin on both sides plus its border.
     let width = width.min((safe_rect.width() - 18.0).max(1.0));
     let max_height = max_height.min(safe_rect.height()).max(1.0);
-    let position_id = Id::new((id, "position"));
-    let size_id = Id::new((id, "measured-size", collapsed));
+    let position_id = Id::unique((id, "position"));
+    let size_id = Id::unique((id, "measured-size", collapsed));
     let estimated_size = vec2(width + 18.0, if collapsed { 62.0 } else { max_height });
     let measured_size = ctx
         .data(|data| data.get_temp::<Vec2>(size_id))
@@ -80,7 +82,7 @@ pub fn show_floating_drawer(
         safe_rect,
     );
 
-    let response = egui::Area::new(Id::new(id))
+    let response = egui::Area::new(Id::unique(id))
         .order(Order::Foreground)
         .fixed_pos(position)
         .show(ctx, |ui| {
@@ -168,7 +170,39 @@ pub fn show_settings_sheet(
     )
 }
 
-/// Shared modal shell; the brush studio manages its own list scroll area.
+fn editor_sheet_rect(safe_rect: Rect, id: &str) -> Rect {
+    let phone = safe_rect.width() < PHONE_MAX_WIDTH;
+    let available_width = (safe_rect.width() - 16.0).max(1.0);
+    let available_height = (safe_rect.height() - 16.0).max(1.0);
+    let quick = id == "dzp-quick-brush";
+    let tool = matches!(
+        id,
+        "dzp-brush-studio" | "dzp-layers-sheet" | "dzp-color-sheet"
+    );
+    let anchor_bottom = quick || (tool && phone && safe_rect.height() >= 480.0);
+    let width = if quick {
+        available_width.min(420.0)
+    } else if phone {
+        available_width
+    } else {
+        available_width.min(560.0)
+    };
+    let height = if quick {
+        available_height.min(210.0)
+    } else if anchor_bottom {
+        available_height.min((safe_rect.height() * 0.80).max(384.0))
+    } else {
+        available_height
+    };
+    let size = vec2(width, height);
+    let mut position = safe_rect.center() - size * 0.5;
+    if anchor_bottom {
+        position.y = safe_rect.bottom() - height - 8.0;
+    }
+    Rect::from_min_size(position, size)
+}
+
+/// Shared sheet shell. Scrollable lists can manage their own scroll viewport.
 pub fn show_editor_sheet(
     ctx: &egui::Context,
     safe_rect: Rect,
@@ -177,39 +211,27 @@ pub fn show_editor_sheet(
     scroll_body: bool,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
-    let phone = safe_rect.width() < PHONE_MAX_WIDTH;
-    let width = if phone {
-        (safe_rect.width() - 16.0).max(1.0)
-    } else {
-        (safe_rect.width() - 32.0).clamp(280.0, 560.0)
-    };
-    let available_height = (safe_rect.height() - 16.0).max(1.0);
-    // On tall phones keep the brush picker near the thumb and leave some
-    // artwork visible. Short and landscape layouts need the full safe height.
-    let bottom_anchored = id == "dzp-brush-studio" && phone && safe_rect.height() >= 560.0;
-    let height = if bottom_anchored {
-        (safe_rect.height() * 0.78).clamp(420.0, available_height)
-    } else {
-        available_height
-    };
-    let panel_size = vec2(width, height);
-    let mut panel_position = safe_rect.center() - panel_size * 0.5;
-    if bottom_anchored {
-        panel_position.y = safe_rect.bottom() - height - 8.0;
-    }
+    let panel = editor_sheet_rect(safe_rect, id);
+    let panel_size = panel.size();
+    let panel_position = panel.min;
     let mut close_requested = false;
+    let dismiss_on_outside = matches!(
+        id,
+        "dzp-quick-brush" | "dzp-brush-studio" | "dzp-layers-sheet" | "dzp-color-sheet"
+    );
 
     // The foreground backdrop prevents a settings gesture from reaching the canvas.
-    egui::Area::new(Id::new((id, "backdrop")))
+    egui::Area::new(Id::unique((id, "backdrop")))
         .order(Order::Foreground)
         .fixed_pos(safe_rect.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
+            let dim = if dismiss_on_outside { 66 } else { 132 };
             ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 132));
+                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, dim));
         });
 
-    egui::Area::new(Id::new((id, "sheet")))
+    egui::Area::new(Id::unique((id, "sheet")))
         .order(Order::Foreground)
         .fixed_pos(panel_position)
         .show(ctx, |ui| {
@@ -230,7 +252,7 @@ pub fn show_editor_sheet(
                         ui.heading(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add_sized(vec2(64.0, 44.0), Button::new("Done"))
+                                .add_sized(vec2(64.0, 48.0), Button::new("Done"))
                                 .on_hover_text("Done")
                                 .clicked()
                             {
@@ -241,7 +263,7 @@ pub fn show_editor_sheet(
                     ui.separator();
 
                     if scroll_body {
-                        let scroll_height = (content_size.y - 64.0).max(72.0);
+                        let scroll_height = (content_size.y - 64.0).max(1.0);
                         ScrollArea::vertical()
                             .id_salt((id, "scroll"))
                             .max_height(scroll_height)
@@ -253,6 +275,18 @@ pub fn show_editor_sheet(
                 });
         });
 
+    if dismiss_on_outside
+        && ctx.input(|input| {
+            input.pointer.button_clicked(egui::PointerButton::Primary)
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| safe_rect.contains(pos) && !panel.contains(pos))
+        })
+    {
+        close_requested = true;
+    }
+
     if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
         close_requested = true;
     }
@@ -263,6 +297,73 @@ pub fn show_editor_sheet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_sheet_stays_in_workspace_in_both_orientations() {
+        for size in [vec2(312.0, 620.0), vec2(820.0, 224.0), vec2(768.0, 960.0)] {
+            let safe = Rect::from_min_size(egui::pos2(10.0, 40.0), size);
+            let panel = editor_sheet_rect(safe, "dzp-quick-brush");
+            assert!(safe.contains_rect(panel));
+            assert_eq!(panel.bottom(), safe.bottom() - 8.0);
+            assert!(panel.height() <= 210.0);
+        }
+    }
+
+    #[test]
+    fn tool_sheets_leave_art_visible_on_tall_phones() {
+        let safe = Rect::from_min_size(egui::pos2(10.0, 40.0), vec2(360.0, 600.0));
+        for id in ["dzp-brush-studio", "dzp-color-sheet", "dzp-layers-sheet"] {
+            let panel = editor_sheet_rect(safe, id);
+            assert!(safe.contains_rect(panel));
+            assert_eq!(panel.bottom(), safe.bottom() - 8.0);
+            assert!(panel.top() - safe.top() >= 110.0);
+        }
+    }
+
+    #[test]
+    fn outside_tap_dismisses_tool_sheet_but_not_an_inside_tap() {
+        fn tap(position: egui::Pos2) -> bool {
+            let ctx = egui::Context::default();
+            let safe = Rect::from_min_size(egui::Pos2::ZERO, vec2(360.0, 600.0));
+            let mut closed = false;
+            for pressed in [None, Some(true), Some(false)] {
+                let events = pressed.map_or_else(Vec::new, |pressed| {
+                    vec![
+                        egui::Event::PointerMoved(position),
+                        egui::Event::PointerButton {
+                            pos: position,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ]
+                });
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(safe),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        closed |= show_editor_sheet(
+                            ui.ctx(),
+                            safe,
+                            "dzp-quick-brush",
+                            "Size",
+                            true,
+                            |ui| {
+                                ui.label("Opacity");
+                            },
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            closed
+        }
+        assert!(tap(egui::pos2(180.0, 90.0)));
+        assert!(!tap(egui::pos2(180.0, 500.0)));
+    }
 
     #[test]
     fn panel_position_is_clamped_inside_offset_workspace() {

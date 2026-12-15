@@ -133,6 +133,7 @@ struct DzpApp {
     show_layers: bool,
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
+    show_quick_brush: bool,
     show_settings: bool,
     show_help: bool,
     show_brush_rail: bool,
@@ -243,6 +244,7 @@ impl DzpApp {
             show_layers: false,
             rename_layer: None,
             show_brush: false,
+            show_quick_brush: false,
             show_settings: false,
             show_help: false,
             show_brush_rail: editor_preferences.show_brush_rail,
@@ -278,6 +280,7 @@ impl DzpApp {
     fn dismiss_drawer_after_outside_tap(&mut self) {
         self.show_layers = false;
         self.show_brush = false;
+        self.show_quick_brush = false;
         self.show_color_picker = false;
         self.show_settings = false;
     }
@@ -491,6 +494,12 @@ impl DzpApp {
             AppScreen::Editor => {}
         }
 
+        // Remember the old state as well as the new state: a tap which closes
+        // a tool sheet belongs to the sheet, never to the canvas.
+        let use_phone_sheets = phone_layout && safe_area_rect.height() >= 480.0;
+        let phone_sheet_was_open = self.show_quick_brush
+            || (use_phone_sheets
+                && (self.show_brush || self.show_color_picker || self.show_layers));
         let mut return_to_gallery = false;
         let mut export_rpx = false;
 
@@ -501,9 +510,18 @@ impl DzpApp {
                 let actions = crate::ui::top_bar::show_top_bar(
                     ui,
                     crate::ui::top_bar::TopBarState {
-                        can_edit: !self.import_preview_active && !self.file_transfer_in_progress,
-                        can_undo: self.runtime.can_undo(),
-                        can_redo: self.runtime.can_redo(),
+                        can_edit: !self.import_preview_active
+                            && !self.file_transfer_in_progress
+                            && !self.runtime.has_active_stroke()
+                            && !phone_sheet_was_open,
+                        can_undo: !self.runtime.has_active_stroke()
+                            && !phone_sheet_was_open
+                            && !self.import_preview_active
+                            && self.runtime.can_undo(),
+                        can_redo: !self.runtime.has_active_stroke()
+                            && !phone_sheet_was_open
+                            && !self.import_preview_active
+                            && self.runtime.can_redo(),
                     },
                 );
 
@@ -529,20 +547,14 @@ impl DzpApp {
             .position(|layer| layer.active)
             .map(|index| format!("{}/{}", dock_layers.len() - index, dock_layers.len()))
             .unwrap_or_else(|| "—".to_owned());
-        let mut dock_brush = self.runtime.brush_settings();
+        let dock_brush = self.runtime.brush_settings();
         let mut dock_actions = Vec::new();
-        let mut quick_controls_changed = false;
         let menu_id = egui::Id::new("dzp-tool-menu-owned");
         let previous_menu_open = ui
             .ctx()
             .data(|data| data.get_temp::<bool>(menu_id))
             .unwrap_or(false);
         let mut menu_open = false;
-        let use_bottom_controls = crate::ui::bottom_dock::use_bottom_controls(
-            phone_layout,
-            self.show_brush_rail,
-            safe_area_rect.size(),
-        );
 
         // Reserve actual workspace space instead of painting controls over the canvas.
         egui::Panel::bottom("dzp-paint-tools")
@@ -552,11 +564,6 @@ impl DzpApp {
                     .inner_margin(egui::Margin::same(4)),
             )
             .show(ui, |ui| {
-                if use_bottom_controls {
-                    quick_controls_changed =
-                        crate::ui::bottom_dock::show_quick_brush_controls(ui, &mut dock_brush);
-                    ui.separator();
-                }
                 (dock_actions, menu_open) = crate::ui::bottom_dock::show_bottom_dock(
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
@@ -588,6 +595,7 @@ impl DzpApp {
                         ),
                         active_layer_label: &active_layer_label,
                         brush_panel_open: self.show_brush,
+                        quick_panel_open: self.show_quick_brush,
                         color_panel_open: self.show_color_picker,
                         layers_panel_open: self.show_layers,
                     },
@@ -597,11 +605,6 @@ impl DzpApp {
         ui.ctx()
             .data_mut(|data| data.insert_temp(menu_id, menu_open));
         let tool_menu_owned_frame = previous_menu_open || menu_open;
-        if quick_controls_changed {
-            let result = self.runtime.set_brush_settings(dock_brush);
-            self.record_result(result);
-        }
-
         let workspace_rect = ui.available_rect_before_wrap();
         let viewport = crate::floating_windows::WindowRect {
             x: workspace_rect.min.x,
@@ -645,35 +648,20 @@ impl DzpApp {
                     self.canvas_input_gate.finish();
                 }
                 DockAction::OpenBrushLibrary => {
-                    let mut settings = self.runtime.brush_settings();
-                    if settings.eraser {
-                        settings.eraser = false;
-                        let result = self.runtime.set_brush_settings(settings);
-                        self.record_result(result);
+                    if self.runtime.has_active_stroke() || self.import_preview_active {
+                        continue;
                     }
-                    if settings.tip == core_brush::BrushTip::Smudge {
-                        let fallback = if self.brush_profile
-                            < core_brush::BUILTIN_BRUSH_PRESETS.len()
-                            && core_brush::BUILTIN_BRUSH_PRESETS[self.brush_profile].tip
-                                != core_brush::BrushTip::Smudge
-                        {
-                            Some(self.brush_profile)
-                        } else {
-                            core_brush::BUILTIN_BRUSH_PRESETS
-                                .iter()
-                                .position(|preset| preset.tip == core_brush::BrushTip::Round)
-                        };
-                        if let Some(index) = fallback {
-                            self.apply_builtin_brush_preset(index);
-                        }
-                    }
-                    self.show_settings = false;
                     let open = !self.show_brush;
+                    self.dismiss_drawer_after_outside_tap();
                     self.show_brush = open;
-                    if open {
-                        self.show_layers = false;
-                        self.show_color_picker = false;
+                }
+                DockAction::ToggleQuickControls => {
+                    if self.runtime.has_active_stroke() || self.import_preview_active {
+                        continue;
                     }
+                    let open = !self.show_quick_brush;
+                    self.dismiss_drawer_after_outside_tap();
+                    self.show_quick_brush = open;
                 }
                 DockAction::SelectSmudge => {
                     let smudge = core_brush::BUILTIN_BRUSH_PRESETS
@@ -687,10 +675,7 @@ impl DzpApp {
                     if let Some(index) = smudge {
                         self.apply_builtin_brush_preset(index);
                     }
-                    self.show_settings = false;
-                    self.show_brush = false;
-                    self.show_layers = false;
-                    self.show_color_picker = false;
+                    self.dismiss_drawer_after_outside_tap();
                 }
                 DockAction::ToggleEraser => {
                     if self.runtime.has_active_stroke() || self.import_preview_active {
@@ -701,10 +686,7 @@ impl DzpApp {
                     self.runtime.set_eraser_enabled(!eraser);
                     tool_switch_owned_frame = true;
                     ui.ctx().request_repaint();
-                    self.show_settings = false;
-                    self.show_brush = false;
-                    self.show_layers = false;
-                    self.show_color_picker = false;
+                    self.dismiss_drawer_after_outside_tap();
                 }
                 DockAction::ToggleFingerDrawing => {
                     self.finger_drawing = !self.finger_drawing;
@@ -714,20 +696,20 @@ impl DzpApp {
                     ui.ctx().request_repaint();
                 }
                 DockAction::OpenColorPicker => {
-                    self.show_settings = false;
-                    self.show_color_picker = !self.show_color_picker;
-                    if self.show_color_picker {
-                        self.show_brush = false;
-                        self.show_layers = false;
+                    if self.runtime.has_active_stroke() || self.import_preview_active {
+                        continue;
                     }
+                    let open = !self.show_color_picker;
+                    self.dismiss_drawer_after_outside_tap();
+                    self.show_color_picker = open;
                 }
                 DockAction::ToggleLayers => {
-                    self.show_settings = false;
-                    self.show_layers = !self.show_layers;
-                    if self.show_layers {
-                        self.show_brush = false;
-                        self.show_color_picker = false;
+                    if self.runtime.has_active_stroke() || self.import_preview_active {
+                        continue;
                     }
+                    let open = !self.show_layers;
+                    self.dismiss_drawer_after_outside_tap();
+                    self.show_layers = open;
                 }
             }
         }
@@ -763,11 +745,11 @@ impl DzpApp {
             );
             windows.set_visible(
                 crate::floating_windows::FloatingWindowKind::Layers,
-                self.show_layers,
+                self.show_layers && !use_phone_sheets,
             );
             windows.set_visible(
                 crate::floating_windows::FloatingWindowKind::Color,
-                self.show_color_picker,
+                self.show_color_picker && !use_phone_sheets,
             );
         }
 
@@ -786,12 +768,40 @@ impl DzpApp {
         // keeps the hit-test/z-order contract aligned with canvas input routing.
         // The brush studio is a dedicated sheet: categories and previews need
         // the full phone width rather than a narrow movable drawer.
+        let phone_sheet_owned_frame = phone_sheet_was_open
+            || self.show_quick_brush
+            || (use_phone_sheets
+                && (self.show_brush || self.show_color_picker || self.show_layers));
+        if self.show_quick_brush {
+            let mut settings = self.runtime.brush_settings();
+            let mut changed = false;
+            let close = crate::ui::floating_drawers::show_editor_sheet(
+                ui.ctx(),
+                workspace_rect,
+                "dzp-quick-brush",
+                "Size and opacity",
+                true,
+                |ui| changed = crate::ui::bottom_dock::show_quick_brush_controls(ui, &mut settings),
+            );
+            if changed {
+                let result = self.runtime.set_brush_settings(settings);
+                self.record_result(result);
+            }
+            if close {
+                self.show_quick_brush = false;
+                ui.ctx().request_repaint();
+            }
+        }
         let brush_sheet_open = self.show_brush;
         if brush_sheet_open {
             let mut selected = false;
             let close = crate::ui::floating_drawers::show_editor_sheet(
                 ui.ctx(),
-                safe_area_rect,
+                if use_phone_sheets {
+                    workspace_rect
+                } else {
+                    safe_area_rect
+                },
                 "dzp-brush-studio",
                 "Brush Studio",
                 false,
@@ -811,7 +821,19 @@ impl DzpApp {
                 .as_ref()
                 .and_then(|windows| windows.window(kind))
                 .copied();
-            if phone_layout {
+            if use_phone_sheets {
+                if crate::ui::floating_drawers::show_editor_sheet(
+                    ui.ctx(),
+                    workspace_rect,
+                    "dzp-layers-sheet",
+                    "Layers",
+                    false,
+                    |ui| self.show_layer_panel(ui),
+                ) {
+                    open = false;
+                    ui.ctx().request_repaint();
+                }
+            } else if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
                 let drawer_width = state
                     .filter(|window| window.rotated)
@@ -884,7 +906,19 @@ impl DzpApp {
                 .as_ref()
                 .and_then(|windows| windows.window(kind))
                 .copied();
-            if phone_layout {
+            if use_phone_sheets {
+                if crate::ui::floating_drawers::show_editor_sheet(
+                    ui.ctx(),
+                    workspace_rect,
+                    "dzp-color-sheet",
+                    "Color",
+                    true,
+                    |ui| changed = color_picker::show(ui, &mut color, self.previous_color),
+                ) {
+                    open = false;
+                    ui.ctx().request_repaint();
+                }
+            } else if phone_layout {
                 let collapsed = state.is_some_and(|window| window.collapsed);
                 let drawer_width = state
                     .filter(|window| window.rotated)
@@ -973,8 +1007,9 @@ impl DzpApp {
                 |ui| {
                     ui.heading("Drawing");
                     ui.label("Tap the left switch to alternate between brush and eraser.");
+                    ui.label("Use Size to adjust brush thickness and opacity without resizing the canvas.");
                     ui.label(
-                        "Use Brush to pick a recipe. Adjust size and opacity below the canvas.",
+                        "Use Brush to pick a recipe. Find Smudge and finger drawing under Menu.",
                     );
                     ui.label("Pinch with two fingers to zoom, pan or rotate the canvas.");
                     ui.separator();
@@ -1007,7 +1042,8 @@ impl DzpApp {
 
         let mut rail_preview_size = None;
         if self.show_brush_rail
-            && !use_bottom_controls
+            && !phone_layout
+            && !self.show_quick_brush
             && !tool_menu_owned_frame
             && workspace_rect.height() >= 360.0
             && !brush_sheet_open
@@ -1073,7 +1109,8 @@ impl DzpApp {
                 // On the first frame or a resize, prepare the viewport first so
                 // input is mapped using the new surface dimensions.
                 let viewport_ready = self.runtime.frame_size() == [width, height];
-                let modal_owned_frame = brush_sheet_open
+                let modal_owned_frame = phone_sheet_owned_frame
+                    || brush_sheet_open
                     || settings_owned_frame
                     || self.show_settings
                     || tool_menu_owned_frame

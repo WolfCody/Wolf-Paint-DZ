@@ -202,21 +202,21 @@ impl DzpApp {
                         egui::pos2(star_rect.left() - 4.0, rect.top() + 30.0),
                     );
                     let row_id = ui.id().with(("brush", index));
-                    let name = ui.interact(name_rect, row_id.with("name"), egui::Sense::click());
+                    let preset_response = ui.interact(
+                        egui::Rect::from_min_max(
+                            rect.min,
+                            egui::pos2(star_rect.left() - 4.0, rect.bottom()),
+                        ),
+                        row_id.with("preset"),
+                        egui::Sense::click(),
+                    );
                     let star = ui.interact(star_rect, row_id.with("star"), egui::Sense::click());
                     let starred = self.brush_library.is_favorite(index);
                     let sample_rect = egui::Rect::from_min_max(
                         egui::pos2(rect.left() + 4.0, rect.top() + 31.0),
                         egui::pos2(star_rect.left() - 4.0, rect.bottom() - 4.0),
                     );
-                    let sample = ui.interact(
-                        sample_rect,
-                        row_id.with("stroke-sample"),
-                        egui::Sense::click(),
-                    );
-                    if name.on_hover_text(preset.name).clicked()
-                        || sample.on_hover_text(preset.name).clicked()
-                    {
+                    if preset_response.on_hover_text(preset.name).clicked() {
                         selected = Some(index);
                     }
                     if star
@@ -705,7 +705,14 @@ impl DzpApp {
         ui.separator();
 
         let visible_height = ui.available_height().min(ui.clip_rect().height());
-        let list_height = (visible_height - 110.0).max(80.0);
+        // Leave room beneath the scrolling list for opacity and, when
+        // present, the rename controls rather than scrolling them off-screen.
+        let footer_height = if self.rename_layer.is_some() {
+            184.0
+        } else {
+            119.0
+        };
+        let list_height = (visible_height - footer_height).max(48.0);
         let list_scroll = egui::ScrollArea::vertical().max_height(list_height);
         list_scroll.show(ui, |ui| {
             for (display_index, layer) in layers.iter().enumerate() {
@@ -1034,7 +1041,7 @@ impl DzpApp {
         preferences_changed |= ui
             .checkbox(
                 &mut self.show_brush_rail,
-                "Show size / opacity controls (bottom on phones)",
+                "Keep size / opacity rail visible on tablets",
             )
             .changed();
         if ui.button("Reset Size/Opacity control position").clicked() {

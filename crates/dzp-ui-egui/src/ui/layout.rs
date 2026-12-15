@@ -1,4 +1,4 @@
-use eframe::egui::{self, Pos2, Rect};
+use crate::ui::egui::{self, Pos2, Rect};
 
 use super::floating_drawers::PHONE_MAX_WIDTH;
 
@@ -98,7 +98,7 @@ pub fn android_safe_content_rect(screen_rect: Rect, native_content_rect: Option<
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Pos2, Rect, vec2};
+    use crate::ui::egui::{Pos2, Rect, vec2};
 
     use super::{EditorLayout, android_safe_content_rect};
 
