@@ -56,7 +56,7 @@ pub fn icon_button_sized(
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
         let background = if active {
-            Color32::from_rgb(56, 114, 224)
+            ui.visuals().selection.bg_fill
         } else if response.hovered() || response.is_pointer_button_down_on() {
             Color32::from_white_alpha(24)
         } else {

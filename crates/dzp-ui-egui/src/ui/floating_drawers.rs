@@ -86,7 +86,7 @@ pub fn show_floating_drawer(
         .show(ctx, |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(safe_rect));
             egui::Frame::default()
-                .fill(Color32::from_rgba_unmultiplied(25, 31, 40, 248))
+                .fill(Color32::from_rgba_unmultiplied(32, 32, 35, 248))
                 .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(48)))
                 .corner_radius(12.0)
                 .inner_margin(egui::Margin::same(8))
