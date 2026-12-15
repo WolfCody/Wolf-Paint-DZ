@@ -34,8 +34,7 @@ impl DzpApp {
                         );
                         ui.label(RichText::new("JACK GRAPHITE").color(theme::ACCENT));
                         ui.label(
-                            RichText::new("Your private creative space")
-                                .color(theme::MUTED),
+                            RichText::new("Your private creative space").color(theme::MUTED),
                         );
                         ui.add_space(20.0);
                         let width = (ui.available_width() - 24.0).clamp(1.0, 420.0);
@@ -90,6 +89,7 @@ impl DzpApp {
 
     #[rustfmt::skip]
     pub(super) fn show_gallery(&mut self, ui: &mut egui::Ui) {
+        let safe_rect = ui.max_rect();
         let documents = match self.runtime.documents() {
             Ok(documents) => documents,
             Err(error) => {
@@ -173,13 +173,15 @@ impl DzpApp {
                     1
                 };
                 let row_count = documents.len().div_ceil(columns);
+                let column_width = (ui.available_width() - ui.spacing().item_spacing.x * (columns - 1) as f32) / columns as f32;
+                let row_height = (column_width - 16.0).clamp(1.0, 176.0) * 0.75 + 148.0;
                 let runtime = &mut self.runtime;
                 let cache = &mut self.thumbnail_cache;
                 let last_error = &mut self.last_error;
 
                 egui::ScrollArea::vertical().show_rows(
                     ui,
-                    280.0,
+                    row_height,
                     row_count,
                     |ui, visible_rows| {
                         for row in visible_rows {
@@ -190,6 +192,7 @@ impl DzpApp {
                                         continue;
                                     };
                                     let card_ui = &mut column_uis[column];
+                                    card_ui.set_min_height(row_height);
                                     card_ui.group(|ui| {
                                         let key = document.handle.raw();
                                         let texture = if let Some(texture) = cache.get(&key) {
@@ -227,13 +230,13 @@ impl DzpApp {
                                         };
 
                                         if let Some(texture) = texture {
-                                            let width = ui.available_width().min(176.0).max(1.0);
+                                            let width = ui.available_width().clamp(1.0, 176.0);
                                             let size = egui::vec2(width, width * 132.0 / 176.0);
                                             if ui.add(egui::Image::new((texture.id(), size)).sense(Sense::click())).clicked() {
                                                 open_document = Some(document.handle);
                                             }
                                         } else {
-                                            let width = ui.available_width().min(176.0).max(1.0);
+                                            let width = ui.available_width().clamp(1.0, 176.0);
                                             ui.allocate_ui(egui::vec2(width, width * 132.0 / 176.0), |ui| {
                                                 ui.centered_and_justified(|ui| {
                                                     ui.label("Preview unavailable");
@@ -294,17 +297,18 @@ impl DzpApp {
         if dialog_open {
             egui::Window::new("Create canvas")
                 .id(egui::Id::unique("dzp-create-canvas-dialog"))
+                .constrain_to(safe_rect)
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut dialog_open)
                 .show(ui.ctx(), |ui| {
                     ui.label("Document name");
                     ui.text_edit_singleline(&mut self.new_document_name);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Width");
-                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_width).desired_width(88.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_width).desired_width(76.0));
                         ui.label("Height");
-                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_height).desired_width(88.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.new_canvas_height).desired_width(76.0));
                     });
                     ui.label("Quick sizes");
                     ui.horizontal_wrapped(|ui| {

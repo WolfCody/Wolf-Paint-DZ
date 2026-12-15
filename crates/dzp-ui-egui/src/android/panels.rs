@@ -976,6 +976,16 @@ impl DzpApp {
 
         ui.separator();
         ui.heading("Workspace");
+        if ui.button("Reset interface preferences").clicked() {
+            let defaults = preferences::EditorPreferences::default();
+            self.left_handed = defaults.left_handed;
+            self.finger_drawing = defaults.finger_drawing;
+            self.show_brush_rail = defaults.show_brush_rail;
+            self.debug_hud = defaults.debug_hud;
+            self.panel_opacity = f32::from(defaults.panel_opacity_percent) / 100.0;
+            preferences_changed = true;
+        }
+        ui.small("Resets interface controls only; drawings and brushes are kept.");
         if ui
             .button("Reset brush, color and layer panel positions")
             .clicked()

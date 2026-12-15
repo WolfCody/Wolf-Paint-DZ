@@ -30,7 +30,7 @@ impl Default for EditorPreferences {
             finger_drawing: true,
             show_brush_rail: true,
             debug_hud: false,
-            panel_opacity_percent: (super::DEFAULT_PANEL_OPACITY * 100.0) as u8,
+            panel_opacity_percent: (super::DEFAULT_PANEL_OPACITY * 100.0).round() as u8,
             stabilizer_level: 0,
         }
     }
@@ -79,10 +79,10 @@ fn decode(contents: &str) -> EditorPreferences {
                 }
                 delay_ms = Some(value);
             }
-            "left_handed" => result.left_handed = value == "1",
-            "finger_drawing" => result.finger_drawing = value != "0",
-            "show_brush_rail" => result.show_brush_rail = value != "0",
-            "debug_hud" => result.debug_hud = value == "1",
+            "left_handed" if matches!(value, "0" | "1") => result.left_handed = value == "1",
+            "finger_drawing" if matches!(value, "0" | "1") => result.finger_drawing = value == "1",
+            "show_brush_rail" if matches!(value, "0" | "1") => result.show_brush_rail = value == "1",
+            "debug_hud" if matches!(value, "0" | "1") => result.debug_hud = value == "1",
             "panel_opacity_percent" => {
                 if let Ok(value) = value.parse::<u8>() {
                     result.panel_opacity_percent = value.clamp(35, 100);

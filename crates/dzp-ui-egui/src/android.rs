@@ -399,6 +399,7 @@ impl DzpApp {
                     crate::ui::floating_drawers::reset_floating_drawer_positions(ctx);
                     self.window_layout_pending = None;
                     self.window_layout_dirty_since = Some(Instant::now());
+                    self.persist_floating_window_layout(ctx);
                     ctx.request_repaint();
                 }
             }
@@ -454,6 +455,7 @@ impl DzpApp {
                 self.show_welcome(ui);
                 self.show_file_browser_window(ui.ctx());
                 self.show_global_settings(ui.ctx(), safe_area_rect);
+                self.persist_floating_window_layout(ui.ctx());
                 self.process_autosave(ui.ctx());
                 return;
             }
@@ -461,6 +463,7 @@ impl DzpApp {
                 self.show_gallery(ui);
                 self.show_file_browser_window(ui.ctx());
                 self.show_global_settings(ui.ctx(), safe_area_rect);
+                self.persist_floating_window_layout(ui.ctx());
                 self.process_autosave(ui.ctx());
                 return;
             }
