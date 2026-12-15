@@ -1,6 +1,6 @@
 //! Touch UI and transient state for the Rust vector workspace.
 
-use std::path::Path;
+use std::{path::Path, sync::mpsc, time::Duration};
 
 use core_vector::{
     Color, Point, SelectionTarget, rasterize::rasterize_region,
@@ -11,8 +11,11 @@ use eframe::egui;
 
 use crate::{
     vector_view::{PinchGate, PreviewRegion, VectorView},
-    vector_workspace::{Tool, VectorWorkspace},
+    vector_workspace::{SavedRevision, Tool, VectorWorkspace},
 };
+
+const AUTOSAVE_DELAY: f64 = 3.0;
+const AUTOSAVE_RETRY: f64 = 12.0;
 
 pub(crate) struct VectorEditor {
     workspace: VectorWorkspace,
@@ -31,6 +34,11 @@ pub(crate) struct VectorEditor {
     texture: Option<egui::TextureHandle>,
     redraw: bool,
     error: Option<String>,
+    autosave_error: Option<String>,
+    autosave_due: Option<f64>,
+    saving: Option<mpsc::Receiver<Result<SavedRevision, String>>>,
+    close_after_save: bool,
+    was_focused: bool,
 }
 
 enum Gesture {
@@ -64,6 +72,11 @@ impl VectorEditor {
             texture: None,
             redraw: true,
             error: None,
+            autosave_error: None,
+            autosave_due: None,
+            saving: None,
+            close_after_save: false,
+            was_focused: true,
         }
     }
 
@@ -72,7 +85,9 @@ impl VectorEditor {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, directory: &Path) -> bool {
         let popup_before = egui::Popup::is_any_open(ui.ctx());
         let button = |label| egui::Button::new(label).min_size(egui::vec2(48.0, 48.0));
-        let mut go_back = false;
+        let now = ui.input(|input| input.time);
+        self.poll_autosave(now);
+        let mut go_back = self.close_after_save && self.saving.is_none();
         let mut save = false;
         let mut history = None;
         let mut recolor = None;
@@ -88,14 +103,18 @@ impl VectorEditor {
                 self.repaint_color = [color.red, color.green, color.blue, color.alpha];
             }
         }
-        let idle = self.gesture.is_none() && !self.pinch.blocks_editing();
+        let idle = self.gesture.is_none() && !self.pinch.blocks_editing() && !self.close_after_save;
         egui::Panel::top("dzp-vector-toolbar")
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.horizontal(|ui| {
-                    go_back = ui.add(button("Back")).clicked();
-                    save = ui.add_enabled(idle, button("Save")).clicked();
+                    go_back |= ui
+                        .add_enabled(!self.close_after_save, button("Back"))
+                        .clicked();
+                    save = ui
+                        .add_enabled(idle && self.saving.is_none(), button("Save"))
+                        .clicked();
                     if ui
                         .add_enabled(idle && self.workspace.session.can_undo(), button("Undo"))
                         .clicked()
@@ -201,13 +220,18 @@ impl VectorEditor {
                         }
                     });
                 });
-                let message = self.error.as_deref().unwrap_or(match self.tool {
-                    Tool::Select => "Tap to select a shape, or drag to move it.",
-                    Tool::Pen | Tool::Line => "Drag on the canvas to draw an editable path.",
-                    Tool::Rectangle | Tool::Ellipse => {
-                        "Drag corner to corner to add a filled shape."
-                    }
-                });
+                let message = self
+                    .error
+                    .as_deref()
+                    .or(self.autosave_error.as_deref())
+                    .or(self.saving.is_some().then_some("Saving vector…"))
+                    .unwrap_or(match self.tool {
+                        Tool::Select => "Tap to select a shape, or drag to move it.",
+                        Tool::Pen | Tool::Line => "Drag on the canvas to draw an editable path.",
+                        Tool::Rectangle | Tool::Ellipse => {
+                            "Drag corner to corner to add a filled shape."
+                        }
+                    });
                 ui.add(egui::Label::new(message).truncate())
                     .on_hover_text(message);
             });
@@ -229,10 +253,19 @@ impl VectorEditor {
 
         if go_back {
             self.cancel_gesture();
+            if self.saving.is_some() {
+                self.close_after_save = true;
+                go_back = false;
+            } else {
+                self.close_after_save = false;
+            }
         }
         if (save || go_back) && self.workspace.dirty() {
             match self.workspace.save(directory) {
-                Ok(_) => self.error = None,
+                Ok(_) => {
+                    self.error = None;
+                    self.autosave_error = None;
+                }
                 Err(error) => {
                     self.error = Some(format!("Could not save vector: {error}"));
                     go_back = false;
@@ -252,7 +285,8 @@ impl VectorEditor {
                 );
                 let size = self.workspace.doc().canvas();
                 let document = egui::vec2(size.width() as f32, size.height() as f32);
-                let popup = popup_before || egui::Popup::is_any_open(ui.ctx());
+                let popup =
+                    self.close_after_save || popup_before || egui::Popup::is_any_open(ui.ctx());
                 self.navigate(ui, area, document, popup);
                 let (canvas, scale) = self.view.canvas(area, document);
                 let response = ui.interact(
@@ -263,7 +297,80 @@ impl VectorEditor {
                 self.input(ui, canvas, scale, &response, popup);
                 self.paint(ui, area, canvas, document, scale);
             });
+        let focused = ui.input(|input| input.focused);
+        let losing_focus = self.was_focused && !focused;
+        self.was_focused = focused;
+        if losing_focus && self.workspace.needs_autosave() {
+            self.autosave_due = Some(now);
+        }
+        self.schedule_autosave(ui.ctx(), directory, now);
         false
+    }
+
+    fn poll_autosave(&mut self, now: f64) {
+        let Some(receiver) = self.saving.as_ref() else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Vector save worker stopped".into()),
+        };
+        self.saving = None;
+        match result {
+            Ok(saved) => {
+                self.workspace.accept_save(saved);
+                self.autosave_error = None;
+            }
+            Err(error) => self.autosave_failed(now, error),
+        }
+    }
+
+    fn autosave_failed(&mut self, now: f64, error: String) {
+        self.autosave_error = Some(format!("Autosave failed: {error}"));
+        self.autosave_due = Some(now + AUTOSAVE_RETRY);
+    }
+
+    fn schedule_autosave(&mut self, ctx: &egui::Context, directory: &Path, now: f64) {
+        if !self.workspace.needs_autosave() {
+            self.autosave_due = None;
+            return;
+        }
+        if self.saving.is_some() || self.close_after_save {
+            return;
+        }
+        let due = *self.autosave_due.get_or_insert(now + AUTOSAVE_DELAY);
+        if now < due {
+            ctx.request_repaint_after(Duration::from_secs_f64(due - now));
+            return;
+        }
+        if self.gesture.is_some() || self.pinch.blocks_editing() || self.texture.is_none() {
+            // Resume on the next input/preview update, not on a busy repaint loop.
+            return;
+        }
+        self.autosave_due = None;
+        let pending = match self.workspace.prepare_save(directory) {
+            Ok(pending) => pending,
+            Err(error) => {
+                self.autosave_failed(now, error);
+                ctx.request_repaint_after(Duration::from_secs_f64(AUTOSAVE_RETRY));
+                return;
+            }
+        };
+        let (send, receive) = mpsc::sync_channel(1);
+        let repaint = ctx.clone();
+        match std::thread::Builder::new()
+            .name("dzp-vector-save".into())
+            .spawn(move || {
+                let _ = send.send(pending.write());
+                repaint.request_repaint();
+            }) {
+            Ok(_) => self.saving = Some(receive),
+            Err(error) => {
+                self.autosave_failed(now, error.to_string());
+                ctx.request_repaint_after(Duration::from_secs_f64(AUTOSAVE_RETRY));
+            }
+        }
     }
 
     fn navigate(&mut self, ui: &egui::Ui, area: egui::Rect, document: egui::Vec2, popup: bool) {
@@ -580,12 +687,50 @@ impl VectorEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("dzp-vector-{label}-{}", std::process::id()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn drain_save(editor: &mut VectorEditor, now: f64) {
+        let wait = Instant::now();
+        while editor.saving.is_some() && wait.elapsed() < Duration::from_secs(5) {
+            editor.poll_autosave(now);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(editor.saving.is_none());
+    }
 
     fn frame(
         ctx: &egui::Context,
         editor: &mut VectorEditor,
         events: Vec<egui::Event>,
         focused: bool,
+    ) -> egui::FullOutput {
+        frame_at(ctx, editor, events, focused, Path::new("."), None)
+    }
+
+    fn frame_at(
+        ctx: &egui::Context,
+        editor: &mut VectorEditor,
+        events: Vec<egui::Event>,
+        focused: bool,
+        directory: &Path,
+        time: Option<f64>,
     ) -> egui::FullOutput {
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -595,10 +740,11 @@ mod tests {
                 )),
                 events,
                 focused,
+                time,
                 ..Default::default()
             },
             |ui| {
-                assert!(!editor.show(ui, Path::new(".")));
+                assert!(!editor.show(ui, directory));
             },
         );
         output.textures_delta.clear();
@@ -615,6 +761,121 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             },
         ]
+    }
+
+    #[test]
+    fn focus_loss_checkpoints_only_committed_objects_and_new_blank_canvas_stays_out_of_gallery() {
+        let dir = Scratch::new("focus-save");
+        let ctx = egui::Context::default();
+        let workspace =
+            VectorWorkspace::new("Checkpoint", core_model::CanvasSize::new(400, 400).unwrap())
+                .unwrap();
+        let mut editor = VectorEditor::new(workspace);
+        frame_at(&ctx, &mut editor, vec![], true, &dir.0, Some(0.0));
+        frame_at(&ctx, &mut editor, vec![], true, &dir.0, Some(4.0));
+        assert!(!editor.workspace.needs_autosave());
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+        editor
+            .workspace
+            .add(
+                Tool::Rectangle,
+                Point::new(50.0, 50.0),
+                Point::new(100.0, 100.0),
+                vec![],
+                Color::BLACK,
+                4.0,
+            )
+            .unwrap();
+        editor.redraw = true;
+        let start = editor.last_canvas.unwrap().center();
+        let end = start + egui::vec2(50.0, 10.0);
+        frame_at(
+            &ctx,
+            &mut editor,
+            pointer(start, true),
+            true,
+            &dir.0,
+            Some(4.1),
+        );
+        frame_at(
+            &ctx,
+            &mut editor,
+            vec![egui::Event::PointerMoved(end)],
+            true,
+            &dir.0,
+            Some(4.2),
+        );
+        assert!(editor.gesture.is_some());
+        assert!(editor.saving.is_none());
+        frame_at(&ctx, &mut editor, vec![], false, &dir.0, Some(4.3));
+        assert!(editor.gesture.is_none());
+        drain_save(&mut editor, 4.3);
+        assert!(
+            editor.autosave_error.is_none(),
+            "{:?}",
+            editor.autosave_error
+        );
+        assert!(!editor.workspace.dirty());
+        let saved = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut reopened = VectorWorkspace::open(&saved).unwrap();
+        assert_eq!(reopened.doc().node_count(), 1);
+        assert!(reopened.pick(Point::new(75.0, 75.0), 2.0).unwrap());
+        assert!(reopened.recolor(Color::rgba(0, 50, 80, 255)).unwrap());
+    }
+
+    #[test]
+    fn failed_timed_checkpoint_retains_the_edit_and_retries_after_backoff() {
+        let dir = Scratch::new("retry");
+        let blocked = dir.0.join("vectors");
+        std::fs::write(&blocked, b"not a directory").unwrap();
+        let ctx = egui::Context::default();
+        let mut workspace =
+            VectorWorkspace::new("Retry", core_model::CanvasSize::new(400, 400).unwrap()).unwrap();
+        workspace
+            .add(
+                Tool::Rectangle,
+                Point::new(5.0, 5.0),
+                Point::new(20.0, 20.0),
+                vec![],
+                Color::BLACK,
+                4.0,
+            )
+            .unwrap();
+        let mut editor = VectorEditor::new(workspace);
+        frame_at(&ctx, &mut editor, vec![], true, &blocked, Some(0.0));
+        frame_at(
+            &ctx,
+            &mut editor,
+            vec![],
+            true,
+            &blocked,
+            Some(AUTOSAVE_DELAY),
+        );
+        assert!(editor.autosave_error.is_some());
+        assert!(editor.workspace.needs_autosave());
+        assert_eq!(std::fs::read(&blocked).unwrap(), b"not a directory");
+        std::fs::remove_file(&blocked).unwrap();
+        frame_at(
+            &ctx,
+            &mut editor,
+            vec![],
+            true,
+            &blocked,
+            Some(AUTOSAVE_DELAY + 1.0),
+        );
+        assert!(editor.saving.is_none());
+        assert!(!blocked.exists());
+        let retry = AUTOSAVE_DELAY + AUTOSAVE_RETRY;
+        frame_at(&ctx, &mut editor, vec![], true, &blocked, Some(retry));
+        drain_save(&mut editor, retry);
+        assert!(editor.autosave_error.is_none());
+        assert!(!editor.workspace.dirty());
+        assert_eq!(std::fs::read_dir(&blocked).unwrap().count(), 1);
     }
 
     #[test]
@@ -768,7 +1029,11 @@ mod tests {
 
     #[test]
     fn real_canvas_drag_commits_one_vector_and_focus_loss_cancels_the_next() {
+        let dir = Scratch::new("focus-cancel");
         let ctx = egui::Context::default();
+        let frame = |ctx: &egui::Context, editor: &mut VectorEditor, events, focused| {
+            frame_at(ctx, editor, events, focused, &dir.0, None)
+        };
         let workspace =
             VectorWorkspace::new("UI test", core_model::CanvasSize::new(320, 400).unwrap())
                 .unwrap();
@@ -801,6 +1066,7 @@ mod tests {
         assert!(editor.gesture.is_some());
         frame(&ctx, &mut editor, vec![], false);
         assert!(editor.gesture.is_none());
+        drain_save(&mut editor, 0.0);
         frame(&ctx, &mut editor, pointer(end, false), true);
         assert_eq!(editor.workspace.doc().node_count(), 1);
     }

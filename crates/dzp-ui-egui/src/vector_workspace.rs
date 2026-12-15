@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use core_model::CanvasSize;
-use core_session::vector_project::{open_vector_project, save_vector_session};
+use core_session::vector_project::{VectorProjectSnapshot, open_vector_project};
 use core_vector::{
     AffineTransform, Color, EllipseGeometry, HitTestOptions, LineGeometry, NodeKind, NodeStyle,
     Point, RectGeometry, StrokeCap, StrokeJoin, StrokeStyle, VectorDocument,
@@ -23,7 +23,8 @@ pub(crate) enum Tool {
 pub(crate) struct VectorWorkspace {
     pub(crate) session: VectorTransformSession,
     path: Option<PathBuf>,
-    dirty: bool,
+    revision: u64,
+    saved_revision: Option<u64>,
 }
 
 impl VectorWorkspace {
@@ -32,7 +33,8 @@ impl VectorWorkspace {
         Ok(Self {
             session: VectorTransformSession::new(document),
             path: None,
-            dirty: true,
+            revision: 0,
+            saved_revision: None,
         })
     }
 
@@ -41,7 +43,8 @@ impl VectorWorkspace {
         let candidate = Self {
             session: VectorTransformSession::new(document),
             path: Some(path.to_owned()),
-            dirty: false,
+            revision: 0,
+            saved_revision: Some(0),
         };
         // Keep the old canvas intact if a project uses features not yet displayed.
         candidate.preview(384)?;
@@ -49,7 +52,18 @@ impl VectorWorkspace {
     }
 
     pub(crate) fn dirty(&self) -> bool {
-        self.dirty
+        self.saved_revision != Some(self.revision)
+    }
+
+    /// Do not create a gallery entry for a new, untouched canvas.
+    pub(crate) fn needs_autosave(&self) -> bool {
+        self.revision != 0 && self.dirty()
+    }
+
+    fn note_change(&mut self, changed: bool) {
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub(crate) fn doc(&self) -> &VectorDocument {
@@ -117,7 +131,7 @@ impl VectorWorkspace {
         self.session
             .add_shape(kind, style)
             .map_err(|error| error.to_string())?;
-        self.dirty = true;
+        self.note_change(true);
         Ok(true)
     }
 
@@ -148,7 +162,7 @@ impl VectorWorkspace {
             .session
             .commit_transform()
             .map_err(|error| error.to_string())?;
-        self.dirty |= changed;
+        self.note_change(changed);
         Ok(changed)
     }
 
@@ -163,7 +177,7 @@ impl VectorWorkspace {
             .session
             .recolor_selected(color)
             .map_err(|error| error.to_string())?;
-        self.dirty |= changed;
+        self.note_change(changed);
         Ok(changed)
     }
 
@@ -172,35 +186,68 @@ impl VectorWorkspace {
             .session
             .delete_selected()
             .map_err(|error| error.to_string())?;
-        self.dirty |= changed;
+        self.note_change(changed);
         Ok(changed)
     }
 
     pub(crate) fn undo(&mut self) -> Result<bool, String> {
         let changed = self.session.undo().map_err(|error| error.to_string())?;
-        self.dirty |= changed;
+        self.note_change(changed);
         Ok(changed)
     }
 
     pub(crate) fn redo(&mut self) -> Result<bool, String> {
         let changed = self.session.redo().map_err(|error| error.to_string())?;
-        self.dirty |= changed;
+        self.note_change(changed);
         Ok(changed)
     }
 
-    pub(crate) fn save(&mut self, directory: &Path) -> Result<PathBuf, String> {
-        self.session
-            .committed_document()
+    pub(crate) fn prepare_save(&self, directory: &Path) -> Result<PendingSave, String> {
+        let snapshot = VectorProjectSnapshot::from_session(&self.session)
             .map_err(|error| error.to_string())?;
         let path = match &self.path {
             Some(path) => path.clone(),
             None => unused_project_path(directory, self.doc().name())?,
         };
+        Ok(PendingSave {
+            snapshot,
+            stamp: SavedRevision {
+                path,
+                revision: self.revision,
+            },
+        })
+    }
+
+    pub(crate) fn accept_save(&mut self, saved: SavedRevision) {
+        self.path = Some(saved.path);
+        self.saved_revision = Some(saved.revision);
+    }
+
+    pub(crate) fn save(&mut self, directory: &Path) -> Result<PathBuf, String> {
         self.preview(384)?;
-        save_vector_session(&path, &self.session).map_err(|error| error.to_string())?;
-        self.path = Some(path.clone());
-        self.dirty = false;
+        let saved = self.prepare_save(directory)?.write()?;
+        let path = saved.path.clone();
+        self.accept_save(saved);
         Ok(path)
+    }
+}
+
+pub(crate) struct PendingSave {
+    snapshot: VectorProjectSnapshot,
+    stamp: SavedRevision,
+}
+
+pub(crate) struct SavedRevision {
+    path: PathBuf,
+    revision: u64,
+}
+
+impl PendingSave {
+    pub(crate) fn write(self) -> Result<SavedRevision, String> {
+        self.snapshot
+            .write(&self.stamp.path)
+            .map_err(|error| error.to_string())?;
+        Ok(self.stamp)
     }
 }
 
@@ -244,6 +291,43 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn slow_autosave_cleans_only_its_captured_revision_and_reuses_the_path() {
+        let dir = Scratch::new();
+        let mut work =
+            VectorWorkspace::new("checkpoint", CanvasSize::new(160, 160).unwrap()).unwrap();
+        assert!(!work.needs_autosave());
+        for x in [8.0, 24.0] {
+            work.add(
+                Tool::Rectangle,
+                Point::new(x, 5.0),
+                Point::new(x + 10.0, 15.0),
+                vec![],
+                Color::BLACK,
+                4.0,
+            )
+            .unwrap();
+            if x == 8.0 {
+                assert!(work.needs_autosave());
+                work.begin_move().unwrap();
+                work.preview_move(Point::new(12.0, 0.0)).unwrap();
+                assert!(work.prepare_save(&dir.0).is_err());
+                work.cancel_move();
+            }
+        }
+        let older = work.prepare_save(&dir.0).unwrap();
+        assert!(work.delete().unwrap());
+        let saved = older.write().unwrap();
+        let path = saved.path.clone();
+        assert_eq!(VectorWorkspace::open(&path).unwrap().doc().node_count(), 2);
+        work.accept_save(saved);
+        assert!(work.needs_autosave());
+        assert_eq!(work.save(&dir.0).unwrap(), path);
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+        assert_eq!(VectorWorkspace::open(&path).unwrap().doc().node_count(), 1);
+        assert!(!work.dirty());
     }
 
     #[test]

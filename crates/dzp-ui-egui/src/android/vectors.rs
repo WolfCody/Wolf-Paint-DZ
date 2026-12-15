@@ -59,6 +59,7 @@ impl DzpApp {
             return;
         };
         if editor.show(ui, &directory) {
+            self.vector_editor = None;
             self.open_vector_gallery(self.vector_browser_return);
             ui.ctx().request_repaint();
         }
