@@ -1283,7 +1283,7 @@ fn inverse_linear_components(transform: AffineTransform) -> Option<(f64, f64, f6
         .then_some((inverse_a, inverse_b, inverse_c, inverse_d))
 }
 
-fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
+pub(super) fn path_for_node(node: &VectorNode) -> Result<Option<PathGeometry>> {
     match &node.kind {
         NodeKind::Path(path) => {
             let mut commands = Vec::new();

@@ -41,6 +41,15 @@
 
 ### 3.3 Styling and rasterization
 
+The first renderer is `core_vector::rasterize::rasterize_tile`. It renders solid
+fills and solid strokes for the editable shape/path nodes into bounded,
+premultiplied RGBA8 canvas tiles with tiny-skia (no PNG or network features).
+It uses the model's fill rule, group transforms, layer visibility and layer
+opacity, and returns explicit errors for unsupported text, opaque SVG, dashed
+strokes and out-of-budget tiles. Derived pixels are not persisted as vector
+objects. This is a renderer API, not an Android editing mode; the Vector
+workspace remains unavailable until editable save/open and history exist.
+
 - Add gradient resources (linear/radial), stroke joins/caps/dashes, opacity and clipping/mask representation.
 - Add deterministic CPU rasterization into bounded raster tiles using the architecture-approved renderer.
 - Keep raster conversion one-way unless the user explicitly converts the editable object; never silently replace vector truth with raster output.
