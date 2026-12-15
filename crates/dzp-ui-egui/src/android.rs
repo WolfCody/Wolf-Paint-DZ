@@ -1030,7 +1030,26 @@ impl DzpApp {
                     .round()
                     .clamp(1.0, 8192.0) as u32;
 
+                // Route input after overlays register their widgets, but before
+                // uploading the canvas so ordinary strokes appear in this frame.
+                // On the first frame or a resize, prepare the viewport first so
+                // input is mapped using the new surface dimensions.
+                let viewport_ready = self.runtime.frame_size() == [width, height];
+                let input_error = if viewport_ready {
+                    let previous_error = self.last_error.take();
+                    self.route_canvas_pointer(ui, &response);
+                    std::mem::replace(&mut self.last_error, previous_error)
+                } else {
+                    None
+                };
                 self.update_canvas_texture(ui.ctx(), frame, width, height);
+                if !viewport_ready {
+                    self.route_canvas_pointer(ui, &response);
+                } else if let Some(error) = input_error {
+                    // A successful texture upload clears the previous error,
+                    // not an input error reported during this frame.
+                    self.last_error = Some(error);
+                }
                 let canvas_texture_id = self
                     .gl_texture_id
                     .or_else(|| self.texture.as_ref().map(TextureHandle::id));
@@ -1055,10 +1074,6 @@ impl DzpApp {
                         self.runtime.presentation_buffer_bytes(),
                     );
                 }
-
-                // Input is routed after overlays have registered their widgets,
-                // so a contact beginning on a brush slider cannot become a stroke.
-                self.route_canvas_pointer(ui, &response);
 
                 if let Some(error) = &self.last_error {
                     ui.painter().text(
