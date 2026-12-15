@@ -287,7 +287,7 @@ pub fn show_settings_sheet(
         .fixed_pos(panel_position)
         .show(ctx, |ui| {
             egui::Frame::default()
-                .fill(Color32::from_rgb(34, 41, 50))
+                .fill(Color32::from_rgb(32, 32, 35))
                 .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(44)))
                 .corner_radius(16.0)
                 .inner_margin(egui::Margin::same(12))

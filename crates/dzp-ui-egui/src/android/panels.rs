@@ -895,16 +895,24 @@ impl DzpApp {
         let mut preferences_changed = false;
 
         ui.heading("Interface");
-        ui.checkbox(&mut self.left_handed, "Left-handed interface");
-        ui.checkbox(&mut self.finger_drawing, "Draw with finger");
-        ui.checkbox(
-            &mut self.show_brush_rail,
-            "Show brush size and opacity controls",
-        );
+        preferences_changed |= ui
+            .checkbox(&mut self.left_handed, "Left-handed interface")
+            .changed();
+        preferences_changed |= ui
+            .checkbox(&mut self.finger_drawing, "Draw with finger")
+            .changed();
+        preferences_changed |= ui
+            .checkbox(
+                &mut self.show_brush_rail,
+                "Show brush size and opacity controls",
+            )
+            .changed();
         if ui.button("Reset Size/Opacity control position").clicked() {
             crate::ui::side_brush_rail::reset_rail_position(ui.ctx());
         }
-        ui.checkbox(&mut self.debug_hud, "Show performance diagnostics");
+        preferences_changed |= ui
+            .checkbox(&mut self.debug_hud, "Show performance diagnostics")
+            .changed();
 
         let mut fullscreen = self.fullscreen;
         if ui.checkbox(&mut fullscreen, "Fullscreen canvas").changed() {
@@ -912,9 +920,9 @@ impl DzpApp {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
-        ui.add(
-            egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"),
-        );
+        preferences_changed |= ui
+            .add(egui::Slider::new(&mut self.panel_opacity, 0.35..=1.0).text("Floating panel opacity"))
+            .changed();
 
         ui.separator();
         ui.heading("Gestures");
@@ -947,16 +955,6 @@ impl DzpApp {
             f32::from(self.quick_eyedropper_delay_ms) / 1_000.0
         ));
 
-        if preferences_changed {
-            let snapshot = preferences::EditorPreferences {
-                quick_eyedropper_enabled: self.quick_eyedropper_enabled,
-                quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
-            };
-            if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
-                self.last_error = Some(format!("Unable to save editor preferences: {error}"));
-            }
-        }
-
         ui.separator();
         ui.heading("Drawing");
         let mut stabilizer = self.stabilizer_level;
@@ -965,6 +963,7 @@ impl DzpApp {
             .changed()
         {
             self.stabilizer_level = stabilizer;
+            preferences_changed = true;
             self.stroke_filter =
                 OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilizer));
             self.stroke_filter.reset();
@@ -991,6 +990,21 @@ impl DzpApp {
             "Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.",
         );
 
+        if preferences_changed {
+            let snapshot = preferences::EditorPreferences {
+                quick_eyedropper_enabled: self.quick_eyedropper_enabled,
+                quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
+                left_handed: self.left_handed,
+                finger_drawing: self.finger_drawing,
+                show_brush_rail: self.show_brush_rail,
+                debug_hud: self.debug_hud,
+                panel_opacity_percent: (self.panel_opacity * 100.0).round() as u8,
+                stabilizer_level: self.stabilizer_level,
+            };
+            if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
+                self.last_error = Some(format!("Unable to save editor preferences: {error}"));
+            }
+        }
         reset_panel_layout
     }
 }

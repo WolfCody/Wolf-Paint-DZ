@@ -27,6 +27,7 @@ mod persistence;
 mod preferences;
 mod presentation;
 mod storage;
+mod theme;
 use crate::touch;
 
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
@@ -175,15 +176,7 @@ impl DzpApp {
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(25, 30, 37);
-        visuals.window_fill = Color32::from_rgb(36, 43, 52);
-        visuals.extreme_bg_color = Color32::from_rgb(16, 20, 25);
-        visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(31, 38, 47);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(43, 54, 66);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 70, 85);
-        visuals.selection.bg_fill = Color32::from_rgb(74, 94, 111);
-        context.egui_ctx.set_visuals(visuals);
+        context.egui_ctx.set_visuals(theme::visuals());
 
         context.egui_ctx.global_style_mut(|style| {
             style.spacing.interact_size = egui::Vec2::splat(48.0);
@@ -211,8 +204,8 @@ impl DzpApp {
             gl_texture_id: None,
             gl_context: None,
             gl_texture_size: [0, 0],
-            panel_opacity: DEFAULT_PANEL_OPACITY,
-            finger_drawing: true,
+            panel_opacity: f32::from(editor_preferences.panel_opacity_percent) / 100.0,
+            finger_drawing: editor_preferences.finger_drawing,
             quick_eyedropper_enabled: editor_preferences.quick_eyedropper_enabled,
             quick_eyedropper_delay_ms: editor_preferences.quick_eyedropper_delay_ms,
             quick_eyedropper_press: None,
@@ -224,8 +217,10 @@ impl DzpApp {
             window_layout_dirty_since: None,
             frame_render_ms: 0.0,
             frame_copy_ms: 0.0,
-            stroke_filter: OneEuroFilter2D::default(),
-            stabilizer_level: 0,
+            stroke_filter: OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(
+                editor_preferences.stabilizer_level,
+            )),
+            stabilizer_level: editor_preferences.stabilizer_level,
             stylus_guard: StylusGuard::default(),
             active_pointer_tool: None,
             active_native_pointer_id: None,
@@ -238,7 +233,7 @@ impl DzpApp {
             rename_layer: None,
             show_brush: false,
             show_settings: false,
-            show_brush_rail: true,
+            show_brush_rail: editor_preferences.show_brush_rail,
             brush_profile: 1,
             show_new_document_dialog: false,
             new_document_name: "Untitled".to_owned(),
@@ -255,9 +250,9 @@ impl DzpApp {
             multi_touch_active: false,
             last_gesture_pivot: None,
             focus_restore: None,
-            left_handed: false,
+            left_handed: editor_preferences.left_handed,
             touch_style_phone: None,
-            debug_hud: false,
+            debug_hud: editor_preferences.debug_hud,
             fullscreen: false,
         })
     }
@@ -381,6 +376,35 @@ impl DzpApp {
         crate::ui::layout::android_safe_content_rect(screen_rect, native_content_rect)
     }
 
+    fn show_global_settings(&mut self, ctx: &egui::Context, safe_area_rect: egui::Rect) {
+        if self.show_settings {
+            let mut reset_panel_layout = false;
+            let close_requested =
+                crate::ui::floating_drawers::show_settings_sheet(ctx, safe_area_rect, |ui| {
+                    reset_panel_layout = self.show_editor_settings_panel(ui);
+                });
+            if close_requested {
+                self.show_settings = false;
+            }
+
+            if reset_panel_layout {
+                if let Some(viewport) = self
+                    .floating_windows
+                    .as_ref()
+                    .map(crate::floating_windows::FloatingWindowManager::viewport)
+                {
+                    self.floating_windows = Some(
+                        crate::floating_windows::FloatingWindowManager::new(viewport),
+                    );
+                    crate::ui::floating_drawers::reset_floating_drawer_positions(ctx);
+                    self.window_layout_pending = None;
+                    self.window_layout_dirty_since = Some(Instant::now());
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
     fn ui_in_safe_area(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let safe_area_rect = ui.max_rect();
         let viewport = crate::floating_windows::WindowRect {
@@ -429,12 +453,14 @@ impl DzpApp {
             AppScreen::Welcome => {
                 self.show_welcome(ui);
                 self.show_file_browser_window(ui.ctx());
+                self.show_global_settings(ui.ctx(), safe_area_rect);
                 self.process_autosave(ui.ctx());
                 return;
             }
             AppScreen::Gallery => {
                 self.show_gallery(ui);
                 self.show_file_browser_window(ui.ctx());
+                self.show_global_settings(ui.ctx(), safe_area_rect);
                 self.process_autosave(ui.ctx());
                 return;
             }
@@ -910,32 +936,8 @@ impl DzpApp {
             self.show_color_picker = open;
         }
 
-        if self.show_settings {
-            let mut reset_panel_layout = false;
-            let close_requested =
-                crate::ui::floating_drawers::show_settings_sheet(ui.ctx(), safe_area_rect, |ui| {
-                    reset_panel_layout = self.show_editor_settings_panel(ui);
-                });
-            if close_requested {
-                self.show_settings = false;
-            }
-
-            if reset_panel_layout {
-                if let Some(viewport) = self
-                    .floating_windows
-                    .as_ref()
-                    .map(crate::floating_windows::FloatingWindowManager::viewport)
-                {
-                    self.floating_windows = Some(
-                        crate::floating_windows::FloatingWindowManager::new(viewport),
-                    );
-                    crate::ui::floating_drawers::reset_floating_drawer_positions(ui.ctx());
-                    self.window_layout_pending = None;
-                    self.window_layout_dirty_since = Some(Instant::now());
-                    ui.ctx().request_repaint();
-                }
-            }
-        }
+        let settings_owned_frame = self.show_settings;
+        self.show_global_settings(ui.ctx(), safe_area_rect);
 
         if let (Some(position), Some(windows)) = (
             ui.ctx().input(|input| input.pointer.interact_pos()),
@@ -955,6 +957,7 @@ impl DzpApp {
 
         let mut rail_preview_size = None;
         if self.show_brush_rail
+            && !settings_owned_frame
             && !self.runtime.has_active_stroke()
             && !self.show_brush
             && !self.show_layers
@@ -996,6 +999,7 @@ impl DzpApp {
         // Draw this after movable floating controls so the Settings shortcut remains
         // reachable even when a user drags the Size/Opacity shelf near the top edge.
         if compact_mobile_layout
+            && !settings_owned_frame
             && !self.show_settings
             && crate::ui::top_bar::show_compact_settings_button(
                 ui.ctx(),
@@ -1058,7 +1062,15 @@ impl DzpApp {
 
                 // Input is routed after overlays have registered their widgets,
                 // so a contact beginning on a brush slider cannot become a stroke.
-                self.route_canvas_pointer(ui, &response);
+                if settings_owned_frame || self.show_settings {
+                    let _ = android_input::take_samples();
+                    self.cancel_canvas_pointer_stroke();
+                    self.stylus_guard.cancel_all();
+                    self.multi_touch_active = false;
+                    self.last_gesture_pivot = None;
+                } else {
+                    self.route_canvas_pointer(ui, &response);
+                }
 
                 if let Some(error) = &self.last_error {
                     ui.painter().text(

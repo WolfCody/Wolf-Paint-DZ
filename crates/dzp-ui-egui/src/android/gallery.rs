@@ -7,58 +7,77 @@ impl DzpApp {
         let mut next_screen = None;
         let mut open_external = false;
         egui::Panel::top("dzp-welcome-top")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .frame(egui::Frame::default().fill(theme::SURFACE))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new("DZP").strong());
-                    ui.label("Dzek Wolf Paint");
+                    ui.heading(RichText::new("DZP").strong().color(theme::ACCENT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("OFFLINE")
-                                .small()
-                                .color(Color32::from_rgb(132, 157, 176)),
-                        );
+                        if ui.button("Settings").clicked() {
+                            self.show_settings = true;
+                        }
+                        ui.small("OFFLINE");
                     });
                 });
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
+            .frame(egui::Frame::default().fill(theme::BACKGROUND))
             .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space((ui.available_height() * 0.16).max(32.0));
-                    ui.label(
-                        RichText::new("DZP")
-                            .size(54.0)
-                            .strong()
-                            .color(Color32::from_rgb(205, 216, 225)),
-                    );
-                    ui.label(
-                        RichText::new("Dzek Wolf Paint")
-                            .size(22.0)
-                            .color(Color32::from_rgb(151, 168, 183)),
-                    );
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new("A quiet, offline raster studio.")
-                            .color(Color32::from_rgb(132, 146, 160)),
-                    );
-                    ui.add_space(28.0);
-                    if ui.button("Start drawing").clicked() {
-                        next_screen = Some(AppScreen::Editor);
-                    }
-                    if ui.button("Open gallery").clicked() {
-                        next_screen = Some(AppScreen::Gallery);
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.file_transfer_in_progress,
-                            egui::Button::new("Open .rpx project…"),
-                        )
-                        .clicked()
-                    {
-                        open_external = true;
-                    }
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(20.0);
+                        ui.label(
+                            RichText::new("WOLF PAINT")
+                                .size(32.0)
+                                .strong()
+                                .color(theme::TEXT),
+                        );
+                        ui.label(RichText::new("JACK GRAPHITE").color(theme::ACCENT));
+                        ui.label(
+                            RichText::new("Your private creative space")
+                                .color(theme::MUTED),
+                        );
+                        ui.add_space(20.0);
+                        let width = (ui.available_width() - 24.0).clamp(1.0, 420.0);
+                        if ui
+                            .add_sized(
+                                [width, 56.0],
+                                egui::Button::new("+ New canvas")
+                                    .fill(Color32::from_rgb(111, 44, 52)),
+                            )
+                            .clicked()
+                        {
+                            self.new_document_name = "Untitled".to_owned();
+                            self.new_canvas_width = "2048".to_owned();
+                            self.new_canvas_height = "2048".to_owned();
+                            self.show_new_document_dialog = true;
+                            next_screen = Some(AppScreen::Gallery);
+                        }
+                        if ui
+                            .add_sized([width, 52.0], egui::Button::new("My gallery"))
+                            .clicked()
+                        {
+                            next_screen = Some(AppScreen::Gallery);
+                        }
+                        if ui
+                            .add_sized([width, 52.0], egui::Button::new("Continue drawing"))
+                            .clicked()
+                        {
+                            next_screen = Some(AppScreen::Editor);
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.file_transfer_in_progress,
+                                egui::Button::new("Open .rpx project…")
+                                    .min_size(egui::vec2(width, 48.0)),
+                            )
+                            .clicked()
+                        {
+                            open_external = true;
+                        }
+                        ui.add_space(16.0);
+                        ui.small("Pure Rust · local projects · no account required");
+                    });
                 });
             });
         if let Some(screen) = next_screen {
@@ -81,43 +100,45 @@ impl DzpApp {
         self.thumbnail_cache
             .retain(|key, _| documents.iter().any(|document| document.handle.raw() == *key));
 
+        let mut go_home = false;
         let mut create_new = false;
         let mut open_document = None;
         let mut close_document = None;
         let mut open_external = false;
 
         egui::Panel::top("dzp-gallery-top")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(19, 24, 31)))
+            .frame(egui::Frame::default().fill(theme::SURFACE))
             .show(ui, |ui| {
-                // Keep gallery actions reachable on narrow portrait displays.
+                ui.horizontal(|ui| {
+                    if ui.button("‹ Home").clicked() {
+                        go_home = true;
+                    }
+                    ui.heading(format!("My gallery ({})", documents.len()));
+                });
                 ui.horizontal_wrapped(|ui| {
-                    ui.heading(
-                        RichText::new("Your documents")
-                            .strong()
-                            .color(Color32::from_rgb(205, 216, 225)),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("+ New document").clicked() {
-                            create_new = true;
-                        }
-                        if ui.button("Saved projects").clicked() {
-                            self.show_saved_projects = true;
-                        }
-                        if ui
-                            .add_enabled(
-                                !self.file_transfer_in_progress,
-                                egui::Button::new("Open from device"),
-                            )
-                            .clicked()
-                        {
-                            open_external = true;
-                        }
-                    });
+                    if ui.button("+ New").clicked() {
+                        create_new = true;
+                    }
+                    if ui.button("Saved").clicked() {
+                        self.show_saved_projects = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.file_transfer_in_progress,
+                            egui::Button::new("Import"),
+                        )
+                        .clicked()
+                    {
+                        open_external = true;
+                    }
+                    if ui.button("Settings").clicked() {
+                        self.show_settings = true;
+                    }
                 });
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(Color32::from_rgb(21, 26, 33)))
+            .frame(egui::Frame::default().fill(theme::BACKGROUND))
             .show(ui, |ui| {
                 if documents.is_empty() {
                     ui.vertical_centered(|ui| {
@@ -133,7 +154,7 @@ impl DzpApp {
                 ui.label(
                     RichText::new("Open documents in this session")
                         .small()
-                        .color(Color32::from_rgb(132, 146, 160)),
+                        .color(theme::MUTED),
                 );
                 if let Some(error) = &self.last_error {
                     ui.colored_label(Color32::from_rgb(255, 150, 150), error);
@@ -141,12 +162,12 @@ impl DzpApp {
                 ui.label(
                     RichText::new("Projects are restored automatically from app storage")
                         .small()
-                        .color(Color32::from_rgb(132, 146, 160)),
+                        .color(theme::MUTED),
                 );
                 ui.add_space(8.0);
-                let columns = if ui.available_width() >= 900.0 {
+                let columns = if ui.available_width() >= 600.0 {
                     3
-                } else if ui.available_width() >= 560.0 {
+                } else if ui.available_width() >= 300.0 {
                     2
                 } else {
                     1
@@ -158,7 +179,7 @@ impl DzpApp {
 
                 egui::ScrollArea::vertical().show_rows(
                     ui,
-                    236.0,
+                    280.0,
                     row_count,
                     |ui, visible_rows| {
                         for row in visible_rows {
@@ -206,43 +227,32 @@ impl DzpApp {
                                         };
 
                                         if let Some(texture) = texture {
-                                            ui.image((texture.id(), egui::vec2(176.0, 132.0)));
+                                            let width = ui.available_width().min(176.0).max(1.0);
+                                            let size = egui::vec2(width, width * 132.0 / 176.0);
+                                            if ui.add(egui::Image::new((texture.id(), size)).sense(Sense::click())).clicked() {
+                                                open_document = Some(document.handle);
+                                            }
                                         } else {
-                                            ui.allocate_ui(egui::vec2(176.0, 132.0), |ui| {
+                                            let width = ui.available_width().min(176.0).max(1.0);
+                                            ui.allocate_ui(egui::vec2(width, width * 132.0 / 176.0), |ui| {
                                                 ui.centered_and_justified(|ui| {
                                                     ui.label("Preview unavailable");
                                                 });
                                             });
                                         }
                                         ui.add_space(6.0);
-                                        ui.horizontal(|ui| {
-                                            ui.strong(&document.name);
-                                            if document.active {
-                                                ui.label(
-                                                    RichText::new("ACTIVE")
-                                                        .small()
-                                                        .color(Color32::from_rgb(132, 177, 153)),
-                                                );
-                                            }
-                                            if document.recovered {
-                                                ui.label(
-                                                    RichText::new("RECOVERED")
-                                                        .small()
-                                                        .color(Color32::from_rgb(234, 185, 104)),
-                                                );
-                                            } else if document.saved {
-                                                ui.label(
-                                                    RichText::new("SAVED")
-                                                        .small()
-                                                        .color(Color32::from_rgb(132, 177, 153)),
-                                                );
-                                            }
-                                        });
-                                        ui.label(format!(
-                                            "{} × {}  ·  {} layers",
-                                            document.width, document.height, document.layer_count
-                                        ));
-                                        ui.horizontal(|ui| {
+                                        ui.add(egui::Label::new(RichText::new(&document.name).strong()).truncate());
+                                        ui.small(format!("{} × {} · {}L", document.width, document.height, document.layer_count));
+                                        if document.recovered {
+                                            ui.small("Recovered");
+                                        } else if document.active {
+                                            ui.small("Active");
+                                        } else if document.saved {
+                                            ui.small("Saved");
+                                        } else {
+                                            ui.small("Local");
+                                        }
+                                        ui.horizontal_wrapped(|ui| {
                                             if ui.button("Open").clicked() {
                                                 open_document = Some(document.handle);
                                             }
@@ -258,6 +268,12 @@ impl DzpApp {
                 );
             });
 
+        if go_home {
+            self.screen = AppScreen::Welcome;
+            self.show_saved_projects = false;
+            self.show_new_document_dialog = false;
+            return;
+        }
         self.show_saved_projects_window(ui.ctx());
 
         if open_external {
@@ -289,6 +305,18 @@ impl DzpApp {
                         ui.add(egui::TextEdit::singleline(&mut self.new_canvas_width).desired_width(88.0));
                         ui.label("Height");
                         ui.add(egui::TextEdit::singleline(&mut self.new_canvas_height).desired_width(88.0));
+                    });
+                    ui.label("Quick sizes");
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, width, height) in [("Square", 2048, 2048), ("Portrait", 1080, 1920), ("Landscape", 1920, 1080), ("4K", 3840, 2160)] {
+                            if ui.button(label).clicked() {
+                                self.new_canvas_width = width.to_string();
+                                self.new_canvas_height = height.to_string();
+                            }
+                        }
+                        if ui.button("Swap ↔").clicked() {
+                            std::mem::swap(&mut self.new_canvas_width, &mut self.new_canvas_height);
+                        }
                     });
                     ui.label("Canvas dimensions are validated by the document engine.");
                     ui.horizontal(|ui| {

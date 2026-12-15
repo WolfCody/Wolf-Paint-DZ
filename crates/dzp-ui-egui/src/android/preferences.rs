@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 const HEADER: &str = "DZP_EDITOR_PREFERENCES_V1";
-const MAX_PREFERENCES_BYTES: u64 = 256;
+const MAX_PREFERENCES_BYTES: u64 = 1024;
 pub(super) const MIN_EYEDROPPER_DELAY_MS: u16 = 250;
 pub(super) const MAX_EYEDROPPER_DELAY_MS: u16 = 1_500;
 
@@ -13,6 +13,12 @@ pub(super) const MAX_EYEDROPPER_DELAY_MS: u16 = 1_500;
 pub(super) struct EditorPreferences {
     pub quick_eyedropper_enabled: bool,
     pub quick_eyedropper_delay_ms: u16,
+    pub left_handed: bool,
+    pub finger_drawing: bool,
+    pub show_brush_rail: bool,
+    pub debug_hud: bool,
+    pub panel_opacity_percent: u8,
+    pub stabilizer_level: u8,
 }
 
 impl Default for EditorPreferences {
@@ -20,6 +26,12 @@ impl Default for EditorPreferences {
         Self {
             quick_eyedropper_enabled: true,
             quick_eyedropper_delay_ms: 600,
+            left_handed: false,
+            finger_drawing: true,
+            show_brush_rail: true,
+            debug_hud: false,
+            panel_opacity_percent: (super::DEFAULT_PANEL_OPACITY * 100.0) as u8,
+            stabilizer_level: 0,
         }
     }
 }
@@ -45,6 +57,7 @@ fn decode(contents: &str) -> EditorPreferences {
 
     let mut enabled = None;
     let mut delay_ms = None;
+    let mut result = EditorPreferences::default();
     for line in lines {
         let Some((key, value)) = line.split_once('=') else {
             return EditorPreferences::default();
@@ -66,6 +79,20 @@ fn decode(contents: &str) -> EditorPreferences {
                 }
                 delay_ms = Some(value);
             }
+            "left_handed" => result.left_handed = value == "1",
+            "finger_drawing" => result.finger_drawing = value != "0",
+            "show_brush_rail" => result.show_brush_rail = value != "0",
+            "debug_hud" => result.debug_hud = value == "1",
+            "panel_opacity_percent" => {
+                if let Ok(value) = value.parse::<u8>() {
+                    result.panel_opacity_percent = value.clamp(35, 100);
+                }
+            }
+            "stabilizer_level" => {
+                if let Ok(value) = value.parse::<u8>() {
+                    result.stabilizer_level = value.min(10);
+                }
+            }
             _ => return EditorPreferences::default(),
         }
     }
@@ -74,6 +101,7 @@ fn decode(contents: &str) -> EditorPreferences {
         (Some(quick_eyedropper_enabled), Some(quick_eyedropper_delay_ms)) => EditorPreferences {
             quick_eyedropper_enabled,
             quick_eyedropper_delay_ms,
+            ..result
         },
         _ => EditorPreferences::default(),
     }
@@ -84,8 +112,20 @@ fn encode(preferences: EditorPreferences) -> String {
         .quick_eyedropper_delay_ms
         .clamp(MIN_EYEDROPPER_DELAY_MS, MAX_EYEDROPPER_DELAY_MS);
     format!(
-        "{HEADER}\nquick_eyedropper_enabled={}\nquick_eyedropper_delay_ms={delay_ms}\n",
-        u8::from(preferences.quick_eyedropper_enabled)
+        concat!(
+            "{}\nquick_eyedropper_enabled={}\nquick_eyedropper_delay_ms={}\n",
+            "left_handed={}\nfinger_drawing={}\nshow_brush_rail={}\ndebug_hud={}\n",
+            "panel_opacity_percent={}\nstabilizer_level={}\n"
+        ),
+        HEADER,
+        u8::from(preferences.quick_eyedropper_enabled),
+        delay_ms,
+        u8::from(preferences.left_handed),
+        u8::from(preferences.finger_drawing),
+        u8::from(preferences.show_brush_rail),
+        u8::from(preferences.debug_hud),
+        preferences.panel_opacity_percent.clamp(35, 100),
+        preferences.stabilizer_level.min(10),
     )
 }
 
@@ -122,8 +162,27 @@ mod tests {
         let preferences = EditorPreferences {
             quick_eyedropper_enabled: false,
             quick_eyedropper_delay_ms: 1_500,
+            left_handed: true,
+            finger_drawing: false,
+            show_brush_rail: false,
+            debug_hud: true,
+            panel_opacity_percent: 75,
+            stabilizer_level: 7,
         };
         assert_eq!(decode(&encode(preferences)), preferences);
+    }
+
+    #[test]
+    fn legacy_preferences_keep_new_defaults() {
+        let legacy = "DZP_EDITOR_PREFERENCES_V1\nquick_eyedropper_enabled=0\nquick_eyedropper_delay_ms=700\n";
+        assert_eq!(
+            decode(legacy),
+            EditorPreferences {
+                quick_eyedropper_enabled: false,
+                quick_eyedropper_delay_ms: 700,
+                ..EditorPreferences::default()
+            }
+        );
     }
 
     #[test]
