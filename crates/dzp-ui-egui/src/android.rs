@@ -557,7 +557,7 @@ impl DzpApp {
         let active_layer_label = dock_layers
             .iter()
             .position(|layer| layer.active)
-            .map(|index| format!("{}/{}", index + 1, dock_layers.len()))
+            .map(|index| format!("{}/{}", dock_layers.len() - index, dock_layers.len()))
             .unwrap_or_else(|| "—".to_owned());
         let mut dock_brush = self.runtime.brush_settings();
         let mut dock_actions = Vec::new();
@@ -568,10 +568,11 @@ impl DzpApp {
             .data(|data| data.get_temp::<bool>(menu_id))
             .unwrap_or(false);
         let mut menu_open = false;
-        let use_bottom_controls = phone_layout
-            && self.show_brush_rail
-            && safe_area_rect.height() >= 420.0
-            && safe_area_rect.width() >= 250.0;
+        let use_bottom_controls = crate::ui::bottom_dock::use_bottom_controls(
+            phone_layout,
+            self.show_brush_rail,
+            safe_area_rect.size(),
+        );
 
         // Reserve actual workspace space instead of painting controls over the canvas.
         egui::Panel::bottom("dzp-paint-tools")

@@ -142,6 +142,7 @@ fn show_primary_actions(
 ) -> bool {
     let mut menu_open = false;
     dock_item(ui, |ui| {
+        ui.spacing_mut().interact_size = vec2(48.0, 48.0);
         let menu = ui.menu_button("▦", |ui| {
             ui.set_min_width(208.0);
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -220,10 +221,7 @@ fn show_primary_actions(
 }
 
 /// Five thumb-reachable cells, with secondary tools in a popup.
-pub fn show_bottom_dock(
-    ui: &mut Ui,
-    state: BottomDockState<'_>,
-) -> (Vec<BottomDockAction>, bool) {
+pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomDockAction>, bool) {
     let mut actions = Vec::new();
     let mut menu_open = false;
     ui.spacing_mut().item_spacing.x = 4.0;
@@ -242,12 +240,14 @@ pub fn show_bottom_dock(
     (actions, menu_open)
 }
 
+/// Use a stable geometry decision based only on preferences and the safe viewport.
+pub fn use_bottom_controls(phone: bool, enabled: bool, size: egui::Vec2) -> bool {
+    phone && enabled && size.y >= 420.0 && size.x >= 250.0
+}
+
 /// A fixed bottom shelf on phones, so a stroke never needs to cross a floating
 /// size rail. Keep the same geometry during drawing and while a drawer opens.
-pub fn show_quick_brush_controls(
-    ui: &mut Ui,
-    settings: &mut crate::runtime::BrushSettings,
-) -> bool {
+pub fn show_quick_brush_controls(ui: &mut Ui, settings: &mut crate::runtime::BrushSettings) -> bool {
     let mut changed = false;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
@@ -311,4 +311,19 @@ pub fn show_quick_brush_controls(
         });
     });
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bottom_controls_leave_room_on_short_or_narrow_viewports() {
+        assert!(use_bottom_controls(true, true, vec2(360.0, 640.0)));
+        assert!(use_bottom_controls(true, true, vec2(250.0, 420.0)));
+        assert!(!use_bottom_controls(true, true, vec2(360.0, 419.0)));
+        assert!(!use_bottom_controls(true, true, vec2(249.0, 640.0)));
+        assert!(!use_bottom_controls(false, true, vec2(800.0, 900.0)));
+        assert!(!use_bottom_controls(true, false, vec2(360.0, 640.0)));
+    }
 }

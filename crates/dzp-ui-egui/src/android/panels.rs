@@ -696,7 +696,8 @@ impl DzpApp {
         });
         ui.separator();
 
-        let list_height = (ui.available_height() - 110.0).max(80.0);
+        let visible_height = ui.available_height().min(ui.clip_rect().height());
+        let list_height = (visible_height - 110.0).max(80.0);
         let list_scroll = egui::ScrollArea::vertical().max_height(list_height);
         list_scroll.show(ui, |ui| {
             for (display_index, layer) in layers.iter().enumerate() {
