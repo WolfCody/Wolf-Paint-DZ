@@ -137,6 +137,9 @@ struct DzpApp {
     brush_profile: usize,
     brush_library: crate::brush_library::BrushLibrary,
     brush_library_path: PathBuf,
+    custom_brushes: Vec<crate::custom_brushes::CustomBrush>,
+    custom_brush_path: PathBuf,
+    custom_brush_name: String,
     show_new_document_dialog: bool,
     new_document_name: String,
     new_canvas_width: String,
@@ -176,6 +179,8 @@ impl DzpApp {
         })?;
         let brush_library_path = work_dir.join("brush-library-v1.txt");
         let brush_library = crate::brush_library::BrushLibrary::load(&brush_library_path);
+        let custom_brush_path = work_dir.join("custom-brushes-v1.txt");
+        let custom_brushes = crate::custom_brushes::load(&custom_brush_path);
         let runtime = EditorRuntime::new(work_dir)?;
         let startup_warning = runtime.startup_warning().map(str::to_owned);
 
@@ -246,6 +251,9 @@ impl DzpApp {
             brush_profile: 1,
             brush_library,
             brush_library_path,
+            custom_brushes,
+            custom_brush_path,
+            custom_brush_name: String::new(),
             show_new_document_dialog: false,
             new_document_name: "Untitled".to_owned(),
             new_canvas_width: "2048".to_owned(),

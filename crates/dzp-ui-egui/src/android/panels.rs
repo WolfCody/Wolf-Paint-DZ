@@ -34,15 +34,16 @@ impl DzpApp {
             .ctx()
             .data(|data| data.get_temp::<usize>(view_id))
             .unwrap_or(0)
-            .min(1);
+            .min(2);
         let compact = ui.available_height() < 330.0;
         let target_height = if compact { 36.0 } else { 44.0 };
-        let half_width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(1.0);
+        let tab_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
         ui.horizontal(|ui| {
-            for (index, label) in ["Brushes", "Adjust"].iter().enumerate() {
+            ui.spacing_mut().button_padding.x = 3.0;
+            for (index, label) in ["Brushes", "My Brushes", "Adjust"].iter().enumerate() {
                 if ui
                     .add_sized(
-                        [half_width, target_height],
+                        [tab_width, target_height],
                         egui::Button::selectable(view == index, *label),
                     )
                     .clicked()
@@ -54,6 +55,10 @@ impl DzpApp {
         ui.ctx().data_mut(|data| data.insert_temp(view_id, view));
         if !compact {
             ui.label(format!("Active: {active_name}"));
+        }
+
+        if view == 1 {
+            return self.show_custom_brushes(ui);
         }
 
         if view == 0 {
@@ -507,6 +512,158 @@ impl DzpApp {
                         core_brush::BrushTip::Marker => "Marker · broad, even felt-tip coverage",
                     });
                 });
+        }
+        false
+    }
+
+    fn show_custom_brushes(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::custom_brushes::{self, CustomBrush, MAX_BRUSHES};
+
+        let mut selected = None;
+        let mut delete = None;
+        let mut save_requested = false;
+        let mut status = None;
+        egui::ScrollArea::vertical()
+            .id_salt("dzp-custom-brushes")
+            .max_height(ui.available_height().max(1.0))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label("Save the current brush as a reusable recipe.");
+                if let Some(status) = &self.last_status {
+                    ui.small(status);
+                }
+                let width = ui.available_width();
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.custom_brush_name)
+                        .hint_text("Brush name")
+                        .char_limit(40)
+                        .desired_width(width),
+                );
+                let name = self.custom_brush_name.trim();
+                let duplicate = self.custom_brushes.iter().any(|brush| brush.name == name);
+                if duplicate {
+                    ui.small("Name already exists. Choose a different name.");
+                }
+                save_requested = ui
+                    .add_enabled(
+                        !name.is_empty() && !duplicate && self.custom_brushes.len() < MAX_BRUSHES,
+                        egui::Button::new("Save current brush")
+                            .min_size(egui::vec2(ui.available_width(), 44.0)),
+                    )
+                    .clicked();
+                ui.separator();
+                ui.small(format!(
+                    "{} / {MAX_BRUSHES} brushes",
+                    self.custom_brushes.len()
+                ));
+
+                for (index, brush) in self.custom_brushes.iter().enumerate() {
+                    ui.push_id(index, |ui| {
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 44.0],
+                                egui::Button::new(&brush.name),
+                            )
+                            .clicked()
+                        {
+                            selected = Some(index);
+                        }
+                        let s = brush.settings;
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 48.0),
+                            egui::Sense::click(),
+                        );
+                        paint_brush_stroke_sample(
+                            ui.painter(),
+                            rect,
+                            s.tip,
+                            s.size,
+                            s.hardness,
+                            s.opacity,
+                            s.flow,
+                            s.angle_degrees,
+                            Color32::from_rgb(225, 230, 240),
+                        );
+                        if response.clicked() {
+                            selected = Some(index);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.small(format!("{:.1} px · {:.0}%", s.size, s.opacity * 100.0));
+                            if ui.button("Delete…").clicked() {
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::new("dzp-delete-custom-brush"),
+                                        brush.name.clone(),
+                                    );
+                                });
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
+                let delete_id = egui::Id::new("dzp-delete-custom-brush");
+                if let Some(name) = ui.ctx().data(|data| data.get_temp::<String>(delete_id)) {
+                    ui.label(format!("Delete {name}?"));
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+                        }
+                        if ui.button("Delete permanently").clicked() {
+                            delete = self.custom_brushes.iter().position(|b| b.name == name);
+                            ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+                        }
+                    });
+                }
+            });
+
+        if save_requested {
+            if let Some(brush) = CustomBrush::new(
+                &self.custom_brush_name,
+                self.runtime.brush_settings(),
+                self.stabilizer_level,
+            ) {
+                let mut candidate = self.custom_brushes.clone();
+                candidate.push(brush);
+                match custom_brushes::save(&self.custom_brush_path, &candidate) {
+                    Ok(()) => {
+                        self.custom_brushes = candidate;
+                        self.custom_brush_name.clear();
+                        status = Some("Custom brush saved".to_owned());
+                    }
+                    Err(error) => status = Some(format!("Could not save brush: {error}")),
+                }
+            } else {
+                status = Some("Invalid brush name or settings".to_owned());
+            }
+        } else if let Some(index) = delete {
+            let mut candidate = self.custom_brushes.clone();
+            candidate.remove(index);
+            match custom_brushes::save(&self.custom_brush_path, &candidate) {
+                Ok(()) => {
+                    self.custom_brushes = candidate;
+                    status = Some("Custom brush deleted".to_owned());
+                }
+                Err(error) => status = Some(format!("Could not delete brush: {error}")),
+            }
+        } else if let Some(index) = selected {
+            let brush = &self.custom_brushes[index];
+            let mut settings = brush.settings;
+            settings.color = self.runtime.brush_settings().color;
+            let stabilization = brush.stabilization;
+            match self.runtime.set_brush_settings(settings) {
+                Ok(()) => {
+                    self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
+                    self.stabilizer_level = stabilization;
+                    self.stroke_filter =
+                        OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilization));
+                    return true;
+                }
+                Err(error) => status = Some(error.to_string()),
+            }
+        }
+        if let Some(status) = status {
+            self.last_status = Some(status);
+            ui.ctx().request_repaint();
         }
         false
     }
