@@ -4,7 +4,7 @@
 
 use crate::*;
 
-const MAGIC: &[u8; 8] = b"DZPVEC01";
+pub const SCENE_MAGIC: &[u8; 8] = b"DZPVEC01";
 const HEADER: usize = 16;
 pub const MAX_SCENE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DECODE_ALLOCATION: usize = 64 * 1024 * 1024;
@@ -46,8 +46,8 @@ type IoResult<T> = std::result::Result<T, SceneIoError>;
 /// cursors so deleting an object and reopening a project does not recycle its ID.
 pub fn encode_scene(document: &VectorDocument) -> IoResult<Vec<u8>> {
     let mut writer = Writer(Vec::new(), MAX_DECODE_ALLOCATION);
-    writer.bytes(MAGIC)?;
-    writer.bytes(&[0; HEADER - MAGIC.len()])?;
+    writer.bytes(SCENE_MAGIC)?;
+    writer.bytes(&[0; HEADER - SCENE_MAGIC.len()])?;
     writer.u32(document.canvas.width())?;
     writer.u32(document.canvas.height())?;
     writer.string(&document.name)?;
@@ -83,7 +83,7 @@ pub fn decode_scene(bytes: &[u8]) -> IoResult<VectorDocument> {
         budget: MAX_DECODE_ALLOCATION,
         nodes: 0,
     };
-    if reader.take(8)? != MAGIC {
+    if reader.take(8)? != SCENE_MAGIC {
         return Err(SceneIoError::InvalidFormat("magic/version"));
     }
     let payload_len = reader.u32()? as usize;
