@@ -470,9 +470,12 @@ pub fn paint_favorite_star(
 ) {
     let points: Vec<_> = (0..10)
         .map(|index| {
-            let angle = index as f32 * std::f32::consts::PI / 5.0
-                - std::f32::consts::FRAC_PI_2;
-            let r = if index % 2 == 0 { radius } else { radius * 0.45 };
+            let angle = index as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
+            let r = if index % 2 == 0 {
+                radius
+            } else {
+                radius * 0.45
+            };
             center + vec2(angle.cos(), angle.sin()) * r
         })
         .collect();

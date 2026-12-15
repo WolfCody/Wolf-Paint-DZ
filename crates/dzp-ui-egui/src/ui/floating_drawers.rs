@@ -179,13 +179,24 @@ pub fn show_editor_sheet(
 ) -> bool {
     let phone = safe_rect.width() < PHONE_MAX_WIDTH;
     let width = if phone {
-        (safe_rect.width() - 16.0).max(180.0)
+        (safe_rect.width() - 16.0).max(1.0)
     } else {
         (safe_rect.width() - 32.0).clamp(280.0, 560.0)
     };
-    let height = (safe_rect.height() - 16.0).max(180.0);
+    let available_height = (safe_rect.height() - 16.0).max(1.0);
+    // On tall phones keep the brush picker near the thumb and leave some
+    // artwork visible. Short and landscape layouts need the full safe height.
+    let bottom_anchored = id == "dzp-brush-studio" && phone && safe_rect.height() >= 560.0;
+    let height = if bottom_anchored {
+        (safe_rect.height() * 0.78).clamp(420.0, available_height)
+    } else {
+        available_height
+    };
     let panel_size = vec2(width, height);
-    let panel_position = safe_rect.center() - panel_size * 0.5;
+    let mut panel_position = safe_rect.center() - panel_size * 0.5;
+    if bottom_anchored {
+        panel_position.y = safe_rect.bottom() - height - 8.0;
+    }
     let mut close_requested = false;
 
     // The foreground backdrop prevents a settings gesture from reaching the canvas.

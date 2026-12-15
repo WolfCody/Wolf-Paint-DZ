@@ -34,8 +34,8 @@ impl EditorLayout {
 ///
 /// NativeActivity may briefly report an empty content rectangle during startup,
 /// and some edge-to-edge configurations report the full window even though the
-/// status/navigation bars still overlay it. In those cases apply conservative
-/// Android defaults. Valid native rectangles are still honoured, including
+/// status/navigation bars still overlay it. Use conservative minimum insets
+/// even for partially reported bars. Larger native insets are honoured, including
 /// non-zero side insets for display cutouts.
 pub fn android_safe_content_rect(screen_rect: Rect, native_content_rect: Option<Rect>) -> Rect {
     let screen_width = screen_rect.width();
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn valid_native_cutout_and_navigation_insets_are_preserved() {
         let screen = Rect::from_min_size(Pos2::new(10.0, 20.0), vec2(400.0, 800.0));
-        let native = Rect::from_min_max(Pos2::new(26.0, 64.0), Pos2::new(394.0, 796.0));
+        let native = Rect::from_min_max(Pos2::new(26.0, 64.0), Pos2::new(394.0, 780.0));
         assert_eq!(android_safe_content_rect(screen, Some(native)), native);
     }
 

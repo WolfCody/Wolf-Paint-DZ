@@ -259,6 +259,20 @@ fn paint_continuous_sample(
     angle: f32,
     color: Color32,
 ) {
+    painter.add(egui::Shape::mesh(continuous_sample_mesh(
+        clip, tip, size_factor, hardness, alpha, angle, color,
+    )));
+}
+
+fn continuous_sample_mesh(
+    clip: egui::Rect,
+    tip: core_brush::BrushTip,
+    size_factor: f32,
+    hardness: f32,
+    alpha: f32,
+    angle: f32,
+    color: Color32,
+) -> egui::Mesh {
     const STEPS: u32 = 64;
     let mut mesh = egui::Mesh::default();
     let feather = match tip {
@@ -302,5 +316,33 @@ fn paint_continuous_sample(
             }
         }
     }
-    painter.add(egui::Shape::mesh(mesh));
+    mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressure_ribbon_spans_wide_preview_without_disconnected_segments() {
+        let clip = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(480.0, 32.0));
+        let mesh = continuous_sample_mesh(
+            clip,
+            core_brush::BrushTip::Round,
+            1.0,
+            0.9,
+            1.0,
+            0.0,
+            Color32::WHITE,
+        );
+        assert_eq!(mesh.vertices.len(), 65 * 4);
+        assert_eq!(mesh.indices.len(), 64 * 3 * 6);
+        assert!(mesh.vertices.iter().all(|vertex| clip.contains(vertex.pos)));
+        assert!(
+            mesh.indices
+                .iter()
+                .all(|&index| (index as usize) < mesh.vertices.len())
+        );
+        assert!(mesh.vertices[32 * 4].pos.y < mesh.vertices[32 * 4 + 3].pos.y);
+    }
 }

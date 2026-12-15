@@ -337,7 +337,7 @@ fn show_editor_menu(
                     }
                 }
                 ui.add_enabled_ui(state.can_manage_project, |ui| {
-                    ui.menu_button("Save image ›", |ui| {
+                    ui.menu_button("Save image >", |ui| {
                         ui.spacing_mut().interact_size.y = 44.0;
                         for (label, action) in [
                             ("PNG", BottomDockAction::ExportPng),
@@ -350,12 +350,12 @@ fn show_editor_menu(
                             }
                         }
                     });
-                    ui.menu_button("Project (.rpx) ›", |ui| {
+                    ui.menu_button("Project (.rpx) >", |ui| {
                         ui.spacing_mut().interact_size.y = 44.0;
                         for (label, action) in [
                             ("Save project", BottomDockAction::SaveProject),
-                            ("Save as…", BottomDockAction::ExportProject),
-                            ("Open project…", BottomDockAction::OpenProject),
+                            ("Save as...", BottomDockAction::ExportProject),
+                            ("Open project...", BottomDockAction::OpenProject),
                         ] {
                             if ui.button(label).clicked() {
                                 actions.push(action);
@@ -368,7 +368,7 @@ fn show_editor_menu(
                 if ui
                     .add_enabled(
                         state.can_manage_project,
-                        egui::Button::new("‹ My gallery").min_size(vec2(210.0, 44.0)),
+                        egui::Button::new("My gallery").min_size(vec2(210.0, 44.0)),
                     )
                     .clicked()
                 {
