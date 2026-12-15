@@ -36,5 +36,6 @@ mod android_input;
 pub(crate) mod image_export;
 pub(crate) mod png_export;
 pub(crate) mod project_paths;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(all(test, not(target_os = "android")), allow(dead_code))]
 pub mod ui;

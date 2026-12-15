@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Pos2, Stroke};
+use crate::ui::egui::{self, Color32, Pos2, Stroke};
 
 /// Paints a translucent brush preview at the centre of the active canvas.
 pub fn paint_brush_preview(
@@ -56,6 +56,9 @@ pub fn paint_brush_stroke_sample(
     );
 
     let clip = rect.shrink(5.0);
+    if clip.width() <= 6.0 || clip.height() <= 2.0 {
+        return;
+    }
     let painter = painter.with_clip_rect(clip);
     let base_alpha = (opacity.clamp(0.0, 1.0) * flow.clamp(0.0, 1.0)).clamp(0.0, 1.0);
     if base_alpha <= 0.0 || !brush_size.is_finite() {
@@ -70,7 +73,27 @@ pub fn paint_brush_stroke_sample(
     let max_radius = (height * 0.24).max(1.0);
     let angle = angle_degrees.to_radians();
     let axis = egui::vec2(angle.cos(), angle.sin());
-    let samples = 24usize;
+    let samples = ((width / 3.0).ceil() as usize).clamp(24, 128);
+    if matches!(
+        tip,
+        core_brush::BrushTip::Round
+            | core_brush::BrushTip::Chisel
+            | core_brush::BrushTip::Marker
+            | core_brush::BrushTip::Airbrush
+            | core_brush::BrushTip::Smudge
+    ) {
+        paint_continuous_sample(
+            &painter,
+            clip,
+            tip,
+            size_factor,
+            hardness,
+            base_alpha,
+            angle,
+            color,
+        );
+        return;
+    }
 
     for index in 0..samples {
         let t = index as f32 / (samples - 1) as f32;
@@ -227,5 +250,112 @@ pub fn paint_brush_stroke_sample(
                 );
             }
         }
+    }
+}
+
+/// A pressure-shaped ribbon with feathered edges. Unlike spaced dab icons,
+/// adjacent mesh columns share vertices and cannot leave gaps at wide sizes.
+#[allow(clippy::too_many_arguments)]
+fn paint_continuous_sample(
+    painter: &egui::Painter,
+    clip: egui::Rect,
+    tip: core_brush::BrushTip,
+    size_factor: f32,
+    hardness: f32,
+    alpha: f32,
+    angle: f32,
+    color: Color32,
+) {
+    painter.add(egui::Shape::mesh(continuous_sample_mesh(
+        clip,
+        tip,
+        size_factor,
+        hardness,
+        alpha,
+        angle,
+        color,
+    )));
+}
+
+fn continuous_sample_mesh(
+    clip: egui::Rect,
+    tip: core_brush::BrushTip,
+    size_factor: f32,
+    hardness: f32,
+    alpha: f32,
+    angle: f32,
+    color: Color32,
+) -> egui::Mesh {
+    const STEPS: u32 = 64;
+    let mut mesh = egui::Mesh::default();
+    let feather = match tip {
+        core_brush::BrushTip::Airbrush => 0.25,
+        core_brush::BrushTip::Smudge => 0.40,
+        _ => 0.42 + hardness.clamp(0.0, 1.0) * 0.52,
+    };
+    let aspect = if tip == core_brush::BrushTip::Chisel {
+        0.32 + 0.68 * angle.sin().abs()
+    } else {
+        1.0
+    };
+    for i in 0..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let phase = t * std::f32::consts::TAU;
+        let pressure = (std::f32::consts::PI * t).sin().max(0.0).sqrt();
+        let x = clip.left() + 3.0 + (clip.width() - 6.0).max(0.0) * t;
+        let y = clip.center().y + phase.sin() * clip.height() * 0.14;
+        let radius = (0.25 + pressure * clip.height() * 0.23 * size_factor * aspect)
+            .min(clip.height() * 0.32);
+        let solid = Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            (alpha * 255.0).round() as u8,
+        );
+        for (offset, shade) in [
+            (-1.0, Color32::TRANSPARENT),
+            (-feather, solid),
+            (feather, solid),
+            (1.0, Color32::TRANSPARENT),
+        ] {
+            mesh.colored_vertex(egui::pos2(x, y + radius * offset), shade);
+        }
+        if i > 0 {
+            let prev = (i - 1) * 4;
+            let next = i * 4;
+            for j in 0..3 {
+                mesh.add_triangle(prev + j, next + j, next + j + 1);
+                mesh.add_triangle(prev + j, next + j + 1, prev + j + 1);
+            }
+        }
+    }
+    mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressure_ribbon_spans_wide_preview_without_disconnected_segments() {
+        let clip = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(480.0, 32.0));
+        let mesh = continuous_sample_mesh(
+            clip,
+            core_brush::BrushTip::Round,
+            1.0,
+            0.9,
+            1.0,
+            0.0,
+            Color32::WHITE,
+        );
+        assert_eq!(mesh.vertices.len(), 65 * 4);
+        assert_eq!(mesh.indices.len(), 64 * 3 * 6);
+        assert!(mesh.vertices.iter().all(|vertex| clip.contains(vertex.pos)));
+        assert!(
+            mesh.indices
+                .iter()
+                .all(|&index| (index as usize) < mesh.vertices.len())
+        );
+        assert!(mesh.vertices[32 * 4].pos.y < mesh.vertices[32 * 4 + 3].pos.y);
     }
 }
