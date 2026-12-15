@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 core-model.workspace = true
+crc32fast = "=1.5.6"
 
 [lints.rust]
 unsafe_code = "forbid"

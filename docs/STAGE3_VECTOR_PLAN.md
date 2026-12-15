@@ -56,6 +56,13 @@
 
 ### 3.5 Boolean geometry and editor integration
 
+`core_vector::scene_io` implements the standalone `DZPVEC01` scene payload.
+The versioned, checksummed payload preserves the edit graph, stable IDs and
+allocation cursors, dimensions, layer metadata, styles and bounded opaque SVG
+source. Its byte API has no filesystem side effects; decoding validates a new
+candidate before returning it. RPX integration, atomic save/recovery, Android
+editing and Undo/Redo remain separate work.
+
 - Add union/intersect/subtract/XOR only after deterministic path normalization, numeric robustness and golden tests exist.
 - Add tracing/vectorization as an explicit conversion workflow, not as hidden canvas behaviour.
 - Connect vector documents to RPX serialization and recovery with bounded, versioned data and transactional open/save.

@@ -18,6 +18,8 @@ pub use flatten::{
     MAX_FLATTENING_DEPTH, flatten_path,
 };
 
+pub mod scene_io;
+
 pub const MAX_VECTOR_LAYERS: usize = 4_096;
 pub const MAX_VECTOR_NODES: usize = 100_000;
 pub const MAX_GROUP_DEPTH: usize = 64;
