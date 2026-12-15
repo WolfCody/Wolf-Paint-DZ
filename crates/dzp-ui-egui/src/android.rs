@@ -134,6 +134,7 @@ struct DzpApp {
     rename_layer: Option<(u64, String)>,
     show_brush: bool,
     show_settings: bool,
+    show_help: bool,
     show_brush_rail: bool,
     brush_profile: usize,
     brush_library: crate::brush_library::BrushLibrary,
@@ -243,6 +244,7 @@ impl DzpApp {
             rename_layer: None,
             show_brush: false,
             show_settings: false,
+            show_help: false,
             show_brush_rail: editor_preferences.show_brush_rail,
             brush_profile: 1,
             brush_library,
@@ -501,36 +503,13 @@ impl DzpApp {
                         can_edit: !self.import_preview_active && !self.file_transfer_in_progress,
                         can_undo: self.runtime.can_undo(),
                         can_redo: self.runtime.can_redo(),
-                        settings_open: self.show_settings,
-                        compact_phone: false,
                     },
                 );
 
                 use crate::ui::top_bar::TopBarAction as Action;
                 for action in actions {
                     match action {
-                        Action::Gallery => return_to_gallery = true,
-                        Action::Save => {
-                            let handle = self.runtime.active_document_handle().raw();
-                            self.save_file_name = self
-                                .project_paths
-                                .get(&handle)
-                                .and_then(|path| path.file_stem())
-                                .and_then(|stem| stem.to_str())
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| self.runtime.suggested_project_file_name());
-                            self.show_save_dialog = true;
-                        }
-                        Action::SaveAs => export_rpx = true,
-                        Action::OpenProject => self.begin_open_project_from_device(),
                         Action::ImportImage => self.begin_import_image(),
-                        Action::ExportPng => self.export_active_canvas_as_png(),
-                        Action::ExportJpeg => self.export_active_canvas_as_jpeg(),
-                        Action::ExportWebp => self.export_active_canvas_as_webp(),
-                        Action::ResetZoom => {
-                            self.runtime.set_viewport_zoom(1.0);
-                            ui.ctx().request_repaint();
-                        }
                         Action::Undo => {
                             self.runtime.undo();
                             ui.ctx().request_repaint();
@@ -538,16 +517,6 @@ impl DzpApp {
                         Action::Redo => {
                             self.runtime.redo();
                             ui.ctx().request_repaint();
-                        }
-                        Action::OpenSettings => {
-                            self.show_settings = !self.show_settings;
-                            if self.show_settings {
-                                self.show_brush = false;
-                                self.show_layers = false;
-                                self.show_color_picker = false;
-                                self.quick_eyedropper_press = None;
-                                self.canvas_input_gate.finish();
-                            }
                         }
                     }
                 }
@@ -592,9 +561,13 @@ impl DzpApp {
                         smudge_active: !dock_brush.eraser
                             && dock_brush.tip == core_brush::BrushTip::Smudge,
                         eraser_active: dock_brush.eraser,
+                        can_manage_project: !self.runtime.has_active_stroke()
+                            && !self.import_preview_active
+                            && !self.file_transfer_in_progress,
                         can_switch_tool: !self.runtime.has_active_stroke()
                             && !self.import_preview_active
                             && !self.show_settings
+                            && !self.show_help
                             && !self.show_brush,
                         current_color: Color32::from_rgba_unmultiplied(
                             dock_brush.color[0],
@@ -642,6 +615,30 @@ impl DzpApp {
         let mut tool_switch_owned_frame = false;
         for action in dock_actions {
             match action {
+                DockAction::SaveProject => {
+                    let handle = self.runtime.active_document_handle().raw();
+                    self.save_file_name = self
+                        .project_paths
+                        .get(&handle)
+                        .and_then(|path| path.file_stem())
+                        .and_then(|stem| stem.to_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| self.runtime.suggested_project_file_name());
+                    self.show_save_dialog = true;
+                }
+                DockAction::ExportProject => export_rpx = true,
+                DockAction::OpenProject => self.begin_open_project_from_device(),
+                DockAction::ExportPng => self.export_active_canvas_as_png(),
+                DockAction::ExportJpeg => self.export_active_canvas_as_jpeg(),
+                DockAction::ExportWebp => self.export_active_canvas_as_webp(),
+                DockAction::Gallery => return_to_gallery = true,
+                DockAction::OpenHelp | DockAction::OpenSettings => {
+                    self.dismiss_drawer_after_outside_tap();
+                    self.show_help = action == DockAction::OpenHelp;
+                    self.show_settings = action == DockAction::OpenSettings;
+                    self.quick_eyedropper_press = None;
+                    self.canvas_input_gate.finish();
+                }
                 DockAction::OpenBrushLibrary => {
                     let mut settings = self.runtime.brush_settings();
                     if settings.eraser {
@@ -740,6 +737,9 @@ impl DzpApp {
                 self.import_preview_active = false;
                 self.import_drag = None;
             }
+            self.dismiss_drawer_after_outside_tap();
+            self.show_help = false;
+            let _ = android_input::take_samples();
             self.screen = AppScreen::Gallery;
             self.thumbnail_cache.clear();
             self.process_autosave(ui.ctx());
@@ -956,6 +956,28 @@ impl DzpApp {
 
         let settings_owned_frame = self.show_settings;
         self.show_global_settings(ui.ctx(), safe_area_rect);
+        let help_owned_frame = self.show_help;
+        if help_owned_frame
+            && crate::ui::floating_drawers::show_editor_sheet(
+                ui.ctx(),
+                safe_area_rect,
+                "dzp-editor-help",
+                "How to use",
+                true,
+                |ui| {
+                    ui.heading("Drawing");
+                    ui.label("Tap the left switch to alternate between brush and eraser.");
+                    ui.label("Use Brush to pick a recipe. Adjust size and opacity below the canvas.");
+                    ui.label("Pinch with two fingers to zoom, pan or rotate the canvas.");
+                    ui.separator();
+                    ui.heading("Projects");
+                    ui.label("Color opens the palette; Layers opens the layer stack.");
+                    ui.label("Use Menu to save an image, save an editable RPX project or return to the gallery.");
+                },
+            )
+        {
+            self.show_help = false;
+        }
 
         if let (Some(position), Some(windows)) = (
             ui.ctx().input(|input| input.pointer.interact_pos()),
@@ -980,6 +1002,7 @@ impl DzpApp {
             && workspace_rect.height() >= 360.0
             && !brush_sheet_open
             && !settings_owned_frame
+            && !help_owned_frame
             && !self.runtime.has_active_stroke()
             && !self.show_brush
             && !self.show_layers
@@ -1044,7 +1067,10 @@ impl DzpApp {
                     || settings_owned_frame
                     || self.show_settings
                     || tool_menu_owned_frame
-                    || tool_switch_owned_frame;
+                    || tool_switch_owned_frame
+                    || help_owned_frame
+                    || self.show_save_dialog
+                    || self.file_browser.is_some();
                 let input_error = if modal_owned_frame {
                     // A closing tap still belongs to the modal for this frame.
                     let _ = android_input::take_samples();

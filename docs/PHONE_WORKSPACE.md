@@ -11,3 +11,6 @@ The thumb-first dock keeps Tools, Brush, Color and Layers accessible, with a ded
 
 ## Later work
 Actual layer thumbnails (bounded cache and invalidation), more compact color-wheel/palette layouts, brush previews from the raster engine, configurable tool grids, and vector tool integration. No placeholder tools are exposed.
+
+## Minimal editor menu
+The bottom-right Menu stays pinned while the left brush/eraser switch remains fixed. Help, Settings, Save image (PNG/JPEG/WebP), Project (editable RPX save/open) and My gallery are grouped there. The top bar keeps Undo, Redo and Import image. The Tools popup no longer duplicates Brush, Color, Layers or the eraser switch. Verify menu dismissal, image export, RPX save/open and gallery return on portrait and landscape devices without accidental canvas marks.

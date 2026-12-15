@@ -11,6 +11,15 @@ pub enum BottomDockAction {
     ResetZoom,
     OpenColorPicker,
     ToggleLayers,
+    OpenHelp,
+    OpenSettings,
+    SaveProject,
+    ExportProject,
+    OpenProject,
+    ExportPng,
+    ExportJpeg,
+    ExportWebp,
+    Gallery,
 }
 
 pub struct BottomDockState<'a> {
@@ -19,6 +28,7 @@ pub struct BottomDockState<'a> {
     pub smudge_active: bool,
     pub eraser_active: bool,
     pub can_switch_tool: bool,
+    pub can_manage_project: bool,
     pub brush_panel_open: bool,
     pub color_panel_open: bool,
     pub layers_panel_open: bool,
@@ -30,6 +40,7 @@ pub struct BottomDockState<'a> {
 const DOCK_ITEM_WIDTH: f32 = 56.0;
 const DOCK_ITEM_HEIGHT: f32 = 64.0;
 const SWITCH_WIDTH: f32 = 84.0;
+const MENU_WIDTH: f32 = 48.0;
 
 /// Give every dock entry a compact, fixed cell. The four scrolling entries
 /// fit beside the pinned switch on most phones.
@@ -149,43 +160,24 @@ fn show_primary_actions(
             ui.set_min_width(208.0);
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             ui.label(egui::RichText::new("Tools").strong());
-            for items in [
-                [
-                    ("Brushes", BottomDockAction::OpenBrushLibrary),
-                    ("Smudge", BottomDockAction::SelectSmudge),
-                ],
-                [
-                    ("Eraser ↔", BottomDockAction::ToggleEraser),
-                    ("Color", BottomDockAction::OpenColorPicker),
-                ],
-                [
-                    ("Layers", BottomDockAction::ToggleLayers),
-                    (
-                        if state.finger_drawing {
-                            "Finger off"
-                        } else {
-                            "Finger on"
-                        },
-                        BottomDockAction::ToggleFingerDrawing,
-                    ),
-                ],
+            for (label, action) in [
+                ("Smudge", BottomDockAction::SelectSmudge),
+                (
+                    if state.finger_drawing {
+                        "Finger drawing: on"
+                    } else {
+                        "Finger drawing: off"
+                    },
+                    BottomDockAction::ToggleFingerDrawing,
+                ),
             ] {
-                ui.horizontal(|ui| {
-                    for (label, action) in items {
-                        let enabled =
-                            action != BottomDockAction::ToggleEraser || state.can_switch_tool;
-                        if ui
-                            .add_enabled(
-                                enabled,
-                                egui::Button::new(label).min_size(vec2(102.0, 44.0)),
-                            )
-                            .clicked()
-                        {
-                            actions.push(action);
-                            ui.close();
-                        }
-                    }
-                });
+                if ui
+                    .add_sized([208.0, 44.0], egui::Button::new(label))
+                    .clicked()
+                {
+                    actions.push(action);
+                    ui.close();
+                }
             }
             if ui
                 .add_sized([208.0, 44.0], egui::Button::new("Zoom 100%"))
@@ -268,8 +260,7 @@ fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
             } else {
                 visuals.text_color()
             };
-            let icon_rect =
-                Rect::from_center_size(pos2(x, rect.top() + 23.0), vec2(22.0, 22.0));
+            let icon_rect = Rect::from_center_size(pos2(x, rect.top() + 23.0), vec2(22.0, 22.0));
             paint_icon(painter, icon_rect, icon, color);
             painter.text(
                 pos2(x, rect.bottom() - 16.0),
@@ -300,6 +291,80 @@ fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
     response.on_hover_text(hint).clicked() && state.can_switch_tool
 }
 
+/// Large text rows use existing editor actions, not placeholder commands.
+/// Export formats and native-project operations are grouped to avoid clutter.
+fn show_editor_menu(
+    ui: &mut Ui,
+    state: &BottomDockState<'_>,
+    actions: &mut Vec<BottomDockAction>,
+) -> bool {
+    ui.allocate_ui_with_layout(
+        vec2(MENU_WIDTH, DOCK_ITEM_HEIGHT),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().interact_size = vec2(MENU_WIDTH, 48.0);
+            let menu = ui.menu_button("‹", |ui| {
+                ui.set_min_width(210.0);
+                ui.spacing_mut().interact_size.y = 44.0;
+                for (label, action) in [
+                    ("?  How to use", BottomDockAction::OpenHelp),
+                    ("Settings", BottomDockAction::OpenSettings),
+                ] {
+                    if ui
+                        .add_sized([210.0, 44.0], egui::Button::new(label))
+                        .clicked()
+                    {
+                        actions.push(action);
+                        ui.close();
+                    }
+                }
+                ui.add_enabled_ui(state.can_manage_project, |ui| {
+                    ui.menu_button("Save image ›", |ui| {
+                        for (label, action) in [
+                            ("PNG", BottomDockAction::ExportPng),
+                            ("JPEG", BottomDockAction::ExportJpeg),
+                            ("WebP", BottomDockAction::ExportWebp),
+                        ] {
+                            if ui.button(label).clicked() {
+                                actions.push(action);
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button("Project (.rpx) ›", |ui| {
+                        for (label, action) in [
+                            ("Save project", BottomDockAction::SaveProject),
+                            ("Save as…", BottomDockAction::ExportProject),
+                            ("Open project…", BottomDockAction::OpenProject),
+                        ] {
+                            if ui.button(label).clicked() {
+                                actions.push(action);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        state.can_manage_project,
+                        egui::Button::new("‹ My gallery").min_size(vec2(210.0, 44.0)),
+                    )
+                    .clicked()
+                {
+                    actions.push(BottomDockAction::Gallery);
+                    ui.close();
+                }
+            });
+            let open = menu.inner.is_some();
+            menu.response.on_hover_text("Help, settings, save and gallery");
+            ui.label(egui::RichText::new("Menu").size(12.0));
+            open
+        },
+    )
+    .inner
+}
+
 /// Keep the switch at the left edge, outside the horizontal scroller.
 /// The remaining four entries scroll independently on narrow devices.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomDockAction>, bool) {
@@ -308,25 +373,33 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomD
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        if pinned_tool_switch(ui, &state) {
-            actions.push(BottomDockAction::ToggleEraser);
-        }
-        let remaining = ui.available_width().max(1.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        menu_open = show_editor_menu(ui, &state, &mut actions);
+        let width = ui.available_width().max(1.0);
         ui.allocate_ui_with_layout(
-            vec2(remaining, DOCK_ITEM_HEIGHT),
+            vec2(width, DOCK_ITEM_HEIGHT),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                egui::ScrollArea::horizontal()
-                    .id_salt("dzp-bottom-paint-tools")
-                    .auto_shrink([false, false])
-                    .max_width(remaining)
-                    .max_height(DOCK_ITEM_HEIGHT + 2.0)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            menu_open = show_primary_actions(ui, &state, &mut actions);
-                        });
-                    });
+                if pinned_tool_switch(ui, &state) {
+                    actions.push(BottomDockAction::ToggleEraser);
+                }
+                let remaining = ui.available_width().max(1.0);
+                ui.allocate_ui_with_layout(
+                    vec2(remaining, DOCK_ITEM_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        egui::ScrollArea::horizontal()
+                            .id_salt("dzp-bottom-paint-tools")
+                            .auto_shrink([false, false])
+                            .max_width(remaining)
+                            .max_height(DOCK_ITEM_HEIGHT + 2.0)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    menu_open |= show_primary_actions(ui, &state, &mut actions);
+                                });
+                            });
+                    },
+                );
             },
         );
     });
