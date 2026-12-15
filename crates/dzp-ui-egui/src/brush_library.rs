@@ -9,7 +9,15 @@ const MAX_BYTES: u64 = 16 * 1024;
 const RECENT_LIMIT: usize = 24;
 
 pub(crate) const CATEGORIES: [&str; 9] = [
-    "All", "Pen", "Pencil", "Airbrush", "Paint & Mix", "Marker", "Ink", "Texture", "Special",
+    "All",
+    "Pen",
+    "Pencil",
+    "Airbrush",
+    "Paint & Mix",
+    "Marker",
+    "Ink",
+    "Texture",
+    "Special",
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,7 +64,8 @@ impl BrushLibrary {
         let query = query.to_lowercase();
         let matches = |index: &usize| {
             let preset = &BUILTIN_BRUSH_PRESETS[*index];
-            let text = format!("{} {} {:?}", preset.name, preset.category, preset.tip).to_lowercase();
+            let text =
+                format!("{} {} {:?}", preset.name, preset.category, preset.tip).to_lowercase();
             (scope != Scope::All || category == "All" || preset.category == category)
                 && query.split_whitespace().all(|word| text.contains(word))
         };
@@ -72,7 +81,10 @@ impl BrushLibrary {
             return Self::default();
         };
         let mut contents = String::new();
-        if file.take(MAX_BYTES + 1).read_to_string(&mut contents).is_err()
+        if file
+            .take(MAX_BYTES + 1)
+            .read_to_string(&mut contents)
+            .is_err()
             || contents.len() as u64 > MAX_BYTES
         {
             return Self::default();
@@ -123,7 +135,9 @@ impl BrushLibrary {
             };
             let Some(index) = BUILTIN_BRUSH_PRESETS
                 .iter()
-                .position(|preset: &BrushPreset| preset.category == category && preset.name == name)
+                .position(|preset: &BrushPreset| {
+                    preset.category == category && preset.name == name
+                })
             else {
                 continue;
             };

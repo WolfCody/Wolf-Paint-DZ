@@ -143,7 +143,9 @@ impl DzpApp {
             }
             if visible.is_empty() {
                 ui.label(match scope {
-                    Scope::Favorites if search.trim().is_empty() => "Tap ☆ on a brush to save it here.",
+                    Scope::Favorites if search.trim().is_empty() => {
+                        "Tap ☆ on a brush to save it here."
+                    }
                     Scope::Recent if search.trim().is_empty() => "Selected brushes appear here.",
                     _ => "No matches. Try another category or search.",
                 });
@@ -361,23 +363,32 @@ impl DzpApp {
 
                         ui.horizontal(|ui| {
                             ui.label("Light");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.small(format!("{:.0}%", pressure_curve.low * 100.0));
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}%", pressure_curve.low * 100.0));
+                                },
+                            );
                         });
                         pressure_changed |= ui
                             .add_sized(
                                 [ui.available_width(), 42.0],
-                                egui::Slider::new(&mut pressure_curve.low, 0.0..=pressure_curve.mid)
-                                    .show_value(false),
+                                egui::Slider::new(
+                                    &mut pressure_curve.low,
+                                    0.0..=pressure_curve.mid,
+                                )
+                                .show_value(false),
                             )
                             .changed();
 
                         ui.horizontal(|ui| {
                             ui.label("Medium");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.small(format!("{:.0}%", pressure_curve.mid * 100.0));
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}%", pressure_curve.mid * 100.0));
+                                },
+                            );
                         });
                         pressure_changed |= ui
                             .add_sized(
@@ -392,15 +403,21 @@ impl DzpApp {
 
                         ui.horizontal(|ui| {
                             ui.label("Firm");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.small(format!("{:.0}%", pressure_curve.high * 100.0));
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}%", pressure_curve.high * 100.0));
+                                },
+                            );
                         });
                         pressure_changed |= ui
                             .add_sized(
                                 [ui.available_width(), 42.0],
-                                egui::Slider::new(&mut pressure_curve.high, pressure_curve.mid..=1.0)
-                                    .show_value(false),
+                                egui::Slider::new(
+                                    &mut pressure_curve.high,
+                                    pressure_curve.mid..=1.0,
+                                )
+                                .show_value(false),
                             )
                             .changed();
 
@@ -420,12 +437,15 @@ impl DzpApp {
                         if settings.tilt_dynamics.enabled {
                             ui.horizontal(|ui| {
                                 ui.label("Minimum width");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.small(format!(
-                                        "{:.0}%",
-                                        settings.tilt_dynamics.minimum_minor_axis_ratio * 100.0
-                                    ));
-                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.small(format!(
+                                            "{:.0}%",
+                                            settings.tilt_dynamics.minimum_minor_axis_ratio * 100.0
+                                        ));
+                                    },
+                                );
                             });
                             changed |= ui
                                 .add_sized(
@@ -443,9 +463,12 @@ impl DzpApp {
                     if settings.tip == core_brush::BrushTip::Chisel {
                         ui.horizontal(|ui| {
                             ui.label("Tip angle");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.small(format!("{:.0}°", settings.angle_degrees));
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format!("{:.0}°", settings.angle_degrees));
+                                },
+                            );
                         });
                         changed |= ui
                             .add_sized(
@@ -463,14 +486,24 @@ impl DzpApp {
                     }
                     ui.separator();
                     ui.small(match settings.tip {
-                        core_brush::BrushTip::Round => "Round · pressure-responsive circular coverage",
-                        core_brush::BrushTip::Chisel => "Chisel · rotated flat elliptical footprint",
+                        core_brush::BrushTip::Round => {
+                            "Round · pressure-responsive circular coverage"
+                        }
+                        core_brush::BrushTip::Chisel => {
+                            "Chisel · rotated flat elliptical footprint"
+                        }
                         core_brush::BrushTip::Pencil => "Pencil · deterministic grain pattern",
                         core_brush::BrushTip::Airbrush => "Airbrush · soft radial falloff",
-                        core_brush::BrushTip::Watercolor => "Watercolor · soft edge and paper-like grain",
-                        core_brush::BrushTip::Smudge => "Smudge · samples and redistributes canvas colour",
+                        core_brush::BrushTip::Watercolor => {
+                            "Watercolor · soft edge and paper-like grain"
+                        }
+                        core_brush::BrushTip::Smudge => {
+                            "Smudge · samples and redistributes canvas colour"
+                        }
                         core_brush::BrushTip::Spray => "Spray · deterministic sparse particles",
-                        core_brush::BrushTip::DryBrush => "Dry brush · broken, canvas-anchored grain",
+                        core_brush::BrushTip::DryBrush => {
+                            "Dry brush · broken, canvas-anchored grain"
+                        }
                         core_brush::BrushTip::Marker => "Marker · broad, even felt-tip coverage",
                     });
                 });
