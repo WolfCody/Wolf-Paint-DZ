@@ -17,6 +17,8 @@ mod bounded_stream;
 #[cfg(any(target_os = "android", test))]
 mod brush_library;
 #[cfg(any(target_os = "android", test))]
+mod canvas_hit;
+#[cfg(any(target_os = "android", test))]
 mod custom_brushes;
 pub mod floating_windows;
 pub mod runtime;

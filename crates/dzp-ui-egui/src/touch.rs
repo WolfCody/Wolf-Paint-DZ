@@ -1,5 +1,5 @@
 //! Touch-first editor primitives shared by the Android egui shell.
-use eframe::egui::{self, Context, FontId, LayerId, Pos2, TextStyle};
+use eframe::egui::{self, Context, FontId, TextStyle};
 
 /// Adaptive egui style measured in logical points (dp-like on Android).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,33 +82,6 @@ impl CanvasInputGate {
 
     pub(crate) fn finish(&mut self) {
         self.owner = PointerOwner::Idle;
-    }
-}
-
-/// Detects a higher egui layer at the original contact position. The two
-/// Context flags are included as a conservative fallback for popup/widget
-/// interaction; the canvas's own layer is explicitly exempted.
-pub(crate) fn started_over_widget(
-    ctx: &Context,
-    position: Pos2,
-    canvas_layer: LayerId,
-    canvas_rect: egui::Rect,
-) -> bool {
-    let widget_hit = ctx
-        .interactive_rects_last_pass()
-        .into_iter()
-        .any(|rect| rect != canvas_rect && rect.contains(position));
-
-    // egui 0.38 exposes these as egui_wants_pointer_input/is_pointer_over_egui;
-    // they are the current equivalents of wants_pointer_input/is_pointer_over_area.
-    let egui_claims_pointer = ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui();
-
-    match ctx.layer_id_at(position) {
-        Some(layer) if layer != canvas_layer => true,
-        // Controls can share the CentralPanel layer with the canvas, so their
-        // hit rectangles must be checked even when layer_id_at returns canvas_layer.
-        Some(_) => widget_hit,
-        None => widget_hit || egui_claims_pointer,
     }
 }
 

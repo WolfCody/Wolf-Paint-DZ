@@ -412,6 +412,7 @@ dependencies = [
  "core-model",
  "core-session",
  "eframe",
+ "egui",
  "image-webp",
  "jni",
  "jpeg-encoder",
