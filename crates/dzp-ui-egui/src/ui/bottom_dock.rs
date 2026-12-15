@@ -29,7 +29,7 @@ pub struct BottomDockState<'a> {
 
 const DOCK_ITEM_WIDTH: f32 = 56.0;
 const DOCK_ITEM_HEIGHT: f32 = 64.0;
-const SWITCH_WIDTH: f32 = 68.0;
+const SWITCH_WIDTH: f32 = 84.0;
 
 /// Give every dock entry a compact, fixed cell. The four scrolling entries
 /// fit beside the pinned switch on most phones.
@@ -172,8 +172,8 @@ fn show_primary_actions(
             ] {
                 ui.horizontal(|ui| {
                     for (label, action) in items {
-                        let enabled = action != BottomDockAction::ToggleEraser
-                            || state.can_switch_tool;
+                        let enabled =
+                            action != BottomDockAction::ToggleEraser || state.can_switch_tool;
                         if ui
                             .add_enabled(
                                 enabled,
@@ -222,8 +222,8 @@ fn show_primary_actions(
     menu_open
 }
 
-/// A dedicated, full-cell switch. The large icon and label describe the
-/// current tool, while the arrow indicates that tapping switches modes.
+/// One full-cell toggle with both tools always visible. The highlighted
+/// half indicates the current mode, not a separate hit target.
 fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
     let (rect, response) = ui.allocate_exact_size(
         vec2(SWITCH_WIDTH, DOCK_ITEM_HEIGHT),
@@ -234,58 +234,81 @@ fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
         },
     );
     if ui.is_rect_visible(rect) {
-        let foreground = if state.can_switch_tool {
-            ui.visuals().text_color()
-        } else {
-            Color32::from_gray(100)
-        };
-        let background = if state.eraser_active {
-            ui.visuals().selection.bg_fill
-        } else if response.hovered() || response.is_pointer_button_down_on() {
-            ui.visuals().widgets.hovered.bg_fill
-        } else {
-            ui.visuals().widgets.inactive.bg_fill
-        };
         let painter = ui.painter();
-        painter.rect_filled(rect.shrink(2.0), 10.0, background);
-        let icon_rect = Rect::from_center_size(
-            pos2(rect.center().x - 5.0, rect.top() + 23.0),
-            vec2(25.0, 25.0),
-        );
-        let (icon, label, hint) = if state.eraser_active {
-            (VectorIcon::Eraser, "Eraser", "Switch to painting brush")
+        let visuals = ui.visuals();
+        let background = if response.hovered() || response.is_pointer_button_down_on() {
+            visuals.widgets.hovered.bg_fill
         } else {
-            (VectorIcon::Brush, "Brush", "Switch to eraser")
+            visuals.widgets.inactive.bg_fill
         };
-        paint_icon(painter, icon_rect, icon, foreground);
+        painter.rect_filled(rect.shrink(2.0), 10.0, background);
+
+        for (offset, icon, label, active) in [
+            (19.0, VectorIcon::Brush, "Brush", !state.eraser_active),
+            (65.0, VectorIcon::Eraser, "Eraser", state.eraser_active),
+        ] {
+            let x = rect.left() + offset;
+            let tool_rect = Rect::from_center_size(
+                pos2(x, rect.center().y),
+                vec2(34.0, DOCK_ITEM_HEIGHT - 8.0),
+            );
+            if active {
+                painter.rect_filled(tool_rect, 7.0, visuals.selection.bg_fill);
+                painter.rect_stroke(
+                    tool_rect,
+                    7.0,
+                    Stroke::new(1.0, visuals.selection.stroke.color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let color = if !state.can_switch_tool {
+                Color32::from_gray(100)
+            } else if active {
+                Color32::WHITE
+            } else {
+                visuals.text_color()
+            };
+            let icon_rect =
+                Rect::from_center_size(pos2(x, rect.top() + 23.0), vec2(22.0, 22.0));
+            paint_icon(painter, icon_rect, icon, color);
+            painter.text(
+                pos2(x, rect.bottom() - 16.0),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(10.0),
+                color,
+            );
+        }
+
         painter.text(
-            pos2(rect.right() - 13.0, rect.top() + 23.0),
+            pos2(rect.center().x, rect.top() + 23.0),
             Align2::CENTER_CENTER,
             "↔",
-            FontId::proportional(15.0),
-            foreground,
+            FontId::proportional(13.0),
+            if state.can_switch_tool {
+                visuals.text_color()
+            } else {
+                Color32::from_gray(100)
+            },
         );
-        painter.text(
-            pos2(rect.center().x, rect.bottom() - 11.0),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(12.0),
-            foreground,
-        );
-        return response.on_hover_text(hint).clicked() && state.can_switch_tool;
     }
-    false
+    let hint = if state.eraser_active {
+        "Eraser active — tap to switch to brush"
+    } else {
+        "Brush active — tap to switch to eraser"
+    };
+    response.on_hover_text(hint).clicked() && state.can_switch_tool
 }
 
-/// Keep the switch outside the scroller at the right edge, including on
-/// narrow devices. The remaining four entries scroll independently.
+/// Keep the switch at the left edge, outside the horizontal scroller.
+/// The remaining four entries scroll independently on narrow devices.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomDockAction>, bool) {
     let mut actions = Vec::new();
     let mut menu_open = false;
     ui.spacing_mut().item_spacing.x = 4.0;
     ui.spacing_mut().item_spacing.y = 0.0;
 
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
         if pinned_tool_switch(ui, &state) {
             actions.push(BottomDockAction::ToggleEraser);
         }
