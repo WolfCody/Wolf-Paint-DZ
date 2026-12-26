@@ -720,23 +720,32 @@ impl DzpApp {
         let mut duplicate_layer = None;
         let mut merge_down = None;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
-                .add_sized([44.0, 44.0], egui::Button::new("+"))
+                .add_sized([68.0, 44.0], egui::Button::new("+ Layer"))
                 .on_hover_text("Add layer")
                 .clicked()
             {
                 add_layer = true;
             }
             if let Some(layer) = layers.iter().find(|layer| layer.active) {
-                if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                if ui
+                    .add_sized([68., 44.], egui::Button::new("Copy"))
                     .on_hover_text("Duplicate active layer")
                     .clicked()
                 {
                     duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
                 }
             }
-            ui.label(format!("{} layers", layers.len()));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 42.;
+            if ui.button("Add photo").clicked() {
+                self.begin_import_image();
+            }
+            if ui.button("Reference").clicked() {
+                self.begin_reference();
+            }
         });
         ui.separator();
 
@@ -898,7 +907,7 @@ impl DzpApp {
                                     .on_hover_text("Drag to reorder this layer");
                             },
                         );
-                        ui.menu_button("⋯", |ui| {
+                        ui.menu_button("...", |ui| {
                             if ui
                                 .button(if layer.locked {
                                     "Unlock layer"

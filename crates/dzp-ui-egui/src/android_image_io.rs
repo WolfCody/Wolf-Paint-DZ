@@ -49,12 +49,78 @@ pub(crate) fn argb_row_to_rgba(source: &[i32], destination: &mut [u8]) -> Result
     Ok(())
 }
 
+/// Power-of-two BitmapFactory sampling. Leave images within budget at 1:1.
+pub(crate) fn photo_sample(w: i32, h: i32, limit: u64) -> Result<i32, &'static str> {
+    let (w, h, _) = checked_rgba_bytes(w, h, 32768, u64::MAX)?;
+    if limit < 4 {
+        return Err("Insufficient photo budget");
+    }
+    let mut n = 1;
+    while u64::from(w.div_ceil(n)) * u64::from(h.div_ceil(n)) * 4 > limit {
+        n *= 2;
+    }
+    Ok(n as i32)
+}
+
+/// Map each source row directly into its EXIF display orientation, without a second full bitmap.
+pub(crate) fn orient_row(out: &mut [u8], row: &[u8], y: usize, h: usize, orientation: i32) {
+    let w = row.len() / 4;
+    if !(2..=8).contains(&orientation) {
+        out[y * row.len()..(y + 1) * row.len()].copy_from_slice(row);
+        return;
+    }
+    for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
+        let i = match orientation {
+            2 => y * w + (w - 1 - x),
+            3 => (h - 1 - y) * w + (w - 1 - x),
+            4 => (h - 1 - y) * w + x,
+            5 => x * h + y,
+            6 => x * h + (h - 1 - y),
+            7 => (w - 1 - x) * h + (h - 1 - y),
+            _ => (w - 1 - x) * h + y,
+        };
+        out[i * 4..i * 4 + 4].copy_from_slice(pixel);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const MAX_BYTES: u64 = 64 * 1024 * 1024;
     const MAX_DIMENSION: u32 = 32_768;
+
+    #[test]
+    fn camera_photo_budget_and_exif() {
+        assert_eq!(photo_sample(4000, 3000, 64 << 20), Ok(1));
+        assert_eq!(photo_sample(8000, 6000, 64 << 20), Ok(2));
+        assert_eq!(photo_sample(8193, 8193, 64 << 20), Ok(4));
+        assert!(photo_sample(-1, 5, 64 << 20).is_err());
+        for (orientation, expected) in [
+            (1, [1, 2, 3, 4, 5, 6]),
+            (2, [3, 2, 1, 6, 5, 4]),
+            (3, [6, 5, 4, 3, 2, 1]),
+            (4, [4, 5, 6, 1, 2, 3]),
+            (5, [1, 4, 2, 5, 3, 6]),
+            (6, [4, 1, 5, 2, 6, 3]),
+            (7, [6, 3, 5, 2, 4, 1]),
+            (8, [3, 6, 2, 5, 1, 4]),
+        ] {
+            let mut rgba = [0; 24];
+            for y in 0..2 {
+                let row: Vec<_> = (1..=3).flat_map(|x| [x + 3 * y as u8; 4]).collect();
+                orient_row(&mut rgba, &row, y, 2, orientation);
+            }
+            assert_eq!(
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[0])
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn decoded_image_bounds_accept_exact_rgba_limit() {

@@ -102,6 +102,8 @@ fn check_manifest(apk: &Path, aapt2: &Path) -> Result<(), String> {
         return Err("APK requests android.permission.INTERNET".into());
     }
 
+    verify_photo_access(&permission_text)?;
+
     let xmltree = Command::new(aapt2)
         .args(["dump", "xmltree"])
         .arg(apk)
@@ -125,7 +127,9 @@ fn check_manifest(apk: &Path, aapt2: &Path) -> Result<(), String> {
         return Err("release APK explicitly enables android:debuggable".into());
     }
 
-    println!("Manifest verified: package present, no INTERNET permission, not debuggable");
+    println!(
+        "Manifest verified: package present, photo permissions present, no INTERNET permission, not debuggable"
+    );
     Ok(())
 }
 
@@ -672,4 +676,36 @@ mod tests {
                 .contains("not AArch64")
         );
     }
+}
+
+// Validate the packaged APK. Unknown Cargo metadata can otherwise be silently ignored.
+fn verify_photo_access(dump: &str) -> Result<(), String> {
+    for name in [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+    ] {
+        if !dump.contains(name) {
+            return Err(format!("Missing {name} in packaged Android manifest"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn photo_access_requires_legacy_modern_and_partial_permissions() {
+    let permissions = [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+    ];
+    assert!(verify_photo_access(&permissions.join("\n")).is_ok());
+    for name in permissions {
+        assert!(
+            verify_photo_access(&permissions.join("\n").replace(name, ""))
+                .unwrap_err()
+                .contains(name)
+        );
+    }
+    assert!(verify_photo_access("").is_err());
 }

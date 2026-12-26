@@ -24,6 +24,7 @@ mod input_router;
 mod lifecycle;
 mod panels;
 mod persistence;
+mod photos;
 mod preferences;
 mod presentation;
 mod storage;
@@ -163,6 +164,12 @@ struct DzpApp {
     new_canvas_height: String,
     android_app: AndroidApp,
     file_transfer_in_progress: bool,
+    photos: photos::Gallery,
+    photo_grid_open: bool,
+    as_reference: bool,
+    reference: Option<TextureHandle>,
+    reference_width: f32,
+    reference_hit: bool,
     file_browser: Option<FileBrowserState>,
     import_preview_active: bool,
     import_display_name: String,
@@ -287,6 +294,12 @@ impl DzpApp {
             new_canvas_height: "2048".to_owned(),
             android_app,
             file_transfer_in_progress: false,
+            photos: photos::Gallery::default(),
+            photo_grid_open: false,
+            as_reference: false,
+            reference: None,
+            reference_width: 150.,
+            reference_hit: false,
             file_browser: None,
             import_preview_active: false,
             import_display_name: String::new(),
@@ -478,7 +491,13 @@ impl DzpApp {
             touch::apply_touch_style(ui.ctx(), if phone_layout { 0.0 } else { 600.0 });
             self.touch_style_phone = Some(phone_layout);
         }
-        self.poll_image_picker_events();
+        self.poll_image_picker_events(ui.ctx());
+        self.reference_hit = false;
+        if matches!(self.screen, AppScreen::Editor | AppScreen::Vector)
+            && self.file_browser.is_none()
+        {
+            self.show_reference(ui.ctx());
+        }
         self.poll_export_events();
         self.process_autosave(ui.ctx());
 
@@ -523,6 +542,7 @@ impl DzpApp {
                 let _ = android_input::take_samples();
                 if self.screen == AppScreen::Vector {
                     self.show_vector_editor(ui);
+                    self.show_file_browser_window(ui.ctx());
                 } else {
                     self.show_vector_projects(ui);
                 }
@@ -596,6 +616,7 @@ impl DzpApp {
                         }
                         Action::Tool(action) => top_tool_actions.push(action),
                         Action::ImportImage => self.begin_import_image(),
+                        Action::Reference => self.begin_reference(),
                         Action::Undo => {
                             self.runtime.undo();
                             ui.ctx().request_repaint();
@@ -818,7 +839,7 @@ impl DzpApp {
                     }
                     let open = !self.show_layers;
                     self.dismiss_drawer_after_outside_tap();
-                    self.show_layers = open;
+                    self.show_layers = open && self.file_browser.is_none();
                 }
             }
         }
@@ -1000,7 +1021,7 @@ impl DzpApp {
                     self.sync_window_rect(kind, response.response.rect);
                 }
             }
-            self.show_layers = open;
+            self.show_layers = open && self.file_browser.is_none();
         }
 
         if self.show_color_picker {
@@ -1251,6 +1272,7 @@ impl DzpApp {
                     || tool_switch_owned_frame
                     || help_owned_frame
                     || storage_dialog_owned_frame
+                    || self.reference_hit
                     || self.show_save_dialog
                     || self.file_browser.is_some();
                 let input_error = if modal_owned_frame {

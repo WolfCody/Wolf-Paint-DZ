@@ -22,10 +22,13 @@ pub(crate) enum VectorAction {
     None,
     Close,
     ExportPng(VectorPngExport),
+    ExportSvg(crate::svg::Svg),
+    Reference,
 }
 
 pub(crate) struct VectorEditor {
     workspace: VectorWorkspace,
+    pub(crate) blocked: bool,
     tool: Tool,
     color: egui::Color32,
     width: f64,
@@ -64,6 +67,7 @@ impl VectorEditor {
     pub(crate) fn new(workspace: VectorWorkspace) -> Self {
         Self {
             workspace,
+            blocked: false,
             tool: Tool::Pen,
             color: egui::Color32::BLACK,
             width: 8.0,
@@ -95,13 +99,16 @@ impl VectorEditor {
         transfer_busy: bool,
         transfer_error: Option<&str>,
     ) -> VectorAction {
-        let popup_before = egui::Popup::is_any_open(ui.ctx());
+        let popup_before = self.blocked || egui::Popup::is_any_open(ui.ctx());
         let button = |label| egui::Button::new(label).min_size(egui::vec2(48.0, 48.0));
         let now = ui.input(|input| input.time);
         self.poll_autosave(now);
         let mut go_back = self.close_after_save && self.saving.is_none();
         let mut save = false;
         let mut export_png = false;
+        let mut export_svg = false;
+        let mut reference = false;
+        let mut transform = None;
         let mut history = None;
         let mut recolor = None;
         let mut delete = false;
@@ -116,7 +123,10 @@ impl VectorEditor {
                 self.repaint_color = [color.red, color.green, color.blue, color.alpha];
             }
         }
-        let idle = self.gesture.is_none() && !self.pinch.blocks_editing() && !self.close_after_save;
+        let idle = !self.blocked
+            && self.gesture.is_none()
+            && !self.pinch.blocks_editing()
+            && !self.close_after_save;
         egui::Panel::top("dzp-vector-toolbar")
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
             .show(ui, |ui| {
@@ -161,7 +171,16 @@ impl VectorEditor {
                 } else {
                     name.to_owned()
                 };
-                ui.add(egui::Label::new(label).truncate());
+                ui.horizontal(|ui| {
+                    export_svg = ui
+                        .add_enabled(idle && !transfer_busy && !popup_before, button("SVG"))
+                        .on_hover_text("Save editable paths to Downloads/WolfPaint")
+                        .clicked();
+                    reference = ui
+                        .add_enabled(idle && !transfer_busy && !popup_before, button("Reference"))
+                        .clicked();
+                    ui.add(egui::Label::new(label).truncate());
+                });
             });
 
         egui::Panel::bottom("dzp-vector-tools")
@@ -238,12 +257,32 @@ impl VectorEditor {
                         }
                     });
                 });
+                if self.tool == Tool::Select && selected_paint.is_some() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, factor, degrees) in [
+                            ("-10%", 0.9, 0.0_f64),
+                            ("+10%", 1.1, 0.),
+                            ("-15°", 1., -15.),
+                            ("+15°", 1., 15.),
+                        ] {
+                            if ui
+                                .add_enabled(
+                                    idle && !popup_before,
+                                    egui::Button::new(label).min_size(egui::vec2(54., 44.)),
+                                )
+                                .clicked()
+                            {
+                                transform = Some((factor, degrees.to_radians()));
+                            }
+                        }
+                    });
+                }
                 let message = self
                     .error
                     .as_deref()
                     .or(transfer_error)
                     .or(self.autosave_error.as_deref())
-                    .or(transfer_busy.then_some("Exporting PNG…"))
+                    .or(transfer_busy.then_some("Working…"))
                     .or(self.saving.is_some().then_some("Saving vector…"))
                     .unwrap_or(match self.tool {
                         Tool::Select => "Tap to select a shape, or drag to move it.",
@@ -257,7 +296,10 @@ impl VectorEditor {
                     .on_hover_text(message);
             });
 
-        if delete {
+        if let Some((scale, angle)) = transform {
+            let result = self.workspace.transform_selection(scale, angle);
+            self.handle_edit(result);
+        } else if delete {
             let result = self.workspace.delete();
             self.handle_edit(result);
         } else if let Some(color) = recolor {
@@ -308,6 +350,8 @@ impl VectorEditor {
                 let document = egui::vec2(size.width() as f32, size.height() as f32);
                 let popup = self.close_after_save
                     || export_png
+                    || export_svg
+                    || reference
                     || popup_before
                     || egui::Popup::is_any_open(ui.ctx());
                 self.navigate(ui, area, document, popup);
@@ -327,6 +371,18 @@ impl VectorEditor {
             self.autosave_due = Some(now);
         }
         self.schedule_autosave(ui.ctx(), directory, now);
+        if reference {
+            return VectorAction::Reference;
+        }
+        if export_svg {
+            match crate::svg::Svg::capture(&self.workspace.session) {
+                Ok(snapshot) => {
+                    self.error = None;
+                    return VectorAction::ExportSvg(snapshot);
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
         if export_png {
             match VectorPngExport::capture(&self.workspace.session) {
                 Ok(snapshot) => {
@@ -1052,6 +1108,29 @@ mod tests {
         run(&mut editor, pointer(png, true), false);
         let (_, action) = run(&mut editor, pointer(png, false), false);
         assert!(matches!(action, VectorAction::ExportPng(_)));
+        for label in ["SVG", "Reference"] {
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!((0.0..320.0).contains(&pos.x));
+            run(&mut editor, pointer(pos, true), false);
+            let (_, action) = run(&mut editor, pointer(pos, false), false);
+            match action {
+                VectorAction::ExportSvg(snap) => {
+                    assert_eq!(label, "SVG");
+                    assert!(snap.filename.ends_with(".svg"));
+                }
+                VectorAction::Reference => assert_eq!(label, "Reference"),
+                _ => panic!("missing {label} action"),
+            }
+        }
         run(&mut editor, pointer(png, true), true);
         let (_, action) = run(&mut editor, pointer(png, false), true);
         assert!(matches!(action, VectorAction::None));
