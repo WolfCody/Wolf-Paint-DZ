@@ -13,7 +13,8 @@ impl DzpApp {
     }
 
     fn show_new_canvas(&mut self, ui: &mut egui::Ui) {
-        const PRESETS: [(&str, u32, u32); 5] = [
+        const PRESETS: [(&str, u32, u32); 6] = [
+            ("Sticker", 512, 512),
             ("Square", 2048, 2048),
             ("Portrait", 1080, 1920),
             ("Landscape", 1920, 1080),

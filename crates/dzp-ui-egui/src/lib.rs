@@ -50,3 +50,6 @@ mod vector_editor;
 
 #[cfg(any(target_os = "android", test))]
 mod vector_view;
+
+#[cfg(any(target_os = "android", test))]
+mod vector_export;
