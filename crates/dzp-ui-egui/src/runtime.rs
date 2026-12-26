@@ -1949,6 +1949,28 @@ mod tests {
     }
 
     #[test]
+    fn pinch_cancels_shapes_and_fit_restores_initial_view_without_painting() {
+        let dir = temp_work_dir("shape-pinch");
+        let mut runtime = EditorRuntime::with_canvas_size(&dir, 256, 128).unwrap();
+        runtime.render_frame(320, 480).unwrap();
+        let initial = runtime.session.viewport.clone();
+        runtime.select_raster_tool(RasterTool::Rectangle);
+        runtime.stroke_begin(90.0, 200.0, 1.0).unwrap();
+        runtime.stroke_move(130.0, 250.0, 1.0).unwrap();
+        runtime.apply_viewport_gesture(23.0, 10.0, 1.5, 0.6, 100.0, 100.0);
+        assert!(runtime.shape_preview().is_none());
+        runtime.stroke_end().unwrap();
+        runtime.fit_view();
+        let view = &runtime.session.viewport;
+        assert_eq!(view.rotation_deg, 0.0);
+        assert_eq!(view.zoom, initial.zoom);
+        assert_eq!((view.pan_x, view.pan_y), (initial.pan_x, initial.pan_y));
+        assert!(!runtime.can_undo());
+        drop(runtime);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn raster_tools_preview_cancel_and_commit_as_one_edit() {
         for tool in [
             RasterTool::Line,

@@ -44,6 +44,13 @@ impl RasterTool {
 }
 
 impl EditorRuntime {
+    pub fn fit_view(&mut self) {
+        self.stroke_cancel();
+        let canvas = self.document.lock().unwrap_or_else(|e| e.into_inner()).canvas();
+        self.session.viewport.fit_canvas(canvas.width(), canvas.height());
+        self.mark_full_frame_dirty();
+    }
+
     pub fn raster_tool(&self) -> RasterTool {
         self.tool
     }

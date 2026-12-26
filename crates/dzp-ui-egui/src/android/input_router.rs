@@ -4,6 +4,15 @@ use super::*;
 use core_brush::StylusInput;
 
 impl DzpApp {
+    fn tool_sample(&mut self, position: [f32; 2], dt: f32) -> Option<[f32; 2]> {
+        if self.runtime.raster_tool() == RasterTool::Freehand {
+            self.stroke_filter.filter(position, dt)
+        } else {
+            // Snapping shape endpoints to the filtered brush sample adds lag.
+            Some(position)
+        }
+    }
+
     pub(super) fn restore_hardware_eraser(&mut self) {
         if let Some(settings) = self.hardware_eraser_restore.take() {
             let _ = self.runtime.set_brush_settings(settings);
@@ -261,7 +270,10 @@ impl DzpApp {
                     return;
                 }
 
-                if sample.tool == PointerToolType::Stylus && self.quick_eyedropper_enabled {
+                if sample.tool == PointerToolType::Stylus
+                    && self.quick_eyedropper_enabled
+                    && self.runtime.raster_tool() == RasterTool::Freehand
+                {
                     self.quick_eyedropper_press = Some(QuickEyedropperPress {
                         started_at: sample.event_time_nanos as f64 / 1_000_000_000.0,
                         origin: pointer_position,
@@ -286,7 +298,7 @@ impl DzpApp {
 
                 self.stroke_filter.reset();
                 let dt = self.native_pointer_dt(sample.event_time_nanos);
-                let _ = self.stroke_filter.filter([canvas_x, canvas_y], dt);
+                let _ = self.tool_sample([canvas_x, canvas_y], dt);
                 match self.runtime.stroke_begin_with_stylus_input(
                     canvas_x,
                     canvas_y,
@@ -319,8 +331,7 @@ impl DzpApp {
                 }
                 let dt = self.native_pointer_dt(sample.event_time_nanos);
                 let result =
-                    self.stroke_filter
-                        .filter([canvas_x, canvas_y], dt)
+                    self.tool_sample([canvas_x, canvas_y], dt)
                         .map_or(Ok(()), |[x, y]| {
                             self.runtime
                                 .stroke_move_with_stylus_input(x, y, pressure, stylus_input)
@@ -354,7 +365,7 @@ impl DzpApp {
                 }
                 let result = if inside_canvas {
                     let dt = self.native_pointer_dt(sample.event_time_nanos);
-                    let finish_sample = self.stroke_filter.filter([canvas_x, canvas_y], dt).map_or(
+                    let finish_sample = self.tool_sample([canvas_x, canvas_y], dt).map_or(
                         Ok(()),
                         |[x, y]| {
                             self.runtime
@@ -715,7 +726,11 @@ impl DzpApp {
 
             // The first contact is held briefly before deciding between a dot/brush
             // stroke and the configurable long-press color sampler.
-            if pressed && self.quick_eyedropper_enabled && !active_stroke {
+            if pressed
+                && self.quick_eyedropper_enabled
+                && !active_stroke
+                && self.runtime.raster_tool() == RasterTool::Freehand
+            {
                 self.quick_eyedropper_press = Some(QuickEyedropperPress {
                     started_at: now,
                     origin: position,
@@ -821,7 +836,7 @@ impl DzpApp {
             let dt = ui.input(|input| input.stable_dt);
             let result = if pressed {
                 self.stroke_filter.reset();
-                let _ = self.stroke_filter.filter([x, y], dt);
+                let _ = self.tool_sample([x, y], dt);
                 let result = self.runtime.stroke_begin(x, y, pressure);
                 if result.is_ok() {
                     self.active_pointer_tool = Some(PointerToolType::Finger);
@@ -829,7 +844,7 @@ impl DzpApp {
                 }
                 result
             } else if down {
-                match self.stroke_filter.filter([x, y], dt) {
+                match self.tool_sample([x, y], dt) {
                     Some([filtered_x, filtered_y]) => {
                         self.runtime.stroke_move(filtered_x, filtered_y, pressure)
                     }
@@ -837,7 +852,7 @@ impl DzpApp {
                 }
             } else if released {
                 let finish = if active_stroke {
-                    match self.stroke_filter.filter([x, y], dt) {
+                    match self.tool_sample([x, y], dt) {
                         Some([filtered_x, filtered_y]) => self
                             .runtime
                             .stroke_move(filtered_x, filtered_y, pressure)

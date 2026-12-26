@@ -1,3 +1,4 @@
+use crate::runtime::RasterTool;
 use crate::ui::egui::{self, Ui, vec2};
 
 use super::{
@@ -8,13 +9,16 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
     ImportImage,
+    FitView,
     Undo,
     Redo,
     Tool(BottomDockAction),
+    Select(RasterTool),
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct TopBarState {
+    pub mode: RasterTool,
     pub can_edit: bool,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -57,7 +61,7 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> (Vec<TopBarAction>, bool
     let mut menu_open = false;
     ui.spacing_mut().item_spacing.x = 2.0;
     ui.spacing_mut().interact_size = vec2(44.0, 44.0);
-    let direct_tools = ui.available_width() >= 280.0;
+    let direct_tools = ui.available_width() >= 348.0;
     ui.horizontal(|ui| {
         if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
             .on_hover_text("Undo")
@@ -106,63 +110,70 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> (Vec<TopBarAction>, bool
                         actions.push(TopBarAction::Tool(action));
                     }
                 }
-                return;
             }
             ui.add_enabled_ui(state.can_edit, |ui| {
-                let menu = ui.menu_button("Tools", |ui| {
-                    ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-                    let tools = [
-                        (
-                            VectorIcon::Brush,
-                            "Brushes",
-                            false,
-                            BottomDockAction::OpenBrushLibrary,
-                        ),
-                        (
-                            VectorIcon::Eraser,
-                            "Brush / erase",
-                            state.eraser,
-                            BottomDockAction::ToggleEraser,
-                        ),
-                        (
-                            VectorIcon::Smudge,
-                            "Smudge",
-                            state.smudge,
-                            BottomDockAction::SelectSmudge,
-                        ),
-                        (
-                            VectorIcon::Finger,
-                            "Finger draw",
-                            state.finger_drawing,
-                            BottomDockAction::ToggleFingerDrawing,
-                        ),
-                        (
-                            VectorIcon::Fullscreen,
-                            "Zoom 100%",
-                            false,
-                            BottomDockAction::ResetZoom,
-                        ),
-                        (
-                            VectorIcon::Adjustments,
-                            "Size / opacity",
-                            false,
-                            BottomDockAction::ToggleQuickControls,
-                        ),
-                    ];
-                    egui::Grid::new("dzp-tool-picker")
-                        .num_columns(2)
+                let label = if state.mode == RasterTool::Freehand {
+                    "Tools"
+                } else {
+                    state.mode.label()
+                };
+                ui.spacing_mut().button_padding = vec2(5.0, 3.0);
+                let menu = ui.menu_button(label, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    let height = (ui.ctx().content_rect().height() - 112.0).clamp(94.0, 310.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(height)
                         .show(ui, |ui| {
-                            for (index, (icon, label, selected, action)) in
-                                tools.into_iter().enumerate()
-                            {
-                                if tool_cell(ui, icon, label, selected) {
-                                    actions.push(TopBarAction::Tool(action));
-                                    ui.close();
-                                }
-                                if index % 2 == 1 {
+                            egui::Grid::new("dzp-raster-tools")
+                                .num_columns(2)
+                                .show(ui, |ui| {
+                                    for (index, (mode, name)) in [
+                                        (RasterTool::Freehand, "Freehand"),
+                                        (RasterTool::Fill, "Fill"),
+                                        (RasterTool::Line, "Line"),
+                                        (RasterTool::Rectangle, "Rectangle"),
+                                        (RasterTool::Ellipse, "Ellipse"),
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    {
+                                        let button = egui::Button::new(name)
+                                            .selected(state.mode == mode && !state.eraser);
+                                        if ui.add_sized([98.0, 44.0], button).clicked() {
+                                            actions.push(TopBarAction::Select(mode));
+                                            ui.close();
+                                        }
+                                        if index % 2 == 1 {
+                                            ui.end_row();
+                                        }
+                                    }
+                                    if ui.add_sized([98.0, 44.0], egui::Button::new("Smudge")).clicked() {
+                                        actions.push(TopBarAction::Tool(BottomDockAction::SelectSmudge));
+                                        ui.close();
+                                    }
                                     ui.end_row();
-                                }
-                            }
+                                    if ui.add_sized([98.0, 44.0], egui::Button::new("Fit view")).clicked() {
+                                        actions.push(TopBarAction::FitView);
+                                        ui.close();
+                                    }
+                                    if ui.add_sized([98.0, 44.0], egui::Button::new("Brushes")).clicked() {
+                                        actions.push(TopBarAction::Tool(BottomDockAction::OpenBrushLibrary));
+                                        ui.close();
+                                    }
+                                    ui.end_row();
+                                    if !direct_tools {
+                                        for (icon, label, active, action) in [
+                                            (VectorIcon::Finger, "Finger draw", state.finger_drawing, BottomDockAction::ToggleFingerDrawing),
+                                            (VectorIcon::Fullscreen, "Zoom 100%", false, BottomDockAction::ResetZoom),
+                                        ] {
+                                            if tool_cell(ui, icon, label, active) {
+                                                actions.push(TopBarAction::Tool(action));
+                                                ui.close();
+                                            }
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
                         });
                 });
                 menu_open = menu.inner.is_some();
