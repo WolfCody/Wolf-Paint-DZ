@@ -69,7 +69,7 @@ pub(crate) fn orient_row(out: &mut [u8], row: &[u8], y: usize, h: usize, orienta
         out[y * row.len()..(y + 1) * row.len()].copy_from_slice(row);
         return;
     }
-    for (x, pixel) in row.chunks_exact(4).enumerate() {
+    for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
         let i = match orientation {
             2 => y * w + (w - 1 - x),
             3 => (h - 1 - y) * w + (w - 1 - x),
@@ -112,7 +112,11 @@ mod tests {
                 orient_row(&mut rgba, &row, y, 2, orientation);
             }
             assert_eq!(
-                rgba.chunks_exact(4).map(|p| p[0]).collect::<Vec<_>>(),
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[0])
+                    .collect::<Vec<_>>(),
                 expected
             );
         }

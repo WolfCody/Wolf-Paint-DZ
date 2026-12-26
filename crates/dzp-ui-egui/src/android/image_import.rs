@@ -68,7 +68,9 @@ impl DzpApp {
                     let mut pixels = Vec::with_capacity(w.div_ceil(step) * h.div_ceil(step));
                     for row in rgba.chunks_exact(w * 4).step_by(step) {
                         pixels.extend(
-                            row.chunks_exact(4)
+                            row.as_chunks::<4>()
+                                .0
+                                .iter()
                                 .step_by(step)
                                 .map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])),
                         );
