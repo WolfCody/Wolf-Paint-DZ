@@ -1,4 +1,4 @@
-use crate::ui::egui::{self, Align2, Color32, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
+use crate::ui::egui::{self, Align2, Color32, FontId, Rect, Sense, Stroke, Ui, vec2};
 
 use super::icon::{VectorIcon, paint_icon};
 
