@@ -38,7 +38,8 @@ pub fn show(ui: &mut Ui, curve: &mut PressureCurve) -> bool {
             let x = i as f32 * 0.5;
             let center = point(x, curve.apply(x));
             let hit = egui::Rect::from_center_size(center, vec2(44.0, 44.0));
-            let response = ui.interact(hit, ui.id().with(("pressure", i)), Sense::drag());
+            let id = ui.scope_id().with(("pressure", i));
+            let response = ui.interact(hit, id, Sense::drag());
             if response.dragged()
                 && let Some(pos) = response.interact_pointer_pos()
             {
