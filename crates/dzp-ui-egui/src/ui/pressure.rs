@@ -39,12 +39,21 @@ pub fn show(ui: &mut Ui, curve: &mut PressureCurve) -> bool {
             let center = point(x, curve.apply(x));
             let hit = egui::Rect::from_center_size(center, vec2(44.0, 44.0));
             let response = ui.interact(hit, ui.id().with(("pressure", i)), Sense::drag());
-            if response.dragged() && let Some(pos) = response.interact_pointer_pos() {
+            if response.dragged()
+                && let Some(pos) = response.interact_pointer_pos()
+            {
                 adjust(curve, i, (graph.bottom() - pos.y) / graph.height());
             }
         }
-        let anchors = [point(0.0, curve.low), point(0.5, curve.mid), point(1.0, curve.high)];
-        painter.add(egui::Shape::line(anchors.to_vec(), Stroke::new(2.0, accent)));
+        let anchors = [
+            point(0.0, curve.low),
+            point(0.5, curve.mid),
+            point(1.0, curve.high),
+        ];
+        painter.add(egui::Shape::line(
+            anchors.to_vec(),
+            Stroke::new(2.0, accent),
+        ));
         for center in anchors {
             painter.circle_filled(center, 7.0, accent);
             painter.circle_filled(center, 3.0, ui.visuals().text_color());
@@ -53,11 +62,19 @@ pub fn show(ui: &mut Ui, curve: &mut PressureCurve) -> bool {
     ui.horizontal_wrapped(|ui| {
         for (name, mid) in [("Soft", 0.72), ("Linear", 0.5), ("Firm", 0.28)] {
             if ui.button(name).clicked() {
-                *curve = PressureCurve { low: 0.0, mid, high: 1.0 };
+                *curve = PressureCurve {
+                    low: 0.0,
+                    mid,
+                    high: 1.0,
+                };
             }
         }
         if ui.button("Constant").clicked() {
-            *curve = PressureCurve { low: 1.0, mid: 1.0, high: 1.0 };
+            *curve = PressureCurve {
+                low: 1.0,
+                mid: 1.0,
+                high: 1.0,
+            };
         }
     });
     before != *curve

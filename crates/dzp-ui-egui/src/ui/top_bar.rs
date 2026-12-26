@@ -147,24 +147,47 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> (Vec<TopBarAction>, bool
                                             ui.end_row();
                                         }
                                     }
-                                    if ui.add_sized([98.0, 44.0], egui::Button::new("Smudge")).clicked() {
-                                        actions.push(TopBarAction::Tool(BottomDockAction::SelectSmudge));
+                                    if ui
+                                        .add_sized([98.0, 44.0], egui::Button::new("Smudge"))
+                                        .clicked()
+                                    {
+                                        actions.push(TopBarAction::Tool(
+                                            BottomDockAction::SelectSmudge,
+                                        ));
                                         ui.close();
                                     }
                                     ui.end_row();
-                                    if ui.add_sized([98.0, 44.0], egui::Button::new("Fit view")).clicked() {
+                                    if ui
+                                        .add_sized([98.0, 44.0], egui::Button::new("Fit view"))
+                                        .clicked()
+                                    {
                                         actions.push(TopBarAction::FitView);
                                         ui.close();
                                     }
-                                    if ui.add_sized([98.0, 44.0], egui::Button::new("Brushes")).clicked() {
-                                        actions.push(TopBarAction::Tool(BottomDockAction::OpenBrushLibrary));
+                                    if ui
+                                        .add_sized([98.0, 44.0], egui::Button::new("Brushes"))
+                                        .clicked()
+                                    {
+                                        actions.push(TopBarAction::Tool(
+                                            BottomDockAction::OpenBrushLibrary,
+                                        ));
                                         ui.close();
                                     }
                                     ui.end_row();
                                     if !direct_tools {
                                         for (icon, label, active, action) in [
-                                            (VectorIcon::Finger, "Finger draw", state.finger_drawing, BottomDockAction::ToggleFingerDrawing),
-                                            (VectorIcon::Fullscreen, "Zoom 100%", false, BottomDockAction::ResetZoom),
+                                            (
+                                                VectorIcon::Finger,
+                                                "Finger draw",
+                                                state.finger_drawing,
+                                                BottomDockAction::ToggleFingerDrawing,
+                                            ),
+                                            (
+                                                VectorIcon::Fullscreen,
+                                                "Zoom 100%",
+                                                false,
+                                                BottomDockAction::ResetZoom,
+                                            ),
                                         ] {
                                             if tool_cell(ui, icon, label, active) {
                                                 actions.push(TopBarAction::Tool(action));

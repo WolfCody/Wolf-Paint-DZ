@@ -1299,10 +1299,12 @@ impl DzpApp {
                     let alpha = (a as f32 * settings.opacity).round() as u8;
                     let color = Color32::from_rgba_unmultiplied(r, g, b, alpha);
                     let width = settings.size * self.runtime.viewport_zoom() / pixels_per_point;
-                    ui.painter().with_clip_rect(response.rect).add(egui::Shape::line(
-                        points,
-                        egui::Stroke::new(width.max(0.75), color),
-                    ));
+                    ui.painter()
+                        .with_clip_rect(response.rect)
+                        .add(egui::Shape::line(
+                            points,
+                            egui::Stroke::new(width.max(0.75), color),
+                        ));
                 }
 
                 let memory = self.runtime.memory_usage();
