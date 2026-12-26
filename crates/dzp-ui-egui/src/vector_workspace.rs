@@ -97,7 +97,15 @@ impl VectorWorkspace {
             fill: Some(color),
             ..NodeStyle::default()
         };
+        let dot = tool == Tool::Pen && samples.len() == 1;
         let kind = match tool {
+            Tool::Pen if dot && stroke_width.is_finite() && stroke_width > 0.0 => {
+                NodeKind::Ellipse(EllipseGeometry {
+                    center: samples[0],
+                    radius_x: stroke_width / 2.0,
+                    radius_y: stroke_width / 2.0,
+                })
+            }
             Tool::Pen if (2..=MAX_AUTHORED_STROKE_POINTS).contains(&samples.len()) => {
                 NodeKind::Polyline { points: samples }
             }
@@ -117,7 +125,7 @@ impl VectorWorkspace {
             }),
             _ => return Ok(false),
         };
-        if matches!(tool, Tool::Pen | Tool::Line) {
+        if matches!(tool, Tool::Pen | Tool::Line) && !dot {
             style.fill = None;
             style.stroke = Some(StrokeStyle {
                 color,

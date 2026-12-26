@@ -1,7 +1,10 @@
 //! Glue between the existing Android gallery and the separate vector workspace.
 
 use super::*;
-use crate::{vector_editor::VectorEditor, vector_workspace::VectorWorkspace};
+use crate::{
+    vector_editor::{VectorAction, VectorEditor},
+    vector_workspace::VectorWorkspace,
+};
 
 impl DzpApp {
     fn vector_directory(&self) -> PathBuf {
@@ -58,10 +61,39 @@ impl DzpApp {
             self.open_vector_gallery(self.vector_browser_return);
             return;
         };
-        if editor.show(ui, &directory) {
-            self.vector_editor = None;
-            self.open_vector_gallery(self.vector_browser_return);
-            ui.ctx().request_repaint();
+        match editor.show(
+            ui,
+            &directory,
+            self.file_transfer_in_progress,
+            self.last_error.as_deref(),
+        ) {
+            VectorAction::None => {}
+            VectorAction::Close => {
+                self.vector_editor = None;
+                self.open_vector_gallery(self.vector_browser_return);
+                ui.ctx().request_repaint();
+            }
+            VectorAction::ExportPng(snapshot) => {
+                let destination = self.export_png_staging_path();
+                let filename = snapshot.filename.clone();
+                self.file_transfer_in_progress = true;
+                self.last_status = Some(format!("Exporting {filename}…"));
+                self.last_error = None;
+                if let Err(error) = storage::launch_prepared_export(
+                    &self.android_app,
+                    destination,
+                    filename,
+                    "image/png".to_owned(),
+                    "Pictures/WolfPaint".to_owned(),
+                    storage::MAX_RASTER_EXPORT_BYTES,
+                    move |path| snapshot.write_png(path),
+                ) {
+                    self.file_transfer_in_progress = false;
+                    self.last_status = None;
+                    self.last_error = Some(error);
+                }
+                ui.ctx().request_repaint();
+            }
         }
     }
 

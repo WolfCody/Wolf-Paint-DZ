@@ -10,12 +10,19 @@ use core_vector::{
 use eframe::egui;
 
 use crate::{
+    vector_export::VectorPngExport,
     vector_view::{PinchGate, PreviewRegion, VectorView},
     vector_workspace::{SavedRevision, Tool, VectorWorkspace},
 };
 
 const AUTOSAVE_DELAY: f64 = 3.0;
 const AUTOSAVE_RETRY: f64 = 12.0;
+
+pub(crate) enum VectorAction {
+    None,
+    Close,
+    ExportPng(VectorPngExport),
+}
 
 pub(crate) struct VectorEditor {
     workspace: VectorWorkspace,
@@ -80,15 +87,21 @@ impl VectorEditor {
         }
     }
 
-    /// Returns true when it is safe to go back to the project list. A failed
-    /// write never replaces or dismisses the active editor.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, directory: &Path) -> bool {
+    /// A failed write never replaces or dismisses the active editor.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        directory: &Path,
+        transfer_busy: bool,
+        transfer_error: Option<&str>,
+    ) -> VectorAction {
         let popup_before = egui::Popup::is_any_open(ui.ctx());
         let button = |label| egui::Button::new(label).min_size(egui::vec2(48.0, 48.0));
         let now = ui.input(|input| input.time);
         self.poll_autosave(now);
         let mut go_back = self.close_after_save && self.saving.is_none();
         let mut save = false;
+        let mut export_png = false;
         let mut history = None;
         let mut recolor = None;
         let mut delete = false;
@@ -108,7 +121,8 @@ impl VectorEditor {
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.horizontal(|ui| {
+                let button = |label| egui::Button::new(label).min_size(egui::vec2(44.0, 48.0));
+                ui.horizontal_wrapped(|ui| {
                     go_back |= ui
                         .add_enabled(!self.close_after_save, button("Back"))
                         .clicked();
@@ -136,14 +150,18 @@ impl VectorEditor {
                         self.zoom_preview = None;
                         self.zoom_attempt = None;
                     }
-                    let name = self.workspace.doc().name();
-                    let label = if self.workspace.dirty() {
-                        format!("{name} *")
-                    } else {
-                        name.to_owned()
-                    };
-                    ui.add(egui::Label::new(label).truncate());
+                    export_png = ui
+                        .add_enabled(idle && !transfer_busy && !popup_before, button("PNG"))
+                        .on_hover_text("Export transparent PNG at original size")
+                        .clicked();
                 });
+                let name = self.workspace.doc().name();
+                let label = if self.workspace.dirty() {
+                    format!("{name} *")
+                } else {
+                    name.to_owned()
+                };
+                ui.add(egui::Label::new(label).truncate());
             });
 
         egui::Panel::bottom("dzp-vector-tools")
@@ -223,11 +241,14 @@ impl VectorEditor {
                 let message = self
                     .error
                     .as_deref()
+                    .or(transfer_error)
                     .or(self.autosave_error.as_deref())
+                    .or(transfer_busy.then_some("Exporting PNG…"))
                     .or(self.saving.is_some().then_some("Saving vector…"))
                     .unwrap_or(match self.tool {
                         Tool::Select => "Tap to select a shape, or drag to move it.",
-                        Tool::Pen | Tool::Line => "Drag on the canvas to draw an editable path.",
+                        Tool::Pen => "Tap for a dot or drag to draw.",
+                        Tool::Line => "Drag on the canvas to draw an editable path.",
                         Tool::Rectangle | Tool::Ellipse => {
                             "Drag corner to corner to add a filled shape."
                         }
@@ -273,7 +294,7 @@ impl VectorEditor {
             }
         }
         if go_back {
-            return true;
+            return VectorAction::Close;
         }
 
         egui::CentralPanel::default()
@@ -285,8 +306,10 @@ impl VectorEditor {
                 );
                 let size = self.workspace.doc().canvas();
                 let document = egui::vec2(size.width() as f32, size.height() as f32);
-                let popup =
-                    self.close_after_save || popup_before || egui::Popup::is_any_open(ui.ctx());
+                let popup = self.close_after_save
+                    || export_png
+                    || popup_before
+                    || egui::Popup::is_any_open(ui.ctx());
                 self.navigate(ui, area, document, popup);
                 let (canvas, scale) = self.view.canvas(area, document);
                 let response = ui.interact(
@@ -304,7 +327,19 @@ impl VectorEditor {
             self.autosave_due = Some(now);
         }
         self.schedule_autosave(ui.ctx(), directory, now);
-        false
+        if export_png {
+            match VectorPngExport::capture(&self.workspace.session) {
+                Ok(snapshot) => {
+                    self.error = None;
+                    return VectorAction::ExportPng(snapshot);
+                }
+                Err(error) => {
+                    self.error = Some(format!("Could not export PNG: {error}"));
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        VectorAction::None
     }
 
     fn poll_autosave(&mut self, now: f64) {
@@ -454,6 +489,23 @@ impl VectorEditor {
             && let Err(error) = self.workspace.pick(to_point(position), hit_slop)
         {
             self.error = Some(error);
+        }
+        if response.clicked()
+            && self.tool == Tool::Pen
+            && self.gesture.is_none()
+            && let Some(position) = response.interact_pointer_pos()
+        {
+            let point = to_point(position);
+            let [r, g, b, a] = self.color.to_srgba_unmultiplied();
+            let result = self.workspace.add(
+                Tool::Pen,
+                point,
+                point,
+                vec![point],
+                Color::rgba(r, g, b, a),
+                self.width,
+            );
+            self.handle_edit(result);
         }
         if response.drag_started()
             && let Some(origin) = origin.filter(|point| canvas.contains(*point))
@@ -744,7 +796,10 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                assert!(!editor.show(ui, directory));
+                assert!(matches!(
+                    editor.show(ui, directory, false, None),
+                    VectorAction::None
+                ));
             },
         );
         output.textures_delta.clear();
@@ -946,6 +1001,62 @@ mod tests {
             editor.workspace.session.selected_paint(),
             Some(Color::BLACK)
         );
+    }
+
+    #[test]
+    fn narrow_phone_png_button_exports_only_once_and_pen_tap_draws_a_dot() {
+        let dir = Scratch::new("png-touch");
+        let ctx = egui::Context::default();
+        let workspace =
+            VectorWorkspace::new("Sticker", core_model::CanvasSize::new(512, 512).unwrap())
+                .unwrap();
+        let mut editor = VectorEditor::new(workspace);
+        let run = |editor: &mut VectorEditor, events, busy| {
+            let mut action = VectorAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320.0, 740.0),
+                    )),
+                    events,
+                    focused: true,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = editor.show(ui, &dir.0, busy, None);
+                },
+            );
+            output.textures_delta.clear();
+            (output, action)
+        };
+        run(&mut editor, vec![], false);
+        let center = editor.last_canvas.unwrap().center();
+        run(&mut editor, pointer(center, true), false);
+        run(&mut editor, pointer(center, false), false);
+        assert_eq!(editor.workspace.doc().node_count(), 1);
+        assert!(editor.workspace.session.can_undo());
+
+        let (output, _) = run(&mut editor, vec![], false);
+        let png = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "PNG" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("PNG button is visible on a narrow phone");
+        assert!((0.0..320.0).contains(&png.x));
+        run(&mut editor, pointer(png, true), false);
+        let (_, action) = run(&mut editor, pointer(png, false), false);
+        assert!(matches!(action, VectorAction::ExportPng(_)));
+        run(&mut editor, pointer(png, true), true);
+        let (_, action) = run(&mut editor, pointer(png, false), true);
+        assert!(matches!(action, VectorAction::None));
+        assert_eq!(editor.workspace.doc().node_count(), 1);
+        assert!(editor.workspace.dirty());
     }
 
     #[test]
