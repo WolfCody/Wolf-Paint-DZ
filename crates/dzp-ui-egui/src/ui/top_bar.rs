@@ -1,12 +1,16 @@
 use crate::ui::egui::{self, Ui, vec2};
 
-use super::icon::{VectorIcon, icon_button_sized};
+use super::{
+    bottom_dock::BottomDockAction,
+    icon::{VectorIcon, icon_button_sized, paint_icon},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
     ImportImage,
     Undo,
     Redo,
+    Tool(BottomDockAction),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -14,38 +18,156 @@ pub struct TopBarState {
     pub can_edit: bool,
     pub can_undo: bool,
     pub can_redo: bool,
+    pub eraser: bool,
+    pub smudge: bool,
+    pub finger_drawing: bool,
 }
 
-/// Only immediate canvas actions belong here. Project actions and settings
-/// live in the pinned bottom-right menu.
-pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> Vec<TopBarAction> {
+fn tool_cell(ui: &mut Ui, icon: VectorIcon, label: &str, selected: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(92.0, 66.0), egui::Sense::click());
+    let color = ui.visuals().text_color();
+    let background = if selected {
+        ui.visuals().selection.bg_fill
+    } else if response.hovered() {
+        ui.visuals().widgets.hovered.bg_fill
+    } else {
+        ui.visuals().widgets.inactive.bg_fill
+    };
+    ui.painter().rect_filled(rect, 8.0, background);
+    let center = rect.center_top() + vec2(0.0, 22.0);
+    paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(center, vec2(24.0, 24.0)),
+        icon,
+        color,
+    );
+    ui.painter().text(
+        rect.center_bottom() - vec2(0.0, 14.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        color,
+    );
+    response.clicked()
+}
+
+/// Direct history and drawing controls; a menu is the narrow-screen fallback.
+pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> (Vec<TopBarAction>, bool) {
     let mut actions = Vec::new();
-    ui.spacing_mut().item_spacing.x = 4.0;
-    ui.spacing_mut().interact_size = vec2(48.0, 48.0);
+    let mut menu_open = false;
+    ui.spacing_mut().item_spacing.x = 2.0;
+    ui.spacing_mut().interact_size = vec2(44.0, 44.0);
+    let direct_tools = ui.available_width() >= 280.0;
     ui.horizontal(|ui| {
-        if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 48.0)
+        if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
             .on_hover_text("Undo")
             .clicked()
         {
             actions.push(TopBarAction::Undo);
         }
-        if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 48.0)
+        if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 44.0)
             .on_hover_text("Redo")
             .clicked()
         {
             actions.push(TopBarAction::Redo);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    state.can_edit,
-                    egui::Button::new("Import image").min_size(vec2(48.0, 48.0)),
-                )
+            if icon_button_sized(ui, VectorIcon::ImportImage, false, state.can_edit, 44.0)
+                .on_hover_text("Import image")
                 .clicked()
             {
                 actions.push(TopBarAction::ImportImage);
             }
+            if direct_tools {
+                for (icon, selected, hint, action) in [
+                    (
+                        VectorIcon::Fullscreen,
+                        false,
+                        "Reset zoom to 100%",
+                        BottomDockAction::ResetZoom,
+                    ),
+                    (
+                        VectorIcon::Finger,
+                        state.finger_drawing,
+                        "Toggle finger drawing",
+                        BottomDockAction::ToggleFingerDrawing,
+                    ),
+                    (
+                        VectorIcon::Smudge,
+                        state.smudge,
+                        "Select smudge tool",
+                        BottomDockAction::SelectSmudge,
+                    ),
+                ] {
+                    if icon_button_sized(ui, icon, selected, state.can_edit, 44.0)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        actions.push(TopBarAction::Tool(action));
+                    }
+                }
+                return;
+            }
+            ui.add_enabled_ui(state.can_edit, |ui| {
+                let menu = ui.menu_button("Tools", |ui| {
+                    ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                    let tools = [
+                        (
+                            VectorIcon::Brush,
+                            "Brushes",
+                            false,
+                            BottomDockAction::OpenBrushLibrary,
+                        ),
+                        (
+                            VectorIcon::Eraser,
+                            "Brush / erase",
+                            state.eraser,
+                            BottomDockAction::ToggleEraser,
+                        ),
+                        (
+                            VectorIcon::Smudge,
+                            "Smudge",
+                            state.smudge,
+                            BottomDockAction::SelectSmudge,
+                        ),
+                        (
+                            VectorIcon::Finger,
+                            "Finger draw",
+                            state.finger_drawing,
+                            BottomDockAction::ToggleFingerDrawing,
+                        ),
+                        (
+                            VectorIcon::Fullscreen,
+                            "Zoom 100%",
+                            false,
+                            BottomDockAction::ResetZoom,
+                        ),
+                        (
+                            VectorIcon::Adjustments,
+                            "Size / opacity",
+                            false,
+                            BottomDockAction::ToggleQuickControls,
+                        ),
+                    ];
+                    egui::Grid::new("dzp-tool-picker")
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            for (index, (icon, label, selected, action)) in
+                                tools.into_iter().enumerate()
+                            {
+                                if tool_cell(ui, icon, label, selected) {
+                                    actions.push(TopBarAction::Tool(action));
+                                    ui.close();
+                                }
+                                if index % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+                menu_open = menu.inner.is_some();
+            });
         });
     });
-    actions
+    (actions, menu_open)
 }

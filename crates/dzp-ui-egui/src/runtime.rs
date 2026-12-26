@@ -24,6 +24,7 @@ const DEFAULT_CANVAS_HEIGHT: u32 = 2048;
 /// Maximum reusable CPU presentation buffer; separate from document/stroke/history budgets.
 const MAX_EDITOR_FRAME_BYTES: usize = 64 * 1024 * 1024;
 const MAX_FLATTENED_EXPORT_BYTES: usize = 256 * 1024 * 1024;
+pub const LAYER_PREVIEW_EDGE: usize = 48;
 const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
 const PROJECT_DIRECTORY: &str = "projects";
 const AUTOSAVE_DIRECTORY: &str = "autosaves";
@@ -208,6 +209,7 @@ pub struct EditorRuntime {
     journals_dir: PathBuf,
     next_document_id: u64,
     dirty_since: HashMap<Handle, Instant>,
+    layer_preview_epoch: u64,
     startup_warning: Option<String>,
     persistence_warning: Option<String>,
 }
@@ -440,6 +442,7 @@ impl EditorRuntime {
             journals_dir,
             next_document_id,
             dirty_since: HashMap::new(),
+            layer_preview_epoch: 0,
             startup_warning: if warnings.is_empty() {
                 None
             } else {
@@ -492,6 +495,7 @@ impl EditorRuntime {
     /// A failed append is surfaced to the UI and the full RPX autosave remains
     /// scheduled as a bounded fallback.
     fn mark_document_dirty(&mut self, handle: Handle) {
+        self.layer_preview_epoch = self.layer_preview_epoch.wrapping_add(1);
         self.dirty_since.insert(handle, Instant::now());
         let current = match self.engine.document(handle) {
             Ok(document) => {
@@ -1187,6 +1191,55 @@ impl EditorRuntime {
             self.mark_document_dirty(self.document_handle);
         }
         changed
+    }
+
+    /// Changes after committed edits, undo/redo or a document switch.
+    pub fn layer_preview_key(&self) -> (u64, u64) {
+        (self.document_handle.raw(), self.layer_preview_epoch)
+    }
+
+    /// Fixed-size, premultiplied RGBA preview of one layer, not the composite.
+    /// Sample at most four pixels per output pixel, independently of canvas size.
+    pub fn layer_thumbnail_rgba(&self, id: u64) -> Option<Vec<u8>> {
+        let document = self
+            .document
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let store = document.layer_store(LayerId(id))?;
+        let canvas = document.canvas();
+        let edge = LAYER_PREVIEW_EDGE;
+        let width = canvas.width() as f32;
+        let height = canvas.height() as f32;
+        let scale = edge as f32 / width.max(height);
+        let fitted_width = (width * scale).round().max(1.0) as usize;
+        let fitted_height = (height * scale).round().max(1.0) as usize;
+        let left = (edge - fitted_width) / 2;
+        let top = (edge - fitted_height) / 2;
+        let mut result = vec![0u8; edge * edge * 4];
+        if store.is_empty() {
+            return Some(result);
+        }
+        for y in 0..fitted_height {
+            for x in 0..fitted_width {
+                let mut sum = [0u16; 4];
+                for dy in [0.25, 0.75] {
+                    for dx in [0.25, 0.75] {
+                        let px = (((x as f32 + dx) * width / fitted_width as f32) as u32)
+                            .min(canvas.width() - 1);
+                        let py = (((y as f32 + dy) * height / fitted_height as f32) as u32)
+                            .min(canvas.height() - 1);
+                        for (total, value) in sum.iter_mut().zip(store.pixel(px, py)) {
+                            *total += u16::from(value);
+                        }
+                    }
+                }
+                let offset = ((top + y) * edge + left + x) * 4;
+                for (out, sum) in result[offset..offset + 4].iter_mut().zip(sum) {
+                    *out = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        Some(result)
     }
 
     pub fn layers(&self) -> Vec<LayerSummary> {
@@ -2616,6 +2669,38 @@ mod tests {
             assert_eq!(runtime.brush_settings(), brush);
         }
 
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn layer_preview_is_bounded_transparent_and_tracks_undo() {
+        let work_dir = temp_work_dir("layer-preview");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 64).unwrap();
+        let layer = runtime.layers()[0].id;
+        let initial_key = runtime.layer_preview_key();
+        let blank = runtime.layer_thumbnail_rgba(layer).unwrap();
+        assert_eq!(blank.len(), LAYER_PREVIEW_EDGE * LAYER_PREVIEW_EDGE * 4);
+        assert!(blank.iter().all(|&value| value == 0));
+        assert!(runtime.layer_thumbnail_rgba(u64::MAX).is_none());
+        runtime.render_frame(128, 64).unwrap();
+        runtime.stroke_begin(64.0, 32.0, 1.0).unwrap();
+        runtime.stroke_end().unwrap();
+        assert_ne!(runtime.layer_preview_key(), initial_key);
+        let drawn = runtime.layer_thumbnail_rgba(layer).unwrap();
+        assert!(drawn.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
+        // Letterboxing preserves aspect ratio rather than stretching the layer.
+        assert!(
+            drawn[..LAYER_PREVIEW_EDGE * 4 * 12]
+                .iter()
+                .all(|&value| value == 0)
+        );
+        assert!(runtime.undo());
+        assert_eq!(runtime.layer_thumbnail_rgba(layer).unwrap(), blank);
+        assert!(runtime.redo());
+        let second = runtime.add_layer("Empty").unwrap();
+        assert_eq!(runtime.layer_thumbnail_rgba(second).unwrap(), blank);
+        assert_eq!(runtime.layer_thumbnail_rgba(layer).unwrap(), drawn);
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
     }
