@@ -1,6 +1,7 @@
 //! App-private project persistence dialogs and autosave scheduling.
 
 use super::*;
+use crate::project_search::ProjectSearch;
 use std::path::Path;
 
 impl DzpApp {
@@ -116,30 +117,42 @@ impl DzpApp {
                 if projects.is_empty() {
                     ui.label("No saved projects yet. Save a canvas from the editor.");
                 } else {
-                    egui::ScrollArea::vertical()
-                        .max_height(360.0)
-                        .show(ui, |ui| {
-                            for project in &projects {
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.strong(&project.name);
-                                        ui.label(format!(
-                                            "{} KiB",
-                                            project.size_bytes.div_ceil(1024)
-                                        ));
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.button("Open").clicked() {
-                                                selected_project = Some(project.path.clone());
-                                            }
-                                        },
-                                    );
+                    let search_changed = gallery::search_field(ui, &mut self.saved_project_search);
+                    let search = ProjectSearch::new(&self.saved_project_search);
+                    let matches: Vec<_> = projects
+                        .iter()
+                        .filter(|project| search.matches(&project.name))
+                        .collect();
+                    if !search.is_empty() {
+                        ui.small(format!("{} of {} projects", matches.len(), projects.len()));
+                    }
+                    if matches.is_empty() {
+                        ui.label("No saved projects match your search.");
+                        return;
+                    }
+                    let mut scroll = egui::ScrollArea::vertical().max_height(360.0);
+                    if search_changed {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                    }
+                    scroll.show(ui, |ui| {
+                        for project in matches {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.strong(&project.name);
+                                    ui.label(format!("{} KiB", project.size_bytes.div_ceil(1024)));
                                 });
-                                ui.separator();
-                            }
-                        });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Open").clicked() {
+                                            selected_project = Some(project.path.clone());
+                                        }
+                                    },
+                                );
+                            });
+                            ui.separator();
+                        }
+                    });
                 }
             });
         self.show_saved_projects = window_open;

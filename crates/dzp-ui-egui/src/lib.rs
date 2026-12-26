@@ -21,6 +21,8 @@ mod canvas_hit;
 #[cfg(any(target_os = "android", test))]
 mod custom_brushes;
 pub mod floating_windows;
+#[cfg(any(target_os = "android", test))]
+mod project_search;
 pub mod runtime;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod window_layout;

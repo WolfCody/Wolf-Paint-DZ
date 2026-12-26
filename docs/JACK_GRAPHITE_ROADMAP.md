@@ -18,7 +18,8 @@
 - [ ] Persist tool parameters (fill, stabilization, shapes, selection, filters, adjustments); implement unavailable tools before exposing preferences.
 - [ ] Texture memory budget with measured device limits, automatic safe mode and manual override; stress tests.
 - [ ] Reference images, font management, brush texture imports and real raster-engine brush test pad.
-- [ ] Gallery multi-select, sort, search, thumbnails and safe local batch actions; test hundreds of projects.
+- [x] Case-insensitive project-name search in the gallery and saved projects.
+- [ ] Gallery multi-select, sort, thumbnails and safe local batch actions; test hundreds of projects.
 - [ ] Optional remote sync only after a separate storage/privacy design; never require cloud or reproduce paid/promotional UI.
 - [ ] Vector/raster canvas chooser and vector editing tools, as separate engine milestones.
 
