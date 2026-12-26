@@ -55,3 +55,6 @@ mod vector_view;
 
 #[cfg(any(target_os = "android", test))]
 mod vector_export;
+
+#[cfg(any(target_os = "android", test))]
+mod svg;

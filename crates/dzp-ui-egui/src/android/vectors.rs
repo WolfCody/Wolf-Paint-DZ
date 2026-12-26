@@ -61,16 +61,39 @@ impl DzpApp {
             self.open_vector_gallery(self.vector_browser_return);
             return;
         };
+        editor.blocked = self.file_browser.is_some() || self.reference_hit;
         match editor.show(
             ui,
             &directory,
             self.file_transfer_in_progress,
-            self.last_error.as_deref(),
+            self.last_error.as_deref().or(self.last_status.as_deref()),
         ) {
             VectorAction::None => {}
             VectorAction::Close => {
                 self.vector_editor = None;
                 self.open_vector_gallery(self.vector_browser_return);
+                ui.ctx().request_repaint();
+            }
+            VectorAction::Reference => self.begin_reference(),
+            VectorAction::ExportSvg(snapshot) => {
+                let destination = self.project_dir.join(".vector-export.svg.tmp");
+                let filename = snapshot.filename.clone();
+                self.file_transfer_in_progress = true;
+                self.last_status = Some(format!("Exporting {filename}…"));
+                self.last_error = None;
+                if let Err(error) = storage::launch_prepared_export(
+                    &self.android_app,
+                    destination,
+                    filename,
+                    "image/svg+xml".into(),
+                    "Download/WolfPaint".into(),
+                    storage::MAX_RASTER_EXPORT_BYTES,
+                    move |path| snapshot.write(path),
+                ) {
+                    self.file_transfer_in_progress = false;
+                    self.last_status = None;
+                    self.last_error = Some(error);
+                }
                 ui.ctx().request_repaint();
             }
             VectorAction::ExportPng(snapshot) => {

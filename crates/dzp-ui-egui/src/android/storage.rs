@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 
 use eframe::egui::Context;
-use jni::objects::{JByteArray, JObject, JObjectArray, JValue};
+use jni::objects::{JByteArray, JObject, JObjectArray, JString, JValue};
 use jni::vm::JavaVM;
 use jni::{jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
@@ -153,7 +153,8 @@ pub(crate) fn request_image_permission(app: &AndroidApp) {
                 &["android.permission.READ_EXTERNAL_STORAGE"]
             };
 
-            let array = JObjectArray::<JObject>::new(env, permissions.len(), &JObject::null())?;
+            let initial = env.new_string(permissions[0])?;
+            let array = JObjectArray::<JString>::new(env, permissions.len(), &initial)?;
             for (index, permission) in permissions.iter().enumerate() {
                 let permission = env.new_string(permission)?;
                 array.set_element(env, index, &permission)?;
@@ -295,7 +296,7 @@ pub(crate) fn export_path(
             .and_then(|value| value.l())
             .map_err(StorageError::from)?;
 
-        let collection_uri = if mime_type.starts_with("image/") {
+        let collection_uri = if relative_path.starts_with("Pictures/") {
             let collection = env
                 .find_class(jni_str!("android/provider/MediaStore$Images$Media"))
                 .map_err(StorageError::from)?;

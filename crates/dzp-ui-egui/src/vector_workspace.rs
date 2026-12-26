@@ -153,6 +153,37 @@ impl VectorWorkspace {
             .map_err(|error| error.to_string())
     }
 
+    /// Apply one canvas-space operation around the selected object's center.
+    pub(crate) fn transform_selection(&mut self, scale: f64, angle: f64) -> Result<bool, String> {
+        let Some(target) = self.session.selected() else {
+            return Ok(false);
+        };
+        let Some(bounds) = self
+            .doc()
+            .node_bounds(target.layer_id(), target.node_id())
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(false);
+        };
+        let x = (bounds.min().x + bounds.max().x) * 0.5;
+        let y = (bounds.min().y + bounds.max().y) * 0.5;
+        let (sin, cos) = angle.sin_cos();
+        let (a, b) = (scale * cos, scale * sin);
+        self.begin_move()?;
+        if let Err(e) = self.session.update_transform(AffineTransform::new(
+            a,
+            b,
+            -b,
+            a,
+            x - a * x + b * y,
+            y - b * x - a * y,
+        )) {
+            self.cancel_move();
+            return Err(e.to_string());
+        }
+        self.finish_move()
+    }
+
     pub(crate) fn begin_move(&mut self) -> Result<(), String> {
         self.session
             .begin_transform()

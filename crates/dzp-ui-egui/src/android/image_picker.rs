@@ -113,13 +113,16 @@ pub(crate) fn launch_local_file(
         return Err("Image staging directory is not initialized".to_owned());
     };
     let staging_path = directory.join(STAGING_IMAGE_NAME);
-    stage_local_image_source(&source_path, &staging_path)?;
 
     let app = app.clone();
     let worker_path = staging_path.clone();
     let worker = thread::Builder::new()
         .name("dzp-local-image-decode".to_owned())
         .spawn(move || {
+            if let Err(e) = stage_local_image_source(&source_path, &worker_path) {
+                set_event(ImagePickerEvent::Failed(e));
+                return;
+            }
             let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
             let result = vm.attach_current_thread(
                 |env| -> jni::errors::Result<Result<DecodedImage, String>> {
@@ -241,12 +244,31 @@ fn decode_with_android_bitmap_factory(
     let height = env
         .get_field(&bounds_options, jni_str!("outHeight"), jni_sig!("I"))?
         .i()?;
-    let (width, height, expected_bytes) =
-        match checked_rgba_bytes(width, height, MAX_IMAGE_DIMENSION, MAX_IMAGE_DECODED_BYTES) {
-            Ok(bounds) => bounds,
-            Err(message) => return Ok(Err(message.to_owned())),
-        };
-
+    let sample = match crate::android_image_io::photo_sample(width, height, MAX_IMAGE_DECODED_BYTES)
+    {
+        Ok(n) => n,
+        Err(msg) => return Ok(Err(msg.into())),
+    };
+    let orientation = env
+        .with_local_frame(12, |env| -> jni::errors::Result<i32> {
+            let exif = env.new_object(
+                jni_str!("android/media/ExifInterface"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&path)],
+            )?;
+            let tag = env.new_string("Orientation")?;
+            env.call_method(
+                &exif,
+                jni_str!("getAttributeInt"),
+                jni_sig!("(Ljava/lang/String;I)I"),
+                &[JValue::Object(&tag), JValue::Int(1)],
+            )?
+            .i()
+        })
+        .unwrap_or_else(|_| {
+            env.exception_clear();
+            1
+        });
     let decode_options = env.new_object(
         jni_str!("android/graphics/BitmapFactory$Options"),
         jni_sig!("()V"),
@@ -268,7 +290,7 @@ fn decode_with_android_bitmap_factory(
         &decode_options,
         jni_str!("inSampleSize"),
         jni_sig!("I"),
-        JValue::Int(1),
+        JValue::Int(sample),
     )?;
     env.set_field(
         &decode_options,
@@ -338,9 +360,16 @@ fn decode_with_android_bitmap_factory(
             )?
             .z()?
         };
-        if decoded_width != width as i32
-            || decoded_height != height as i32
-            || !config_matches
+        let (width, height, expected_bytes) = match checked_rgba_bytes(
+            decoded_width,
+            decoded_height,
+            MAX_IMAGE_DIMENSION,
+            MAX_IMAGE_DECODED_BYTES,
+        ) {
+            Ok(bounds) => bounds,
+            Err(msg) => return Ok(Err(msg.into())),
+        };
+        if !config_matches
             || allocation_bytes <= 0
             || allocation_bytes as u64 > MAX_IMAGE_DECODED_BYTES
         {
@@ -392,10 +421,20 @@ fn decode_with_android_bitmap_factory(
             if let Err(message) = argb_row_to_rgba(&row_pixels, &mut row_rgba) {
                 return Ok(Err(message.to_owned()));
             }
-            let row_start = y as usize * width as usize * 4;
-            rgba[row_start..row_start + row_rgba.len()].copy_from_slice(&row_rgba);
+            crate::android_image_io::orient_row(
+                &mut rgba,
+                &row_rgba,
+                y as usize,
+                height as usize,
+                orientation,
+            );
         }
 
+        let (width, height) = if (5..=8).contains(&orientation) {
+            (height, width)
+        } else {
+            (width, height)
+        };
         Ok(Ok(DecodedImage {
             width,
             height,
@@ -414,4 +453,42 @@ fn decode_with_android_bitmap_factory(
             Ok(result)
         }
     }
+}
+
+pub(super) fn launch_photo(app: &AndroidApp, id: i64) {
+    let Some(directory) = project_directory() else {
+        set_event(ImagePickerEvent::Failed("Missing staging directory".into()));
+        return;
+    };
+    let app = app.clone();
+    thread::spawn(move || {
+        let path = directory.join(STAGING_IMAGE_NAME);
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as _) };
+        let result =
+            vm.attach_current_thread(|env| -> jni::errors::Result<Result<DecodedImage, String>> {
+                let input = super::photos::open(env, &app, id)?;
+                let staged = (|| -> std::io::Result<u64> {
+                    let mut file = File::create(&path)?;
+                    std::io::copy(&mut input.take(MAX_IMAGE_SOURCE_BYTES + 1), &mut file)
+                })();
+                match staged {
+                    Ok(1..=MAX_IMAGE_SOURCE_BYTES) => {
+                        decode_with_android_bitmap_factory(env, &path)
+                    }
+                    Ok(_) => Ok(Err("Empty photo or over 256 MiB".into())),
+                    Err(e) => Ok(Err(format!("Cannot read photo: {e}"))),
+                }
+            });
+        let _ = fs::remove_file(path);
+        set_event(match result {
+            Ok(Ok(d)) => ImagePickerEvent::Picked {
+                width: d.width,
+                height: d.height,
+                rgba: d.rgba,
+                display_name: format!("Photo {id}"),
+            },
+            Ok(Err(e)) => ImagePickerEvent::Failed(e),
+            Err(e) => ImagePickerEvent::Failed(format!("Cannot open photo. Check access: {e}")),
+        });
+    });
 }

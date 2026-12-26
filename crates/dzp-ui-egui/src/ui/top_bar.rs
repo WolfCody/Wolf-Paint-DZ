@@ -9,6 +9,7 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopBarAction {
     ImportImage,
+    Reference,
     FitView,
     Undo,
     Redo,
@@ -172,6 +173,19 @@ pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> (Vec<TopBarAction>, bool
                                             BottomDockAction::OpenBrushLibrary,
                                         ));
                                         ui.close();
+                                    }
+                                    ui.end_row();
+                                    for (label, action) in [
+                                        ("Add photo", TopBarAction::ImportImage),
+                                        ("Reference", TopBarAction::Reference),
+                                    ] {
+                                        if ui
+                                            .add_sized([98., 44.], egui::Button::new(label))
+                                            .clicked()
+                                        {
+                                            actions.push(action);
+                                            ui.close();
+                                        }
                                     }
                                     ui.end_row();
                                     if !direct_tools {

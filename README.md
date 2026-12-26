@@ -4,7 +4,7 @@ DZP is an offline Android raster-painting application. The only Android applicat
 
 The current source tree contains **zero Java and zero Kotlin files**. The APK launcher is the system `android.app.NativeActivity`; the project does not declare Java sources or a custom Activity subclass. The Winit Android backend is vendored at the pinned upstream version with a narrow Rust patch that forwards NDK MotionEvent metadata and requests redraws for content-rectangle/inset changes. The APK validation gate rejects DEX files such as `classes.dex`.
 
-The Rust application is connected directly to the shared raster/session engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, a phone-first top-right five-tool strip (Brush/Smudge/Eraser/Layers/Color), a two-view Brush Studio, layer controls, dirty-rectangle CPU/GLES presentation, image import/transform/transactional Apply, and MediaStore export. RPX open and image import use the built-in egui file browser to navigate folders that Android actually exposes to the app.
+The Rust application is connected directly to the shared raster/session engine and includes app-private RPX projects, crash-recovery autosaves, a multi-document gallery, a phone-first top-right five-tool strip (Brush/Smudge/Eraser/Layers/Color), a two-view Brush Studio, layer controls, dirty-rectangle CPU/GLES presentation, image import/transform/transactional Apply, and MediaStore export. Photo import uses Android MediaStore. The folder browser remains available for RPX and accessible images.
 
 See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration architecture and acceptance gates, and [docs/FUNCTION_IMPLEMENTATION_STATUS.md](docs/FUNCTION_IMPLEMENTATION_STATUS.md) for the feature-by-feature port matrix. [docs/PURE_RUST_RETIREMENT_AUDIT.md](docs/PURE_RUST_RETIREMENT_AUDIT.md) records the zero-source inventory and remaining verification.
 
@@ -19,11 +19,18 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration
 | Gallery | App-private RPX projects, multi-document sessions, create/list/select/close, thumbnails and texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock/duplicate; Merge Down with Undo/Redo restores layer presentation metadata |
 | Brushes | 104 built-in recipes in eight categories, nine procedural tip families, split Library/Adjust studio, editable pressure curves, opt-in tilt shaping and production Smudge colour sampling |
-| Image import | egui file browser, bounded local-file staging, Android BitmapFactory called from Rust JNI, transform preview and transactional Apply to a new raster layer |
-| Export | PNG/JPEG/lossless WebP to `Pictures/WolfPaint`; RPX to `Download/WolfPaint`, streamed through MediaStore with pending-row cleanup |
+| Image import | MediaStore gallery, bounded background staging, Android BitmapFactory called from Rust JNI, transform preview and transactional Apply to a new raster layer |
+| Export | PNG/JPEG/lossless WebP to `Pictures/WolfPaint`; RPX and SVG to `Download/WolfPaint`, streamed through MediaStore with pending-row cleanup |
 | Input | NDK MotionEvent data forwarded by the patched Winit input loop: pointer IDs, tool type, pressure, tilt, orientation, buttons and historical samples |
 | Insets/focus | Winit redraws on NativeActivity content-rect/inset changes; egui uses `AndroidApp::content_rect()`; focus loss cancels active input |
 | Persistence | Versioned RPX v1 ZIP32 archive, manifest/tile CRC validation, atomic save/open, autosave checkpoints and append-only `DZPWAL01` recovery journal |
+
+### Photos, references and vector editing
+
+- Choose **Layers → Add photo** or use the image button. **Allow photos** requests Android photo access. On Android 14+ you can authorize selected photos. **Refresh** reloads the newest accessible images. The 18-item pages use local MediaStore thumbnails on Android 10+. **Files** switches to the folder browser. Cloud-only photos may need a local copy.
+- Preview a photo, then choose **Apply** to create a raster layer. Images over the 64 MiB decoded budget are sampled down in powers of two. Source files are unchanged. The source limit is 256 MiB and the longest supported side is 32768 pixels.
+- **Reference** in Layers, Tools or the vector toolbar opens a movable, collapsible photo with a size slider. One reference is shared between editors for the current session only. It never becomes part of the drawing or export.
+- **Select** a shape to move it, scale by 10% or rotate by 15 degrees around its center. Each operation has its own Undo step. **Save** preserves the DZV project. **SVG** writes committed paths, shapes, transforms and style attributes without rasterizing them. Unsupported text or opaque XML aborts export. Renderers may differ in edge antialiasing. **PNG** exports transparent pixels.
 
 ### Android storage constraints
 

@@ -63,12 +63,24 @@ fn dock_cell(ui: &mut Ui, width: f32, active: bool, enabled: bool) -> (Rect, egu
     let visuals = ui.visuals();
     if active && enabled {
         painter.rect_filled(rect.shrink(3.0), 8.0, visuals.selection.bg_fill);
-        let marker = Rect::from_center_size(rect.center_bottom() - vec2(0.0, 4.0), vec2(16.0, 2.0));
+        let marker = Rect::from_center_size(rect.center_top() + vec2(0.0, 1.0), vec2(16.0, 2.0));
         painter.rect_filled(marker, 1.0, visuals.selection.stroke.color);
     } else if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
         painter.rect_filled(rect.shrink(3.0), 8.0, visuals.widgets.hovered.bg_fill);
     }
-    (rect, response)
+    (
+        Rect::from_min_max(rect.min, rect.max - vec2(0., 10.)),
+        response,
+    )
+}
+fn caption(ui: &Ui, rect: Rect, text: &str) {
+    ui.painter().text(
+        rect.center_bottom() - vec2(0., 1.),
+        Align2::CENTER_BOTTOM,
+        text,
+        FontId::proportional(10.),
+        ui.visuals().text_color(),
+    );
 }
 
 fn icon_rect(center: egui::Pos2, size: f32) -> Rect {
@@ -77,6 +89,7 @@ fn icon_rect(center: egui::Pos2, size: f32) -> Rect {
 
 fn color_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
     let (rect, response) = dock_cell(ui, width, state.color_panel_open, true);
+    caption(ui, response.rect, "Color");
     let swatch = icon_rect(rect.center(), 27.0);
     ui.painter().rect_filled(swatch, 6.0, state.current_color);
     ui.painter().rect_stroke(
@@ -101,6 +114,7 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
 
 fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
     let (rect, response) = dock_cell(ui, width, state.layers_panel_open, true);
+    caption(ui, response.rect, "Layers");
     let center = rect.center();
     paint_icon(
         ui.painter(),
@@ -128,6 +142,7 @@ fn show_primary_actions(
     width: f32,
 ) {
     let (rect, response) = dock_cell(ui, width, state.brush_panel_open, true);
+    caption(ui, response.rect, "Brushes");
     let color = ui.visuals().text_color();
     paint_icon(
         ui.painter(),
@@ -149,6 +164,7 @@ fn show_primary_actions(
     }
 
     let (rect, response) = dock_cell(ui, width, state.quick_panel_open, true);
+    caption(ui, response.rect, "Size");
     let center = rect.center();
     let pill = Rect::from_center_size(center, vec2(36.0, 27.0));
     ui.painter().rect_stroke(
@@ -186,6 +202,7 @@ fn show_primary_actions(
 /// One full-size target, with the current tool large and the next tool small.
 fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
     let (rect, response) = dock_cell(ui, width, true, state.can_switch_tool);
+    caption(ui, response.rect, "Switch");
     let (current, next, hint) = if state.eraser_active {
         (
             VectorIcon::Eraser,
@@ -309,7 +326,8 @@ fn show_editor_menu(
             });
             // The menu owns the entire slot. Draw the dots at its geometric
             // center instead of using a font-dependent ellipsis baseline.
-            let center = menu.response.rect.center();
+            caption(ui, menu.response.rect, "Menu");
+            let center = menu.response.rect.center() - vec2(0., 5.);
             let color = ui.visuals().text_color();
             for offset in [-7.0, 0.0, 7.0] {
                 ui.painter()

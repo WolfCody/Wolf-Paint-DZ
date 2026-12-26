@@ -293,6 +293,10 @@ impl DzpApp {
         }
         self.last_error = None;
         self.last_status = None;
+        self.dismiss_drawer_after_outside_tap();
+        self.as_reference = false;
+        self.photos = photos::Gallery::default();
+        self.photo_grid_open = true;
         self.file_browser = Some(FileBrowserState::new(
             FileBrowserMode::Image,
             "Pictures",
@@ -301,6 +305,13 @@ impl DzpApp {
     }
 
     pub(super) fn show_file_browser_window(&mut self, context: &egui::Context) {
+        if self.photo_grid_open {
+            if self.photos.start_needed() {
+                self.photos.load(&self.android_app, context, 0);
+            }
+            self.photo_grid(context);
+            return;
+        }
         let Some(browser_snapshot) = self.file_browser.clone() else {
             return;
         };
@@ -436,10 +447,9 @@ impl DzpApp {
 
             if let Some(error) = &directory_error {
                 ui.colored_label(egui::Color32::LIGHT_RED, error);
-                if browser_snapshot.mode == FileBrowserMode::Image
-                    && (browser_snapshot.root_label == "Pictures"
-                        || browser_snapshot.root_label == "DCIM")
-                    && ui.button("Grant access to photos").clicked()
+            }
+            if browser_snapshot.mode == FileBrowserMode::Image{
+                if ui.button("Grant access to photos").clicked()
                 {
                     request_permission = true;
                 }
@@ -458,7 +468,7 @@ impl DzpApp {
                     for (is_directory, name, path) in &entries {
                         ui.horizontal(|ui| {
                             let label = if *is_directory {
-                                format!("📁 {name}")
+                                format!("[Dir] {name}")
                             } else {
                                 name.clone()
                             };
