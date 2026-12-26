@@ -63,8 +63,7 @@ fn dock_cell(ui: &mut Ui, width: f32, active: bool, enabled: bool) -> (Rect, egu
     let visuals = ui.visuals();
     if active && enabled {
         painter.rect_filled(rect.shrink(3.0), 8.0, visuals.selection.bg_fill);
-        let marker =
-            Rect::from_center_size(rect.center_bottom() - vec2(0.0, 4.0), vec2(16.0, 2.0));
+        let marker = Rect::from_center_size(rect.center_bottom() - vec2(0.0, 4.0), vec2(16.0, 2.0));
         painter.rect_filled(marker, 1.0, visuals.selection.stroke.color);
     } else if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
         painter.rect_filled(rect.shrink(3.0), 8.0, visuals.widgets.hovered.bg_fill);
@@ -86,16 +85,18 @@ fn color_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
         Stroke::new(1.5, Color32::WHITE),
         egui::StrokeKind::Inside,
     );
-    let previous =
-        Rect::from_center_size(swatch.right_bottom() - vec2(1.0, 1.0), vec2(11.0, 11.0));
-    ui.painter().rect_filled(previous, 3.0, state.previous_color);
+    let previous = Rect::from_center_size(swatch.right_bottom() - vec2(1.0, 1.0), vec2(11.0, 11.0));
+    ui.painter()
+        .rect_filled(previous, 3.0, state.previous_color);
     ui.painter().rect_stroke(
         previous,
         3.0,
         Stroke::new(1.0, Color32::WHITE),
         egui::StrokeKind::Inside,
     );
-    response.on_hover_text("Current color and palette").clicked()
+    response
+        .on_hover_text("Current color and palette")
+        .clicked()
 }
 
 fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
@@ -140,7 +141,10 @@ fn show_primary_actions(
         ui.painter()
             .line_segment([start, start + vec2(8.0, 0.0)], Stroke::new(1.5, color));
     }
-    if response.on_hover_text("Brush library and presets").clicked() {
+    if response
+        .on_hover_text("Brush library and presets")
+        .clicked()
+    {
         actions.push(BottomDockAction::OpenBrushLibrary);
     }
 

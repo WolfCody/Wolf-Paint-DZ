@@ -510,4 +510,3 @@ pub fn paint_favorite_star(
         painter.add(egui::Shape::closed_line(points, Stroke::new(1.5, color)));
     }
 }
-
