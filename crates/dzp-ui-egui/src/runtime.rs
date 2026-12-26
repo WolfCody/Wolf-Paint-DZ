@@ -3,6 +3,9 @@
 //! The UI owns this runtime and calls the session directly. No JNI handles,
 //! command queue, Bitmap, or Kotlin adapter is involved.
 
+mod tools;
+pub use tools::RasterTool;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -203,6 +206,8 @@ pub struct EditorRuntime {
     dirty_rect: Option<DirtyRect>,
     active_stroke_rect: Option<DirtyRect>,
     last_pointer: Option<(f32, f32)>,
+    tool: RasterTool,
+    tool_start: Option<(f32, f32)>,
     storage: HashMap<Handle, DocumentStorage>,
     projects_dir: PathBuf,
     autosaves_dir: PathBuf,
@@ -436,6 +441,8 @@ impl EditorRuntime {
             dirty_rect: None,
             active_stroke_rect: None,
             last_pointer: None,
+            tool: RasterTool::Freehand,
+            tool_start: None,
             storage,
             projects_dir,
             autosaves_dir,
@@ -1020,6 +1027,14 @@ impl EditorRuntime {
         stylus_input: StylusInput,
     ) -> Result<()> {
         self.stroke_cancel();
+        if self.tool != RasterTool::Freehand && !self.brush_settings().eraser {
+            if !x.is_finite() || !y.is_finite() {
+                return Err(RpxError::InvalidArgument("Invalid tool position".into()));
+            }
+            self.tool_start = Some((x, y));
+            self.last_pointer = self.tool_start;
+            return Ok(());
+        }
         self.last_pointer = Some((x, y));
         self.active_stroke_rect = None;
         self.mark_stroke_segment((x, y), (x, y));
@@ -1053,6 +1068,14 @@ impl EditorRuntime {
         pressure: f32,
         stylus_input: StylusInput,
     ) -> Result<()> {
+        if self.tool_start.is_some() {
+            if !x.is_finite() || !y.is_finite() {
+                self.stroke_cancel();
+                return Err(RpxError::InvalidArgument("Invalid tool position".into()));
+            }
+            self.last_pointer = Some((x, y));
+            return Ok(());
+        }
         let previous = self.last_pointer.unwrap_or((x, y));
         self.mark_stroke_segment(previous, (x, y));
         self.last_pointer = Some((x, y));
@@ -1074,6 +1097,10 @@ impl EditorRuntime {
     }
 
     pub fn stroke_end(&mut self) -> Result<()> {
+        if let Some(start) = self.tool_start.take() {
+            let end = self.last_pointer.take().unwrap_or(start);
+            return self.finish_tool(start, end);
+        }
         let had_active_stroke = self.last_pointer.is_some();
         let mut document = self
             .document
@@ -1134,6 +1161,7 @@ impl EditorRuntime {
     }
 
     pub fn stroke_cancel(&mut self) {
+        self.tool_start = None;
         let mut document = self
             .document
             .lock()
@@ -1166,6 +1194,10 @@ impl EditorRuntime {
     }
 
     pub fn undo(&mut self) -> bool {
+        if self.has_active_stroke() {
+            self.stroke_cancel();
+            return true;
+        }
         self.mark_full_frame_dirty();
         let mut document = self
             .document
@@ -1767,6 +1799,8 @@ impl EditorRuntime {
     }
 
     fn reset_presentation(&mut self) {
+        self.tool_start = None;
+        self.tool = RasterTool::Freehand;
         self.frame_rgba.clear();
         self.frame_size = [0, 0];
         self.dirty_rect = None;
@@ -1912,6 +1946,37 @@ mod tests {
 
         drop(runtime);
         std::fs::remove_dir_all(work_dir).unwrap();
+    }
+
+    #[test]
+    fn raster_tools_preview_cancel_and_commit_as_one_edit() {
+        for tool in [
+            RasterTool::Line,
+            RasterTool::Rectangle,
+            RasterTool::Ellipse,
+            RasterTool::Fill,
+        ] {
+            let dir = temp_work_dir(tool.label());
+            let mut runtime = EditorRuntime::with_canvas_size(&dir, 128, 128).unwrap();
+            runtime.render_frame(128, 128).unwrap();
+            runtime.select_raster_tool(tool);
+            runtime.stroke_begin(30.0, 30.0, 1.0).unwrap();
+            runtime.stroke_move(90.0, 90.0, 1.0).unwrap();
+            assert_eq!(runtime.shape_preview().is_some(), tool != RasterTool::Fill);
+            assert!(runtime.undo());
+            assert!(!runtime.has_active_stroke());
+            assert!(!runtime.can_undo());
+            runtime.stroke_begin(30.0, 30.0, 1.0).unwrap();
+            if tool != RasterTool::Fill {
+                runtime.stroke_move(90.0, 90.0, 1.0).unwrap();
+            }
+            runtime.stroke_end().unwrap();
+            assert!(runtime.undo());
+            assert!(!runtime.can_undo());
+            assert!(runtime.redo());
+            drop(runtime);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
