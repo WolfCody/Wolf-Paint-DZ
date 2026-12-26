@@ -245,11 +245,14 @@ fn show_editor_menu(
 ) -> bool {
     ui.allocate_ui_with_layout(
         vec2(width, DOCK_ITEM_HEIGHT),
-        egui::Layout::top_down(egui::Align::Center),
+        egui::Layout::top_down_justified(egui::Align::Center),
         |ui| {
             ui.spacing_mut().interact_size = vec2(width, DOCK_ITEM_HEIGHT);
             ui.spacing_mut().button_padding = vec2(2.0, 2.0);
-            let menu = ui.menu_button(egui::RichText::new("...").size(22.0), |ui| {
+            let label = egui::RichText::new("Menu")
+                .size(11.0)
+                .color(Color32::TRANSPARENT);
+            let menu = ui.menu_button(label, |ui| {
                 ui.set_min_width(210.0);
                 ui.spacing_mut().interact_size.y = 48.0;
                 for (label, action) in [
@@ -304,6 +307,14 @@ fn show_editor_menu(
                     ui.close();
                 }
             });
+            // The menu owns the entire slot. Draw the dots at its geometric
+            // center instead of using a font-dependent ellipsis baseline.
+            let center = menu.response.rect.center();
+            let color = ui.visuals().text_color();
+            for offset in [-7.0, 0.0, 7.0] {
+                ui.painter()
+                    .circle_filled(center + vec2(offset, 0.0), 1.8, color);
+            }
             let open = menu.inner.is_some();
             menu.response
                 .on_hover_text("Help, settings, save and gallery");

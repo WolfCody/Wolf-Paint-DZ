@@ -79,7 +79,11 @@ pub fn android_safe_content_rect(screen_rect: Rect, native_content_rect: Option<
     // Some devices report partial insets that are smaller than the visible
     // navigation bar. Treat these conservative values as a floor, not an
     // extra inset to add on top of a valid native content rectangle.
-    let fallback_top = 32.0_f32.min(screen_height * 0.2);
+    // Some portrait phones report a full surface even when the status bar
+    // covers about 44 points. Keep the smaller floor on short or wide screens.
+    let portrait_phone = screen_width < 600.0 && screen_height > screen_width;
+    let top_floor = if portrait_phone { 44.0_f32 } else { 32.0_f32 };
+    let fallback_top = top_floor.min(screen_height * 0.2);
     let fallback_bottom = 36.0_f32.min(screen_height * 0.2);
     let top = candidate.top().max(screen_rect.top() + fallback_top);
     let bottom = candidate
@@ -111,7 +115,7 @@ mod tests {
     #[test]
     fn empty_or_full_window_native_rect_keeps_chrome_out_of_system_bars() {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
-        let expected = Rect::from_min_max(Pos2::new(0.0, 32.0), Pos2::new(400.0, 764.0));
+        let expected = Rect::from_min_max(Pos2::new(0.0, 44.0), Pos2::new(400.0, 764.0));
 
         assert_eq!(android_safe_content_rect(screen, None), expected);
         assert_eq!(android_safe_content_rect(screen, Some(screen)), expected);
@@ -133,7 +137,7 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
         let native = Rect::from_min_max(Pos2::new(12.0, 0.0), Pos2::new(388.0, 800.0));
         let safe = android_safe_content_rect(screen, Some(native));
-        assert_eq!(safe.min, Pos2::new(12.0, 32.0));
+        assert_eq!(safe.min, Pos2::new(12.0, 44.0));
         assert_eq!(safe.max, Pos2::new(388.0, 764.0));
     }
 
@@ -142,8 +146,27 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 800.0));
         let native = Rect::from_min_max(Pos2::new(0.0, 20.0), Pos2::new(360.0, 790.0));
         let safe = android_safe_content_rect(screen, Some(native));
-        assert_eq!(safe.top(), 32.0);
+        assert_eq!(safe.top(), 44.0);
         assert_eq!(safe.bottom(), 764.0);
+    }
+
+    #[test]
+    fn portrait_toolbar_clears_a_sixty_pixel_status_bar_at_low_density() {
+        let scale = 1.375;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(691.0, 1536.0) / scale);
+        let safe = android_safe_content_rect(screen, Some(screen));
+        assert!(safe.top() * scale >= 60.0);
+        assert!(safe.bottom() * scale <= 1487.0);
+
+        let mut cutout = screen;
+        cutout.min.y = 56.0;
+        assert_eq!(android_safe_content_rect(screen, Some(cutout)).top(), 56.0);
+    }
+
+    #[test]
+    fn landscape_keeps_its_compact_toolbar_inset() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 360.0));
+        assert_eq!(android_safe_content_rect(screen, None).top(), 32.0);
     }
 
     #[test]
