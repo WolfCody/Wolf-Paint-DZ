@@ -5,6 +5,7 @@
 
 pub mod bottom_dock;
 pub mod brush_preview;
+pub mod color_picker;
 #[cfg(target_os = "android")]
 pub mod compact_hud;
 pub mod floating_drawers;

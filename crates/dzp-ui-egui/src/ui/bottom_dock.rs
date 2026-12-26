@@ -25,13 +25,13 @@ pub enum BottomDockAction {
 
 pub struct BottomDockState<'a> {
     pub brush_active: bool,
-    pub finger_drawing: bool,
     pub smudge_active: bool,
     pub eraser_active: bool,
     pub can_switch_tool: bool,
     pub can_manage_project: bool,
     pub brush_panel_open: bool,
     pub quick_panel_open: bool,
+    pub brush_size: f32,
     pub color_panel_open: bool,
     pub layers_panel_open: bool,
     pub current_color: Color32,
@@ -192,13 +192,39 @@ fn show_primary_actions(
     ) {
         actions.push(BottomDockAction::OpenBrushLibrary);
     }
-    if labeled_icon_button(
-        ui,
-        VectorIcon::Adjustments,
-        state.quick_panel_open,
-        "Size",
-        "Brush size and opacity",
-    ) {
+    let mut size_clicked = false;
+    dock_item(ui, |ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+        if ui.is_rect_visible(rect) {
+            let center = rect.center();
+            let stroke = if state.quick_panel_open {
+                ui.visuals().selection.stroke.color
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            ui.painter()
+                .circle_filled(center, 19.0, Color32::from_gray(24));
+            ui.painter()
+                .circle_stroke(center, 19.0, Stroke::new(2.0, stroke));
+            let label = if state.brush_size < 10.0 {
+                format!("{:.1}", state.brush_size)
+            } else {
+                format!("{:.0}", state.brush_size)
+            };
+            ui.painter().text(
+                center,
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12.0),
+                Color32::WHITE,
+            );
+        }
+        size_clicked = response
+            .on_hover_text("Show or hide brush size and opacity")
+            .clicked();
+        dock_label(ui, "Size");
+    });
+    if size_clicked {
         actions.push(BottomDockAction::ToggleQuickControls);
     }
     if color_button(ui, state) {
@@ -331,29 +357,6 @@ fn show_editor_menu(
                         ui.close();
                     }
                 }
-                ui.menu_button("Drawing tools >", |ui| {
-                    ui.spacing_mut().interact_size.y = 48.0;
-                    for (label, action) in [
-                        ("Smudge", BottomDockAction::SelectSmudge),
-                        (
-                            if state.finger_drawing {
-                                "Finger drawing: on"
-                            } else {
-                                "Finger drawing: off"
-                            },
-                            BottomDockAction::ToggleFingerDrawing,
-                        ),
-                        ("Zoom 100%", BottomDockAction::ResetZoom),
-                    ] {
-                        if ui
-                            .add_enabled(state.can_switch_tool, egui::Button::new(label))
-                            .clicked()
-                        {
-                            actions.push(action);
-                            ui.close();
-                        }
-                    }
-                });
                 ui.add_enabled_ui(state.can_manage_project, |ui| {
                     ui.menu_button("Save image >", |ui| {
                         ui.spacing_mut().interact_size.y = 48.0;
@@ -512,9 +515,91 @@ pub fn show_quick_brush_controls(
     changed
 }
 
+/// Keep the two high-frequency controls reachable without opening a modal.
+pub fn inline_controls_fit(width: f32, height: f32) -> bool {
+    (280.0..600.0).contains(&width) && height >= 560.0
+}
+
+/// Two compact, touch-sized rows used in the workspace and at the foot of the brush library.
+pub fn show_inline_brush_controls(
+    ui: &mut Ui,
+    settings: &mut crate::runtime::BrushSettings,
+) -> bool {
+    let original = (settings.size, settings.opacity);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        ui.spacing_mut().interact_size.y = 44.0;
+        ui.spacing_mut().button_padding = vec2(4.0, 2.0);
+        for (label, value, min, max, logarithmic, step) in [
+            (
+                "Size",
+                &mut settings.size,
+                core_brush::MIN_BRUSH_SIZE,
+                core_brush::MAX_BRUSH_SIZE,
+                true,
+                1.1,
+            ),
+            ("Opacity", &mut settings.opacity, 0.0, 1.0, false, 0.05),
+        ] {
+            ui.horizontal(|ui| {
+                let text = if logarithmic {
+                    format!("{:.1} px", *value)
+                } else {
+                    format!("{:.0}%", *value * 100.0)
+                };
+                ui.add_sized([62.0, 44.0], egui::Label::new(text).truncate());
+                let buttons = ui.available_width() >= 153.0;
+                if buttons
+                    && ui
+                        .add_sized([44.0, 44.0], egui::Button::new("−"))
+                        .on_hover_text(format!("Decrease {label}"))
+                        .clicked()
+                {
+                    *value = if logarithmic {
+                        *value / step
+                    } else {
+                        *value - step
+                    };
+                    *value = value.clamp(min, max);
+                }
+                ui.spacing_mut().slider_width =
+                    (ui.available_width() - if buttons { 48.0 } else { 0.0 }).max(12.0);
+                ui.add(
+                    egui::Slider::new(value, min..=max)
+                        .logarithmic(logarithmic)
+                        .show_value(false),
+                )
+                .on_hover_text(label);
+                if buttons
+                    && ui
+                        .add_sized([44.0, 44.0], egui::Button::new("+"))
+                        .on_hover_text(format!("Increase {label}"))
+                        .clicked()
+                {
+                    *value = if logarithmic {
+                        *value * step
+                    } else {
+                        *value + step
+                    };
+                    *value = value.clamp(min, max);
+                }
+            });
+        }
+    });
+    original != (settings.size, settings.opacity)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_controls_leave_room_for_canvas_and_hide_in_landscape() {
+        assert!(inline_controls_fit(320.0, 640.0));
+        assert!(inline_controls_fit(393.0, 780.0));
+        assert!(!inline_controls_fit(640.0, 360.0));
+        assert!(!inline_controls_fit(320.0, 480.0));
+    }
 
     #[test]
     fn dock_fits_four_primary_tools_on_narrow_phones_without_shrinking_targets() {

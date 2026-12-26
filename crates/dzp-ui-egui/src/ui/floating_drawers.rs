@@ -182,6 +182,10 @@ fn editor_sheet_rect(safe_rect: Rect, id: &str) -> Rect {
     let anchor_bottom = quick || (tool && phone && safe_rect.height() >= 480.0);
     let width = if quick {
         available_width.min(420.0)
+    } else if anchor_bottom {
+        // Leave a visible strip of canvas beside the side-aligned tool panels.
+        let fraction = if id == "dzp-layers-sheet" { 0.88 } else { 0.84 };
+        available_width.min((safe_rect.width() * fraction).max(284.0))
     } else if phone {
         available_width
     } else {
@@ -190,7 +194,7 @@ fn editor_sheet_rect(safe_rect: Rect, id: &str) -> Rect {
     let height = if quick {
         available_height.min(210.0)
     } else if anchor_bottom {
-        available_height.min((safe_rect.height() * 0.80).max(384.0))
+        available_height.min((safe_rect.height() * 0.82).max(380.0))
     } else {
         available_height
     };
@@ -198,6 +202,13 @@ fn editor_sheet_rect(safe_rect: Rect, id: &str) -> Rect {
     let mut position = safe_rect.center() - size * 0.5;
     if anchor_bottom {
         position.y = safe_rect.bottom() - height - 8.0;
+        if tool {
+            position.x = if id == "dzp-layers-sheet" {
+                safe_rect.right() - width - 8.0
+            } else {
+                safe_rect.left() + 8.0
+            };
+        }
     }
     Rect::from_min_size(position, size)
 }
@@ -226,7 +237,7 @@ pub fn show_editor_sheet(
         .fixed_pos(safe_rect.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(safe_rect.size(), Sense::click());
-            let dim = if dismiss_on_outside { 66 } else { 132 };
+            let dim = if dismiss_on_outside { 26 } else { 132 };
             ui.painter()
                 .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, dim));
         });
@@ -248,6 +259,7 @@ pub fn show_editor_sheet(
                     ui.set_max_size(content_size);
                     ui.set_width(content_size.x);
 
+                    ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
                     ui.horizontal(|ui| {
                         ui.heading(title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -316,7 +328,13 @@ mod tests {
             let panel = editor_sheet_rect(safe, id);
             assert!(safe.contains_rect(panel));
             assert_eq!(panel.bottom(), safe.bottom() - 8.0);
-            assert!(panel.top() - safe.top() >= 110.0);
+            assert!(panel.top() - safe.top() >= 90.0);
+            assert!(panel.width() < safe.width() - 20.0);
+            if id == "dzp-layers-sheet" {
+                assert_eq!(panel.right(), safe.right() - 8.0);
+            } else {
+                assert_eq!(panel.left(), safe.left() + 8.0);
+            }
         }
     }
 

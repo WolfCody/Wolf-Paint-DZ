@@ -16,6 +16,7 @@ pub(super) struct EditorPreferences {
     pub left_handed: bool,
     pub finger_drawing: bool,
     pub show_brush_rail: bool,
+    pub show_brush_shelf: bool,
     pub debug_hud: bool,
     pub panel_opacity_percent: u8,
     pub stabilizer_level: u8,
@@ -29,6 +30,7 @@ impl Default for EditorPreferences {
             left_handed: false,
             finger_drawing: true,
             show_brush_rail: true,
+            show_brush_shelf: true,
             debug_hud: false,
             panel_opacity_percent: (super::DEFAULT_PANEL_OPACITY * 100.0).round() as u8,
             stabilizer_level: 0,
@@ -84,6 +86,9 @@ fn decode(contents: &str) -> EditorPreferences {
             "show_brush_rail" if matches!(value, "0" | "1") => {
                 result.show_brush_rail = value == "1"
             }
+            "show_brush_shelf" if matches!(value, "0" | "1") => {
+                result.show_brush_shelf = value == "1"
+            }
             "debug_hud" if matches!(value, "0" | "1") => result.debug_hud = value == "1",
             "panel_opacity_percent" => {
                 if let Ok(value) = value.parse::<u8>() {
@@ -116,7 +121,7 @@ fn encode(preferences: EditorPreferences) -> String {
     format!(
         concat!(
             "{}\nquick_eyedropper_enabled={}\nquick_eyedropper_delay_ms={}\n",
-            "left_handed={}\nfinger_drawing={}\nshow_brush_rail={}\ndebug_hud={}\n",
+            "left_handed={}\nfinger_drawing={}\nshow_brush_rail={}\nshow_brush_shelf={}\ndebug_hud={}\n",
             "panel_opacity_percent={}\nstabilizer_level={}\n"
         ),
         HEADER,
@@ -125,6 +130,7 @@ fn encode(preferences: EditorPreferences) -> String {
         u8::from(preferences.left_handed),
         u8::from(preferences.finger_drawing),
         u8::from(preferences.show_brush_rail),
+        u8::from(preferences.show_brush_shelf),
         u8::from(preferences.debug_hud),
         preferences.panel_opacity_percent.clamp(35, 100),
         preferences.stabilizer_level.min(10),
@@ -167,6 +173,7 @@ mod tests {
             left_handed: true,
             finger_drawing: false,
             show_brush_rail: false,
+            show_brush_shelf: false,
             debug_hud: true,
             panel_opacity_percent: 75,
             stabilizer_level: 7,
