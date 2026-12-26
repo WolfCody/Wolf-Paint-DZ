@@ -1,12 +1,13 @@
-use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
+use crate::ui::egui::{self, Align2, Color32, FontId, Rect, Sense, Stroke, Ui, vec2};
 
-use super::icon::{VectorIcon, icon_button_sized, paint_icon};
+use super::icon::{VectorIcon, paint_icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomDockAction {
     OpenBrushLibrary,
     SelectSmudge,
     ToggleEraser,
+    ToggleQuickControls,
     ToggleFingerDrawing,
     ResetZoom,
     OpenColorPicker,
@@ -23,13 +24,13 @@ pub enum BottomDockAction {
 }
 
 pub struct BottomDockState<'a> {
-    pub brush_active: bool,
-    pub finger_drawing: bool,
     pub smudge_active: bool,
     pub eraser_active: bool,
     pub can_switch_tool: bool,
     pub can_manage_project: bool,
     pub brush_panel_open: bool,
+    pub quick_panel_open: bool,
+    pub brush_size: f32,
     pub color_panel_open: bool,
     pub layers_panel_open: bool,
     pub current_color: Color32,
@@ -37,257 +38,200 @@ pub struct BottomDockState<'a> {
     pub active_layer_label: &'a str,
 }
 
-const DOCK_ITEM_WIDTH: f32 = 48.0;
-const DOCK_ITEM_HEIGHT: f32 = 64.0;
-const SWITCH_WIDTH: f32 = 84.0;
-const MENU_WIDTH: f32 = 48.0;
+const DOCK_MIN_WIDTH: f32 = 44.0;
+const DOCK_ITEM_HEIGHT: f32 = 48.0;
+const DOCK_GAP: f32 = 2.0;
+const DOCK_COUNT: f32 = 6.0;
+const PRIMARY_COUNT: f32 = 4.0;
 
-/// Give every dock entry a compact, fixed cell. The four scrolling entries
-/// fit beside the pinned switch on most phones.
-fn dock_item(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(
-        vec2(DOCK_ITEM_WIDTH, DOCK_ITEM_HEIGHT),
-        egui::Layout::top_down(egui::Align::Center),
-        add_contents,
-    );
+fn dock_cell_width(available: f32) -> f32 {
+    ((available - DOCK_GAP * (DOCK_COUNT - 1.0)) / DOCK_COUNT)
+        .floor()
+        .clamp(DOCK_MIN_WIDTH, 76.0)
 }
 
-fn labeled_icon_button(
-    ui: &mut Ui,
-    icon: VectorIcon,
-    active: bool,
-    label: &str,
-    tooltip: &str,
-) -> bool {
-    let mut clicked = false;
-    dock_item(ui, |ui| {
-        clicked = icon_button_sized(ui, icon, active, true, 44.0)
-            .on_hover_text(tooltip)
-            .clicked();
-        ui.label(egui::RichText::new(label).size(12.0));
-    });
-    clicked
-}
-
-fn color_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
-    let mut clicked = false;
-    dock_item(ui, |ui| {
-        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
-        if ui.is_rect_visible(rect) {
-            let center = rect.center();
-            ui.painter()
-                .circle_filled(center, 15.0, state.current_color);
-            ui.painter()
-                .circle_stroke(center, 15.0, Stroke::new(2.0, Color32::WHITE));
-            let previous_center = pos2(rect.right() - 7.0, rect.bottom() - 7.0);
-            ui.painter()
-                .circle_filled(previous_center, 6.0, state.previous_color);
-            ui.painter()
-                .circle_stroke(previous_center, 6.0, Stroke::new(1.0, Color32::WHITE));
-            if state.color_panel_open {
-                ui.painter().circle_stroke(
-                    center,
-                    20.0,
-                    Stroke::new(2.0, ui.visuals().selection.stroke.color),
-                );
-            }
-        }
-        clicked = response
-            .on_hover_text("Current color and palette")
-            .clicked();
-        ui.label(egui::RichText::new("Color").size(12.0));
-    });
-    clicked
-}
-
-fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
-    let mut clicked = false;
-    dock_item(ui, |ui| {
-        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
-        if ui.is_rect_visible(rect) {
-            paint_icon(
-                ui.painter(),
-                rect.shrink(12.0),
-                VectorIcon::Layers,
-                ui.visuals().text_color(),
-            );
-            let badge = Rect::from_center_size(
-                pos2(rect.right() - 10.0, rect.top() + 7.0),
-                vec2(22.0, 16.0),
-            );
-            ui.painter().rect_filled(
-                badge,
-                5.0,
-                if state.layers_panel_open {
-                    ui.visuals().selection.bg_fill
-                } else {
-                    Color32::from_gray(62)
-                },
-            );
-            ui.painter().text(
-                badge.center(),
-                Align2::CENTER_CENTER,
-                state.active_layer_label,
-                FontId::proportional(8.0),
-                Color32::WHITE,
-            );
-            if state.layers_panel_open {
-                ui.painter().rect_stroke(
-                    rect.shrink(1.0),
-                    10.0,
-                    Stroke::new(1.5, ui.visuals().selection.stroke.color),
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        clicked = response.on_hover_text("Open layer stack").clicked();
-        ui.label(egui::RichText::new("Layers").size(12.0));
-    });
-    clicked
-}
-
-/// Only implemented tools are shown. Keep the popup's contact ownership
-/// separate from the canvas, including the frame on which it closes.
-fn show_primary_actions(
-    ui: &mut Ui,
-    state: &BottomDockState<'_>,
-    actions: &mut Vec<BottomDockAction>,
-) -> bool {
-    let mut menu_open = false;
-    dock_item(ui, |ui| {
-        ui.spacing_mut().interact_size = vec2(48.0, 48.0);
-        let menu = ui.menu_button("▦", |ui| {
-            ui.set_min_width(208.0);
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            ui.label(egui::RichText::new("Tools").strong());
-            for (label, action) in [
-                ("Smudge", BottomDockAction::SelectSmudge),
-                (
-                    if state.finger_drawing {
-                        "Finger drawing: on"
-                    } else {
-                        "Finger drawing: off"
-                    },
-                    BottomDockAction::ToggleFingerDrawing,
-                ),
-            ] {
-                if ui
-                    .add_sized([208.0, 44.0], egui::Button::new(label))
-                    .clicked()
-                {
-                    actions.push(action);
-                    ui.close();
-                }
-            }
-            if ui
-                .add_sized([208.0, 44.0], egui::Button::new("Zoom 100%"))
-                .clicked()
-            {
-                actions.push(BottomDockAction::ResetZoom);
-                ui.close();
-            }
-        });
-        menu_open = menu.inner.is_some();
-        menu.response.on_hover_text("All painting tools");
-        ui.label(egui::RichText::new("Tools").size(12.0));
-    });
-
-    if labeled_icon_button(
-        ui,
-        VectorIcon::Brush,
-        state.brush_active || state.brush_panel_open,
-        if state.smudge_active {
-            "Smudge"
-        } else {
-            "Brush"
-        },
-        "Open the brush library",
-    ) {
-        actions.push(BottomDockAction::OpenBrushLibrary);
-    }
-    if color_button(ui, state) {
-        actions.push(BottomDockAction::OpenColorPicker);
-    }
-    if layers_button(ui, state) {
-        actions.push(BottomDockAction::ToggleLayers);
-    }
-    menu_open
-}
-
-/// One full-cell toggle with both tools always visible. The highlighted
-/// half indicates the current mode, not a separate hit target.
-fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>) -> bool {
+fn dock_cell(ui: &mut Ui, width: f32, active: bool, enabled: bool) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(
-        vec2(SWITCH_WIDTH, DOCK_ITEM_HEIGHT),
-        if state.can_switch_tool {
+        vec2(width, DOCK_ITEM_HEIGHT),
+        if enabled {
             Sense::click()
         } else {
             Sense::hover()
         },
     );
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let visuals = ui.visuals();
-        let background = if response.hovered() || response.is_pointer_button_down_on() {
-            visuals.widgets.hovered.bg_fill
-        } else {
-            visuals.widgets.inactive.bg_fill
-        };
-        painter.rect_filled(rect.shrink(2.0), 10.0, background);
-
-        for (offset, icon, label, active) in [
-            (19.0, VectorIcon::Brush, "Brush", !state.eraser_active),
-            (65.0, VectorIcon::Eraser, "Eraser", state.eraser_active),
-        ] {
-            let x = rect.left() + offset;
-            let tool_rect = Rect::from_center_size(
-                pos2(x, rect.center().y),
-                vec2(34.0, DOCK_ITEM_HEIGHT - 8.0),
-            );
-            if active {
-                painter.rect_filled(tool_rect, 7.0, visuals.selection.bg_fill);
-                painter.rect_stroke(
-                    tool_rect,
-                    7.0,
-                    Stroke::new(1.0, visuals.selection.stroke.color),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            let color = if !state.can_switch_tool {
-                Color32::from_gray(100)
-            } else if active {
-                Color32::WHITE
-            } else {
-                visuals.text_color()
-            };
-            let icon_rect = Rect::from_center_size(pos2(x, rect.top() + 23.0), vec2(22.0, 22.0));
-            paint_icon(painter, icon_rect, icon, color);
-            painter.text(
-                pos2(x, rect.bottom() - 16.0),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(10.0),
-                color,
-            );
-        }
-
-        painter.text(
-            pos2(rect.center().x, rect.top() + 23.0),
-            Align2::CENTER_CENTER,
-            "↔",
-            FontId::proportional(13.0),
-            if state.can_switch_tool {
-                visuals.text_color()
-            } else {
-                Color32::from_gray(100)
-            },
-        );
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    if active && enabled {
+        painter.rect_filled(rect.shrink(3.0), 8.0, visuals.selection.bg_fill);
+        let marker = Rect::from_center_size(rect.center_bottom() - vec2(0.0, 4.0), vec2(16.0, 2.0));
+        painter.rect_filled(marker, 1.0, visuals.selection.stroke.color);
+    } else if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+        painter.rect_filled(rect.shrink(3.0), 8.0, visuals.widgets.hovered.bg_fill);
     }
-    let hint = if state.eraser_active {
-        "Eraser active — tap to switch to brush"
+    (rect, response)
+}
+
+fn icon_rect(center: egui::Pos2, size: f32) -> Rect {
+    Rect::from_center_size(center, vec2(size, size))
+}
+
+fn color_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
+    let (rect, response) = dock_cell(ui, width, state.color_panel_open, true);
+    let swatch = icon_rect(rect.center(), 27.0);
+    ui.painter().rect_filled(swatch, 6.0, state.current_color);
+    ui.painter().rect_stroke(
+        swatch,
+        6.0,
+        Stroke::new(1.5, Color32::WHITE),
+        egui::StrokeKind::Inside,
+    );
+    let previous = Rect::from_center_size(swatch.right_bottom() - vec2(1.0, 1.0), vec2(11.0, 11.0));
+    ui.painter()
+        .rect_filled(previous, 3.0, state.previous_color);
+    ui.painter().rect_stroke(
+        previous,
+        3.0,
+        Stroke::new(1.0, Color32::WHITE),
+        egui::StrokeKind::Inside,
+    );
+    response
+        .on_hover_text("Current color and palette")
+        .clicked()
+}
+
+fn layers_button(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
+    let (rect, response) = dock_cell(ui, width, state.layers_panel_open, true);
+    let center = rect.center();
+    paint_icon(
+        ui.painter(),
+        icon_rect(center + vec2(-3.0, 2.0), 24.0),
+        VectorIcon::Layers,
+        ui.visuals().text_color(),
+    );
+    let badge = Rect::from_center_size(center + vec2(10.0, -13.0), vec2(25.0, 13.0));
+    ui.painter()
+        .rect_filled(badge, 4.0, ui.visuals().widgets.inactive.bg_fill);
+    ui.painter().text(
+        badge.center(),
+        Align2::CENTER_CENTER,
+        state.active_layer_label,
+        FontId::proportional(9.0),
+        Color32::WHITE,
+    );
+    response.on_hover_text("Open layer stack").clicked()
+}
+
+fn show_primary_actions(
+    ui: &mut Ui,
+    state: &BottomDockState<'_>,
+    actions: &mut Vec<BottomDockAction>,
+    width: f32,
+) {
+    let (rect, response) = dock_cell(ui, width, state.brush_panel_open, true);
+    let color = ui.visuals().text_color();
+    paint_icon(
+        ui.painter(),
+        icon_rect(rect.center() + vec2(-4.0, 0.0), 24.0),
+        VectorIcon::Brush,
+        color,
+    );
+    // The short list beside the brush distinguishes presets from tool switching.
+    for y in [-7.0, 0.0, 7.0] {
+        let start = rect.center() + vec2(8.0, y);
+        ui.painter()
+            .line_segment([start, start + vec2(8.0, 0.0)], Stroke::new(1.5, color));
+    }
+    if response
+        .on_hover_text("Brush library and presets")
+        .clicked()
+    {
+        actions.push(BottomDockAction::OpenBrushLibrary);
+    }
+
+    let (rect, response) = dock_cell(ui, width, state.quick_panel_open, true);
+    let center = rect.center();
+    let pill = Rect::from_center_size(center, vec2(36.0, 27.0));
+    ui.painter().rect_stroke(
+        pill,
+        8.0,
+        Stroke::new(1.2, ui.visuals().weak_text_color()),
+        egui::StrokeKind::Inside,
+    );
+    let label = if state.brush_size < 10.0 {
+        format!("{:.1}", state.brush_size)
     } else {
-        "Brush active — tap to switch to eraser"
+        format!("{:.0}", state.brush_size)
     };
+    ui.painter().text(
+        center,
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+    if response
+        .on_hover_text("Show or hide brush size and opacity")
+        .clicked()
+    {
+        actions.push(BottomDockAction::ToggleQuickControls);
+    }
+    if color_button(ui, state, width) {
+        actions.push(BottomDockAction::OpenColorPicker);
+    }
+    if layers_button(ui, state, width) {
+        actions.push(BottomDockAction::ToggleLayers);
+    }
+}
+
+/// One full-size target, with the current tool large and the next tool small.
+fn pinned_tool_switch(ui: &mut Ui, state: &BottomDockState<'_>, width: f32) -> bool {
+    let (rect, response) = dock_cell(ui, width, true, state.can_switch_tool);
+    let (current, next, hint) = if state.eraser_active {
+        (
+            VectorIcon::Eraser,
+            VectorIcon::Brush,
+            "Eraser active — tap for brush",
+        )
+    } else if state.smudge_active {
+        (
+            VectorIcon::Smudge,
+            VectorIcon::Eraser,
+            "Smudge active — tap for eraser",
+        )
+    } else {
+        (
+            VectorIcon::Brush,
+            VectorIcon::Eraser,
+            "Brush active — tap for eraser",
+        )
+    };
+    let color = if state.can_switch_tool {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let center = rect.center();
+    paint_icon(
+        ui.painter(),
+        icon_rect(center + vec2(-6.0, -4.0), 23.0),
+        current,
+        color,
+    );
+    paint_icon(
+        ui.painter(),
+        icon_rect(center + vec2(11.0, 9.0), 14.0),
+        next,
+        color,
+    );
+    // Draw the swap arrow between the two silhouettes.
+    let arrow = center + vec2(8.0, -8.0);
+    let stroke = Stroke::new(1.3, color);
+    ui.painter()
+        .line_segment([arrow, arrow + vec2(7.0, 0.0)], stroke);
+    ui.painter()
+        .line_segment([arrow + vec2(7.0, 0.0), arrow + vec2(4.0, -3.0)], stroke);
+    ui.painter()
+        .line_segment([arrow + vec2(7.0, 0.0), arrow + vec2(4.0, 3.0)], stroke);
     response.on_hover_text(hint).clicked() && state.can_switch_tool
 }
 
@@ -297,21 +241,23 @@ fn show_editor_menu(
     ui: &mut Ui,
     state: &BottomDockState<'_>,
     actions: &mut Vec<BottomDockAction>,
+    width: f32,
 ) -> bool {
     ui.allocate_ui_with_layout(
-        vec2(MENU_WIDTH, DOCK_ITEM_HEIGHT),
+        vec2(width, DOCK_ITEM_HEIGHT),
         egui::Layout::top_down(egui::Align::Center),
         |ui| {
-            ui.spacing_mut().interact_size = vec2(MENU_WIDTH, 48.0);
-            let menu = ui.menu_button(egui::RichText::new("←").size(24.0), |ui| {
+            ui.spacing_mut().interact_size = vec2(width, DOCK_ITEM_HEIGHT);
+            ui.spacing_mut().button_padding = vec2(2.0, 2.0);
+            let menu = ui.menu_button(egui::RichText::new("...").size(22.0), |ui| {
                 ui.set_min_width(210.0);
-                ui.spacing_mut().interact_size.y = 44.0;
+                ui.spacing_mut().interact_size.y = 48.0;
                 for (label, action) in [
                     ("?  How to use", BottomDockAction::OpenHelp),
                     ("Settings", BottomDockAction::OpenSettings),
                 ] {
                     if ui
-                        .add_sized([210.0, 44.0], egui::Button::new(label))
+                        .add_sized([210.0, 48.0], egui::Button::new(label))
                         .clicked()
                     {
                         actions.push(action);
@@ -319,8 +265,8 @@ fn show_editor_menu(
                     }
                 }
                 ui.add_enabled_ui(state.can_manage_project, |ui| {
-                    ui.menu_button("Save image ›", |ui| {
-                        ui.spacing_mut().interact_size.y = 44.0;
+                    ui.menu_button("Save image >", |ui| {
+                        ui.spacing_mut().interact_size.y = 48.0;
                         for (label, action) in [
                             ("PNG", BottomDockAction::ExportPng),
                             ("JPEG", BottomDockAction::ExportJpeg),
@@ -332,12 +278,12 @@ fn show_editor_menu(
                             }
                         }
                     });
-                    ui.menu_button("Project (.rpx) ›", |ui| {
-                        ui.spacing_mut().interact_size.y = 44.0;
+                    ui.menu_button("Project (.rpx) >", |ui| {
+                        ui.spacing_mut().interact_size.y = 48.0;
                         for (label, action) in [
                             ("Save project", BottomDockAction::SaveProject),
-                            ("Save as…", BottomDockAction::ExportProject),
-                            ("Open project…", BottomDockAction::OpenProject),
+                            ("Save as...", BottomDockAction::ExportProject),
+                            ("Open project...", BottomDockAction::OpenProject),
                         ] {
                             if ui.button(label).clicked() {
                                 actions.push(action);
@@ -350,7 +296,7 @@ fn show_editor_menu(
                 if ui
                     .add_enabled(
                         state.can_manage_project,
-                        egui::Button::new("‹ My gallery").min_size(vec2(210.0, 44.0)),
+                        egui::Button::new("My gallery").min_size(vec2(210.0, 48.0)),
                     )
                     .clicked()
                 {
@@ -361,48 +307,47 @@ fn show_editor_menu(
             let open = menu.inner.is_some();
             menu.response
                 .on_hover_text("Help, settings, save and gallery");
-            ui.label(egui::RichText::new("Menu").size(12.0));
             open
         },
     )
     .inner
 }
 
-/// Keep both corner controls pinned, outside the horizontal scroller.
-/// The four drawing tools scroll independently on narrow devices.
+/// Distribute six thumb targets across normal phone widths. Keep the two
+/// corner actions reachable even in a very narrow split-screen viewport.
 pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomDockAction>, bool) {
     let mut actions = Vec::new();
     let mut menu_open = false;
-    ui.spacing_mut().item_spacing.x = 4.0;
-    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().item_spacing = vec2(DOCK_GAP, 0.0);
+    ui.spacing_mut().interact_size = vec2(DOCK_MIN_WIDTH, DOCK_ITEM_HEIGHT);
+    let width = dock_cell_width(ui.available_width());
 
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        menu_open = show_editor_menu(ui, &state, &mut actions);
-        let width = ui.available_width().max(1.0);
+        menu_open = show_editor_menu(ui, &state, &mut actions, width);
+        let remaining = ui.available_width().max(1.0);
         ui.allocate_ui_with_layout(
-            vec2(width, DOCK_ITEM_HEIGHT),
+            vec2(remaining, DOCK_ITEM_HEIGHT),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                if pinned_tool_switch(ui, &state) {
+                if pinned_tool_switch(ui, &state, width) {
                     actions.push(BottomDockAction::ToggleEraser);
                 }
                 let remaining = ui.available_width().max(1.0);
-                ui.allocate_ui_with_layout(
-                    vec2(remaining, DOCK_ITEM_HEIGHT),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        egui::ScrollArea::horizontal()
-                            .id_salt("dzp-bottom-paint-tools")
-                            .auto_shrink([false, false])
-                            .max_width(remaining)
-                            .max_height(DOCK_ITEM_HEIGHT + 2.0)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    menu_open |= show_primary_actions(ui, &state, &mut actions);
-                                });
+                let primary_width = width * PRIMARY_COUNT + DOCK_GAP * (PRIMARY_COUNT - 1.0);
+                if remaining + 0.1 >= primary_width {
+                    show_primary_actions(ui, &state, &mut actions, width);
+                } else {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("dzp-bottom-paint-tools")
+                        .auto_shrink([false, false])
+                        .max_width(remaining)
+                        .max_height(DOCK_ITEM_HEIGHT)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                show_primary_actions(ui, &state, &mut actions, width);
                             });
-                    },
-                );
+                        });
+                }
             },
         );
     });
@@ -410,68 +355,99 @@ pub fn show_bottom_dock(ui: &mut Ui, state: BottomDockState<'_>) -> (Vec<BottomD
     (actions, menu_open)
 }
 
-/// Use a stable geometry decision based only on preferences and the safe viewport.
-pub fn use_bottom_controls(phone: bool, enabled: bool, size: egui::Vec2) -> bool {
-    phone && enabled && size.y >= 420.0 && size.x >= 250.0
-}
-
-/// A fixed bottom shelf on phones, so a stroke never needs to cross a floating
-/// size rail. Keep the same geometry during drawing and while a drawer opens.
+/// The same controls are available on a sheet when the viewport is too short
+/// to reserve shelf space.
 pub fn show_quick_brush_controls(
     ui: &mut Ui,
     settings: &mut crate::runtime::BrushSettings,
 ) -> bool {
-    let mut changed = false;
+    show_inline_brush_controls(ui, settings)
+}
+
+/// Keep the two high-frequency controls reachable without opening a modal.
+pub fn inline_controls_fit(width: f32, height: f32) -> bool {
+    (280.0..600.0).contains(&width) && height >= 560.0
+}
+
+const SHELF_ROW_HEIGHT: f32 = 38.0;
+const SHELF_STEP_WIDTH: f32 = 44.0;
+
+fn step_button(ui: &mut Ui, symbol: &str, hint: &str) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(SHELF_STEP_WIDTH, SHELF_ROW_HEIGHT), Sense::click());
+    let color = ui.style().interact(&response).text_color();
+    let fill = if response.hovered() || response.is_pointer_button_down_on() {
+        ui.visuals().widgets.hovered.bg_fill
+    } else {
+        ui.visuals().widgets.inactive.bg_fill
+    };
+    ui.painter().circle_filled(rect.center(), 12.0, fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        symbol,
+        FontId::proportional(18.0),
+        color,
+    );
+    response.on_hover_text(hint).clicked()
+}
+
+/// Small visual controls with wide touch targets and a long native slider.
+pub fn show_inline_brush_controls(
+    ui: &mut Ui,
+    settings: &mut crate::runtime::BrushSettings,
+) -> bool {
+    let original = (settings.size, settings.opacity);
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
-        ui.spacing_mut().interact_size.y = 44.0;
-        ui.horizontal(|ui| {
-            ui.add_sized(
-                [70.0, 44.0],
-                egui::Label::new(format!("{:.1} px", settings.size)),
-            );
-            if ui.add_sized([44.0, 44.0], egui::Button::new("−")).clicked() {
-                settings.size = (settings.size / 1.1).max(core_brush::MIN_BRUSH_SIZE);
-                changed = true;
-            }
-            ui.spacing_mut().slider_width = (ui.available_width() - 48.0).max(24.0);
-            changed |= ui
-                .add(
-                    egui::Slider::new(
-                        &mut settings.size,
-                        core_brush::MIN_BRUSH_SIZE..=core_brush::MAX_BRUSH_SIZE,
-                    )
-                    .logarithmic(true)
-                    .show_value(false),
+        ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+        ui.spacing_mut().interact_size.y = SHELF_ROW_HEIGHT;
+        for (label, value, min, max, logarithmic, step) in [
+            (
+                "Size",
+                &mut settings.size,
+                core_brush::MIN_BRUSH_SIZE,
+                core_brush::MAX_BRUSH_SIZE,
+                true,
+                1.1,
+            ),
+            ("Opacity", &mut settings.opacity, 0.0, 1.0, false, 0.05),
+        ] {
+            ui.horizontal(|ui| {
+                let text = if logarithmic {
+                    format!("{:.1} px", *value)
+                } else {
+                    format!("{:.0}%", *value * 100.0)
+                };
+                ui.add_sized([58.0, SHELF_ROW_HEIGHT], egui::Label::new(text).truncate());
+                let buttons = ui.available_width() >= 154.0;
+                if buttons && step_button(ui, "−", &format!("Decrease {label}")) {
+                    *value = if logarithmic {
+                        *value / step
+                    } else {
+                        *value - step
+                    };
+                    *value = value.clamp(min, max);
+                }
+                let step_slot = if buttons { SHELF_STEP_WIDTH + 2.0 } else { 0.0 };
+                ui.spacing_mut().slider_width = (ui.available_width() - step_slot).max(12.0);
+                ui.add(
+                    egui::Slider::new(value, min..=max)
+                        .logarithmic(logarithmic)
+                        .show_value(false),
                 )
-                .on_hover_text("Brush size")
-                .changed();
-            if ui.add_sized([44.0, 44.0], egui::Button::new("+")).clicked() {
-                settings.size = (settings.size * 1.1).min(core_brush::MAX_BRUSH_SIZE);
-                changed = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.add_sized(
-                [70.0, 44.0],
-                egui::Label::new(format!("{:.0}% α", settings.opacity * 100.0)),
-            );
-            if ui.add_sized([44.0, 44.0], egui::Button::new("−")).clicked() {
-                settings.opacity = (settings.opacity - 0.05).max(0.0);
-                changed = true;
-            }
-            ui.spacing_mut().slider_width = (ui.available_width() - 48.0).max(24.0);
-            changed |= ui
-                .add(egui::Slider::new(&mut settings.opacity, 0.0..=1.0).show_value(false))
-                .on_hover_text("Brush opacity")
-                .changed();
-            if ui.add_sized([44.0, 44.0], egui::Button::new("+")).clicked() {
-                settings.opacity = (settings.opacity + 0.05).min(1.0);
-                changed = true;
-            }
-        });
+                .on_hover_text(label);
+                if buttons && step_button(ui, "+", &format!("Increase {label}")) {
+                    *value = if logarithmic {
+                        *value * step
+                    } else {
+                        *value + step
+                    };
+                    *value = value.clamp(min, max);
+                }
+            });
+        }
     });
-    changed
+    original != (settings.size, settings.opacity)
 }
 
 #[cfg(test)]
@@ -479,12 +455,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bottom_controls_leave_room_on_short_or_narrow_viewports() {
-        assert!(use_bottom_controls(true, true, vec2(360.0, 640.0)));
-        assert!(use_bottom_controls(true, true, vec2(250.0, 420.0)));
-        assert!(!use_bottom_controls(true, true, vec2(360.0, 419.0)));
-        assert!(!use_bottom_controls(true, true, vec2(249.0, 640.0)));
-        assert!(!use_bottom_controls(false, true, vec2(800.0, 900.0)));
-        assert!(!use_bottom_controls(true, false, vec2(360.0, 640.0)));
+    fn inline_controls_leave_room_for_canvas_and_hide_in_landscape() {
+        assert!(inline_controls_fit(320.0, 640.0));
+        assert!(inline_controls_fit(393.0, 780.0));
+        assert!(!inline_controls_fit(640.0, 360.0));
+        assert!(!inline_controls_fit(320.0, 480.0));
+    }
+
+    #[test]
+    fn phone_dock_has_six_equal_touch_targets_without_scrolling() {
+        for device_width in [280.0, 320.0, 360.0, 393.0, 600.0, 800.0] {
+            let available = device_width - 4.0;
+            let cell = dock_cell_width(available);
+            assert!(cell >= DOCK_MIN_WIDTH);
+            assert!(cell * DOCK_COUNT + DOCK_GAP * (DOCK_COUNT - 1.0) <= available + 0.01);
+        }
+        assert_eq!(dock_cell_width(240.0), DOCK_MIN_WIDTH);
     }
 }

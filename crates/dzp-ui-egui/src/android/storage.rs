@@ -183,18 +183,41 @@ pub(crate) fn launch_export(
     relative_path: String,
     max_bytes: u64,
 ) -> Result<(), String> {
+    launch_prepared_export(
+        app,
+        source_path,
+        display_name,
+        mime_type,
+        relative_path,
+        max_bytes,
+        |_| Ok(()),
+    )
+}
+
+/// Prepare the staging file and publish it on the same background worker.
+pub(crate) fn launch_prepared_export(
+    app: &AndroidApp,
+    source_path: PathBuf,
+    display_name: String,
+    mime_type: String,
+    relative_path: String,
+    max_bytes: u64,
+    prepare: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
     let app = app.clone();
     thread::Builder::new()
         .name("dzp-mediastore-export".to_owned())
         .spawn(move || {
-            let result = export_path(
-                &app,
-                &source_path,
-                &display_name,
-                &mime_type,
-                &relative_path,
-                max_bytes,
-            );
+            let result = prepare(&source_path).and_then(|()| {
+                export_path(
+                    &app,
+                    &source_path,
+                    &display_name,
+                    &mime_type,
+                    &relative_path,
+                    max_bytes,
+                )
+            });
             let _ = std::fs::remove_file(&source_path);
             match result {
                 Ok(_) => set_event(ExportEvent::Completed {

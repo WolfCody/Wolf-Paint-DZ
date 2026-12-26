@@ -1,0 +1,7 @@
+# Canvas-first controls
+
+The phone toolbar keeps Brush/Eraser, Brush Library, Size, Color, Layers and Menu in one row. At narrower widths the switch shows one icon instead of shrinking the hit areas; exceptionally narrow layouts can scroll the middle actions without moving either end. Size opens both sliders above the toolbar without resizing the canvas. A tall phone shows Brush Studio, Color and Layers above the same toolbar; a tablet retains its movable drawers and optional side rail for the free hand.
+
+The workspace takes cues from the [Procreate interface guide](https://help.procreate.com/procreate/handbook/interface-gestures/interface) (size and opacity near the free hand) and [Android accessibility recommendations](https://developer.android.com/design/ui/mobile/guides/foundations/accessibility) (48 dp targets). These are interaction references, not copied graphics or connected services.
+
+Check on Android: open and close each panel using the toolbar and outside tap; neither gesture should mark the canvas. Verify finger drawing and stylus input, switching brush/eraser without changing the bound recipe, changing size and opacity, undo/redo, dragging a layer and toggling visibility, and rotation with both gesture and three-button navigation. On a 320-point portrait screen all six toolbar controls should remain visible; the canvas should keep the same size when the Size panel opens.

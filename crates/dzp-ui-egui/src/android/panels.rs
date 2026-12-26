@@ -23,8 +23,8 @@ fn adjacent_layer_document_index(
 }
 
 impl DzpApp {
-    /// Returns true when a brush has been selected and the modal should close.
-    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) -> bool {
+    /// Select brushes without dismissing the studio; Done or an outside tap closes it.
+    pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         let mut settings = self.runtime.brush_settings();
         let active_name = BUILTIN_BRUSH_PRESETS
             .get(self.brush_profile)
@@ -35,8 +35,12 @@ impl DzpApp {
             .data(|data| data.get_temp::<usize>(view_id))
             .unwrap_or(0)
             .min(2);
-        let compact = ui.available_height() < 330.0;
-        let target_height = if compact { 36.0 } else { 44.0 };
+        let body_height = ui.available_height().min(ui.clip_rect().height());
+        let compact = body_height < 330.0;
+        let target_height = 40.0;
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.spacing_mut().interact_size.y = target_height;
+        ui.spacing_mut().button_padding.y = 4.0;
         let tab_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 3.0;
@@ -53,12 +57,27 @@ impl DzpApp {
             }
         });
         ui.ctx().data_mut(|data| data.insert_temp(view_id, view));
-        if !compact {
-            ui.label(format!("Active: {active_name}"));
+        if body_height >= 400.0 && view == 0 {
+            ui.add(egui::Label::new(format!("Selected: {active_name}")).truncate());
+            let (rect, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 6.0, Color32::from_gray(20));
+            paint_brush_stroke_sample(
+                ui.painter(),
+                rect.shrink(3.0),
+                settings.tip,
+                settings.size,
+                settings.hardness,
+                settings.opacity,
+                settings.flow,
+                settings.angle_degrees,
+                Color32::from_gray(235),
+            );
         }
 
         if view == 1 {
-            return self.show_custom_brushes(ui);
+            self.show_custom_brushes(ui);
+            return;
         }
 
         if view == 0 {
@@ -102,37 +121,34 @@ impl DzpApp {
                 .unwrap_or(0)
                 .min(CATEGORIES.len() - 1);
             ui.horizontal(|ui| {
+                let previous_scope = scope;
+                let previous_category = category;
                 let width =
-                    ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
-                for (candidate, label) in [
-                    (Scope::All, "All"),
-                    (Scope::Recent, "Recent"),
-                    (Scope::Favorites, "Favorites"),
-                ] {
-                    if ui
-                        .add_sized(
-                            [width, target_height],
-                            egui::Button::selectable(scope == candidate, label),
-                        )
-                        .clicked()
-                    {
-                        filter_changed |= scope != candidate;
-                        scope = candidate;
-                    }
-                }
-            });
-            if scope == Scope::All {
-                let previous = category;
-                egui::ComboBox::from_id_salt("dzp-brush-category-menu")
-                    .selected_text(CATEGORIES[category])
-                    .width(ui.available_width())
+                    ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0 - 8.0).max(20.0);
+                egui::ComboBox::from_id_salt("dzp-brush-scope-menu")
+                    .selected_text(match scope {
+                        Scope::All => "All",
+                        Scope::Recent => "Recent",
+                        Scope::Favorites => "Favorites",
+                    })
+                    .width(width)
                     .show_ui(ui, |ui| {
-                        for (index, name) in CATEGORIES.iter().enumerate() {
-                            ui.selectable_value(&mut category, index, *name);
-                        }
+                        ui.selectable_value(&mut scope, Scope::All, "All");
+                        ui.selectable_value(&mut scope, Scope::Recent, "Recent");
+                        ui.selectable_value(&mut scope, Scope::Favorites, "Favorites");
                     });
-                filter_changed |= previous != category;
-            }
+                ui.add_enabled_ui(scope == Scope::All, |ui| {
+                    egui::ComboBox::from_id_salt("dzp-brush-category-menu")
+                        .selected_text(CATEGORIES[category])
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            for (index, name) in CATEGORIES.iter().enumerate() {
+                                ui.selectable_value(&mut category, index, *name);
+                            }
+                        });
+                });
+                filter_changed |= previous_scope != scope || previous_category != category;
+            });
             ui.ctx().data_mut(|data| {
                 data.insert_temp(search_id, search.clone());
                 data.insert_temp(scope_id, scope);
@@ -140,33 +156,33 @@ impl DzpApp {
             });
 
             let visible = self.brush_library.visible(scope, category, &search);
-            if !compact {
-                ui.small(format!(
-                    "{} brushes · Tap a name or stroke to select",
-                    visible.len()
-                ));
-            }
             if visible.is_empty() {
                 ui.label(match scope {
                     Scope::Favorites if search.trim().is_empty() => {
-                        "Tap ☆ on a brush to save it here."
+                        "Tap the star on a brush to save it here."
                     }
                     Scope::Recent if search.trim().is_empty() => "Selected brushes appear here.",
                     _ => "No matches. Try another category or search.",
                 });
-                return false;
             }
 
+            let remaining = ui.available_height().min(ui.clip_rect().height());
+            let show_footer = !compact && remaining >= 165.0;
+            let list_height = if show_footer {
+                remaining - 100.0
+            } else {
+                remaining
+            };
             let mut selected = None;
             let mut favorites_changed = false;
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt("dzp-brush-presets-v2")
-                .max_height(ui.available_height().max(1.0))
+                .max_height(list_height.max(1.0))
                 .auto_shrink([false, false]);
             if filter_changed {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            const ROW_HEIGHT: f32 = 86.0;
+            const ROW_HEIGHT: f32 = 58.0;
             scroll.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, rows| {
                 for row in rows {
                     let index = visible[row];
@@ -187,28 +203,28 @@ impl DzpApp {
                     );
                     let star_rect = egui::Rect::from_min_size(
                         egui::pos2(rect.right() - 48.0, rect.top()),
-                        egui::vec2(48.0, 44.0),
+                        egui::vec2(48.0, ROW_HEIGHT),
                     );
                     let name_rect = egui::Rect::from_min_max(
                         rect.min,
-                        egui::pos2(star_rect.left() - 4.0, rect.top() + 44.0),
+                        egui::pos2(star_rect.left() - 4.0, rect.top() + 30.0),
                     );
-                    let row_id = ui.id().with(("brush", index));
-                    let name = ui.interact(name_rect, row_id.with("name"), egui::Sense::click());
+                    let row_id = ui.scope_id().with(("brush", index));
+                    let preset_response = ui.interact(
+                        egui::Rect::from_min_max(
+                            rect.min,
+                            egui::pos2(star_rect.left() - 4.0, rect.bottom()),
+                        ),
+                        row_id.with("preset"),
+                        egui::Sense::click(),
+                    );
                     let star = ui.interact(star_rect, row_id.with("star"), egui::Sense::click());
                     let starred = self.brush_library.is_favorite(index);
                     let sample_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.left() + 4.0, rect.top() + 46.0),
-                        rect.max - egui::vec2(4.0, 4.0),
+                        egui::pos2(rect.left() + 4.0, rect.top() + 31.0),
+                        egui::pos2(star_rect.left() - 4.0, rect.bottom() - 4.0),
                     );
-                    let sample = ui.interact(
-                        sample_rect,
-                        row_id.with("stroke-sample"),
-                        egui::Sense::click(),
-                    );
-                    if name.on_hover_text(preset.name).clicked()
-                        || sample.on_hover_text(preset.name).clicked()
-                    {
+                    if preset_response.on_hover_text(preset.name).clicked() {
                         selected = Some(index);
                     }
                     if star
@@ -229,11 +245,11 @@ impl DzpApp {
                         egui::FontId::proportional(16.0),
                         ui.visuals().text_color(),
                     );
-                    ui.painter().text(
+                    crate::ui::icon::paint_favorite_star(
+                        ui.painter(),
                         star_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        if starred { "★" } else { "☆" },
-                        egui::FontId::proportional(24.0),
+                        11.0,
+                        starred,
                         if starred {
                             Color32::from_rgb(255, 205, 100)
                         } else {
@@ -259,7 +275,16 @@ impl DzpApp {
             if let Some(index) = selected
                 && self.apply_builtin_brush_preset(index)
             {
-                return true;
+                ui.ctx().request_repaint();
+            }
+            if show_footer {
+                ui.separator();
+                let mut current = self.runtime.brush_settings();
+                if crate::ui::bottom_dock::show_inline_brush_controls(ui, &mut current) {
+                    let result = self.runtime.set_brush_settings(current);
+                    self.record_result(result);
+                    ui.ctx().request_repaint();
+                }
             }
         } else {
             egui::ScrollArea::vertical()
@@ -513,10 +538,9 @@ impl DzpApp {
                     });
                 });
         }
-        false
     }
 
-    fn show_custom_brushes(&mut self, ui: &mut egui::Ui) -> bool {
+    fn show_custom_brushes(&mut self, ui: &mut egui::Ui) {
         use crate::custom_brushes::{self, CustomBrush, MAX_BRUSHES};
 
         let mut selected = None;
@@ -659,7 +683,7 @@ impl DzpApp {
                     self.stabilizer_level = stabilization;
                     self.stroke_filter =
                         OneEuroFilter2D::new(OneEuroConfig::from_stabilizer_level(stabilization));
-                    return true;
+                    ui.ctx().request_repaint();
                 }
                 Err(error) => status = Some(error.to_string()),
             }
@@ -669,12 +693,17 @@ impl DzpApp {
                 .data_mut(|data| data.insert_temp(status_id, status));
             ui.ctx().request_repaint();
         }
-        false
     }
 
     pub(super) fn show_layer_panel(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let layers = self.runtime.layers();
+        let key = self.runtime.layer_preview_key();
+        if self.layer_thumbnail_key != Some(key) {
+            self.layer_thumbnail_cache.clear();
+            self.layer_thumbnail_key = Some(key);
+        }
+        let mut thumbnail_budget = 4;
         let mut add_layer = false;
         let mut remove_layer = None;
         let mut activate_layer = None;
@@ -689,18 +718,38 @@ impl DzpApp {
         let mut merge_down = None;
 
         ui.horizontal(|ui| {
-            ui.label(format!("{} layers", layers.len()));
-            if ui.button("+").on_hover_text("Add layer").clicked() {
+            if ui
+                .add_sized([44.0, 44.0], egui::Button::new("+"))
+                .on_hover_text("Add layer")
+                .clicked()
+            {
                 add_layer = true;
             }
+            if let Some(layer) = layers.iter().find(|layer| layer.active) {
+                if icon_button_sized(ui, VectorIcon::Duplicate, false, true, 44.0)
+                    .on_hover_text("Duplicate active layer")
+                    .clicked()
+                {
+                    duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
+                }
+            }
+            ui.label(format!("{} layers", layers.len()));
         });
         ui.separator();
 
         let visible_height = ui.available_height().min(ui.clip_rect().height());
-        let list_height = (visible_height - 110.0).max(80.0);
+        // Leave room beneath the scrolling list for opacity and, when
+        // present, the rename controls rather than scrolling them off-screen.
+        let footer_height = if self.rename_layer.is_some() {
+            184.0
+        } else {
+            119.0
+        };
+        let list_height = (visible_height - footer_height).max(48.0);
         let list_scroll = egui::ScrollArea::vertical().max_height(list_height);
-        list_scroll.show(ui, |ui| {
-            for (display_index, layer) in layers.iter().enumerate() {
+        list_scroll.show_rows(ui, 60.0, layers.len(), |ui, rows| {
+            for display_index in rows {
+                let layer = &layers[display_index];
                 let Some(target_index) = layer_document_index(layers.len(), display_index) else {
                     continue;
                 };
@@ -717,18 +766,9 @@ impl DzpApp {
                     })
                     .inner_margin(egui::Margin::same(4));
                 let (_, dropped) = ui.dnd_drop_zone::<u64, _>(frame, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        // Keep reorder ownership on its own grip; tapping the layer
-                        // name or its quick controls must never start a canvas drag.
-                        ui.dnd_drag_source(
-                            egui::Id::new(("dzp-layer-drag-handle", layer.id)),
-                            layer.id,
-                            |ui| {
-                                icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
-                                    .on_hover_text("Drag to reorder this layer");
-                            },
-                        );
-
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().interact_size = egui::vec2(44.0, 44.0);
+                        ui.spacing_mut().button_padding.x = 4.0;
                         if icon_button_sized(
                             ui,
                             if layer.visible {
@@ -750,17 +790,111 @@ impl DzpApp {
                             visibility_change = Some((layer.id, !layer.visible));
                         }
 
-                        let name_width = (ui.available_width() - 60.0).max(44.0);
-                        if ui
-                            .add_sized(
-                                egui::vec2(name_width, 44.0),
-                                egui::Button::selectable(layer.active, &layer.name).truncate(),
-                            )
-                            .clicked()
-                        {
+                        let width = (ui.available_width() - 96.0).max(32.0);
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(width, 52.0), egui::Sense::click());
+                        if response.on_hover_text(&layer.name).clicked() {
                             activate_layer = Some(layer.id);
                         }
+                        if ui.is_rect_visible(rect) {
+                            let mut text_rect = rect.shrink(3.0);
+                            if width >= 78.0 {
+                                let thumb = egui::Rect::from_min_size(
+                                    rect.left_top() + egui::vec2(2.0, 4.0),
+                                    egui::Vec2::splat(44.0),
+                                );
+                                let painter = ui.painter();
+                                painter.rect_filled(thumb, 3.0, Color32::from_gray(110));
+                                for row in 0..6 {
+                                    for col in 0..6 {
+                                        if (row + col) % 2 == 0 {
+                                            let square = egui::Rect::from_min_size(
+                                                thumb.min
+                                                    + egui::vec2(col as f32, row as f32)
+                                                        * (44.0 / 6.0),
+                                                egui::Vec2::splat(44.0 / 6.0),
+                                            );
+                                            painter.rect_filled(
+                                                square,
+                                                0.0,
+                                                Color32::from_gray(160),
+                                            );
+                                        }
+                                    }
+                                }
+                                if !self.layer_thumbnail_cache.contains_key(&layer.id) {
+                                    if thumbnail_budget > 0 {
+                                        thumbnail_budget -= 1;
+                                        if let Some(rgba) =
+                                            self.runtime.layer_thumbnail_rgba(layer.id)
+                                        {
+                                            const EDGE: usize = crate::runtime::LAYER_PREVIEW_EDGE;
+                                            let texture = ui.ctx().load_texture(
+                                                format!("layer-preview-{}", layer.id),
+                                                egui::ColorImage::from_rgba_premultiplied(
+                                                    [EDGE, EDGE],
+                                                    &rgba,
+                                                ),
+                                                egui::TextureOptions::LINEAR,
+                                            );
+                                            if self.layer_thumbnail_cache.len() >= 64
+                                                && let Some(old) = self
+                                                    .layer_thumbnail_cache
+                                                    .keys()
+                                                    .copied()
+                                                    .find(|id| *id != layer.id)
+                                            {
+                                                self.layer_thumbnail_cache.remove(&old);
+                                            }
+                                            self.layer_thumbnail_cache.insert(layer.id, texture);
+                                        }
+                                    } else {
+                                        ui.ctx().request_repaint();
+                                    }
+                                }
+                                if let Some(texture) = self.layer_thumbnail_cache.get(&layer.id) {
+                                    ui.painter().image(
+                                        texture.id(),
+                                        thumb,
+                                        egui::Rect::from_min_max(
+                                            egui::Pos2::ZERO,
+                                            egui::pos2(1.0, 1.0),
+                                        ),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                text_rect.min.x = thumb.right() + 5.0;
+                            }
+                            let painter = ui.painter().with_clip_rect(text_rect);
+                            painter.text(
+                                text_rect.left_top() + egui::vec2(0.0, 8.0),
+                                egui::Align2::LEFT_CENTER,
+                                &layer.name,
+                                egui::FontId::proportional(14.0),
+                                ui.visuals().text_color(),
+                            );
+                            painter.text(
+                                text_rect.left_bottom() - egui::vec2(0.0, 10.0),
+                                egui::Align2::LEFT_CENTER,
+                                format!(
+                                    "{:.0}%{}",
+                                    layer.opacity * 100.0,
+                                    if layer.locked { " · Locked" } else { "" }
+                                ),
+                                egui::FontId::proportional(12.0),
+                                ui.visuals().text_color(),
+                            );
+                        }
 
+                        // Reordering has its own gesture owner, separate from selection and visibility.
+                        ui.dnd_drag_source(
+                            egui::Id::new(("dzp-layer-drag-handle", layer.id)),
+                            layer.id,
+                            |ui| {
+                                icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
+                                    .on_hover_text("Drag to reorder this layer");
+                            },
+                        );
                         ui.menu_button("⋯", |ui| {
                             if ui
                                 .button(if layer.locked {
@@ -825,12 +959,6 @@ impl DzpApp {
                             }
                         });
                     });
-
-                    ui.small(format!(
-                        "{:.0}%{}",
-                        layer.opacity * 100.0,
-                        if layer.locked { " · Locked" } else { "" }
-                    ));
                 });
                 if let Some(dragged_id) = dropped {
                     reorder = Some((*dragged_id, target_index));
@@ -1025,8 +1153,14 @@ impl DzpApp {
             .changed();
         preferences_changed |= ui
             .checkbox(
+                &mut self.show_brush_shelf,
+                "Keep size / opacity controls visible on phones",
+            )
+            .changed();
+        preferences_changed |= ui
+            .checkbox(
                 &mut self.show_brush_rail,
-                "Show size / opacity controls (bottom on phones)",
+                "Keep size / opacity rail visible on tablets",
             )
             .changed();
         if ui.button("Reset Size/Opacity control position").clicked() {
@@ -1106,6 +1240,7 @@ impl DzpApp {
             self.left_handed = defaults.left_handed;
             self.finger_drawing = defaults.finger_drawing;
             self.show_brush_rail = defaults.show_brush_rail;
+            self.show_brush_shelf = defaults.show_brush_shelf;
             self.debug_hud = defaults.debug_hud;
             self.panel_opacity = f32::from(defaults.panel_opacity_percent) / 100.0;
             preferences_changed = true;
@@ -1122,24 +1257,29 @@ impl DzpApp {
         ui.separator();
         ui.heading("Files and export");
         ui.small(
-            "Open, save, import and PNG/JPEG/WebP export are available from File in the top bar.",
+            "Open, save, import and PNG/JPEG/WebP export are available from Menu in the bottom dock or Import in the top bar.",
         );
 
         if preferences_changed {
-            let snapshot = preferences::EditorPreferences {
-                quick_eyedropper_enabled: self.quick_eyedropper_enabled,
-                quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
-                left_handed: self.left_handed,
-                finger_drawing: self.finger_drawing,
-                show_brush_rail: self.show_brush_rail,
-                debug_hud: self.debug_hud,
-                panel_opacity_percent: (self.panel_opacity * 100.0).round() as u8,
-                stabilizer_level: self.stabilizer_level,
-            };
-            if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
-                self.last_error = Some(format!("Unable to save editor preferences: {error}"));
-            }
+            self.persist_editor_preferences();
         }
         reset_panel_layout
+    }
+
+    pub(super) fn persist_editor_preferences(&mut self) {
+        let snapshot = preferences::EditorPreferences {
+            quick_eyedropper_enabled: self.quick_eyedropper_enabled,
+            quick_eyedropper_delay_ms: self.quick_eyedropper_delay_ms,
+            left_handed: self.left_handed,
+            finger_drawing: self.finger_drawing,
+            show_brush_rail: self.show_brush_rail,
+            show_brush_shelf: self.show_brush_shelf,
+            debug_hud: self.debug_hud,
+            panel_opacity_percent: (self.panel_opacity * 100.0).round() as u8,
+            stabilizer_level: self.stabilizer_level,
+        };
+        if let Err(error) = preferences::save(&self.editor_preferences_path, snapshot) {
+            self.last_error = Some(format!("Unable to save editor preferences: {error}"));
+        }
     }
 }

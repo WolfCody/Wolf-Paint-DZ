@@ -1,9 +1,10 @@
-use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use crate::ui::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorIcon {
     Gallery,
     Folder,
+    ImportImage,
     Undo,
     Redo,
     Brush,
@@ -112,6 +113,22 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             ];
             painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
         }
+        VectorIcon::ImportImage => {
+            painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(
+                pos2(rect.left() + width * 0.28, rect.top() + height * 0.28),
+                width * 0.10,
+                color,
+            );
+            painter.add(egui::Shape::line(
+                vec![
+                    pos2(rect.left() + width * 0.12, rect.bottom() - height * 0.18),
+                    pos2(center.x, center.y),
+                    pos2(rect.right() - width * 0.12, rect.bottom() - height * 0.18),
+                ],
+                stroke,
+            ));
+        }
         VectorIcon::Smudge => {
             let points = vec![
                 pos2(rect.left() + width * 0.10, rect.bottom() - height * 0.28),
@@ -128,7 +145,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
             );
         }
         VectorIcon::Undo | VectorIcon::Redo => {
-            let direction = if icon == VectorIcon::Undo { -1.0 } else { 1.0 };
+            let direction = if icon == VectorIcon::Undo { 1.0 } else { -1.0 };
             let start = pos2(
                 center.x - direction * width * 0.28,
                 center.y - height * 0.18,
@@ -457,5 +474,39 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                 egui::StrokeKind::Middle,
             );
         }
+    }
+}
+
+/// Draw a star without relying on Android's bundled font glyph coverage.
+pub fn paint_favorite_star(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    filled: bool,
+    color: Color32,
+) {
+    let points: Vec<_> = (0..10)
+        .map(|index| {
+            let angle = index as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
+            let r = if index % 2 == 0 {
+                radius
+            } else {
+                radius * 0.45
+            };
+            center + vec2(angle.cos(), angle.sin()) * r
+        })
+        .collect();
+    if filled {
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(center, color);
+        for &point in &points {
+            mesh.colored_vertex(point, color);
+        }
+        for index in 0..10u32 {
+            mesh.add_triangle(0, index + 1, (index + 1) % 10 + 1);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    } else {
+        painter.add(egui::Shape::closed_line(points, Stroke::new(1.5, color)));
     }
 }
