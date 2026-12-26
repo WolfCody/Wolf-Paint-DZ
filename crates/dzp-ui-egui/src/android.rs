@@ -546,7 +546,7 @@ impl DzpApp {
         egui::Panel::top("dzp-top-bar")
             .frame(egui::Frame::default().fill(theme::SURFACE))
             .show(ui, |ui| {
-                ui.set_min_height(52.0);
+                ui.set_min_height(44.0);
                 let (actions, menu_open) = crate::ui::top_bar::show_top_bar(
                     ui,
                     crate::ui::top_bar::TopBarState {
@@ -557,7 +557,9 @@ impl DzpApp {
                         can_edit: !self.import_preview_active
                             && !self.file_transfer_in_progress
                             && !self.runtime.has_active_stroke()
-                            && !phone_sheet_was_open,
+                            && !phone_sheet_was_open
+                            && !self.show_settings
+                            && !self.show_help,
                         can_undo: !self.runtime.has_active_stroke()
                             && !phone_sheet_was_open
                             && !self.import_preview_active
@@ -606,14 +608,12 @@ impl DzpApp {
             .frame(
                 egui::Frame::default()
                     .fill(theme::SURFACE)
-                    .inner_margin(egui::Margin::same(4)),
+                    .inner_margin(egui::Margin::symmetric(2, 1)),
             )
             .show(ui, |ui| {
                 (dock_actions, menu_open) = crate::ui::bottom_dock::show_bottom_dock(
                     ui,
                     crate::ui::bottom_dock::BottomDockState {
-                        brush_active: !dock_brush.eraser
-                            && dock_brush.tip != core_brush::BrushTip::Smudge,
                         smudge_active: !dock_brush.eraser
                             && dock_brush.tip == core_brush::BrushTip::Smudge,
                         eraser_active: dock_brush.eraser,
@@ -657,7 +657,7 @@ impl DzpApp {
                 .frame(
                     egui::Frame::default()
                         .fill(theme::SURFACE)
-                        .inner_margin(egui::Margin::symmetric(6, 2)),
+                        .inner_margin(egui::Margin::symmetric(6, 1)),
                 )
                 .show(ui, |ui| {
                     let mut settings = self.runtime.brush_settings();
@@ -666,6 +666,9 @@ impl DzpApp {
                         !self.runtime.has_active_stroke()
                             && !self.import_preview_active
                             && !phone_sheet_was_open
+                            && !self.show_settings
+                            && !self.show_help
+                            && !self.file_transfer_in_progress
                             && !tool_menu_owned_frame,
                         |ui| {
                             changed = crate::ui::bottom_dock::show_inline_brush_controls(
@@ -1115,16 +1118,16 @@ impl DzpApp {
                 |ui| {
                     ui.heading("Drawing");
                     ui.label("Tap the left switch to alternate between brush and eraser.");
-                    ui.label("Size toggles the quick controls. On tall phones they stay above the bottom dock.");
+                    ui.label("Tap the size value to hide or show the quick controls.");
                     ui.label(
-                        "Use Brush to pick a recipe. Find Smudge and finger drawing under Tools.",
+                        "The brush-and-list icon opens presets. Use the top toolbar for smudge and finger drawing.",
                     );
                     ui.label("Pinch with two fingers to zoom, pan or rotate the canvas.");
                     ui.separator();
                     ui.heading("Projects");
                     ui.label("Color opens the palette; Layers opens the layer stack.");
                     ui.label(
-                        "Use Menu to save an image, save an editable RPX project or return to the gallery.",
+                        "Use the three-dot menu to save images or projects, open settings or return to the gallery.",
                     );
                 },
             )

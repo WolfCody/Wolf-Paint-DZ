@@ -4,6 +4,7 @@ use crate::ui::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, ve
 pub enum VectorIcon {
     Gallery,
     Folder,
+    ImportImage,
     Undo,
     Redo,
     Brush,
@@ -111,6 +112,22 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: 
                 pos2(rect.left(), rect.bottom() - height * 0.12),
             ];
             painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
+        }
+        VectorIcon::ImportImage => {
+            painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(
+                pos2(rect.left() + width * 0.28, rect.top() + height * 0.28),
+                width * 0.10,
+                color,
+            );
+            painter.add(egui::Shape::line(
+                vec![
+                    pos2(rect.left() + width * 0.12, rect.bottom() - height * 0.18),
+                    pos2(center.x, center.y),
+                    pos2(rect.right() - width * 0.12, rect.bottom() - height * 0.18),
+                ],
+                stroke,
+            ));
         }
         VectorIcon::Smudge => {
             let points = vec![
@@ -493,3 +510,4 @@ pub fn paint_favorite_star(
         painter.add(egui::Shape::closed_line(points, Stroke::new(1.5, color)));
     }
 }
+

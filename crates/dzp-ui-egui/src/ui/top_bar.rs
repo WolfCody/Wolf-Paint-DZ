@@ -51,35 +51,62 @@ fn tool_cell(ui: &mut Ui, icon: VectorIcon, label: &str, selected: bool) -> bool
     response.clicked()
 }
 
-/// Direct history controls and a compact palette of implemented tools.
+/// Direct history and drawing controls; a menu is the narrow-screen fallback.
 pub fn show_top_bar(ui: &mut Ui, state: TopBarState) -> (Vec<TopBarAction>, bool) {
     let mut actions = Vec::new();
     let mut menu_open = false;
-    ui.spacing_mut().item_spacing.x = 4.0;
-    ui.spacing_mut().interact_size = vec2(44.0, 48.0);
+    ui.spacing_mut().item_spacing.x = 2.0;
+    ui.spacing_mut().interact_size = vec2(44.0, 44.0);
+    let direct_tools = ui.available_width() >= 280.0;
     ui.horizontal(|ui| {
-        if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 48.0)
+        if icon_button_sized(ui, VectorIcon::Undo, false, state.can_undo, 44.0)
             .on_hover_text("Undo")
             .clicked()
         {
             actions.push(TopBarAction::Undo);
         }
-        if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 48.0)
+        if icon_button_sized(ui, VectorIcon::Redo, false, state.can_redo, 44.0)
             .on_hover_text("Redo")
             .clicked()
         {
             actions.push(TopBarAction::Redo);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    state.can_edit,
-                    egui::Button::new("Import").min_size(vec2(44.0, 48.0)),
-                )
+            if icon_button_sized(ui, VectorIcon::ImportImage, false, state.can_edit, 44.0)
                 .on_hover_text("Import image")
                 .clicked()
             {
                 actions.push(TopBarAction::ImportImage);
+            }
+            if direct_tools {
+                for (icon, selected, hint, action) in [
+                    (
+                        VectorIcon::Fullscreen,
+                        false,
+                        "Reset zoom to 100%",
+                        BottomDockAction::ResetZoom,
+                    ),
+                    (
+                        VectorIcon::Finger,
+                        state.finger_drawing,
+                        "Toggle finger drawing",
+                        BottomDockAction::ToggleFingerDrawing,
+                    ),
+                    (
+                        VectorIcon::Smudge,
+                        state.smudge,
+                        "Select smudge tool",
+                        BottomDockAction::SelectSmudge,
+                    ),
+                ] {
+                    if icon_button_sized(ui, icon, selected, state.can_edit, 44.0)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        actions.push(TopBarAction::Tool(action));
+                    }
+                }
+                return;
             }
             ui.add_enabled_ui(state.can_edit, |ui| {
                 let menu = ui.menu_button("Tools", |ui| {
