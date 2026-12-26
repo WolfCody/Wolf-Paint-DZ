@@ -108,9 +108,10 @@ mod tests {
         for tool in [RasterTool::Rectangle, RasterTool::Ellipse] {
             let path = tool.path(a, b);
             assert_eq!(path.first(), path.last());
-            assert!(path.iter().all(|&(x, y)| {
-                (10.0..=110.0).contains(&x) && (40.0..=100.0).contains(&y)
-            }));
+            assert!(
+                path.iter()
+                    .all(|&(x, y)| { (10.0..=110.0).contains(&x) && (40.0..=100.0).contains(&y) })
+            );
         }
         assert_eq!(RasterTool::Line.path(a, b), [a, b]);
     }

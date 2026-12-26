@@ -30,7 +30,9 @@ impl DrawingSession {
         limit: usize,
     ) -> Result<bool> {
         if self.stroke.is_some() || self.has_image_import_preview() {
-            return Err(RpxError::InvalidArgument("Finish the current edit first".into()));
+            return Err(RpxError::InvalidArgument(
+                "Finish the current edit first".into(),
+            ));
         }
         let (x, y) = self.viewport.screen_to_canvas(x, y);
         let canvas = document.canvas();
@@ -42,7 +44,9 @@ impl DrawingSession {
             return Ok(false);
         };
         if document.layer(layer).is_none_or(|m| m.locked || !m.visible) {
-            return Err(RpxError::InvalidArgument("Unlock and show the layer first".into()));
+            return Err(RpxError::InvalidArgument(
+                "Unlock and show the layer first".into(),
+            ));
         }
         let Some(store) = document.layer_store_mut(layer) else {
             return Ok(false);
@@ -80,7 +84,9 @@ impl DrawingSession {
                     let matches = row < height && next.pixel(px, row) == target;
                     if matches && !inside[i] {
                         if seeds.len() >= MAX_SEEDS {
-                            return Err(RpxError::InvalidArgument("Fill region is too complex".into()));
+                            return Err(RpxError::InvalidArgument(
+                                "Fill region is too complex".into(),
+                            ));
                         }
                         seeds.try_reserve(1).map_err(allocation_error)?;
                         seeds.push((px, row));
@@ -163,6 +169,9 @@ mod tests {
     #[test]
     fn color_and_tool_opacity_are_applied_once() {
         assert_eq!(blend([255, 0, 0, 128], [0; 4], 0.5), [64, 0, 0, 64]);
-        assert_eq!(blend([255, 0, 0, 255], [0, 0, 255, 255], 0.5), [128, 0, 127, 255]);
+        assert_eq!(
+            blend([255, 0, 0, 255], [0, 0, 255, 255], 0.5),
+            [128, 0, 127, 255]
+        );
     }
 }
