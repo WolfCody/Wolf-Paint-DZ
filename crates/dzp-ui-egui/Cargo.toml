@@ -37,14 +37,19 @@ winit = { version = "=0.30.13", default-features = false, features = [
 
 [package.metadata.android]
 package = "com.dzekiwolf.wolfpaintdz"
-permissions = [
-    "android.permission.READ_EXTERNAL_STORAGE",
-    "android.permission.READ_MEDIA_IMAGES",
-    "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-]
 build_targets = ["aarch64-linux-android"]
 resources = "android/res"
 # NativeActivity is provided by the Android framework; no AndroidX AAR is required.
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+max_sdk_version = 32
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_IMAGES"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
