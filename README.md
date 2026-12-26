@@ -15,7 +15,7 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration
 | Android entry | Framework `android.app.NativeActivity`; egui/eframe, Winit, Glow; idle `ControlFlow::Wait` |
 | Source contract | 0 `.java`, 0 `.kt`, no Gradle application, no custom Activity source |
 | Raster engine | Shared `core-model`, `core-raster`, `core-brush`, `core-history`, `core-render` and `core-session`; no duplicate UI pixel model |
-| Canvas/presentation | Brush and eraser, Undo/Redo, viewport navigation; retained GLES texture and CPU compositor update accumulated dirty rectangles |
+| Canvas/presentation | Brush, eraser, contiguous fill, line, rectangle and ellipse outlines, Undo/Redo, viewport navigation and Fit view; retained GLES texture and CPU compositor update accumulated dirty rectangles |
 | Gallery | App-private RPX projects, multi-document sessions, create/list/select/close, thumbnails and texture cache |
 | Layers | Runtime-backed add/remove/select/rename/reorder/visibility/opacity/lock/duplicate; Merge Down with Undo/Redo restores layer presentation metadata |
 | Brushes | 104 built-in recipes in eight categories, nine procedural tip families, split Library/Adjust studio, editable pressure curves, opt-in tilt shaping and production Smudge colour sampling |
@@ -30,6 +30,14 @@ See [docs/PURE_RUST_MIGRATION.md](docs/PURE_RUST_MIGRATION.md) for the migration
 The built-in browser is not a replacement for unrestricted filesystem access. Android scoped storage may hide files created by other applications in Downloads/Documents. `READ_MEDIA_IMAGES` and `READ_MEDIA_VISUAL_USER_SELECTED` grant image access, not arbitrary RPX/document access. The browser reports inaccessible folders instead of silently presenting them as empty. DZP-created exports are published through MediaStore.
 
 Direct public-folder export uses MediaStore on Android 10+ (API 29+). App-private project save/open remains available independently. The application does not request `MANAGE_EXTERNAL_STORAGE` or `android.permission.INTERNET`.
+
+### Drawing tools
+
+Open the top tool menu to choose **Fill**, **Line**, **Rectangle** or **Ellipse**. The menu shows the selected mode. Tap **Freehand** to return to the brush. **Fit view** recentres the canvas, clears rotation and fits the whole document without modifying pixels.
+
+- Fill a closed area by tapping the active visible, unlocked layer. The fill follows four-connected pixels of exactly the same premultiplied RGBA value. It uses the current color and opacity. Gaps or antialiasing can affect the boundary. The fill stops at 8,388,608 pixels or 131,072 pending seeds and discards any unfinished work.
+- Drag an outline to preview its geometry, then release to paint it with the brush. The preview shows the path and nominal width. Textured tips can change the final appearance. Use a second contact to cancel and navigate.
+- In the brush adjustment panel, drag the three pressure handles or choose Soft, Linear, Firm or Constant. Linear restores the default response. Constant applies full pressure at every input level.
 
 ### Still awaiting acceptance
 

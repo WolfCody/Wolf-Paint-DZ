@@ -1,3 +1,5 @@
+mod fill;
+
 use std::sync::Arc;
 
 use core_brush::{Brush, StrokeError, StrokeMemoryBudget, StrokeState, StylusInput};

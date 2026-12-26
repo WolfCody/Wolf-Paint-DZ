@@ -389,7 +389,8 @@ impl DzpApp {
                     ui.separator();
                     ui.collapsing("Pressure response", |ui| {
                         let mut pressure_curve = settings.pressure_curve;
-                        let mut pressure_changed = false;
+                        let mut pressure_changed =
+                            crate::ui::pressure::show(ui, &mut pressure_curve);
 
                         ui.horizontal(|ui| {
                             ui.label("Light");
@@ -679,6 +680,8 @@ impl DzpApp {
             let stabilization = brush.stabilization;
             match self.runtime.set_brush_settings(settings) {
                 Ok(()) => {
+                    self.runtime
+                        .select_raster_tool(crate::runtime::RasterTool::Freehand);
                     self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
                     self.stabilizer_level = stabilization;
                     self.stroke_filter =

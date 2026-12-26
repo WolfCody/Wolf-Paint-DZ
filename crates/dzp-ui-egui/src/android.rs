@@ -34,7 +34,7 @@ use crate::touch;
 use crate::image_export::{write_rgba_jpeg_atomic, write_rgba_webp_atomic};
 use crate::png_export::write_rgba_png_atomic;
 use crate::project_paths::safe_project_stem;
-use crate::runtime::{BrushSettings, EditorRuntime};
+use crate::runtime::{BrushSettings, EditorRuntime, RasterTool};
 use crate::ui::brush_preview::paint_brush_preview;
 use image_picker::ImagePickerEvent;
 
@@ -380,6 +380,7 @@ impl DzpApp {
         settings.eraser = false;
         match self.runtime.set_brush_settings(settings) {
             Ok(()) => {
+                self.runtime.select_raster_tool(RasterTool::Freehand);
                 self.brush_profile = index;
                 self.brush_library.record_selection(index);
                 self.save_brush_library();
@@ -554,6 +555,7 @@ impl DzpApp {
                 let (actions, menu_open) = crate::ui::top_bar::show_top_bar(
                     ui,
                     crate::ui::top_bar::TopBarState {
+                        mode: self.runtime.raster_tool(),
                         eraser: dock_brush.eraser,
                         smudge: !dock_brush.eraser
                             && dock_brush.tip == core_brush::BrushTip::Smudge,
@@ -579,6 +581,19 @@ impl DzpApp {
                 use crate::ui::top_bar::TopBarAction as Action;
                 for action in actions {
                     match action {
+                        Action::FitView => {
+                            self.runtime.fit_view();
+                            top_menu_open = true;
+                            ui.ctx().request_repaint();
+                        }
+                        Action::Select(mode) => {
+                            self.cancel_canvas_pointer_stroke();
+                            self.runtime.set_eraser_enabled(false);
+                            self.runtime.select_raster_tool(mode);
+                            self.dismiss_drawer_after_outside_tap();
+                            top_menu_open = true;
+                            ui.ctx().request_repaint();
+                        }
                         Action::Tool(action) => top_tool_actions.push(action),
                         Action::ImportImage => self.begin_import_image(),
                         Action::Undo => {
@@ -775,6 +790,7 @@ impl DzpApp {
                     }
                     let eraser = self.runtime.brush_settings().eraser;
                     self.cancel_canvas_pointer_stroke();
+                    self.runtime.select_raster_tool(RasterTool::Freehand);
                     self.runtime.set_eraser_enabled(!eraser);
                     tool_switch_owned_frame = true;
                     ui.ctx().request_repaint();
@@ -1121,6 +1137,8 @@ impl DzpApp {
                 true,
                 |ui| {
                     ui.heading("Drawing");
+                    ui.label("Tools: tap inside a closed area to fill the active layer. Drag to draw a line, rectangle or ellipse. Choose Freehand to return.");
+                    ui.label("Fill matches the exact starting color. Hide gaps in the outline before filling.");
                     ui.label("Tap the left switch to alternate between brush and eraser.");
                     ui.label("Tap the size value to hide or show the quick controls.");
                     ui.label(
@@ -1269,6 +1287,24 @@ impl DzpApp {
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
+                }
+
+                if let Some(path) = self.runtime.shape_preview() {
+                    let points = path
+                        .into_iter()
+                        .map(|(x, y)| response.rect.min + egui::vec2(x, y) / pixels_per_point)
+                        .collect();
+                    let settings = self.runtime.brush_settings();
+                    let [r, g, b, a] = settings.color;
+                    let alpha = (a as f32 * settings.opacity).round() as u8;
+                    let color = Color32::from_rgba_unmultiplied(r, g, b, alpha);
+                    let width = settings.size * self.runtime.viewport_zoom() / pixels_per_point;
+                    ui.painter()
+                        .with_clip_rect(response.rect)
+                        .add(egui::Shape::line(
+                            points,
+                            egui::Stroke::new(width.max(0.75), color),
+                        ));
                 }
 
                 let memory = self.runtime.memory_usage();
