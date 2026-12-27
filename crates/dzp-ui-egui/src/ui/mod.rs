@@ -10,6 +10,7 @@ pub mod color_picker;
 pub mod compact_hud;
 pub mod floating_drawers;
 pub mod icon;
+pub(crate) mod layer_pick;
 pub mod layout;
 pub mod pressure;
 #[cfg(target_os = "android")]

@@ -2793,6 +2793,38 @@ mod tests {
     }
 
     #[test]
+    fn switching_away_from_imported_photo_routes_ink_to_middle_layer() {
+        let work_dir = temp_work_dir("photo-selection");
+        let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        let base = runtime.layers()[0].id;
+        let middle = runtime.add_layer("Layer 2").unwrap();
+        runtime.set_layer_opacity(middle, 0.9).unwrap();
+        runtime
+            .begin_image_import_owned(32, 32, vec![255; 32 * 32 * 4])
+            .unwrap();
+        let photo = runtime.apply_image_import("Photo").unwrap();
+        runtime.set_layer_opacity(photo, 0.36).unwrap();
+        let snapshot = |rt: &EditorRuntime, id| rt.layer_thumbnail_rgba(id).unwrap();
+        let before = snapshot(&runtime, photo);
+        let blank = snapshot(&runtime, middle);
+        runtime.set_active_layer(middle).unwrap();
+        runtime.stroke_begin(64., 64., 1.).unwrap();
+        runtime.stroke_end().unwrap();
+        runtime.render_frame(128, 128).unwrap();
+        assert!(runtime.layers()[1].active);
+        assert_eq!(runtime.layers()[1].opacity, 0.9);
+        assert_eq!(runtime.layers()[0].opacity, 0.36);
+        assert_ne!(snapshot(&runtime, middle), blank);
+        assert_eq!(snapshot(&runtime, base), blank);
+        assert_eq!(snapshot(&runtime, photo), before);
+        assert!(runtime.undo());
+        assert_eq!(snapshot(&runtime, middle), blank);
+        assert_eq!(snapshot(&runtime, photo), before);
+        drop(runtime);
+        std::fs::remove_dir_all(work_dir).unwrap();
+    }
+    #[test]
     fn direct_session_strokes_and_undo_update_the_same_document() {
         let work_dir = temp_work_dir("stroke");
         let mut runtime = EditorRuntime::with_canvas_size(&work_dir, 128, 128).unwrap();
