@@ -3,8 +3,9 @@
 use std::{path::Path, sync::mpsc, time::Duration};
 
 use core_vector::{
-    Color, Point, SelectionTarget, rasterize::rasterize_region,
-    transform_session::MAX_AUTHORED_STROKE_POINTS,
+    Color, Point, SelectionTarget, VectorLayerId,
+    rasterize::rasterize_region,
+    transform_session::{LayerSettings, MAX_AUTHORED_STROKE_POINTS},
 };
 #[cfg(target_os = "android")]
 use eframe::egui;
@@ -30,6 +31,11 @@ pub(crate) struct VectorEditor {
     workspace: VectorWorkspace,
     pub(crate) blocked: bool,
     tool: Tool,
+    layers_open: bool,
+    layer_edit: Option<(VectorLayerId, LayerSettings)>,
+    layer_name: String,
+    layer_opacity: u8,
+    delete_layer_pending: Option<VectorLayerId>,
     color: egui::Color32,
     width: f64,
     selected_paint: Option<(SelectionTarget, Color)>,
@@ -51,6 +57,16 @@ pub(crate) struct VectorEditor {
     was_focused: bool,
 }
 
+enum LayerAction {
+    Select(VectorLayerId),
+    Add,
+    Delete(VectorLayerId),
+    Move(VectorLayerId, usize),
+    Settings(VectorLayerId, LayerSettings),
+    Undo,
+    Redo,
+}
+
 enum Gesture {
     Move {
         from: Point,
@@ -69,6 +85,11 @@ impl VectorEditor {
             workspace,
             blocked: false,
             tool: Tool::Pen,
+            layers_open: false,
+            layer_edit: None,
+            layer_name: String::new(),
+            layer_opacity: 255,
+            delete_layer_pending: None,
             color: egui::Color32::BLACK,
             width: 8.0,
             selected_paint: None,
@@ -99,7 +120,7 @@ impl VectorEditor {
         transfer_busy: bool,
         transfer_error: Option<&str>,
     ) -> VectorAction {
-        let popup_before = self.blocked || egui::Popup::is_any_open(ui.ctx());
+        let popup_before = self.blocked || self.layers_open || egui::Popup::is_any_open(ui.ctx());
         let button = |label| egui::Button::new(label).min_size(egui::vec2(48.0, 48.0));
         let now = ui.input(|input| input.time);
         self.poll_autosave(now);
@@ -171,7 +192,17 @@ impl VectorEditor {
                 } else {
                     name.to_owned()
                 };
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(idle && !self.blocked, button("Layers"))
+                        .clicked()
+                    {
+                        self.layers_open = !self.layers_open;
+                        self.delete_layer_pending = None;
+                        self.layer_edit = None;
+                        self.cancel_gesture();
+                        self.suppress_pointer = true;
+                    }
                     export_svg = ui
                         .add_enabled(idle && !transfer_busy && !popup_before, button("SVG"))
                         .on_hover_text("Save editable paths to Downloads/WolfPaint")
@@ -179,7 +210,19 @@ impl VectorEditor {
                     reference = ui
                         .add_enabled(idle && !transfer_busy && !popup_before, button("Reference"))
                         .clicked();
-                    ui.add(egui::Label::new(label).truncate());
+                    let layer = self
+                        .workspace
+                        .doc()
+                        .layers()
+                        .iter()
+                        .find(|layer| layer.id() == self.workspace.session.active_layer());
+                    if let Some(layer) = layer {
+                        ui.add(
+                            egui::Label::new(format!("{} / {}", label, layer.name())).truncate(),
+                        );
+                    } else {
+                        ui.add(egui::Label::new(label).truncate());
+                    }
                 });
             });
 
@@ -349,6 +392,7 @@ impl VectorEditor {
                 let size = self.workspace.doc().canvas();
                 let document = egui::vec2(size.width() as f32, size.height() as f32);
                 let popup = self.close_after_save
+                    || self.layers_open
                     || export_png
                     || export_svg
                     || reference
@@ -364,6 +408,9 @@ impl VectorEditor {
                 self.input(ui, canvas, scale, &response, popup);
                 self.paint(ui, area, canvas, document, scale);
             });
+        if self.layers_open {
+            self.show_layers(ui.ctx());
+        }
         let focused = ui.input(|input| input.focused);
         let losing_focus = self.was_focused && !focused;
         self.was_focused = focused;
@@ -396,6 +443,187 @@ impl VectorEditor {
             }
         }
         VectorAction::None
+    }
+
+    fn show_layers(&mut self, ctx: &egui::Context) {
+        let active = self.workspace.session.active_layer();
+        let layers = self.workspace.doc().layers();
+        let Some(index) = layers.iter().position(|layer| layer.id() == active) else {
+            return;
+        };
+        let settings = LayerSettings::from(&layers[index]);
+        if self.layer_edit.as_ref() != Some(&(active, settings.clone())) {
+            self.layer_name = settings.name.clone();
+            self.layer_opacity = settings.opacity;
+            self.layer_edit = Some((active, settings.clone()));
+            self.delete_layer_pending = None;
+        }
+        let mut action = None;
+        let mut close = false;
+        let size = ctx.content_rect().size();
+        egui::Modal::new(egui::Id::unique("dzp-vector-layers")).show(ctx, |ui| {
+            ui.set_width((size.x - 32.).clamp(170., 420.));
+            egui::ScrollArea::vertical()
+                .id_salt("vector-layer-sheet")
+                .max_height((size.y - 36.).max(60.))
+                .show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 36.;
+                    ui.horizontal(|ui| {
+                        ui.heading("Vector layers");
+                        close = ui.button("Close").clicked();
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("+ Layer").clicked() {
+                            action = Some(LayerAction::Add);
+                        }
+                        if ui
+                            .add_enabled(
+                                self.workspace.session.can_undo(),
+                                egui::Button::new("Undo"),
+                            )
+                            .clicked()
+                        {
+                            action = Some(LayerAction::Undo);
+                        }
+                        if ui
+                            .add_enabled(
+                                self.workspace.session.can_redo(),
+                                egui::Button::new("Redo"),
+                            )
+                            .clicked()
+                        {
+                            action = Some(LayerAction::Redo);
+                        }
+                    });
+                    // Topmost layer first, matching the visual stack.
+                    egui::ScrollArea::vertical()
+                        .id_salt("vector-layer-list")
+                        .max_height((size.y * 0.34).clamp(85., 270.))
+                        .show(ui, |ui| {
+                            for layer in layers.iter().rev() {
+                                let id = layer.id();
+                                ui.push_id(id.get(), |ui| {
+                                    ui.horizontal(|ui| {
+                                        let label = if layer.visible() { "Eye" } else { "Off" };
+                                        if ui
+                                            .button(label)
+                                            .on_hover_text("Toggle visibility")
+                                            .clicked()
+                                        {
+                                            let mut next = LayerSettings::from(layer);
+                                            next.visible = !next.visible;
+                                            action = Some(LayerAction::Settings(id, next));
+                                        }
+                                        let label = if layer.locked() { "Lock" } else { "Edit" };
+                                        if ui
+                                            .button(label)
+                                            .on_hover_text("Lock or unlock layer")
+                                            .clicked()
+                                        {
+                                            let mut next = LayerSettings::from(layer);
+                                            next.locked = !next.locked;
+                                            action = Some(LayerAction::Settings(id, next));
+                                        }
+                                        let text =
+                                            format!("{}  ·  {}", layer.name(), layer.nodes().len());
+                                        if ui
+                                            .add(
+                                                egui::Button::new(text)
+                                                    .selected(id == active)
+                                                    .truncate(),
+                                            )
+                                            .clicked()
+                                        {
+                                            action = Some(LayerAction::Select(id));
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(index + 1 < layers.len(), egui::Button::new("↑"))
+                            .on_hover_text("Move layer up")
+                            .clicked()
+                        {
+                            action = Some(LayerAction::Move(active, index + 1));
+                        }
+                        if ui
+                            .add_enabled(index > 0, egui::Button::new("↓"))
+                            .on_hover_text("Move layer down")
+                            .clicked()
+                        {
+                            action = Some(LayerAction::Move(active, index - 1));
+                        }
+                        let confirm = self.delete_layer_pending == Some(active);
+                        if ui
+                            .add_enabled(
+                                layers.len() > 1 && !settings.locked,
+                                egui::Button::new(if confirm {
+                                    "Confirm delete"
+                                } else {
+                                    "Delete layer"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            if confirm {
+                                action = Some(LayerAction::Delete(active));
+                            } else {
+                                self.delete_layer_pending = Some(active);
+                            }
+                        }
+                    });
+                    ui.label("Name");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.layer_name)
+                            .char_limit(128)
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add(egui::Slider::new(&mut self.layer_opacity, 0..=255).text("Opacity"));
+                    if ui
+                        .add_enabled(
+                            self.layer_name.trim() != settings.name
+                                || self.layer_opacity != settings.opacity,
+                            egui::Button::new("Apply name / opacity"),
+                        )
+                        .clicked()
+                    {
+                        let next = LayerSettings {
+                            name: self.layer_name.clone(),
+                            opacity: self.layer_opacity,
+                            ..settings.clone()
+                        };
+                        action = Some(LayerAction::Settings(active, next));
+                    }
+                    if let Some(error) = self.error.as_deref() {
+                        ui.label(error);
+                    }
+                });
+        });
+        if close {
+            self.layers_open = false;
+            self.delete_layer_pending = None;
+            self.layer_edit = None;
+            self.suppress_pointer = true;
+        }
+        if let Some(action) = action {
+            self.delete_layer_pending = None;
+            let result = match action {
+                LayerAction::Select(id) => self.workspace.select_layer(id),
+                LayerAction::Add => self.workspace.add_layer(),
+                LayerAction::Delete(id) => self.workspace.remove_layer(id),
+                LayerAction::Move(id, index) => self.workspace.move_layer(id, index),
+                LayerAction::Settings(id, settings) => {
+                    self.workspace.set_layer_settings(id, settings)
+                }
+                LayerAction::Undo => self.workspace.undo(),
+                LayerAction::Redo => self.workspace.redo(),
+            };
+            self.handle_edit(result);
+            ctx.request_repaint();
+        }
     }
 
     fn poll_autosave(&mut self, now: f64) {
@@ -987,6 +1215,57 @@ mod tests {
         assert!(editor.autosave_error.is_none());
         assert!(!editor.workspace.dirty());
         assert_eq!(std::fs::read_dir(&blocked).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn phone_layer_panel_adds_selects_and_undoes_real_layers() {
+        let ctx = egui::Context::default();
+        let workspace = VectorWorkspace::new(
+            "Layer touch",
+            core_model::CanvasSize::new(200, 200).unwrap(),
+        )
+        .unwrap();
+        let mut editor = VectorEditor::new(workspace);
+        let tap_label = |editor: &mut VectorEditor, label: &str| {
+            // Two frames allow the centered modal to settle its layout.
+            frame(&ctx, editor, vec![], true);
+            let output = frame(&ctx, editor, vec![], true);
+            let pos = output
+                .shapes
+                .iter()
+                .rev()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing visible control: {label}"));
+            frame(&ctx, editor, pointer(pos, true), true);
+            frame(&ctx, editor, pointer(pos, false), true);
+        };
+        tap_label(&mut editor, "Layers");
+        assert!(editor.layers_open);
+        tap_label(&mut editor, "+ Layer");
+        assert_eq!(editor.workspace.doc().layers().len(), 2);
+        let active = editor.workspace.session.active_layer();
+        assert_eq!(active, editor.workspace.doc().layers()[1].id());
+        tap_label(&mut editor, "Close");
+        assert!(!editor.layers_open);
+        frame(&ctx, &mut editor, vec![], true);
+        let center = editor.last_canvas.unwrap().center();
+        frame(&ctx, &mut editor, pointer(center, true), true);
+        frame(&ctx, &mut editor, pointer(center, false), true);
+        assert!(editor.workspace.doc().layers()[0].nodes().is_empty());
+        assert_eq!(editor.workspace.doc().layers()[1].nodes().len(), 1);
+        tap_label(&mut editor, "Layers");
+        tap_label(&mut editor, "Delete layer");
+        assert_eq!(editor.workspace.doc().layers().len(), 2);
+        tap_label(&mut editor, "Confirm delete");
+        assert_eq!(editor.workspace.doc().layers().len(), 1);
+        tap_label(&mut editor, "Undo");
+        assert_eq!(editor.workspace.doc().layers()[1].id(), active);
+        assert_eq!(editor.workspace.doc().layers()[1].nodes().len(), 1);
     }
 
     #[test]
