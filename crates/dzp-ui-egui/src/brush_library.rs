@@ -28,7 +28,7 @@ pub(crate) enum Scope {
     Favorites,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BrushLibrary {
     favorites: Vec<usize>,
     recent: Vec<usize>,
@@ -157,6 +157,44 @@ impl BrushLibrary {
     }
 }
 
+/// Keep fsync off the drawing thread. One writer owns the temporary file
+/// and collapses queued selections into the newest complete snapshot.
+pub(crate) struct LibraryWriter {
+    snapshots: std::sync::mpsc::Sender<BrushLibrary>,
+    errors: std::sync::mpsc::Receiver<io::Error>,
+}
+impl LibraryWriter {
+    pub(crate) fn start(
+        path: std::path::PathBuf,
+        wake: impl Fn() + Send + 'static,
+    ) -> io::Result<Self> {
+        let (snapshots, rx) = std::sync::mpsc::channel::<BrushLibrary>();
+        let (tx, errors) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("dzp-brush-library".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let latest = rx.try_iter().last().unwrap_or(first);
+                    if let Err(e) = latest.save(&path) {
+                        if tx.send(e).is_err() {
+                            break;
+                        }
+                        wake();
+                    }
+                }
+            })?;
+        Ok(Self { snapshots, errors })
+    }
+    pub(crate) fn queue(&self, library: &BrushLibrary) -> io::Result<()> {
+        self.snapshots
+            .send(library.clone())
+            .map_err(|_| io::Error::other("Brush library worker stopped"))
+    }
+    pub(crate) fn take_error(&self) -> Option<io::Error> {
+        self.errors.try_iter().last()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +245,26 @@ mod tests {
         assert_eq!(BrushLibrary::decode("invalid"), BrushLibrary::default());
         library.toggle_favorite(2);
         assert_eq!(library.visible(Scope::Favorites, 0, ""), vec![1]);
+    }
+
+    #[test]
+    fn selection_bursts_persist_the_last_snapshot() {
+        let path = std::env::temp_dir().join(format!("dzp-burst-{}.txt", std::process::id()));
+        let writer = LibraryWriter::start(path.clone(), || {}).unwrap();
+        let mut library = BrushLibrary::default();
+        for index in 0..50 {
+            library.record_selection(index);
+            writer.queue(&library).unwrap();
+        }
+        assert!(writer.take_error().is_none());
+        let LibraryWriter { snapshots, errors } = writer;
+        drop(snapshots);
+        assert!(matches!(
+            errors.recv_timeout(std::time::Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(BrushLibrary::load(&path), library);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -70,7 +70,7 @@ pub fn paint_brush_stroke_sample(
     let size_factor = (brush_size.clamp(1.0, 1000.0) / 42.0)
         .sqrt()
         .clamp(0.45, 1.6);
-    let max_radius = (height * 0.24).max(1.0);
+    let max_radius = (height * 0.24).max(1.2);
     let angle = angle_degrees.to_radians();
     let axis = egui::vec2(angle.cos(), angle.sin());
     let samples = ((width / 3.0).ceil() as usize).clamp(24, 128);
@@ -336,6 +336,26 @@ fn continuous_sample_mesh(
 mod tests {
     use super::*;
 
+    #[test]
+    fn compact_preview_accepts_all_builtin_tips() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for preset in core_brush::BUILTIN_BRUSH_PRESETS.iter() {
+                paint_brush_stroke_sample(
+                    ui.painter(),
+                    egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(96., 17.)),
+                    preset.tip,
+                    32.,
+                    preset.hardness,
+                    preset.opacity,
+                    preset.flow,
+                    preset.angle_degrees,
+                    Color32::WHITE,
+                );
+            }
+        });
+        output.textures_delta.clear();
+    }
     #[test]
     fn pressure_ribbon_spans_wide_preview_without_disconnected_segments() {
         let clip = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(480.0, 32.0));

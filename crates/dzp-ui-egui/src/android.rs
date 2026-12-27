@@ -150,7 +150,7 @@ struct DzpApp {
     show_brush_rail: bool,
     brush_profile: usize,
     brush_library: crate::brush_library::BrushLibrary,
-    brush_library_path: PathBuf,
+    brush_writer: std::io::Result<crate::brush_library::LibraryWriter>,
     custom_brushes: Vec<crate::custom_brushes::CustomBrush>,
     custom_brush_path: PathBuf,
     custom_brush_name: String,
@@ -280,7 +280,10 @@ impl DzpApp {
             show_brush_rail: editor_preferences.show_brush_rail,
             brush_profile: 1,
             brush_library,
-            brush_library_path,
+            brush_writer: crate::brush_library::LibraryWriter::start(brush_library_path, {
+                let ctx = context.egui_ctx.clone();
+                move || ctx.request_repaint()
+            }),
             custom_brushes,
             custom_brush_path,
             custom_brush_name: String::new(),
@@ -407,7 +410,11 @@ impl DzpApp {
     }
 
     fn save_brush_library(&mut self) {
-        if let Err(error) = self.brush_library.save(&self.brush_library_path) {
+        let result = match &self.brush_writer {
+            Ok(writer) => writer.queue(&self.brush_library),
+            Err(e) => Err(std::io::Error::other(e.to_string())),
+        };
+        if let Err(error) = result {
             self.last_error = Some(format!("Could not save brush library: {error}"));
         }
     }
@@ -490,6 +497,11 @@ impl DzpApp {
         if self.touch_style_phone != Some(phone_layout) {
             touch::apply_touch_style(ui.ctx(), if phone_layout { 0.0 } else { 600.0 });
             self.touch_style_phone = Some(phone_layout);
+        }
+        if let Ok(writer) = &self.brush_writer
+            && let Some(e) = writer.take_error()
+        {
+            self.last_error = Some(format!("Unable to save brush library: {e}"));
         }
         self.poll_image_picker_events(ui.ctx());
         self.reference_hit = false;
@@ -1163,12 +1175,12 @@ impl DzpApp {
                     ui.label("Tap the left switch to alternate between brush and eraser.");
                     ui.label("Tap the size value to hide or show the quick controls.");
                     ui.label(
-                        "The brush-and-list icon opens presets. Use the top toolbar for smudge and finger drawing.",
+                        "Tap Brushes, then a preset to return to drawing. Tap a star to add a favorite or Adjust to tune your brush.",
                     );
                     ui.label("Pinch with two fingers to zoom, pan or rotate the canvas.");
                     ui.separator();
                     ui.heading("Projects");
-                    ui.label("Color opens the palette; Layers opens the layer stack.");
+                    ui.label("Color opens the palette. In Layers, tap a thumbnail or use Select to change layers.");
                     ui.label(
                         "Use the three-dot menu to save images or projects, open settings or return to the gallery.",
                     );
