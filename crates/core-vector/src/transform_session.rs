@@ -1,12 +1,16 @@
 //! Vector object picking and undoable transform gestures. A gesture previews any
 //! number of pointer samples, then commits exactly one fixed-size history record.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
 
 use crate::{
-    AffineTransform, Color, HitTestOptions, NodeId, NodeKind, NodeStyle, Point, SelectionTarget,
-    VectorDocument, VectorError, VectorLayer, VectorLayerId, VectorNode, VectorSelection,
-    editing::inverse_linear_components, find_node, find_parent_of, find_siblings,
+    AffineTransform, Color, HitTestOptions, MAX_VECTOR_LAYERS, MAX_VECTOR_NODES, NodeId, NodeKind,
+    NodeStyle, Point, SelectionTarget, VectorDocument, VectorError, VectorLayer, VectorLayerId,
+    VectorNode, VectorSelection, collect_subtree_ids, editing::inverse_linear_components,
+    find_node, find_parent_of, find_siblings, validate_name,
 };
 
 pub const TRANSFORM_HISTORY_LIMIT: usize = 128;
@@ -49,7 +53,25 @@ struct Record {
     after: AffineTransform,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerSettings {
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+    pub opacity: u8,
+}
+
+impl From<&VectorLayer> for LayerSettings {
+    fn from(layer: &VectorLayer) -> Self {
+        Self {
+            name: layer.name().to_owned(),
+            visible: layer.visible(),
+            locked: layer.locked(),
+            opacity: layer.opacity(),
+        }
+    }
+}
+
 enum Change {
     Transform(Record),
     Recolor {
@@ -67,6 +89,23 @@ enum Change {
         layer: VectorLayerId,
         index: usize,
         node: Arc<VectorNode>,
+    },
+    LayerPresence {
+        id: VectorLayerId,
+        index: usize,
+        added: bool,
+        // Move the layer between the document and history, never clone its graph.
+        stored: Option<VectorLayer>,
+    },
+    LayerOrder {
+        id: VectorLayerId,
+        before: usize,
+        after: usize,
+    },
+    LayerSettings {
+        id: VectorLayerId,
+        before: LayerSettings,
+        after: LayerSettings,
     },
 }
 
@@ -87,6 +126,7 @@ struct Gesture {
 /// mutation has invalidated node identities. Selection is UI state, not saved history.
 pub struct VectorTransformSession {
     document: VectorDocument,
+    active_layer: VectorLayerId,
     selection: VectorSelection,
     gesture: Option<Gesture>,
     undo: VecDeque<Change>,
@@ -95,8 +135,16 @@ pub struct VectorTransformSession {
 
 impl VectorTransformSession {
     pub fn new(document: VectorDocument) -> Self {
+        let active_layer = document
+            .layers()
+            .iter()
+            .rev()
+            .find(|layer| layer.visible() && !layer.locked())
+            .unwrap_or_else(|| document.layers().last().expect("validated vector document"))
+            .id();
         Self {
             document,
+            active_layer,
             selection: VectorSelection::default(),
             gesture: None,
             undo: VecDeque::new(),
@@ -131,6 +179,177 @@ impl VectorTransformSession {
     pub fn select(&mut self, target: SelectionTarget) -> Result<()> {
         self.require_idle()?;
         self.selection.select(&self.document, target)?;
+        self.active_layer = target.layer_id();
+        Ok(())
+    }
+
+    pub fn active_layer(&self) -> VectorLayerId {
+        self.active_layer
+    }
+
+    /// Layer selection is independent of object selection and is not an edit.
+    pub fn select_layer(&mut self, id: VectorLayerId) -> Result<()> {
+        self.require_idle()?;
+        self.layer_index(id)?;
+        self.active_layer = id;
+        self.selection.clear();
+        Ok(())
+    }
+
+    pub fn add_layer(&mut self, name: &str) -> Result<VectorLayerId> {
+        self.require_idle()?;
+        self.reserve_undo()?;
+        let index = self.layer_index(self.active_layer)? + 1;
+        let id = self.document.add_layer(name)?;
+        self.document.move_layer(id, index)?;
+        self.active_layer = id;
+        self.selection.clear();
+        self.record(Change::LayerPresence {
+            id,
+            index,
+            added: true,
+            stored: None,
+        });
+        Ok(id)
+    }
+
+    pub fn remove_layer(&mut self, id: VectorLayerId) -> Result<bool> {
+        self.require_idle()?;
+        let index = self.layer_index(id)?;
+        self.reserve_undo()?;
+        let layer = self.document.remove_layer(id)?;
+        self.record(Change::LayerPresence {
+            id,
+            index,
+            added: false,
+            stored: Some(layer),
+        });
+        self.normalize_selection();
+        Ok(true)
+    }
+
+    pub fn move_layer(&mut self, id: VectorLayerId, index: usize) -> Result<bool> {
+        self.require_idle()?;
+        let before = self.layer_index(id)?;
+        if before == index {
+            return Ok(false);
+        }
+        self.reserve_undo()?;
+        self.document.move_layer(id, index)?;
+        self.record(Change::LayerOrder {
+            id,
+            before,
+            after: index,
+        });
+        Ok(true)
+    }
+
+    pub fn set_layer_settings(
+        &mut self,
+        id: VectorLayerId,
+        mut after: LayerSettings,
+    ) -> Result<bool> {
+        self.require_idle()?;
+        validate_name(&after.name).map_err(|_| VectorError::InvalidLayerName)?;
+        after.name = after.name.trim().to_owned();
+        let before = LayerSettings::from(&self.document.layers()[self.layer_index(id)?]);
+        if before == after {
+            return Ok(false);
+        }
+        self.reserve_undo()?;
+        self.apply_layer_settings(id, &after)?;
+        self.record(Change::LayerSettings { id, before, after });
+        self.normalize_selection();
+        Ok(true)
+    }
+
+    fn layer_index(&self, id: VectorLayerId) -> Result<usize> {
+        self.document
+            .layers()
+            .iter()
+            .position(|layer| layer.id() == id)
+            .ok_or_else(|| VectorError::MissingLayer.into())
+    }
+
+    fn apply_layer_settings(&mut self, id: VectorLayerId, settings: &LayerSettings) -> Result<()> {
+        self.document.rename_layer(id, &settings.name)?;
+        self.document.set_layer_visible(id, settings.visible)?;
+        self.document.set_layer_locked(id, settings.locked)?;
+        self.document.set_layer_opacity(id, settings.opacity)?;
+        Ok(())
+    }
+
+    fn normalize_selection(&mut self) {
+        if self.layer_index(self.active_layer).is_err() {
+            self.active_layer = self
+                .document
+                .layers()
+                .iter()
+                .rev()
+                .find(|layer| layer.visible() && !layer.locked())
+                .unwrap_or_else(|| self.document.layers().last().expect("nonempty document"))
+                .id();
+        }
+        self.selection.retain_valid(&self.document);
+        if self.selected().is_some_and(|target| {
+            !self
+                .document
+                .layers()
+                .iter()
+                .any(|layer| layer.id() == target.layer_id() && layer.visible() && !layer.locked())
+        }) {
+            self.selection.clear();
+        }
+    }
+
+    /// Restore ownership of a removed layer and its registered node IDs.
+    /// Reserve/validate every allocation before taking the stored graph.
+    fn restore_layer(&mut self, index: usize, stored: &mut Option<VectorLayer>) -> Result<()> {
+        let layer = stored.as_ref().ok_or(VectorError::MissingLayer)?;
+        if self.document.layers.len() >= MAX_VECTOR_LAYERS {
+            return Err(VectorError::TooManyLayers.into());
+        }
+        if index > self.document.layers.len() {
+            return Err(VectorError::InvalidIndex.into());
+        }
+        if self
+            .document
+            .layers
+            .iter()
+            .any(|existing| existing.id() == layer.id())
+        {
+            return Err(VectorError::DuplicateLayerId.into());
+        }
+        let mut ids = HashSet::new();
+        let mut count = 0;
+        for node in layer.nodes() {
+            collect_subtree_ids(node, 1, &mut ids, &mut count)?;
+        }
+        let total = self
+            .document
+            .node_count
+            .checked_add(count)
+            .ok_or(VectorError::TooManyNodes)?;
+        if total > MAX_VECTOR_NODES {
+            return Err(VectorError::TooManyNodes.into());
+        }
+        if ids.iter().any(|id| self.document.node_ids.contains(id)) {
+            return Err(VectorError::DuplicateNodeId.into());
+        }
+        self.document
+            .layers
+            .try_reserve(1)
+            .map_err(|_| VectorError::AllocationFailed)?;
+        self.document
+            .node_ids
+            .try_reserve(ids.len())
+            .map_err(|_| VectorError::AllocationFailed)?;
+        let layer = stored.take().expect("validated stored layer");
+        self.active_layer = layer.id();
+        self.selection.clear();
+        self.document.layers.insert(index, layer);
+        self.document.node_count = total;
+        self.document.node_ids.extend(ids);
         Ok(())
     }
 
@@ -149,6 +368,7 @@ impl VectorTransformSession {
                 .any(|layer| layer.id() == hit.layer_id() && !layer.locked())
         });
         if let Some(hit) = hit {
+            self.active_layer = hit.layer_id();
             self.selection.select(
                 &self.document,
                 SelectionTarget::new(hit.layer_id(), hit.node_id()),
@@ -159,7 +379,7 @@ impl VectorTransformSession {
         Ok(self.selected())
     }
 
-    /// Add an editor-authored primitive to the topmost visible, unlocked layer.
+    /// Add an editor-authored primitive to the explicitly selected layer.
     /// Unlike imported scenes, these new history entries have a fixed data limit.
     pub fn add_shape(&mut self, kind: NodeKind, style: NodeStyle) -> Result<SelectionTarget> {
         self.require_idle()?;
@@ -183,8 +403,7 @@ impl VectorTransformSession {
             .document
             .layers()
             .iter()
-            .rev()
-            .find(|layer| layer.visible() && !layer.locked())
+            .find(|layer| layer.id() == self.active_layer && layer.visible() && !layer.locked())
             .map(|layer| (layer.id(), layer.nodes().len()))
             .ok_or(VectorError::LayerLocked)?;
         // add_node advances the cursor only after validating/inserting the shape.
@@ -332,7 +551,7 @@ impl VectorTransformSession {
             .iter()
             .find(|layer| layer.id() == target.layer_id())
             .ok_or(VectorError::MissingLayer)?;
-        if layer.locked() {
+        if layer.locked() || !layer.visible() {
             return Err(VectorError::LayerLocked.into());
         }
         let (node, parent) =
@@ -404,57 +623,95 @@ impl VectorTransformSession {
 
     pub fn undo(&mut self) -> Result<bool> {
         self.require_idle()?;
-        let Some(change) = self.undo.back().cloned() else {
+        if self.undo.is_empty() {
             return Ok(false);
-        };
+        }
         self.redo
             .try_reserve(1)
             .map_err(|_| VectorError::AllocationFailed)?;
-        match &change {
-            Change::Transform(record) => self.apply(record.target, record.before)?,
-            Change::Add { layer, node, .. } => {
-                self.remove(SelectionTarget::new(*layer, node.id()))?;
+        let mut change = self.undo.pop_back().expect("nonempty undo");
+        if let Err(error) = self.apply_change(&mut change, false) {
+            self.undo.push_back(change);
+            return Err(error);
+        }
+        self.redo.push(change);
+        self.normalize_selection();
+        Ok(true)
+    }
+
+    pub fn redo(&mut self) -> Result<bool> {
+        self.require_idle()?;
+        if self.redo.is_empty() {
+            return Ok(false);
+        }
+        self.reserve_undo()?;
+        let mut change = self.redo.pop().expect("nonempty redo");
+        if let Err(error) = self.apply_change(&mut change, true) {
+            self.redo.push(change);
+            return Err(error);
+        }
+        self.undo.push_back(change);
+        self.normalize_selection();
+        Ok(true)
+    }
+
+    fn apply_change(&mut self, change: &mut Change, forward: bool) -> Result<()> {
+        match change {
+            Change::Transform(record) => self.apply(
+                record.target,
+                if forward { record.after } else { record.before },
+            )?,
+            Change::Add { layer, index, node } => {
+                if forward {
+                    self.document.add_node(*layer, *index, (**node).clone())?;
+                } else {
+                    self.remove(SelectionTarget::new(*layer, node.id()))?;
+                }
             }
-            Change::Recolor { target, before, .. } => self.apply_colors(*target, *before)?,
+            Change::Recolor {
+                target,
+                before,
+                after,
+            } => self.apply_colors(*target, if forward { *after } else { *before })?,
             Change::Delete {
                 target,
                 parent,
                 index,
                 node,
             } => {
-                self.document.insert_node_at(
-                    target.layer_id(),
-                    *parent,
-                    *index,
-                    (**node).clone(),
-                )?;
-                self.selection.select(&self.document, *target)?;
+                if forward {
+                    self.remove(*target)?;
+                } else {
+                    self.document.insert_node_at(
+                        target.layer_id(),
+                        *parent,
+                        *index,
+                        (**node).clone(),
+                    )?;
+                    self.selection.select(&self.document, *target)?;
+                    self.active_layer = target.layer_id();
+                }
+            }
+            Change::LayerPresence {
+                id,
+                index,
+                added,
+                stored,
+            } => {
+                if forward == *added {
+                    self.restore_layer(*index, stored)?;
+                } else {
+                    *stored = Some(self.document.remove_layer(*id)?);
+                }
+            }
+            Change::LayerOrder { id, before, after } => self
+                .document
+                .move_layer(*id, if forward { *after } else { *before })?,
+            Change::LayerSettings { id, before, after } => {
+                self.apply_layer_settings(*id, if forward { after } else { before })?
             }
         }
-        self.undo.pop_back();
-        self.redo.push(change);
-        Ok(true)
-    }
-
-    pub fn redo(&mut self) -> Result<bool> {
-        self.require_idle()?;
-        let Some(change) = self.redo.last().cloned() else {
-            return Ok(false);
-        };
-        self.reserve_undo()?;
-        match &change {
-            Change::Transform(record) => self.apply(record.target, record.after)?,
-            Change::Add { layer, index, node } => {
-                self.document.add_node(*layer, *index, (**node).clone())?;
-            }
-            Change::Recolor { target, after, .. } => self.apply_colors(*target, *after)?,
-            Change::Delete { target, .. } => {
-                self.remove(*target)?;
-            }
-        }
-        self.redo.pop();
-        self.undo.push_back(change);
-        Ok(true)
+        Ok(())
     }
 
     fn apply(&mut self, target: SelectionTarget, value: AffineTransform) -> Result<()> {
@@ -550,6 +807,55 @@ mod tests {
             .node_bounds(target.layer_id(), target.node_id())
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn layer_history_preserves_geometry_ids_and_active_target() {
+        let doc =
+            VectorDocument::new("Layers", core_model::CanvasSize::new(100, 100).unwrap()).unwrap();
+        let mut session = VectorTransformSession::new(doc);
+        let bottom = session.active_layer();
+        let overlay = session.add_layer("Overlay").unwrap();
+        session.select_layer(bottom).unwrap();
+        let node = session
+            .add_shape(
+                NodeKind::Rect(crate::RectGeometry {
+                    x: 5.,
+                    y: 5.,
+                    width: 10.,
+                    height: 10.,
+                    radius_x: 0.,
+                    radius_y: 0.,
+                }),
+                NodeStyle::default(),
+            )
+            .unwrap();
+        assert_eq!(node.layer_id(), bottom);
+        assert!(session.preview_document().layers()[1].nodes().is_empty());
+        session.remove_layer(bottom).unwrap();
+        assert_eq!(session.active_layer(), overlay);
+        assert_eq!(session.preview_document().node_count(), 0);
+        assert!(session.undo().unwrap());
+        assert_eq!(session.preview_document().layers()[0].id(), bottom);
+        assert_eq!(
+            session.preview_document().layers()[0].nodes()[0].id(),
+            node.node_id()
+        );
+        session.preview_document().validate().unwrap();
+        assert!(session.undo().unwrap());
+        assert_eq!(session.preview_document().node_count(), 0);
+        assert!(session.undo().unwrap());
+        assert_eq!(session.preview_document().layers().len(), 1);
+        assert!(session.redo().unwrap());
+        assert_eq!(session.preview_document().layers()[1].id(), overlay);
+        assert!(session.redo().unwrap());
+        assert_eq!(
+            session.preview_document().layers()[0].nodes()[0].id(),
+            node.node_id()
+        );
+        assert!(session.redo().unwrap());
+        session.preview_document().validate().unwrap();
+        assert!(session.remove_layer(overlay).is_err());
     }
 
     #[test]
