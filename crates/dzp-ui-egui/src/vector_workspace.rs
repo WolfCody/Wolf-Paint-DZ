@@ -6,9 +6,9 @@ use core_model::CanvasSize;
 use core_session::vector_project::{VectorProjectSnapshot, open_vector_project};
 use core_vector::{
     AffineTransform, Color, EllipseGeometry, HitTestOptions, LineGeometry, NodeKind, NodeStyle,
-    Point, RectGeometry, StrokeCap, StrokeJoin, StrokeStyle, VectorDocument,
+    Point, RectGeometry, StrokeCap, StrokeJoin, StrokeStyle, VectorDocument, VectorLayerId,
     rasterize::{RasterizeError, RasterizedTile, rasterize_preview},
-    transform_session::{MAX_AUTHORED_STROKE_POINTS, VectorTransformSession},
+    transform_session::{LayerSettings, MAX_AUTHORED_STROKE_POINTS, VectorTransformSession},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +68,56 @@ impl VectorWorkspace {
 
     pub(crate) fn doc(&self) -> &VectorDocument {
         self.session.preview_document()
+    }
+
+    pub(crate) fn add_layer(&mut self) -> Result<bool, String> {
+        let name = (1..=self.doc().layers().len() + 1)
+            .map(|n| format!("Layer {n}"))
+            .find(|name| !self.doc().layers().iter().any(|layer| layer.name() == name))
+            .expect("one free name");
+        self.session
+            .add_layer(&name)
+            .map_err(|error| error.to_string())?;
+        self.note_change(true);
+        Ok(true)
+    }
+
+    pub(crate) fn select_layer(&mut self, id: VectorLayerId) -> Result<bool, String> {
+        self.session
+            .select_layer(id)
+            .map_err(|error| error.to_string())?;
+        Ok(false)
+    }
+
+    pub(crate) fn remove_layer(&mut self, id: VectorLayerId) -> Result<bool, String> {
+        let changed = self
+            .session
+            .remove_layer(id)
+            .map_err(|error| error.to_string())?;
+        self.note_change(changed);
+        Ok(changed)
+    }
+
+    pub(crate) fn move_layer(&mut self, id: VectorLayerId, index: usize) -> Result<bool, String> {
+        let changed = self
+            .session
+            .move_layer(id, index)
+            .map_err(|error| error.to_string())?;
+        self.note_change(changed);
+        Ok(changed)
+    }
+
+    pub(crate) fn set_layer_settings(
+        &mut self,
+        id: VectorLayerId,
+        settings: LayerSettings,
+    ) -> Result<bool, String> {
+        let changed = self
+            .session
+            .set_layer_settings(id, settings)
+            .map_err(|error| error.to_string())?;
+        self.note_change(changed);
+        Ok(changed)
     }
 
     pub(crate) fn preview(&self, maximum: u32) -> Result<RasterizedTile, String> {
@@ -330,6 +380,81 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn vector_layers_persist_with_order_opacity_and_undo() {
+        let dir = Scratch::new();
+        let mut work = VectorWorkspace::new("Layers", CanvasSize::new(64, 64).unwrap()).unwrap();
+        let first = work.session.active_layer();
+        work.add(
+            Tool::Rectangle,
+            Point::new(5., 5.),
+            Point::new(35., 35.),
+            vec![],
+            Color::BLACK,
+            3.,
+        )
+        .unwrap();
+        work.add_layer().unwrap();
+        let second = work.session.active_layer();
+        assert_ne!(first, second);
+        work.add(
+            Tool::Rectangle,
+            Point::new(10., 10.),
+            Point::new(25., 25.),
+            vec![],
+            Color::rgba(255, 0, 0, 255),
+            3.,
+        )
+        .unwrap();
+        let pixel = |w: &VectorWorkspace| {
+            let p = w.preview(64).unwrap();
+            p.pixels[(15 * 64 + 15) * 4..][..4].to_vec()
+        };
+        assert_eq!(pixel(&work), vec![255, 0, 0, 255]);
+        let mut settings = LayerSettings::from(&work.doc().layers()[1]);
+        settings.name = "Ink".into();
+        settings.opacity = 128;
+        work.set_layer_settings(second, settings.clone()).unwrap();
+        assert_eq!(pixel(&work)[3], 255);
+        assert!(pixel(&work)[0] > 0 && pixel(&work)[0] < 255);
+        settings.visible = false;
+        work.set_layer_settings(second, settings.clone()).unwrap();
+        assert_eq!(pixel(&work), vec![0, 0, 0, 255]);
+        work.undo().unwrap();
+        settings.visible = true;
+        settings.locked = true;
+        work.set_layer_settings(second, settings).unwrap();
+        let nodes = work.doc().node_count();
+        assert!(
+            work.add(
+                Tool::Ellipse,
+                Point::new(1., 1.),
+                Point::new(5., 5.),
+                vec![],
+                Color::BLACK,
+                3.
+            )
+            .is_err()
+        );
+        assert_eq!(work.doc().node_count(), nodes);
+        work.move_layer(first, 1).unwrap();
+        assert_eq!(pixel(&work), vec![0, 0, 0, 255]);
+        let path = work.save(&dir.0).unwrap();
+        let restored = VectorWorkspace::open(&path).unwrap();
+        assert_eq!(restored.doc().layers()[0].name(), "Ink");
+        assert!(restored.doc().layers()[0].locked());
+        assert_eq!(restored.doc().layers()[0].opacity(), 128);
+        assert_eq!(restored.doc().node_count(), 2);
+        work.select_layer(first).unwrap();
+        assert!(!work.dirty());
+        work.remove_layer(first).unwrap();
+        assert_eq!(work.doc().node_count(), 1);
+        assert!(work.undo().unwrap());
+        assert_eq!(work.doc().node_count(), 2);
+        assert!(work.redo().unwrap());
+        assert_eq!(work.doc().node_count(), 1);
     }
 
     #[test]
