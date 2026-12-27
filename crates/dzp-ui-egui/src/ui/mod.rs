@@ -15,6 +15,7 @@ pub mod layout;
 pub mod pressure;
 #[cfg(target_os = "android")]
 pub mod side_brush_rail;
+pub(crate) mod tap;
 pub mod top_bar;
 
 #[cfg(target_os = "android")]

@@ -23,7 +23,7 @@ fn adjacent_layer_document_index(
 }
 
 impl DzpApp {
-    /// Select brushes without dismissing the studio; Done or an outside tap closes it.
+    /// Selecting a brush returns to the canvas. Stars and settings stay in the studio.
     pub(super) fn show_brush_panel(&mut self, ui: &mut egui::Ui) {
         let mut settings = self.runtime.brush_settings();
         let active_name = BUILTIN_BRUSH_PRESETS
@@ -127,7 +127,7 @@ impl DzpApp {
                     ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0 - 8.0).max(20.0);
                 egui::ComboBox::from_id_salt("dzp-brush-scope-menu")
                     .selected_text(match scope {
-                        Scope::All => "All",
+                        Scope::All => "All brushes",
                         Scope::Recent => "Recent",
                         Scope::Favorites => "Favorites",
                     })
@@ -139,7 +139,11 @@ impl DzpApp {
                     });
                 ui.add_enabled_ui(scope == Scope::All, |ui| {
                     egui::ComboBox::from_id_salt("dzp-brush-category-menu")
-                        .selected_text(CATEGORIES[category])
+                        .selected_text(if category == 0 {
+                            "All types"
+                        } else {
+                            CATEGORIES[category]
+                        })
                         .width(width)
                         .show_ui(ui, |ui| {
                             for (index, name) in CATEGORIES.iter().enumerate() {
@@ -201,6 +205,9 @@ impl DzpApp {
                             Color32::from_rgb(38, 38, 41)
                         },
                     );
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
                     let star_rect = egui::Rect::from_min_size(
                         egui::pos2(rect.right() - 48.0, rect.top()),
                         egui::vec2(48.0, ROW_HEIGHT),
@@ -224,7 +231,7 @@ impl DzpApp {
                         egui::pos2(rect.left() + 4.0, rect.top() + 31.0),
                         egui::pos2(star_rect.left() - 4.0, rect.bottom() - 4.0),
                     );
-                    if preset_response.on_hover_text(preset.name).clicked() {
+                    if crate::ui::tap::clicked(ui, &preset_response) {
                         selected = Some(index);
                     }
                     if star
@@ -275,6 +282,7 @@ impl DzpApp {
             if let Some(index) = selected
                 && self.apply_builtin_brush_preset(index)
             {
+                self.show_brush = false;
                 ui.ctx().request_repaint();
             }
             if show_footer {
@@ -511,6 +519,7 @@ impl DzpApp {
                     }
 
                     if changed {
+                        self.show_brush = false;
                         self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
                         let result = self.runtime.set_brush_settings(settings);
                         self.record_result(result);
@@ -682,6 +691,7 @@ impl DzpApp {
                 Ok(()) => {
                     self.runtime
                         .select_raster_tool(crate::runtime::RasterTool::Freehand);
+                    self.show_brush = false;
                     self.brush_profile = BUILTIN_BRUSH_PRESETS.len();
                     self.stabilizer_level = stabilization;
                     self.stroke_filter =
