@@ -737,6 +737,31 @@ impl DzpApp {
                     duplicate_layer = Some((layer.id, format!("{} copy", layer.name)));
                 }
             }
+            if let Some(index) = layers.iter().position(|l| l.active) {
+                ui.menu_button(
+                    format!("Select {}/{}", layers.len() - index, layers.len()),
+                    |ui| {
+                        ui.spacing_mut().interact_size.y = 44.;
+                        egui::ScrollArea::vertical()
+                            .max_height(240.)
+                            .show(ui, |ui| {
+                                for (i, l) in layers.iter().enumerate() {
+                                    let name: String = l.name.chars().take(22).collect();
+                                    if ui
+                                        .selectable_label(
+                                            l.active,
+                                            format!("{}  {name}", layers.len() - i),
+                                        )
+                                        .clicked()
+                                    {
+                                        activate_layer = Some(l.id);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    },
+                );
+            }
         });
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().interact_size.y = 42.;
@@ -803,9 +828,8 @@ impl DzpApp {
                         }
 
                         let width = (ui.available_width() - 96.0).max(32.0);
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(width, 52.0), egui::Sense::click());
-                        if response.on_hover_text(&layer.name).clicked() {
+                        let (rect, selected) = crate::ui::layer_pick::target(ui, layer.id, width);
+                        if selected {
                             activate_layer = Some(layer.id);
                         }
                         if ui.is_rect_visible(rect) {
@@ -900,7 +924,7 @@ impl DzpApp {
 
                         // Reordering has its own gesture owner, separate from selection and visibility.
                         ui.dnd_drag_source(
-                            egui::Id::new(("dzp-layer-drag-handle", layer.id)),
+                            egui::Id::unique(("dzp-layer-drag-handle", layer.id)),
                             layer.id,
                             |ui| {
                                 icon_button_sized(ui, VectorIcon::DragHandle, false, true, 44.0)
@@ -908,6 +932,10 @@ impl DzpApp {
                             },
                         );
                         ui.menu_button("...", |ui| {
+                            if ui.button("Select layer").clicked() {
+                                activate_layer = Some(layer.id);
+                                ui.close();
+                            }
                             if ui
                                 .button(if layer.locked {
                                     "Unlock layer"
@@ -1031,6 +1059,8 @@ impl DzpApp {
         if let Some(id) = activate_layer {
             let result = self.runtime.set_active_layer(id);
             self.record_result(result);
+            // Both the dock and the row list were painted from the old snapshot.
+            ui.ctx().request_repaint();
         }
         if let Some((id, visible)) = visibility_change {
             let result = self.runtime.set_layer_visible(id, visible);
